@@ -1,15 +1,15 @@
 import { readFile } from 'node:fs/promises'
-import { resolve } from 'node:path'
 import { createRequire } from 'node:module'
-import { type Vector3, type MeshType } from '../core'
-import { resolveComputable } from '../core/ts/async'
-import modeling from '@jscad/modeling'
-import { serialize as serializeSTL } from '@jscad/stl-serializer'
-import { serialize as serializeOBJ } from '@jscad/obj-serializer'
+import { resolve } from 'node:path'
 import { serialize as serializeAMF } from '@jscad/amf-serializer'
 import { serialize as serializeDXF } from '@jscad/dxf-serializer'
+import modeling from '@jscad/modeling'
+import { serialize as serializeOBJ } from '@jscad/obj-serializer'
+import { serialize as serializeSTL } from '@jscad/stl-serializer'
 import { serialize as serializeSVG } from '@jscad/svg-serializer'
 import { serialize as serializeX3D } from '@jscad/x3d-serializer'
+import { type MeshType, type Vector3 } from '../core'
+import { resolveComputable } from '../core/ts/async'
 
 // Use createRequire with __filename (will be transpiled correctly)
 const require = createRequire(__filename)
@@ -38,7 +38,7 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 	const fileContent = await readFile(resolvedPath, 'utf-8')
 
 	// Create a temporary module to evaluate the sculpt file
-	const tempModulePath = resolvedPath + '.temp.js'
+	const tempModulePath = `${resolvedPath}.temp.js`
 
 	// Transpile TypeScript to JavaScript
 	const ts = require('typescript')
@@ -69,7 +69,8 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 				throw new Error(`Export "${options.exportName}" not found in sculpt file`)
 			}
 		} else {
-			sceneFn = module.default || Object.values(module).find((fn: unknown) => typeof fn === 'function')
+			sceneFn =
+				module.default || Object.values(module).find((fn: unknown) => typeof fn === 'function')
 			if (!sceneFn) {
 				throw new Error('No default export or function export found in sculpt file')
 			}
@@ -120,17 +121,14 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 		}
 	} finally {
 		// Clean up temporary file
-		await require('fs/promises').unlink(tempModulePath).catch(() => {})
+		await require('fs/promises')
+			.unlink(tempModulePath)
+			.catch(() => {})
 	}
 }
 
 function isMeshLike(value: unknown): value is MeshType {
-	return (
-		typeof value === 'object' &&
-		value !== null &&
-		'faces' in value &&
-		'vectors' in value
-	)
+	return typeof value === 'object' && value !== null && 'faces' in value && 'vectors' in value
 }
 
 function meshToJSCAD(mesh: MeshType): unknown {

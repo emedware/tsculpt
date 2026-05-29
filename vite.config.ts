@@ -33,7 +33,11 @@ export default defineConfig({
 			'@tsculpt': fileURLToPath(new URL('./src/core', import.meta.url)),
 			'@worker': fileURLToPath(new URL('./src/worker', import.meta.url)),
 			'@meta': fileURLToPath(new URL('./src/meta.ts', import.meta.url)),
+			// Force all "tsculpt" imports (bare package name used by .sculpt.ts files)
+			// to resolve to the same source copy of di.ts, preventing dual DI instances.
+			'tsculpt': fileURLToPath(new URL('./src/core', import.meta.url)),
 		},
+		dedupe: ['three'],
 	},
 	css: {
 		preprocessorOptions: {
@@ -51,7 +55,15 @@ export default defineConfig({
 			'Cross-Origin-Embedder-Policy': 'require-corp',
 		},
 	},
-	assetsInclude: ['**/*.amf', '**/*.dxf', '**/*.obj', '**/*.stl', '**/*.svg', '**/*.wasm', '**/*.x3d'],
+	assetsInclude: [
+		'**/*.amf',
+		'**/*.dxf',
+		'**/*.obj',
+		'**/*.stl',
+		'**/*.svg',
+		'**/*.wasm',
+		'**/*.x3d',
+	],
 	build: {
 		rollupOptions: {
 			output: {
@@ -78,6 +90,20 @@ export default defineConfig({
 		},
 	},
 	optimizeDeps: {
-		exclude: ['example/*.ts'],
+		include: [
+			'@jscad/amf-deserializer',
+			'@jscad/amf-serializer',
+			'@jscad/dxf-deserializer',
+			'@jscad/dxf-serializer',
+			'@jscad/obj-deserializer',
+			'@jscad/obj-serializer',
+			'@jscad/stl-deserializer',
+			'@jscad/stl-serializer',
+			'@jscad/svg-deserializer',
+			'@jscad/svg-serializer',
+			'@jscad/x3d-deserializer',
+			'@jscad/x3d-serializer',
+		],
+		exclude: ['tsculpt', 'example/*.ts'],
 	},
 })

@@ -2,7 +2,12 @@ import { MaybePromise } from '@tsculpt/ts/async'
 import { cached } from '@tsculpt/ts/decorators'
 import di from '@tsculpt/ts/di'
 import { markComputedMethod } from '../computed/decorators'
-import { analyzeGeometry, type GeometryStats, repairMesh, type RepairReport } from '../geometry-utils'
+import {
+	type GeometryStats,
+	type RepairReport,
+	analyzeGeometry,
+	repairMesh,
+} from '../geometry-utils'
 import { VectorMap } from '../optimizations'
 import { Matrix4, Vector, Vector3 } from './bunches'
 

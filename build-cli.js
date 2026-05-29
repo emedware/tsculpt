@@ -1,6 +1,6 @@
 import { execSync } from 'node:child_process'
-import { mkdirSync, existsSync, readFileSync, writeFileSync, chmodSync, cpSync } from 'node:fs'
-import { join, dirname } from 'node:path'
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -16,16 +16,22 @@ console.log('Building CLI with esbuild...')
 
 try {
 	console.log('Building package entry...')
-	execSync('npx esbuild src/index.ts --bundle --platform=neutral --target=es2022 --format=esm --outfile=dist/index.js --packages=external', {
-		stdio: 'inherit',
-		cwd: __dirname
-	})
+	execSync(
+		'npx esbuild src/index.ts --bundle --platform=neutral --target=es2022 --format=esm --outfile=dist/index.js --packages=external',
+		{
+			stdio: 'inherit',
+			cwd: __dirname,
+		}
+	)
 
 	// Build CJS bundle for better compatibility with commander.js
-	execSync('npx esbuild src/cli/index.ts --bundle --platform=node --target=node20 --format=cjs --outfile=dist/cli/index.bundle.cjs --external:@jscad/* --external:typescript --external:vite --external:@vitejs/plugin-vue --external:unplugin-vue-components --external:@primevue/auto-import-resolver --external:three --external:primevue --external:vue --external:vue-router --external:clipper2-wasm --external:earcut --external:flat-diamond --external:ts-morph', {
-		stdio: 'inherit',
-		cwd: __dirname
-	})
+	execSync(
+		'npx esbuild src/cli/index.ts --bundle --platform=node --target=node20 --format=cjs --outfile=dist/cli/index.bundle.cjs --external:@jscad/* --external:typescript --external:vite --external:@vitejs/plugin-vue --external:unplugin-vue-components --external:@primevue/auto-import-resolver --external:three --external:primevue --external:vue --external:vue-router --external:clipper2-wasm --external:earcut --external:flat-diamond --external:ts-morph',
+		{
+			stdio: 'inherit',
+			cwd: __dirname,
+		}
+	)
 
 	// Create a wrapper script with shebang (must be .cjs because package.json has "type": "module")
 	const wrapperPath = join(distDir, 'cli', 'index.cjs')

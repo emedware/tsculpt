@@ -31,7 +31,7 @@
 		}
 	},
 	"scripts": {
-		"dev": "vite",
+		"dev": "vite --port 5473",
 		"build": "vite build",
 		"build:lib": "rm -rf dist tsconfig.tsbuildinfo && tsc -p tsconfig.json && node build-cli.js",
 		"build:wasm": "cd crates/ts-extrude && wasm-pack build --target web --out-dir ../../public/ts-extrude-wasm",

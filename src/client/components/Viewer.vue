@@ -55,11 +55,34 @@ const props = defineProps<{
 	showAxes: boolean
 }>()
 
-const printabilityBadge: Record<string, { icon: string; label: string; cssClass: string; tooltip: string }> = {
-	printable: { icon: '✅', label: 'Printable', cssClass: 'health-ok', tooltip: 'Watertight, manifold, positive volume — ready for 3D printing' },
-	'not-watertight': { icon: '⚠️', label: 'Not watertight', cssClass: 'health-warn', tooltip: 'Mesh has holes (boundary edges). 3D printing may fail.' },
-	'non-manifold': { icon: '⚠️', label: 'Non-manifold', cssClass: 'health-warn', tooltip: 'Mesh has non-manifold edges (shared by >2 faces). 3D printing may fail.' },
-	degenerate: { icon: '❌', label: 'Degenerate', cssClass: 'health-err', tooltip: 'Zero or negative volume — not a valid solid' },
+const printabilityBadge: Record<
+	string,
+	{ icon: string; label: string; cssClass: string; tooltip: string }
+> = {
+	printable: {
+		icon: '✅',
+		label: 'Printable',
+		cssClass: 'health-ok',
+		tooltip: 'Watertight, manifold, positive volume — ready for 3D printing',
+	},
+	'not-watertight': {
+		icon: '⚠️',
+		label: 'Not watertight',
+		cssClass: 'health-warn',
+		tooltip: 'Mesh has holes (boundary edges). 3D printing may fail.',
+	},
+	'non-manifold': {
+		icon: '⚠️',
+		label: 'Non-manifold',
+		cssClass: 'health-warn',
+		tooltip: 'Mesh has non-manifold edges (shared by >2 faces). 3D printing may fail.',
+	},
+	degenerate: {
+		icon: '❌',
+		label: 'Degenerate',
+		cssClass: 'health-err',
+		tooltip: 'Zero or negative volume — not a valid solid',
+	},
 }
 
 const meshHealth = computed(() => {
@@ -352,7 +375,12 @@ function updateGeometry() {
 	const theme = isDark.value ? colors.dark : colors.light
 	const isIdentityChange = lastViewedMesh === props.viewed
 
-	if (props.viewed.vectors && props.viewed.vectors.length > 0 && props.viewed.faces && props.viewed.faces.length > 0) {
+	if (
+		props.viewed.vectors &&
+		props.viewed.vectors.length > 0 &&
+		props.viewed.faces &&
+		props.viewed.faces.length > 0
+	) {
 		// Build indexed geometry - use unique vertices with index buffer
 		const vertexCount = props.viewed.vectors.length
 		const positions = new Float32Array(vertexCount * 3)

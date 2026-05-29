@@ -1,6 +1,6 @@
 {
 	"sculptDir": ".",
-	"port": "5173",
+	"port": "5573",
 	"host": "localhost",
 	"defaultFormat": "stl"
 }

@@ -3,7 +3,7 @@
 	"private": true,
 	"type": "module",
 	"scripts": {
-		"dev": "tsculpt dev -d .",
+		"dev": "tsculpt dev -d . -p 5573",
 		"compile": "mkdir -p output && tsculpt compile compile-example.sculpt.ts -o output/compile-example.stl",
 		"typecheck": "tsc --noEmit"
 	},

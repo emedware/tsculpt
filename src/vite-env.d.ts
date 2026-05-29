@@ -1,5 +1,11 @@
 /// <reference types="vite/client" />
 
-interface ImportMeta {
-	glob(pattern: string, options?: { eager?: boolean }): Record<string, any>
+declare module 'virtual:di-registrations' {
+	const _: void
+	export default _
+}
+
+declare module '*/vite.worker?worker' {
+	const worker: { new (): Worker }
+	export default worker
 }

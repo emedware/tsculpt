@@ -33,8 +33,5 @@ declare module 'ts-csg-wasm' {
 	): MeshResult
 
 	/// Convex Hull of a single mesh
-	export function csg_hull(
-		vertices: Float32Array,
-		faces: Uint32Array
-	): MeshResult
+	export function csg_hull(vertices: Float32Array, faces: Uint32Array): MeshResult
 }

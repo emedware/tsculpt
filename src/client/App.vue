@@ -21,6 +21,8 @@ export function useMenuItems() {
 </template>
 
 <script setup lang="ts">
+import Button from 'primevue/button'
+import Menubar from 'primevue/menubar'
 import { isDark, toggleTheme } from '@client/lib/stores'
 import type { MenuItem } from 'primevue/menuitem'
 import { computed, inject, provide, Ref, ref } from 'vue'

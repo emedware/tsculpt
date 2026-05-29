@@ -11,6 +11,7 @@ export default function diInject(deps: string[], options: DiInjectOptions = {}):
 
 	return {
 		name: 'vite-plugin-di-inject',
+		enforce: 'pre',
 
 		resolveId(id) {
 			if (id === virtualModuleId) {
@@ -29,18 +30,18 @@ ${deps.map((path, i) => `import dep${i} from ${JSON.stringify(`${algorithmImport
 register(${deps.map((_, i) => `dep${i}`).join(',')})`
 			}
 		},
-		// 3. Inject into ALL entry points (app + tests)
+		// 3. Inject into ALL entry points (app + tests + workers)
 		transform(code, id) {
-			// Inject into main.ts/main.js
+			// Inject into main.ts/main.js, worker files, and test files
 			const entryPoint =
 				id.endsWith('main.ts') ||
 				id.includes('worker_file') ||
+				id.includes('.worker.') ||
 				id.includes('.spec.') ||
 				id.includes('.test.') ||
 				id.includes('__tests__')
 
 			return entryPoint ? `import '${virtualModuleId}';${code}` : code
 		},
-
 	}
 }

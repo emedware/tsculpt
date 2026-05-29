@@ -4,7 +4,7 @@
   "defaultFormat": "stl",
   "outputDir": "./output",
   "sculptDir": ".",
-  "port": "5173",
+  "port": "5573",
   "host": "localhost",
   "defaultParams": {
     "size": 10,

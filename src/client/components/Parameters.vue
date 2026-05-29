@@ -83,25 +83,46 @@ const statistics = computed(() => {
 		vertices: viewed.vectors.length,
 		faces: viewed.faces.length,
 	}
-	const entries: { field: string; value: string | number; cssClass?: string }[] =
-		Object.entries(basic).map(([field, value]) => ({ field, value }))
+	const entries: { field: string; value: string | number; cssClass?: string }[] = Object.entries(
+		basic
+	).map(([field, value]) => ({ field, value }))
 
 	// Run geometry analysis for mesh health
 	const stats = viewed.analyze()
 	const fmt = (n: number) => (n < 0.01 && n > -0.01 ? '~0' : n.toFixed(2))
 
 	entries.push(
-		{ field: 'watertight', value: stats.isWatertight ? '\u2713 Yes' : '\u2717 No', cssClass: stats.isWatertight ? '' : 'status-warning' },
-		{ field: 'manifold', value: stats.isManifold ? '\u2713 Yes' : '\u2717 No', cssClass: stats.isManifold ? '' : 'status-error' },
-		{ field: 'printability', value: printabilityLabels[stats.printability] ?? stats.printability, cssClass: printabilityClasses[stats.printability] ?? '' },
+		{
+			field: 'watertight',
+			value: stats.isWatertight ? '\u2713 Yes' : '\u2717 No',
+			cssClass: stats.isWatertight ? '' : 'status-warning',
+		},
+		{
+			field: 'manifold',
+			value: stats.isManifold ? '\u2713 Yes' : '\u2717 No',
+			cssClass: stats.isManifold ? '' : 'status-error',
+		},
+		{
+			field: 'printability',
+			value: printabilityLabels[stats.printability] ?? stats.printability,
+			cssClass: printabilityClasses[stats.printability] ?? '',
+		},
 		{ field: 'surface area', value: fmt(stats.surfaceArea) },
-		{ field: 'volume', value: fmt(stats.volume) },
+		{ field: 'volume', value: fmt(stats.volume) }
 	)
 	if (stats.boundaryEdges > 0) {
-		entries.push({ field: 'holes (boundary edges)', value: stats.boundaryEdges, cssClass: 'status-warning' })
+		entries.push({
+			field: 'holes (boundary edges)',
+			value: stats.boundaryEdges,
+			cssClass: 'status-warning',
+		})
 	}
 	if (stats.nonManifoldEdges > 0) {
-		entries.push({ field: 'non-manifold edges', value: stats.nonManifoldEdges, cssClass: 'status-error' })
+		entries.push({
+			field: 'non-manifold edges',
+			value: stats.nonManifoldEdges,
+			cssClass: 'status-error',
+		})
 	}
 
 	return entries

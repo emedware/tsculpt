@@ -20,6 +20,7 @@ export function module(path: string) {
 
 import { MeshPack } from '@client/lib/pack'
 import type { GenerationParameters, ParametersConfig } from '@tsculpt'
+import ViteWorker from '../../worker/vite.worker?worker'
 import { WorkerManager } from './worker-manager'
 
 export type SourceFiles = {
@@ -27,11 +28,7 @@ export type SourceFiles = {
 	entries(module: string): Promise<Record<string, ParametersConfig>>
 	render(module: string, entry: string, parameters: GenerationParameters): Promise<MeshPack>
 }
-const viteWorker = new WorkerManager<SourceFiles>(
-	new Worker(new URL('@worker/vite.worker', import.meta.url), {
-		type: 'module',
-	})
-)
+const viteWorker = new WorkerManager<SourceFiles>(new ViteWorker())
 
 export const { modules, entries, render } = viteWorker.call
 export const onModuleChanged = (path: string, cb: () => void) =>

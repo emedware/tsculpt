@@ -7,7 +7,7 @@ export class Vector3Pool {
 	private pool: Vector3[] = []
 	private maxSize: number
 
-	constructor(maxSize: number = 1000) {
+	constructor(maxSize = 1000) {
 		this.maxSize = maxSize
 	}
 
@@ -40,7 +40,7 @@ export class Vector2Pool {
 	private pool: Vector2[] = []
 	private maxSize: number
 
-	constructor(maxSize: number = 1000) {
+	constructor(maxSize = 1000) {
 		this.maxSize = maxSize
 	}
 

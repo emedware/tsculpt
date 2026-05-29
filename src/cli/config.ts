@@ -1,6 +1,6 @@
+import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
-import { existsSync } from 'node:fs'
 
 export interface TsculptConfig {
 	/** Default export name to use */
@@ -22,7 +22,7 @@ export interface TsculptConfig {
 const DEFAULT_CONFIG: TsculptConfig = {
 	defaultFormat: 'stl',
 	sculptDir: '.',
-	port: '5173',
+	port: '5573',
 	host: 'localhost',
 }
 

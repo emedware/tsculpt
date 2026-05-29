@@ -1,6 +1,6 @@
-import { Command } from 'commander'
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { Command } from 'commander'
 import dependencyInject from '../../vite/di'
 import meshPlugin from '../../vite/mesh'
 import paramMetadataInjector from '../../vite/paramMetadata'
@@ -29,7 +29,9 @@ export const devCommand = new Command('dev')
 	.option('-c, --config <path>', 'Path to config file')
 	.action(async (options) => {
 		try {
-			const config = await loadConfig(options.config ? require('path').dirname(options.config) : undefined)
+			const config = await loadConfig(
+				options.config ? require('path').dirname(options.config) : undefined
+			)
 			const merged = mergeConfig(config, {
 				port: options.port,
 				host: options.host,
@@ -55,17 +57,18 @@ export const devCommand = new Command('dev')
 						globs: [`${clientRoot}/**/*.vue`],
 						resolvers: [PrimeVueResolver()],
 					}),
-					dependencyInject(
-						['ecmaPoly', 'earcut', 'jscad', 'clipper2', 'ts-extrude', 'ts-csg'],
-						{ algorithmImportBase }
-					),
+					dependencyInject(['ecmaPoly', 'earcut', 'jscad', 'clipper2', 'ts-extrude', 'ts-csg'], {
+						algorithmImportBase,
+					}),
 				],
-				define: merged.defaultExport ? {
-					'__TSCULPT_DEFAULT_EXPORT__': JSON.stringify(merged.defaultExport)
-				} : {},
+				define: merged.defaultExport
+					? {
+							__TSCULPT_DEFAULT_EXPORT__: JSON.stringify(merged.defaultExport),
+						}
+					: {},
 				root: runtimeRoot,
 				server: {
-					port: parseInt(merged.port || '5173', 10),
+					port: Number.parseInt(merged.port || '5573', 10),
 					host: merged.host || 'localhost',
 					fs: {
 						allow: [runtimeRoot, resolvedSculptDir],
@@ -75,22 +78,57 @@ export const devCommand = new Command('dev')
 						'Cross-Origin-Embedder-Policy': 'require-corp',
 					},
 				},
+				css: {
+					preprocessorOptions: {
+						sass: {
+							api: 'modern-compiler',
+						},
+					},
+				},
 				resolve: {
 					alias: {
 						'@client': clientRoot,
 						'@tsculpt': coreRoot,
 						'@worker': workerRoot,
 						'@meta': metaModule,
+						// Force bare "tsculpt" imports (.sculpt.ts files) to use the same
+						// copy as the rest of the code, preventing dual DI container instances.
+						'tsculpt': coreRoot,
 					},
+					dedupe: ['three'],
 				},
-				assetsInclude: ['**/*.amf', '**/*.dxf', '**/*.obj', '**/*.stl', '**/*.svg', '**/*.wasm', '**/*.x3d'],
+				assetsInclude: [
+					'**/*.amf',
+					'**/*.dxf',
+					'**/*.obj',
+					'**/*.stl',
+					'**/*.svg',
+					'**/*.wasm',
+					'**/*.x3d',
+				],
 				optimizeDeps: {
-					exclude: ['example/*.ts', `${sculptDir}/*.ts`],
+					include: [
+						'@jscad/amf-deserializer',
+						'@jscad/amf-serializer',
+						'@jscad/dxf-deserializer',
+						'@jscad/dxf-serializer',
+						'@jscad/obj-deserializer',
+						'@jscad/obj-serializer',
+						'@jscad/stl-deserializer',
+						'@jscad/stl-serializer',
+						'@jscad/svg-deserializer',
+						'@jscad/svg-serializer',
+						'@jscad/x3d-deserializer',
+						'@jscad/x3d-serializer',
+					],
+					exclude: ['tsculpt', 'example/*.ts', `${sculptDir}/*.ts`],
 				},
 			})
 
 			await server.listen()
-			console.log(`\n  tsculpt dev server running at http://${merged.host || 'localhost'}:${merged.port || '5173'}`)
+			console.log(
+				`\n  tsculpt dev server running at http://${merged.host || 'localhost'}:${merged.port || '5573'}`
+			)
 			console.log(`  Serving sculpt files from: ${resolvedSculptDir}\n`)
 		} catch (error) {
 			console.error('Failed to start dev server:', error instanceof Error ? error.message : error)

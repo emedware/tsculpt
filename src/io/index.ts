@@ -27,18 +27,30 @@ export function registerHandler(handler: FileHandler) {
 	fileHandlers[handler.extension.toLowerCase()] = handler
 }
 
-import { deserialize as amfDeserialize } from '@jscad/amf-deserializer'
-import { serialize as amfSerialize } from '@jscad/amf-serializer'
-import { deserialize as dxfDeserialize } from '@jscad/dxf-deserializer'
-import { serialize as dxfSerialize } from '@jscad/dxf-serializer'
-import { deserialize as objDeserialize } from '@jscad/obj-deserializer'
-import { serialize as objSerialize } from '@jscad/obj-serializer'
-import { deserialize as stlDeserialize } from '@jscad/stl-deserializer'
-import { serialize as stlSerialize } from '@jscad/stl-serializer'
-import { deserialize as svgDeserialize } from '@jscad/svg-deserializer'
-import { serialize as svgSerialize } from '@jscad/svg-serializer'
-import { deserialize as x3dDeserialize } from '@jscad/x3d-deserializer'
-import { serialize as x3dSerialize } from '@jscad/x3d-serializer'
+import amfDeserializerModule from '@jscad/amf-deserializer'
+const { deserialize: amfDeserialize } = amfDeserializerModule
+import amfSerializerModule from '@jscad/amf-serializer'
+const { serialize: amfSerialize } = amfSerializerModule
+import dxfDeserializerModule from '@jscad/dxf-deserializer'
+const { deserialize: dxfDeserialize } = dxfDeserializerModule
+import dxfSerializerModule from '@jscad/dxf-serializer'
+const { serialize: dxfSerialize } = dxfSerializerModule
+import objDeserializerModule from '@jscad/obj-deserializer'
+const { deserialize: objDeserialize } = objDeserializerModule
+import objSerializerModule from '@jscad/obj-serializer'
+const { serialize: objSerialize } = objSerializerModule
+import stlDeserializerModule from '@jscad/stl-deserializer'
+const { deserialize: stlDeserialize } = stlDeserializerModule
+import stlSerializerModule from '@jscad/stl-serializer'
+const { serialize: stlSerialize } = stlSerializerModule
+import svgDeserializerModule from '@jscad/svg-deserializer'
+const { deserialize: svgDeserialize } = svgDeserializerModule
+import svgSerializerModule from '@jscad/svg-serializer'
+const { serialize: svgSerialize } = svgSerializerModule
+import x3dDeserializerModule from '@jscad/x3d-deserializer'
+const { deserialize: x3dDeserialize } = x3dDeserializerModule
+import x3dSerializerModule from '@jscad/x3d-serializer'
+const { serialize: x3dSerialize } = x3dSerializerModule
 // Register built-in handlers
 import jscadGen from './jscadGen.js'
 

@@ -1,10 +1,25 @@
+import { DIError, register } from '@tsculpt/ts/di'
 import type { SourceFiles } from '@client/lib/source'
 import { type Module, parameterizedExports } from '@meta'
 import { AMesh, GenerationParameters, ParametersConfig } from '@tsculpt'
 import { withGlobals } from '@tsculpt/globals'
 import { MaybeComputable, resolveComputable } from '@tsculpt/ts/async'
+import clipper2 from '../algorithms/clipper2'
+import earcut from '../algorithms/earcut'
+import ecmaPoly from '../algorithms/ecmaPoly'
+import jscad from '../algorithms/jscad'
+import tsCsg from '../algorithms/ts-csg'
+import tsExtrude from '../algorithms/ts-extrude'
 import { MeshPack, packMesh } from '../client/lib/pack'
 import expose from './workerRef'
+
+// Explicit DI registration for the worker — the virtual:di-registrations
+// module cannot resolve inside esbuild-bundled ?worker imports.
+try {
+	register(ecmaPoly, earcut, jscad, clipper2, tsExtrude, tsCsg)
+} catch (error) {
+	if (!(error instanceof DIError) || !error.message.includes('already')) throw error
+}
 
 const actualPath = (path: string) => `/${path}.sculpt.ts`
 const logicalPath = (path: string) => path.match(/^\/(.*)\.sculpt\.ts$/)?.[1]
