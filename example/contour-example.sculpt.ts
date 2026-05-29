@@ -1,4 +1,4 @@
-import { circle, contour, linearExtrude, square, union, v2, v3 } from '@tsculpt'
+import { circle, contour, linearExtrude, square, union, v2, v3 } from 'tsculpt'
 
 // 1. SIMPLE SHAPES - Basic geometric primitives
 export const simpleSquare = linearExtrude(square({ size: 2 }))

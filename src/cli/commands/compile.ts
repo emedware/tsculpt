@@ -15,7 +15,7 @@ export const compileCommand = new Command('compile')
 			const config = await loadConfig(options.config ? require('path').dirname(options.config) : undefined)
 			const merged = mergeConfig(config, {
 				output: options.output,
-				format: options.format,
+				format: options.format ?? config.defaultFormat,
 				exportName: options.export,
 			})
 

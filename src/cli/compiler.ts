@@ -1,7 +1,9 @@
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { createRequire } from 'node:module'
-import { Mesh, type Vector3, type MeshType } from '../core'
+import { type Vector3, type MeshType } from '../core'
+import { resolveComputable } from '../core/ts/async'
+import modeling from '@jscad/modeling'
 import { serialize as serializeSTL } from '@jscad/stl-serializer'
 import { serialize as serializeOBJ } from '@jscad/obj-serializer'
 import { serialize as serializeAMF } from '@jscad/amf-serializer'
@@ -20,7 +22,7 @@ export interface CompileOptions {
 }
 
 type JSCADVertex = [number, number, number]
-type JSCADPolygon = { vertices: JSCADVertex[]; plane: number[] }
+const { geom3, poly3 } = modeling.geometries
 
 const serializers = {
 	stl: serializeSTL,
@@ -80,9 +82,11 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 
 		// Call the scene function with parameters
 		const params = options.params || {}
-		const mesh = await (sceneFn as (params: Record<string, unknown>) => unknown)(params)
+		const mesh = await resolveComputable(
+			await (sceneFn as (params: Record<string, unknown>) => unknown)(params)
+		)
 
-		if (!(mesh instanceof Mesh)) {
+		if (!isMeshLike(mesh)) {
 			throw new Error('Scene function must return a Mesh')
 		}
 
@@ -95,10 +99,17 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 			throw new Error(`Unsupported format: ${options.format}`)
 		}
 
-		const serialized = serializer(jscadMesh)
+		const serialized = (serializer as (...args: unknown[]) => ArrayBuffer | ArrayBuffer[] | Buffer)(
+			{},
+			jscadMesh
+		)
 
 		// Convert ArrayBuffer to Buffer for output
-		const outputBuffer = serialized instanceof ArrayBuffer ? Buffer.from(serialized) : serialized
+		const outputBuffer = Array.isArray(serialized)
+			? Buffer.concat(serialized.map((item) => Buffer.from(item)))
+			: serialized instanceof ArrayBuffer
+				? Buffer.from(serialized)
+				: serialized
 
 		// Output the result
 		if (options.output) {
@@ -113,11 +124,20 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 	}
 }
 
-function meshToJSCAD(mesh: MeshType): { polygons: JSCADPolygon[]; transforms: never[] } {
+function isMeshLike(value: unknown): value is MeshType {
+	return (
+		typeof value === 'object' &&
+		value !== null &&
+		'faces' in value &&
+		'vectors' in value
+	)
+}
+
+function meshToJSCAD(mesh: MeshType): unknown {
 	// Convert tsculpt mesh to JSCAD geometry format
 	// tsculpt uses faces (indices) and vectors (Vector3)
 	// JSCAD expects polygons with vertices as [x, y, z] arrays
-	const polygons: JSCADPolygon[] = []
+	const polygons = []
 
 	// Access the faces and vectors through the public interface
 	// Using type assertions to bypass computed property issues
@@ -130,34 +150,8 @@ function meshToJSCAD(mesh: MeshType): { polygons: JSCADPolygon[]; transforms: ne
 			const vector = vectors[index]
 			vertices.push([vector.x, vector.y, vector.z])
 		}
-		// Calculate plane normal for JSCAD
-		// Simple plane calculation using first three vertices
-		const v0 = vertices[0]
-		const v1 = vertices[1]
-		const v2 = vertices[2]
-
-		// Cross product to get normal
-		const ux = v1[0] - v0[0]
-		const uy = v1[1] - v0[1]
-		const uz = v1[2] - v0[2]
-
-		const vx = v2[0] - v0[0]
-		const vy = v2[1] - v0[1]
-		const vz = v2[2] - v0[2]
-
-		const nx = uy * vz - uz * vy
-		const ny = uz * vx - ux * vz
-		const nz = ux * vy - uy * vx
-
-		// Normalize
-		const len = Math.sqrt(nx * nx + ny * ny + nz * nz)
-		const normal = len > 0 ? [nx / len, ny / len, nz / len] : [0, 0, 1]
-
-		// Calculate D value (distance from origin)
-		const d = -(normal[0] * v0[0] + normal[1] * v0[1] + normal[2] * v0[2])
-
-		polygons.push({ vertices, plane: [...normal, d] })
+		polygons.push(poly3.fromPoints(vertices))
 	}
 
-	return { polygons, transforms: [] }
+	return geom3.create(polygons)
 }

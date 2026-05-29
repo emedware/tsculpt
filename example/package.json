@@ -1,0 +1,16 @@
+{
+	"name": "tsculpt-example",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"dev": "tsculpt dev -d .",
+		"compile": "mkdir -p output && tsculpt compile compile-example.sculpt.ts -o output/compile-example.stl",
+		"typecheck": "tsc --noEmit"
+	},
+	"dependencies": {
+		"tsculpt": "file:.tsculpt-packs/tsculpt-0.0.0.tgz"
+	},
+	"devDependencies": {
+		"typescript": "^5.2.2"
+	}
+}

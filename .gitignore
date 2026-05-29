@@ -30,3 +30,7 @@ rlp
 plans
 /crates/target
 test-results
+example/.tsculpt-packs
+example/node_modules
+example/output
+example/package-lock.json

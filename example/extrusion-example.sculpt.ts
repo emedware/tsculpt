@@ -1,4 +1,4 @@
-import { circle, linearExtrude, rotateExtrude, square, union, v2, v3 } from '@tsculpt'
+import { circle, linearExtrude, rotateExtrude, square, union, v2, v3 } from 'tsculpt'
 
 // Create a simple square profile
 const squareProfile = square({ size: 1 })

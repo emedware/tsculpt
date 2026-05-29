@@ -1,5 +1,5 @@
 import { execSync } from 'node:child_process'
-import { mkdirSync, existsSync, readFileSync, writeFileSync, chmodSync } from 'node:fs'
+import { mkdirSync, existsSync, readFileSync, writeFileSync, chmodSync, cpSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -15,6 +15,12 @@ if (!existsSync(distDir)) {
 console.log('Building CLI with esbuild...')
 
 try {
+	console.log('Building package entry...')
+	execSync('npx esbuild src/index.ts --bundle --platform=neutral --target=es2022 --format=esm --outfile=dist/index.js --packages=external', {
+		stdio: 'inherit',
+		cwd: __dirname
+	})
+
 	// Build CJS bundle for better compatibility with commander.js
 	execSync('npx esbuild src/cli/index.ts --bundle --platform=node --target=node20 --format=cjs --outfile=dist/cli/index.bundle.cjs --external:@jscad/* --external:typescript --external:vite --external:@vitejs/plugin-vue --external:unplugin-vue-components --external:@primevue/auto-import-resolver --external:three --external:primevue --external:vue --external:vue-router --external:clipper2-wasm --external:earcut --external:flat-diamond --external:ts-morph', {
 		stdio: 'inherit',
@@ -30,6 +36,16 @@ require('./index.bundle.cjs');
 
 	// Make the wrapper executable
 	chmodSync(wrapperPath, 0o755)
+
+	// Copy the Vite dev-server app sources that are not emitted by tsc, especially Vue SFCs.
+	cpSync(join(__dirname, 'src', 'client'), join(distDir, 'client'), { recursive: true })
+	cpSync(join(__dirname, 'src', 'worker'), join(distDir, 'worker'), { recursive: true })
+
+	const indexHtml = readFileSync(join(__dirname, 'index.html'), 'utf-8').replace(
+		'/src/client/main.ts',
+		'/client/main.ts'
+	)
+	writeFileSync(join(distDir, 'index.html'), indexHtml)
 
 	console.log('✓ CLI built successfully')
 } catch (error) {

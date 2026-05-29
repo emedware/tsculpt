@@ -70,8 +70,12 @@ export function mergeConfig<T extends Record<string, unknown>>(
 	config: TsculptConfig,
 	options: T
 ): T & TsculptConfig {
+	const definedOptions = Object.fromEntries(
+		Object.entries(options).filter(([, value]) => value !== undefined)
+	) as T
+
 	return {
 		...config,
-		...options,
+		...definedOptions,
 	}
 }

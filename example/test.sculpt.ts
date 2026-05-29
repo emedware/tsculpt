@@ -1,5 +1,5 @@
-import { type Decimal, hull, mesh } from '@tsculpt'
-import { box, sphere } from '@tsculpt'
+import { type Decimal, hull, mesh } from 'tsculpt'
+import { box, sphere } from 'tsculpt'
 
 // Test for metadata/vite
 

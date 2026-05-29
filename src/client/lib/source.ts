@@ -28,7 +28,7 @@ export type SourceFiles = {
 	render(module: string, entry: string, parameters: GenerationParameters): Promise<MeshPack>
 }
 const viteWorker = new WorkerManager<SourceFiles>(
-	new Worker(new URL('@worker/vite.worker.ts', import.meta.url), {
+	new Worker(new URL('@worker/vite.worker', import.meta.url), {
 		type: 'module',
 	})
 )

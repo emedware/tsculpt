@@ -1,8 +1,13 @@
 import type { Plugin } from 'vite'
 
-export default function diInject(deps: string[]): Plugin {
+export interface DiInjectOptions {
+	algorithmImportBase?: string
+}
+
+export default function diInject(deps: string[], options: DiInjectOptions = {}): Plugin {
 	const virtualModuleId = 'virtual:di-registrations'
 	const resolvedVirtualModuleId = `\0${virtualModuleId}`
+	const algorithmImportBase = options.algorithmImportBase ?? './src/algorithms'
 
 	return {
 		name: 'vite-plugin-di-inject',
@@ -18,7 +23,7 @@ export default function diInject(deps: string[]): Plugin {
 				// Default: Generate a minimal DI registration
 				return `
 import { register } from '@tsculpt/ts/di'
-${deps.map((path, i) => `import dep${i} from './src/algorithms/${path}'`).join('\n')}
+${deps.map((path, i) => `import dep${i} from ${JSON.stringify(`${algorithmImportBase}/${path}`)}`).join('\n')}
 
 // Register dependencies
 register(${deps.map((_, i) => `dep${i}`).join(',')})`
@@ -37,18 +42,5 @@ register(${deps.map((_, i) => `dep${i}`).join(',')})`
 			return entryPoint ? `import '${virtualModuleId}';${code}` : code
 		},
 
-		// 4. Force Vitest to include the virtual module
-		config() {
-			return {
-				optimizeDeps: {
-					include: [virtualModuleId], // Ensure it's pre-bundled
-				},
-				build: {
-					rollupOptions: {
-						external: [virtualModuleId], // Prevent tree-shaking
-					},
-				},
-			}
-		},
 	}
 }
