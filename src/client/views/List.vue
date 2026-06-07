@@ -18,8 +18,11 @@
 </template>
 
 <script setup lang="ts">
-import { modules } from '@client/lib/source'
+import { type ModulesChangedEvent, modules, onModulesChanged } from '@client/lib/source'
 import type { TreeNode } from 'primevue/treenode'
+import { onUnmounted, ref } from 'vue'
+
+const modulePaths = new Set<string>()
 
 function addNode(nodes: TreeNode[], path: string) {
 	const parts = path.split('/')
@@ -50,13 +53,32 @@ function addNode(nodes: TreeNode[], path: string) {
 		path: path.replace(/\.sculpt\.ts$/, ''),
 	})
 }
-const files = modules().then((modules: string[]) => {
+
+function fetchFiles() {
+	return modules().then((modules: string[]) => {
+		modulePaths.clear()
+		for (const path of modules) modulePaths.add(path)
+		return buildTree()
+	})
+}
+
+function buildTree() {
 	const nodes: TreeNode[] = []
-
-	for (const path of modules) addNode(nodes, path)
-
+	for (const path of [...modulePaths].sort()) addNode(nodes, path)
 	return nodes
-})
+}
+
+function updateFiles(event: ModulesChangedEvent) {
+	if (event.type === 'add') modulePaths.add(event.path)
+	else modulePaths.delete(event.path)
+
+	files.value = Promise.resolve(buildTree())
+}
+
+const files = ref(fetchFiles())
+
+const removeModulesChangedListener = onModulesChanged(updateFiles)
+onUnmounted(removeModulesChangedListener)
 </script>
 
 <style lang="sass">

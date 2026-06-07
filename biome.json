@@ -4,6 +4,8 @@
 		"include": ["**/*.ts", "**/*.js", ".vscode/*.json", "**/*.vue"],
 		"ignore": [
 			"dist/**/*",
+			"public/ts-*-wasm/**/*",
+			"crates/*/pkg/**/*",
 			"$types.d.ts",
 			"components.d.ts",
 			".svelte-kit/**/*",

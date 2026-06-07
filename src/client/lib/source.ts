@@ -28,8 +28,28 @@ export type SourceFiles = {
 	entries(module: string): Promise<Record<string, ParametersConfig>>
 	render(module: string, entry: string, parameters: GenerationParameters): Promise<MeshPack>
 }
+export type ModulesChangedEvent = {
+	type: 'add' | 'unlink'
+	path: string
+}
 const viteWorker = new WorkerManager<SourceFiles>(new ViteWorker())
 
 export const { modules, entries, render } = viteWorker.call
 export const onModuleChanged = (path: string, cb: () => void) =>
 	viteWorker.listen((data) => data.type === 'module-changed' && data.path === path && cb())
+
+// Use the main thread's HMR (not the worker's) to listen for file-list
+// change notifications sent by the tsculpt:file-watcher Vite plugin.
+// This avoids the full page reload that happens when a web worker self-accepts an HMR update.
+const modulesChangedCallbacks = new Set<(event: ModulesChangedEvent) => void>()
+if (import.meta.hot) {
+	import.meta.hot.on('tsculpt:modules-changed', (event: ModulesChangedEvent) => {
+		for (const cb of modulesChangedCallbacks) cb(event)
+	})
+}
+export const onModulesChanged = (cb: (event: ModulesChangedEvent) => void) => {
+	modulesChangedCallbacks.add(cb)
+	return () => {
+		modulesChangedCallbacks.delete(cb)
+	}
+}

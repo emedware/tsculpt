@@ -1,3 +1,4 @@
+import { dirname } from 'node:path'
 import { Command } from 'commander'
 import { compileMesh } from '../compiler'
 import { loadConfig, mergeConfig } from '../config'
@@ -12,9 +13,7 @@ export const compileCommand = new Command('compile')
 	.option('-c, --config <path>', 'Path to config file')
 	.action(async (file, options) => {
 		try {
-			const config = await loadConfig(
-				options.config ? require('path').dirname(options.config) : undefined
-			)
+			const config = await loadConfig(options.config ? dirname(options.config) : undefined)
 			const merged = mergeConfig(config, {
 				output: options.output,
 				format: options.format ?? config.defaultFormat,

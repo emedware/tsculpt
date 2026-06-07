@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises'
+import { readFile, unlink, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { serialize as serializeAMF } from '@jscad/amf-serializer'
@@ -54,7 +54,7 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 	})
 
 	// Write transpiled code to a temporary file
-	await require('fs/promises').writeFile(tempModulePath, result.outputText)
+	await writeFile(tempModulePath, result.outputText)
 
 	try {
 		// Import the transpiled module
@@ -114,16 +114,14 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 
 		// Output the result
 		if (options.output) {
-			await require('fs/promises').writeFile(options.output, outputBuffer)
+			await writeFile(options.output, outputBuffer)
 			console.log(`Successfully compiled to ${options.output}`)
 		} else {
 			process.stdout.write(outputBuffer)
 		}
 	} finally {
 		// Clean up temporary file
-		await require('fs/promises')
-			.unlink(tempModulePath)
-			.catch(() => {})
+		await unlink(tempModulePath).catch(() => {})
 	}
 }
 

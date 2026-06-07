@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 
 declare module 'virtual:di-registrations' {
-	const _: void
+	const _: undefined
 	export default _
 }
 

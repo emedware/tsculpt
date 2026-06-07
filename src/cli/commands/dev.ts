@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { dirname, resolve } from 'node:path'
 import { Command } from 'commander'
 import dependencyInject from '../../vite/di'
 import meshPlugin from '../../vite/mesh'
@@ -29,9 +29,7 @@ export const devCommand = new Command('dev')
 	.option('-c, --config <path>', 'Path to config file')
 	.action(async (options) => {
 		try {
-			const config = await loadConfig(
-				options.config ? require('path').dirname(options.config) : undefined
-			)
+			const config = await loadConfig(options.config ? dirname(options.config) : undefined)
 			const merged = mergeConfig(config, {
 				port: options.port,
 				host: options.host,
@@ -93,7 +91,7 @@ export const devCommand = new Command('dev')
 						'@meta': metaModule,
 						// Force bare "tsculpt" imports (.sculpt.ts files) to use the same
 						// copy as the rest of the code, preventing dual DI container instances.
-						'tsculpt': coreRoot,
+						tsculpt: coreRoot,
 					},
 					dedupe: ['three'],
 				},

@@ -1,14 +1,14 @@
-import type { TsMathFactoryFunction, TsMathModule } from '../ts-math-wasm'
+import type { TsMathFactoryFunction, TsMathModule } from 'ts-math-wasm'
 
 let module: TsMathModule | null = null
 
 async function ensureTsMathInitialized(): Promise<TsMathModule> {
 	if (module) return module
 
-	const tsMathModule = (await import('ts-math-wasm')) as { default: TsMathFactoryFunction }
+	const tsMathModule = (await import('ts-math-wasm')).default as TsMathFactoryFunction
 
-	module = await tsMathModule.default({
-		locateFile: () => '/ts_math_bg.wasm',
+	module = await tsMathModule({
+		locateFile: () => 'ts-math-wasm/ts_math_bg.wasm',
 	})
 
 	return module

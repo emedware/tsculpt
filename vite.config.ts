@@ -1,18 +1,48 @@
 /// <reference types="vitest" />
+import { relative } from 'node:path'
 import { URL, fileURLToPath } from 'node:url'
 import { PrimeVueResolver } from '@primevue/auto-import-resolver'
 import vue from '@vitejs/plugin-vue'
 import Components from 'unplugin-vue-components/vite'
-import { defineConfig } from 'vite'
+import { type PluginOption, defineConfig } from 'vite'
 import dependencyInject from './src/vite/di'
 import meshPlugin from './src/vite/mesh'
 import paramMetadataInjector from './src/vite/paramMetadata'
+
+/**
+ * Notify the client when .sculpt.ts files are added or removed so the
+ * home-page file list can update without asking the worker's static glob
+ * snapshot or triggering worker HMR.
+ */
+function sculptFileWatcher(): PluginOption {
+	return {
+		name: 'tsculpt:file-watcher',
+		configureServer(server) {
+			const notify = (type: 'add' | 'unlink', path: string) => {
+				if (!path.endsWith('.sculpt.ts')) return
+				const modulePath = relative(server.config.root, path)
+					.split('\\')
+					.join('/')
+					.replace(/\.sculpt\.ts$/, '')
+
+				server.ws.send({
+					type: 'custom',
+					event: 'tsculpt:modules-changed',
+					data: { type, path: modulePath },
+				})
+			}
+			server.watcher.on('add', (path) => notify('add', path))
+			server.watcher.on('unlink', (path) => notify('unlink', path))
+		},
+	}
+}
 
 export default defineConfig({
 	plugins: [
 		vue(),
 		paramMetadataInjector(),
 		meshPlugin(),
+		sculptFileWatcher(),
 		Components({
 			dirs: ['./src/client/components'],
 			globs: ['src/client/**/*.vue'],
@@ -35,7 +65,7 @@ export default defineConfig({
 			'@meta': fileURLToPath(new URL('./src/meta.ts', import.meta.url)),
 			// Force all "tsculpt" imports (bare package name used by .sculpt.ts files)
 			// to resolve to the same source copy of di.ts, preventing dual DI instances.
-			'tsculpt': fileURLToPath(new URL('./src/core', import.meta.url)),
+			tsculpt: fileURLToPath(new URL('./src/core', import.meta.url)),
 		},
 		dedupe: ['three'],
 	},

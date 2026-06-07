@@ -1,9 +1,9 @@
-import { DIError, register } from '@tsculpt/ts/di'
 import type { SourceFiles } from '@client/lib/source'
 import { type Module, parameterizedExports } from '@meta'
 import { AMesh, GenerationParameters, ParametersConfig } from '@tsculpt'
 import { withGlobals } from '@tsculpt/globals'
 import { MaybeComputable, resolveComputable } from '@tsculpt/ts/async'
+import { DIError, register } from '@tsculpt/ts/di'
 import clipper2 from '../algorithms/clipper2'
 import earcut from '../algorithms/earcut'
 import ecmaPoly from '../algorithms/ecmaPoly'
@@ -62,7 +62,6 @@ async function readModule(path: string): Promise<Module> {
 }
 expose<SourceFiles>({
 	modules() {
-		// TODO vite fileWatcherPlugin?
 		return Object.keys(modules)
 			.map(logicalPath)
 			.filter((path): path is string => path !== undefined)

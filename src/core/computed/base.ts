@@ -235,6 +235,7 @@ export class ComputedValue<T> extends AbstractComputed<T> {
 		this.computation = computation
 
 		if (options.getMethod) {
+			// biome-ignore lint/correctness/noConstructorReturn: returning a proxy preserves the existing computed facade API.
 			return createComputedProxy(this, options) as unknown as ComputedValue<T>
 		}
 	}

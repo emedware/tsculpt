@@ -3,11 +3,7 @@ import { AMesh } from '@tsculpt/types'
 import type { AContour, ContourBase, Vector3 } from '@tsculpt/types'
 import type { ExtrusionResult, TsExtrudeFactoryFunction, TsExtrudeModule } from '../ts-extrude-wasm'
 
-let module: any = null
-const tsExtrudeModuleUrl = '/ts-extrude-wasm/ts_extrude.js'
-const importPublicModule = new Function('url', 'return import(url)') as <T>(
-	url: string
-) => Promise<T>
+let module: TsExtrudeModule | null = null
 
 /**
  * Extrusion result intermediate class
@@ -129,25 +125,22 @@ function wasmResultToMesh(result: ExtrusionResult): AMesh {
 /**
  * Ensure the WASM module is initialized
  */
-async function ensureTsExtrudeInitialized(): Promise<any> {
-	if (!module) {
-		try {
-			// Import the WASM module
-			const wasmModule = await importPublicModule<
-				TsExtrudeModule & { default: TsExtrudeFactoryFunction }
-			>(tsExtrudeModuleUrl)
+async function ensureTsExtrudeInitialized(): Promise<TsExtrudeModule> {
+	if (module) return module
 
-			// Initialize the WASM module
-			await wasmModule.default({
-				locateFile: () => '/ts-extrude-wasm/ts_extrude_bg.wasm',
-			})
-
-			// The module now has the exported functions
-			module = wasmModule
-		} catch (error) {
-			console.error('Failed to initialize TsExtrude WASM module:', error)
-			throw error
+	try {
+		const wasmModule = (await import('ts-extrude-wasm')) as unknown as TsExtrudeModule & {
+			default: TsExtrudeFactoryFunction
 		}
+		const initFn = wasmModule.default as TsExtrudeFactoryFunction
+		await initFn({
+			locateFile: () => 'ts-extrude-wasm/ts_extrude_bg.wasm',
+		})
+		// Keep the JS wrapper exports; raw WASM exports return pointers.
+		module = wasmModule as unknown as TsExtrudeModule
+	} catch (error) {
+		console.error('Failed to initialize TsExtrude WASM module:', error)
+		throw error
 	}
 	return module
 }

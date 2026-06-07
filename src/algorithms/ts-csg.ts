@@ -33,11 +33,9 @@ interface CsgResult {
 	faces: Uint32Array
 }
 
+type CsgWasmModule = CsgModule & { default: CsgFactoryFunction }
+
 let module: CsgModule = null!
-const tsCsgModuleUrl = '/ts-csg-wasm/ts_csg.js'
-const importPublicModule = new Function('url', 'return import(url)') as <T>(
-	url: string
-) => Promise<T>
 
 /**
  * Lazy-initialize the WASM module
@@ -46,17 +44,10 @@ async function ensureInitialized(): Promise<CsgModule> {
 	if (module) return module
 
 	try {
-		const wasmModule = await importPublicModule<{
-			default: CsgFactoryFunction
-			csg_union: CsgModule['csg_union']
-			csg_intersect: CsgModule['csg_intersect']
-			csg_subtract: CsgModule['csg_subtract']
-			csg_hull: CsgModule['csg_hull']
-		}>(tsCsgModuleUrl)
-
-		const init = wasmModule.default
-		await init({
-			locateFile: () => '/ts-csg-wasm/ts_csg_bg.wasm',
+		const wasmModule = (await import('ts-csg-wasm')) as unknown as CsgWasmModule
+		const initFn = wasmModule.default as CsgFactoryFunction
+		await initFn({
+			locateFile: () => 'ts-csg-wasm/ts_csg_bg.wasm',
 		})
 
 		module = {

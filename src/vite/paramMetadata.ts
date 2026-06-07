@@ -20,6 +20,35 @@ function givenConstant(value: any) {
 		return { raw: text }
 	}
 }
+
+function constantResolver(sourceFile: SourceFile) {
+	const topLevelDeclarations = new Map<string, VariableDeclaration>()
+	for (const decl of sourceFile.getVariableDeclarations()) {
+		const declarationList = decl.getParent()
+		const statement = declarationList?.getParent()
+		if (statement?.getParent() === sourceFile) topLevelDeclarations.set(decl.getName(), decl)
+	}
+
+	const resolving = new Set<string>()
+	const resolveConstant = (value: any): any => {
+		if (typeof value !== 'string' && Node.isIdentifier(value)) {
+			const name = value.getText()
+			const decl = topLevelDeclarations.get(name)
+			const initializer = decl?.getInitializer()
+			if (initializer && !resolving.has(name)) {
+				resolving.add(name)
+				const resolved = resolveConstant(initializer)
+				resolving.delete(name)
+				return resolved
+			}
+		}
+
+		return givenConstant(value)
+	}
+
+	return resolveConstant
+}
+
 function listExports(sourceFile: SourceFile) {
 	const out: [string, Expression | Node][] = []
 	for (const [name, decls] of sourceFile.getExportedDeclarations()) {
@@ -45,6 +74,7 @@ export default function paramMetadataInjector(): Plugin {
 
 			const project = new Project()
 			const sourceFile = project.createSourceFile('sculpt.ts', code, { overwrite: true })
+			const resolveConstant = constantResolver(sourceFile)
 
 			const exportedFns = Object.fromEntries(
 				listExports(sourceFile)
@@ -87,7 +117,7 @@ export default function paramMetadataInjector(): Plugin {
 								break
 							case SyntaxKind.ComputedPropertyName: {
 								const expr = (prop as import('ts-morph').ComputedPropertyName).getExpression()
-								const evaluated = givenConstant(expr)
+								const evaluated = resolveConstant(expr)
 								name =
 									typeof evaluated === 'string' ? evaluated : (evaluated?.raw ?? expr.getText())
 								break
@@ -103,20 +133,20 @@ export default function paramMetadataInjector(): Plugin {
 					if (initializer.getKind() === SyntaxKind.AsExpression) {
 						const asExpr = initializer.asKindOrThrow(SyntaxKind.AsExpression)
 						const thisParam: Record<string, any> = {
-							default: givenConstant(asExpr.getExpression()),
+							default: resolveConstant(asExpr.getExpression()),
 						}
 						const typeNode = asExpr.getTypeNode()
 						const typeRef = typeNode?.asKind(SyntaxKind.TypeReference)
 						if (typeRef && typeNode!.getKind() === SyntaxKind.TypeReference) {
 							const kind = typeRef.getTypeName().getText()
 							thisParam.type = kind
-							thisParam.args = typeRef.getTypeArguments().map(givenConstant)
+							thisParam.args = typeRef.getTypeArguments().map(resolveConstant)
 						} else if (typeNode?.getKind() === SyntaxKind.UnionType) {
 							thisParam.type = 'Union'
 							thisParam.args = typeNode
 								.getText()
 								.split('|')
-								.map((t) => givenConstant(t.trim()))
+								.map((t) => resolveConstant(t.trim()))
 						} else if (typeNode) thisParam.type = typeNode.getText()
 						parametersMetadata[name] = thisParam
 					}
