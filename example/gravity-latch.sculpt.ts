@@ -1,11 +1,14 @@
 import { type Decimal, box, cylinder, mesh, union, v3 } from 'tsculpt'
 
 export default function backPlate({
+	// @group Plate
 	Width: w = 80 as Decimal<10, 300>, // mm
 	Height: h = 60 as Decimal<10, 300>, // mm
 	Thickness: t = 3 as Decimal<1, 20>, // mm
+	// @group > Holes
 	'Hole distance': holeDist = 10 as Decimal<2, 50>, // mm from each border
 	'Hole radius': holeR = 2 as Decimal<0.5, 10>, // mm
+	// @group Axle
 	'Axle radius': axleR = 4 as Decimal<1, 15>, // mm
 	'Axle height': axleH = 15 as Decimal<2, 50>, // mm — how far it sticks out
 } = {}) {
@@ -30,6 +33,5 @@ export default function backPlate({
 		center: v3(0, 0, t / 2 + axleH / 2), // flush with front face, protrudes forward
 	})
 
-	return mesh`(${plate} - ${holes})`
-	//return mesh`(${plate} - ${holes}) | ${axle}`
+	return mesh`(${plate} - ${holes}) | ${axle}`
 }

@@ -13,14 +13,17 @@
 				/>
 			</AccordionHeader>
 			<AccordionContent>
-				<Parameter
-					v-for="(config, name) in allParametersConfig"
-					:key="name"
-					:name="name"
-					:config="config"
-					:model-value="parameters[name] ?? config.default"
-					@update:model-value="value => updateParameter(name, value)"
-				/>
+				<template v-for="(group, idx) in groupedParams" :key="group.name ?? `_${idx}`">
+					<div v-if="group.name" class="param-group-header">{{ group.name }}</div>
+					<Parameter
+						v-for="({ config, name }) in group.params"
+						:key="name"
+						:name="name"
+						:config="config"
+						:model-value="parameters[name] ?? config.default"
+						@update:model-value="value => updateParameter(name, value)"
+					/>
+				</template>
 			</AccordionContent>
 		</AccordionPanel>
 		<AccordionPanel value="parameters" v-else>
@@ -30,7 +33,7 @@
 			</AccordionContent>
 		</AccordionPanel>
 		<AccordionPanel value="statistics">
-			<AccordionHeader>Statistics</AccordionHeader>
+			<AccordionHeader>Status</AccordionHeader>
 			<AccordionContent>
 				<table class="statistics-table">
 					<tbody>
@@ -40,6 +43,22 @@
 						</tr>
 					</tbody>
 				</table>
+				<div v-if="meshRepairable && !isRepaired" class="repair-section">
+					<Button
+						label="🔧 Repair"
+						class="p-button-sm"
+						@click="$emit('repair')"
+						title="Attempt to repair this mesh (flip normals, remove degenerate faces, fill holes)"
+					/>
+				</div>
+				<div v-else-if="isRepaired && repairReport" class="repair-section repaired">
+					<span class="repair-summary">🔧 {{ repairReportText(repairReport) }}</span>
+					<Button
+						label="Revert"
+						class="p-button-text p-button-sm"
+						@click="$emit('revert')"
+					/>
+				</div>
 			</AccordionContent>
 		</AccordionPanel>
 	</Accordion>
@@ -48,7 +67,7 @@
 <script setup lang="ts">
 import { localStored } from '@client/lib/stores'
 import { deepEqual } from '@client/lib/utils'
-import type { AMesh, GenerationParameters, ParametersConfig } from '@tsculpt'
+import type { AMesh, GenerationParameters, ParameterConfig, ParametersConfig, RepairReport } from '@tsculpt'
 import { globalsConfig } from '@tsculpt/globals'
 import { computed, ref } from 'vue'
 import { AcceptedWaitable, awaited, hasResult } from './Await.vue'
@@ -73,9 +92,15 @@ const props = defineProps<{
 	viewed: AcceptedWaitable<AMesh>
 	parameters: GenerationParameters
 	parametersConfig: ParametersConfig | false
+	isRepaired?: boolean
+	repairReport?: RepairReport | null
 }>()
 
-const emit = defineEmits<(e: 'update:parameters', value: GenerationParameters) => void>()
+const emit = defineEmits<{
+	'update:parameters': [value: GenerationParameters]
+	repair: []
+	revert: []
+}>()
 const statistics = computed(() => {
 	const viewed = awaited(props.viewed)
 	if (!hasResult(viewed)) return []
@@ -127,12 +152,55 @@ const statistics = computed(() => {
 
 	return entries
 })
+
+const meshRepairable = computed(() => {
+	const viewed = awaited(props.viewed)
+	if (!hasResult(viewed)) return false
+	const stats = viewed.analyze()
+	return stats.printability !== 'printable'
+})
+
+function repairReportText(report: RepairReport): string {
+	const parts: string[] = []
+	if (report.normalsFlipped) parts.push('normals flipped')
+	if (report.degenerateRemoved > 0)
+		parts.push(`${report.degenerateRemoved} degenerate faces removed`)
+	if (report.holesFilled > 0) parts.push(`${report.holesFilled} holes filled`)
+	return parts.length > 0 ? parts.join(', ') : 'no changes needed'
+}
+
 const accordionRef = ref()
 
 const allParametersConfig = computed(() => {
 	return props.parametersConfig === false
 		? false
 		: ({ ...globalsConfig, ...props.parametersConfig } as ParametersConfig)
+})
+
+interface ParamGroup {
+	name: string | null
+	params: { config: ParameterConfig; name: string }[]
+}
+
+/** Group consecutive parameters sharing the same `group` field */
+const groupedParams = computed(() => {
+	const cfg = allParametersConfig.value
+	if (!cfg) return []
+
+	const groups: ParamGroup[] = []
+	let current: ParamGroup = { name: null, params: [] }
+
+	for (const [name, config] of Object.entries(cfg)) {
+		const g = config.group || null
+		if (g !== current.name) {
+			if (current.params.length > 0) groups.push(current)
+			current = { name: g, params: [] }
+		}
+		current.params.push({ config, name })
+	}
+	if (current.params.length > 0) groups.push(current)
+
+	return groups
 })
 
 // Check if parameters tab is expanded by looking for the active class
@@ -238,4 +306,33 @@ ensureDefaults()
 	color: #ef4444 !important
 	td, th
 		color: #ef4444 !important
+
+.repair-section
+	margin-top: 0.75rem
+	padding: 0.5rem 0
+	display: flex
+	align-items: center
+	gap: 0.5rem
+
+	&.repaired
+		flex-wrap: wrap
+
+.repair-summary
+	font-size: 0.8rem
+	color: var(--text-color-secondary)
+	flex: 1
+	min-width: 0
+
+.param-group-header
+	font-size: 0.75rem
+	font-weight: 700
+	text-transform: uppercase
+	letter-spacing: 0.05em
+	color: var(--primary-color)
+	padding: 0.6rem 0 0.2rem 0
+	margin-top: 0.3rem
+	border-bottom: 1px solid var(--surface-border)
+
+	&:first-child
+		margin-top: 0
 </style>

@@ -9,5 +9,7 @@ export type ParameterConfig = {
 	default: any | { raw: string }
 	type: string | 'Union' | 'Exponential' | 'Decimal' | 'Integer' | 'Vector2' | 'Vector3' | 'boolean'
 	args: any[]
+	/** If set, this parameter belongs to the named group (from // @group comment) */
+	group?: string
 }
 export type ParametersConfig = Record<string, ParameterConfig>

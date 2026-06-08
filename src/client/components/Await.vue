@@ -1,5 +1,5 @@
 <script lang="ts">
-import { ComputedRef, Ref, computed, isRef, ref, watch } from 'vue'
+import { ComputedRef, Ref, computed, isRef, ref } from 'vue'
 import ErrorView from './ErrorView.vue'
 
 export const waiting = Symbol('waiting')
@@ -79,45 +79,28 @@ export const thenComputed = <I, O = I>(
 	})
 </script>
 <script setup lang="ts" generic="T">
+import ProgressSpinner from 'primevue/progressspinner'
 
 const props = defineProps<{
 	await: AcceptedWaitable<T>
 }>()
 
 const result = thenComputed<T, T>(computed(()=> props.await) as AcceptedWaitable<T>)
-const lastResults = ref<T | typeof waiting>(waiting) as Ref<T | typeof waiting>
 
 defineSlots<{
 	default: (props: { result: T }) => any
-	loading: ()=> any
-	error: (props: { error: Error })=> any
-	always: (props: { result: AwaitedValue<T> })=> any
+	loading: () => any
+	error: (props: { error: Error }) => any
 }>()
-watch(result, async (result) => {
-	const c = await result
-	if(c !== waiting && !(c instanceof Error)) lastResults.value = c
-})
 </script>
 <template>
-	<slot name="always" :result="result">
-		<template v-if="result === waiting">
-			<slot name="loading"><ProgressSpinner /></slot>
-		</template>
-		<template v-else-if="erroneous(result)">
-			<slot name="error" :error="result">
-				<ErrorView :error="result" />
-			</slot>
-		</template>
-		<template v-if="lastResults !== waiting">
-			<div class="await-result" :style="lastResults !== result ? {display: 'none'} : {}">
-				<slot :result="lastResults" />
-			</div>
-		</template>
+	<slot v-if="result === waiting" name="loading">
+		<ProgressSpinner />
 	</slot>
-
+	<slot v-else-if="erroneous(result)" name="error" :error="result">
+		<ErrorView :error="result" />
+	</slot>
+	<slot v-else :result="result" />
 </template>
 
-<style lang="sass" scoped>
-.await-result
-	height: 100%
-</style>
+<style lang="sass" scoped></style>

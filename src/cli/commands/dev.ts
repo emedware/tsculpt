@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { existsSync, rmSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { Command } from 'commander'
 import dependencyInject from '../../vite/di'
@@ -45,8 +45,27 @@ export const devCommand = new Command('dev')
 			const sculptDir = merged.sculptDir || '.'
 			const resolvedSculptDir = resolve(process.cwd(), sculptDir)
 
+			// Clear any stale Vite cache from inside the installed package
+			// (from before cacheDir was moved outside it).
+			const staleCacheDir = resolve(runtimeRoot, 'node_modules', '.vite')
+			if (existsSync(staleCacheDir)) rmSync(staleCacheDir, { recursive: true, force: true })
+
 			const server = await createServer({
 				plugins: [
+					{
+						// Inject the absolute sculpt-dir into the worker's glob
+						// BEFORE vite:import-glob processes it (enforce: 'pre').
+						name: 'tsculpt:inject-sculpt-glob',
+						enforce: 'pre',
+						transform(code, id) {
+							if (id.includes('vite.worker')) {
+								return code.replace(
+									'/__TSCULPT_SCULPT_DIR__/',
+									resolvedSculptDir + '/',
+								)
+							}
+						},
+					},
 					vue.default(),
 					paramMetadataInjector(),
 					meshPlugin(),
@@ -65,6 +84,9 @@ export const devCommand = new Command('dev')
 						}
 					: {},
 				root: runtimeRoot,
+				worker: {
+					format: 'es',
+				},
 				server: {
 					port: Number.parseInt(merged.port || '5573', 10),
 					host: merged.host || 'localhost',
@@ -83,7 +105,7 @@ export const devCommand = new Command('dev')
 						},
 					},
 				},
-				resolve: {
+					resolve: {
 					alias: {
 						'@client': clientRoot,
 						'@tsculpt': coreRoot,
@@ -105,7 +127,9 @@ export const devCommand = new Command('dev')
 					'**/*.x3d',
 				],
 				optimizeDeps: {
+					noDiscovery: true,
 					include: [
+						'@jscad/modeling',
 						'@jscad/amf-deserializer',
 						'@jscad/amf-serializer',
 						'@jscad/dxf-deserializer',
@@ -118,9 +142,24 @@ export const devCommand = new Command('dev')
 						'@jscad/svg-serializer',
 						'@jscad/x3d-deserializer',
 						'@jscad/x3d-serializer',
+						'three',
 					],
-					exclude: ['tsculpt', 'example/*.ts', `${sculptDir}/*.ts`],
+					esbuildOptions: {
+						plugins: [
+							{
+								name: 'handle-vite-worker-imports',
+								setup(build) {
+									build.onResolve({ filter: /\?worker$/ }, () => ({
+										external: true,
+									}))
+								},
+							},
+						],
+					},
 				},
+				// Place the Vite cache outside the installed tsculpt package
+				// so it survives npm reinstalls and doesn't get confused.
+				cacheDir: resolve(resolvedSculptDir, 'node_modules', '.vite-tsculpt'),
 			})
 
 			await server.listen()

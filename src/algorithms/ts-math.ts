@@ -5,7 +5,9 @@ let module: TsMathModule | null = null
 async function ensureTsMathInitialized(): Promise<TsMathModule> {
 	if (module) return module
 
-	const tsMathModule = (await import('ts-math-wasm')).default as TsMathFactoryFunction
+	const tsMathModule = (
+		(await import('ts-math-wasm')) as unknown as { default: TsMathFactoryFunction }
+	).default
 
 	module = await tsMathModule({
 		locateFile: () => 'ts-math-wasm/ts_math_bg.wasm',

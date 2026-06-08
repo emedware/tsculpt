@@ -24,7 +24,10 @@ try {
 const actualPath = (path: string) => `/${path}.sculpt.ts`
 const logicalPath = (path: string) => path.match(/^\/(.*)\.sculpt\.ts$/)?.[1]
 
-const modules = import.meta.glob('/**/*.sculpt.ts')
+// The Vite plugin tsculpt:inject-sculpt-glob (enforce: 'pre') replaces
+// /__TSCULPT_SCULPT_DIR__/ with the absolute sculpt-dir path before
+// Vite's import-glob transform runs, so the glob is valid and static.
+const modules = import.meta.glob('/__TSCULPT_SCULPT_DIR__/**/*.sculpt.ts')
 const moduleCache = new Map<() => Promise<Module>, Promise<Module>>()
 type RenderableEntry =
 	| ((parameters: GenerationParameters) => MaybeComputable<AMesh>)

@@ -9,7 +9,6 @@ import type {
 	VariableDeclaration,
 } from 'ts-morph'
 import { Plugin } from 'vite'
-import { metaKey } from '../meta'
 
 function givenConstant(value: any) {
 	const text = typeof value === 'string' ? value : value.getText()
@@ -103,7 +102,36 @@ export default function paramMetadataInjector(): Plugin {
 				if (!bindingPattern) continue
 
 				const elements = bindingPattern.getElements()
+				let currentGroup = ''
 				for (const el of elements) {
+					// Scan leading comments for @group <path> directive
+					// Segments separated by ">", empty segments inherit from current path.
+					// Bare `// @group` with no content pops one level.
+					const leadingComments = el.getLeadingCommentRanges()
+					if (leadingComments) {
+						for (const c of leadingComments) {
+							const m = c.getText().match(/@group\s*(.*)$/)
+							if (m) {
+								const pathText = m[1].trim()
+								if (!pathText) {
+									// Bare `// @group` — pop one level
+									const parts = currentGroup ? currentGroup.split(' > ') : []
+									parts.pop()
+									currentGroup = parts.join(' > ')
+								} else {
+									const segments = pathText.split('>').map((s: string) => s.trim())
+									const currentParts = currentGroup ? currentGroup.split(' > ') : []
+									const result: string[] = []
+									for (let i = 0; i < segments.length; i++) {
+										result[i] = segments[i] || currentParts[i] || ''
+									}
+									currentGroup = result.filter(s => s).join(' > ')
+								}
+								break
+							}
+						}
+					}
+
 					const prop = el.getPropertyNameNode()
 					let name: string
 					if (!prop) name = el.getName()
@@ -135,6 +163,7 @@ export default function paramMetadataInjector(): Plugin {
 						const thisParam: Record<string, any> = {
 							default: resolveConstant(asExpr.getExpression()),
 						}
+						if (currentGroup) thisParam.group = currentGroup
 						const typeNode = asExpr.getTypeNode()
 						const typeRef = typeNode?.asKind(SyntaxKind.TypeReference)
 						if (typeRef && typeNode!.getKind() === SyntaxKind.TypeReference) {
@@ -158,7 +187,7 @@ export default function paramMetadataInjector(): Plugin {
 			}
 
 			if (Object.keys(functionsMetadata).length > 0) {
-				const insertText = `\nexport const ${metaKey} = ${JSON.stringify(functionsMetadata, null, 2)};\n`
+				const insertText = `\nexport const tsculptMetadata = ${JSON.stringify(functionsMetadata, null, 2)};\n`
 				code += insertText
 			}
 

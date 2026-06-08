@@ -44,9 +44,11 @@ export class WorkerManager<Works extends Record<string, (...args: any[]) => any>
 		}
 
 		// Handle worker errors
-		worker.onerror = (error) => {
-			console.error('Worker error:', error)
-			for (const [_, pendingRequest] of this.pendingRequests) pendingRequest.reject(error)
+		worker.onerror = (event: ErrorEvent) => {
+			const msg = event.message || (event.error ? String(event.error) : 'Unknown worker error')
+			console.error('Worker error:', msg, event)
+			const err = new Error(msg)
+			for (const [_, pendingRequest] of this.pendingRequests) pendingRequest.reject(err)
 			this.pendingRequests.clear()
 		}
 	}

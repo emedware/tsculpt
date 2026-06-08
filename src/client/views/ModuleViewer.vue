@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useMenuItems } from '@client/App.vue'
-import { thenComputed } from '@client/components/Await.vue'
+import Await, { thenComputed } from '@client/components/Await.vue'
 import EntryViewer from '@client/components/EntryViewer.vue'
 import { ParametersConfig } from '@tsculpt'
 import { ref, watch } from 'vue'

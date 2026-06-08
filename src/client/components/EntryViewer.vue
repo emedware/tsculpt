@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useMenuItems } from '@client/App.vue'
+import Await from '@client/components/Await.vue'
 import Viewer from '@client/components/Viewer.vue'
 import { meshToMeshData } from '@client/lib/mesh-export'
 import { unpackMesh } from '@client/lib/pack'
@@ -251,7 +252,7 @@ if (extraMenuItems) {
 						:display-mode="displaySettings.mode"
 						:show-axes="displaySettings.showAxes"
 						ref="viewerRef"
-						@repair="handleRepair"
+
 					/>
 				</template>
 				<template #loading>
@@ -264,6 +265,10 @@ if (extraMenuItems) {
 				:viewed="viewedMesh"
 				v-model:parameters="parameters"
 				:parameters-config="parametersConfig"
+				:is-repaired="repairedMesh !== null"
+				:repair-report="repairReport"
+				@repair="handleRepair"
+				@revert="revertRepair"
 			/>
 		</SplitterPanel>
 	</Splitter>
