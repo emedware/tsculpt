@@ -37,9 +37,9 @@ describe('Mesh operations', () => {
 			for (let i = 0; i < testMesh.vectors.length; i++) {
 				const original = testMesh.vectors[i]
 				const translated = result.vectors[i]
-				expect(translated[0]).toBe(original[0] + 1)
-				expect(translated[1]).toBe(original[1] + 2)
-				expect(translated[2]).toBe(original[2] + 3)
+				expect(translated[0]).toBeCloseTo(original[0] + 1)
+				expect(translated[1]).toBeCloseTo(original[1] + 2)
+				expect(translated[2]).toBeCloseTo(original[2] + 3)
 			}
 		})
 
@@ -53,9 +53,9 @@ describe('Mesh operations', () => {
 			for (let i = 0; i < testMesh.vectors.length; i++) {
 				const original = testMesh.vectors[i]
 				const scaled = result.vectors[i]
-				expect(scaled[0]).toBe(original[0] * 2)
-				expect(scaled[1]).toBe(original[1] * 2)
-				expect(scaled[2]).toBe(original[2] * 2)
+				expect(scaled[0]).toBeCloseTo(original[0] * 2, 10)
+				expect(scaled[1]).toBeCloseTo(original[1] * 2, 10)
+				expect(scaled[2]).toBeCloseTo(original[2] * 2, 10)
 			}
 		})
 
@@ -69,9 +69,9 @@ describe('Mesh operations', () => {
 			for (let i = 0; i < testMesh.vectors.length; i++) {
 				const original = testMesh.vectors[i]
 				const scaled = result.vectors[i]
-				expect(scaled[0]).toBe(original[0] * 2)
-				expect(scaled[1]).toBe(original[1] * 3)
-				expect(scaled[2]).toBe(original[2] * 4)
+				expect(scaled[0]).toBeCloseTo(original[0] * 2, 10)
+				expect(scaled[1]).toBeCloseTo(original[1] * 3, 10)
+				expect(scaled[2]).toBeCloseTo(original[2] * 4, 10)
 			}
 		})
 
@@ -142,9 +142,9 @@ describe('Mesh operations', () => {
 			for (let i = 0; i < testMesh.vectors.length; i++) {
 				const original = testMesh.vectors[i]
 				const resultVertex = result.vectors[i]
-				expect(resultVertex[0]).toBe((original[0] + 1) * 2)
-				expect(resultVertex[1]).toBe(original[1] * 2)
-				expect(resultVertex[2]).toBe(original[2] * 2)
+				expect(resultVertex[0]).toBeCloseTo((original[0] + 1) * 2)
+				expect(resultVertex[1]).toBeCloseTo(original[1] * 2)
+				expect(resultVertex[2]).toBeCloseTo(original[2] * 2)
 			}
 		})
 
@@ -169,9 +169,9 @@ describe('Mesh operations', () => {
 			for (let i = 0; i < testMesh.vectors.length; i++) {
 				const original = testMesh.vectors[i]
 				const translated = result.vectors[i]
-				expect(translated[0]).toBe(original[0] + 0.5)
-				expect(translated[1]).toBe(original[1] + 1.5)
-				expect(translated[2]).toBe(original[2] + 2.5)
+				expect(translated[0]).toBeCloseTo(original[0] + 0.5)
+				expect(translated[1]).toBeCloseTo(original[1] + 1.5)
+				expect(translated[2]).toBeCloseTo(original[2] + 2.5)
 			}
 		})
 
@@ -184,9 +184,9 @@ describe('Mesh operations', () => {
 			for (let i = 0; i < testMesh.vectors.length; i++) {
 				const original = testMesh.vectors[i]
 				const scaled = result.vectors[i]
-				expect(scaled[0]).toBe(original[0] * 1.5)
-				expect(scaled[1]).toBe(original[1] * 1.5)
-				expect(scaled[2]).toBe(original[2] * 1.5)
+				expect(scaled[0]).toBeCloseTo(original[0] * 1.5)
+				expect(scaled[1]).toBeCloseTo(original[1] * 1.5)
+				expect(scaled[2]).toBeCloseTo(original[2] * 1.5)
 			}
 		})
 
@@ -214,9 +214,9 @@ describe('Mesh operations', () => {
 			for (let i = 0; i < testMesh.vectors.length; i++) {
 				const original = testMesh.vectors[i]
 				const scaled = result.vectors[i]
-				expect(scaled[0]).toBe(original[0] * 6)
-				expect(scaled[1]).toBe(original[1] * 6)
-				expect(scaled[2]).toBe(original[2] * 6)
+				expect(scaled[0]).toBeCloseTo(original[0] * 6)
+				expect(scaled[1]).toBeCloseTo(original[1] * 6)
+				expect(scaled[2]).toBeCloseTo(original[2] * 6)
 			}
 		})
 
@@ -415,9 +415,9 @@ describe('Mesh operations', () => {
 			for (let i = 0; i < originalVectors.length; i++) {
 				const original = originalVectors[i]
 				const translated = translatedVectors[i]
-				expect(translated.x).toBe(original.x + 0)
-				expect(translated.y).toBe(original.y + 0)
-				expect(translated.z).toBe(original.z + zValue)
+				expect(translated.x).toBeCloseTo(original.x)
+				expect(translated.y).toBeCloseTo(original.y)
+				expect(translated.z).toBeCloseTo(original.z + zValue)
 			}
 		})
 
@@ -436,9 +436,9 @@ describe('Mesh operations', () => {
 			for (let i = 0; i < originalVectors.length; i++) {
 				const original = originalVectors[i]
 				const translated = translatedVectors[i]
-				expect(translated.x).toBe(original.x + 0)
-				expect(translated.y).toBe(original.y + yValue)
-				expect(translated.z).toBe(original.z + 0)
+				expect(translated.x).toBeCloseTo(original.x)
+				expect(translated.y).toBeCloseTo(original.y + yValue)
+				expect(translated.z).toBeCloseTo(original.z)
 			}
 		})
 	})

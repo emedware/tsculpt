@@ -30,5 +30,6 @@ export default function backPlate({
 		center: v3(0, 0, t / 2 + axleH / 2), // flush with front face, protrudes forward
 	})
 
-	return mesh`(${plate} - ${holes}) | ${axle}`
+	return mesh`(${plate} - ${holes})`
+	//return mesh`(${plate} - ${holes}) | ${axle}`
 }

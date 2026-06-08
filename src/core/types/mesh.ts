@@ -200,14 +200,29 @@ export class Mesh extends AMesh {
 			'faces' in specs ? specs.faces : (specs as [Vector3, Vector3, Vector3][] | Numbers3[])
 		if (faces.length === 0) return
 		if (vectors) {
+			// Build old→new index mapping through the epsilon-based VectorMap.
+			// `indices[i]` is the deduplicated vertex index for input `vectors[i]`.
 			const indices = [] as number[]
 			for (const vertice of vectors) indices.push(this.set.index(vertice))
-			this.faces =
-				indices.length < vectors.length
-					? (faces as Numbers3[]).map(
-							(face) => face.map((i) => indices[i]) as [number, number, number]
-						)
-					: (faces as Numbers3[])
+
+			// Always remap face indices — the condition was previously
+			// `indices.length < vectors.length` which is *always false*
+			// (we push once per input vertex).  When dedup happens,
+			// `this.set.size() < vectors.length` but indices.length == vectors.length,
+			// so the remap was skipped and faces pointed to stale positions.
+			const dedupedVertexCount = this.set.size()
+			const needsRemap = dedupedVertexCount < vectors.length
+			const rawFaces = needsRemap
+				? (faces as Numbers3[]).map(
+						(face) => face.map((i) => indices[i]) as [number, number, number]
+					)
+				: (faces as Numbers3[])
+
+			this.faces = rawFaces.filter((face) => {
+				const [a, b, c] = face
+				if (a == null || b == null || c == null) return false
+				return a !== b && b !== c && a !== c
+			})
 		} else
 			this.faces = (faces as [Vector3, Vector3, Vector3][]).map((face) => this.set.face(...face))
 		this.faces = this.faces.filter(

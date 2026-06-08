@@ -13,7 +13,7 @@ export default function plateWithHole({
 } = {}) {
 	const plate = box({ radius: v3(w / 2, h / 2, d / 2) })
 	const hole = cylinder({ radius: holeR, height: d + 0.1, segments })
-	const holes = union(hole.translate(v3(-holeDist, 0, 0)), hole.translate(v3(holeDist, 0, 0)))
+	//const holes = union(hole.translate(v3(-holeDist, 0, 0)), hole.translate(v3(holeDist, 0, 0)))
 
-	return mesh`${plate} - ${holes}`
+	return mesh`${plate} - ${hole}`
 }

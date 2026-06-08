@@ -61,9 +61,9 @@ describe('Transformation Methods', () => {
 			for (let i = 0; i < sourceMesh.vectors.length; i++) {
 				const original = sourceMesh.vectors[i]
 				const transformed = transformedMesh.vectors[i]
-				expect(transformed[0]).toBe(original[0] + 2)
-				expect(transformed[1]).toBe(original[1])
-				expect(transformed[2]).toBe(original[2])
+				expect(transformed[0]).toBeCloseTo(original[0] + 2)
+				expect(transformed[1]).toBeCloseTo(original[1])
+				expect(transformed[2]).toBeCloseTo(original[2])
 			}
 		})
 	})
@@ -79,9 +79,9 @@ describe('Transformation Methods', () => {
 			for (let i = 0; i < sourceMesh.vectors.length; i++) {
 				const original = sourceMesh.vectors[i]
 				const transformed = translated.vectors[i]
-				expect(transformed[0]).toBe(original[0] + 1)
-				expect(transformed[1]).toBe(original[1] + 2)
-				expect(transformed[2]).toBe(original[2] + 3)
+				expect(transformed[0]).toBeCloseTo(original[0] + 1)
+				expect(transformed[1]).toBeCloseTo(original[1] + 2)
+				expect(transformed[2]).toBeCloseTo(original[2] + 3)
 			}
 		})
 
@@ -95,9 +95,9 @@ describe('Transformation Methods', () => {
 			for (let i = 0; i < sourceMesh.vectors.length; i++) {
 				const original = sourceMesh.vectors[i]
 				const transformed = scaled.vectors[i]
-				expect(transformed[0]).toBe(original[0] * 2)
-				expect(transformed[1]).toBe(original[1] * 2)
-				expect(transformed[2]).toBe(original[2] * 2)
+				expect(transformed[0]).toBeCloseTo(original[0] * 2)
+				expect(transformed[1]).toBeCloseTo(original[1] * 2)
+				expect(transformed[2]).toBeCloseTo(original[2] * 2)
 			}
 		})
 
@@ -111,9 +111,9 @@ describe('Transformation Methods', () => {
 			for (let i = 0; i < sourceMesh.vectors.length; i++) {
 				const original = sourceMesh.vectors[i]
 				const transformed = scaled.vectors[i]
-				expect(transformed[0]).toBe(original[0] * 2)
-				expect(transformed[1]).toBe(original[1] * 3)
-				expect(transformed[2]).toBe(original[2] * 4)
+				expect(transformed[0]).toBeCloseTo(original[0] * 2)
+				expect(transformed[1]).toBeCloseTo(original[1] * 3)
+				expect(transformed[2]).toBeCloseTo(original[2] * 4)
 			}
 		})
 

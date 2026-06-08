@@ -451,15 +451,14 @@ impl BspNode {
         }
         if let Some(ref front_node) = self.front {
             result.extend(front_node.clip_polygons(&front, keep_inside));
-        } else {
-            // No further BSP on this side — keep front faces.
-            // A missing subtree means no B geometry here to split against.
+        } else if !keep_inside {
+            // Front of an outward-facing BSP plane is outside the solid.
             result.extend(front);
         }
         if let Some(ref back_node) = self.back {
             result.extend(back_node.clip_polygons(&back, keep_inside));
-        } else {
-            // No further BSP on this side — keep back faces.
+        } else if keep_inside {
+            // Back of an outward-facing BSP plane is inside the solid.
             result.extend(back);
         }
         result
@@ -1495,6 +1494,46 @@ mod tests {
             "  cap faces deep inside 4 holes (<80% radius): {}, covering centers: {}, intersecting hole interiors: {}",
             cap_faces_deep_inside_hole, cap_faces_covering_hole_center, cap_faces_intersecting_hole
         );
+
+        // Edge count analysis for manifoldness
+        let mut edge_counts: std::collections::HashMap<(u32, u32), u32> =
+            std::collections::HashMap::new();
+        for f in &rf {
+            for i in 0..3 {
+                let v1 = f[i].min(f[(i + 1) % 3]);
+                let v2 = f[i].max(f[(i + 1) % 3]);
+                *edge_counts.entry((v1, v2)).or_insert(0) += 1;
+            }
+        }
+        let mut edges_1 = 0u32;
+        let mut edges_2 = 0u32;
+        let mut edges_3plus = 0u32;
+        let mut non_manifold_examples: Vec<((u32, u32), u32)> = Vec::new();
+        for ((v1, v2), c) in &edge_counts {
+            match *c {
+                1 => edges_1 += 1,
+                2 => edges_2 += 1,
+                n => {
+                    edges_3plus += 1;
+                    if non_manifold_examples.len() < 5 {
+                        non_manifold_examples.push(((*v1, *v2), n));
+                    }
+                }
+            }
+        }
+        eprintln!(
+            "  edges: boundary(1-face)={}, manifold(2-face)={}, non-manifold(3+-face)={}",
+            edges_1, edges_2, edges_3plus
+        );
+        for ((v1, v2), c) in &non_manifold_examples {
+            let a = &rv[*v1 as usize];
+            let b = &rv[*v2 as usize];
+            eprintln!(
+                "    NM edge ({},{}): ({:.2},{:.2},{:.2})-({:.2},{:.2},{:.2}) x{}",
+                v1, v2, a[0], a[1], a[2], b[0], b[1], b[2], c
+            );
+        }
+
         assert_eq!(
             cap_faces_deep_inside_hole, 0,
             "Cap faces deep inside subtracted holes"

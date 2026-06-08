@@ -59,7 +59,9 @@ export function analyzeGeometry(mesh: AMesh): GeometryStats {
 
 	// Surface area
 	let surfaceArea = 0
+	const vc = mesh.vectors.length
 	for (const face of mesh.faces) {
+		if (face[0] >= vc || face[1] >= vc || face[2] >= vc) continue
 		const v1 = mesh.vectors[face[0]]
 		const v2 = mesh.vectors[face[1]]
 		const v3 = mesh.vectors[face[2]]
@@ -81,6 +83,7 @@ export function analyzeGeometry(mesh: AMesh): GeometryStats {
 	// Volume (using signed tetrahedron volume)
 	let volume = 0
 	for (const face of mesh.faces) {
+		if (face[0] >= vc || face[1] >= vc || face[2] >= vc) continue
 		const v1 = mesh.vectors[face[0]]
 		const v2 = mesh.vectors[face[1]]
 		const v3 = mesh.vectors[face[2]]

@@ -63,7 +63,7 @@ async function ensureInitialized(): Promise<CsgModule> {
 		const wasmModule = (await import('ts-csg-wasm')) as unknown as CsgWasmModule
 		const initFn = wasmModule.default as CsgFactoryFunction
 		await initFn({
-			locateFile: () => 'ts-csg-wasm/ts_csg_bg.wasm?v=13',
+			locateFile: () => 'ts-csg-wasm/ts_csg_bg.wasm',
 		})
 
 		module = {
@@ -74,8 +74,6 @@ async function ensureInitialized(): Promise<CsgModule> {
 			debug_csg_union: wasmModule.debug_csg_union,
 			debug_csg_subtract: wasmModule.debug_csg_subtract,
 		}
-
-		console.info('[ts-csg] WASM v13 loaded (VectorMap string-key fix)')
 
 		return module
 	} catch (error) {
@@ -90,12 +88,16 @@ async function ensureInitialized(): Promise<CsgModule> {
  */
 class CsgResultMesh extends IntermediateMesh {
 	private _cachedMesh: MeshSpecification | null = null
+	private _facesCache: (readonly [number, number, number])[] | null = null
+	private _vectorsCache: Vector3[] | null = null
+	private _vertexCount: number
 
 	constructor(
 		private readonly _csgVertices: Float32Array,
 		private readonly _csgFaces: Uint32Array
 	) {
 		super()
+		this._vertexCount = Math.floor(_csgVertices.length / 3)
 	}
 
 	/** Direct access to raw vertices for chaining */
@@ -106,6 +108,54 @@ class CsgResultMesh extends IntermediateMesh {
 	/** Direct access to raw faces for chaining */
 	get rawFaces(): Uint32Array {
 		return this._csgFaces
+	}
+
+	/** Serve indexed faces directly from WASM output — bypass VectorMap dedup */
+	override get faces(): readonly (readonly [number, number, number])[] {
+		if (!this._facesCache) {
+			const fc = this._csgFaces.length / 3
+			const raw: (readonly [number, number, number])[] = []
+			let skipped = 0
+			let maxIdx = 0
+			for (let i = 0; i < fc; i++) {
+				const a = this._csgFaces[i * 3]
+				const b = this._csgFaces[i * 3 + 1]
+				const c = this._csgFaces[i * 3 + 2]
+				if (a >= this._vertexCount || b >= this._vertexCount || c >= this._vertexCount) {
+					skipped++
+					continue
+				}
+				if (a === b || b === c || a === c) {
+					skipped++
+					continue
+				}
+				if (a > maxIdx) maxIdx = a
+				if (b > maxIdx) maxIdx = b
+				if (c > maxIdx) maxIdx = c
+				raw.push([a, b, c])
+			}
+			console.debug('[CsgResultMesh] faces:', raw.length, 'of', fc, 'kept (', skipped, 'skipped), max index', maxIdx, 'vertexCount', this._vertexCount)
+			this._facesCache = raw
+		}
+		return this._facesCache
+	}
+
+	/** Serve vertex array directly from WASM output — bypass VectorMap dedup */
+	override get vectors(): Vector3[] {
+		if (!this._vectorsCache) {
+			const vc = this._vertexCount
+			const raw: Vector3[] = []
+			for (let i = 0; i < vc; i++) {
+				raw.push(new Vector3(
+					this._csgVertices[i * 3],
+					this._csgVertices[i * 3 + 1],
+					this._csgVertices[i * 3 + 2]
+				))
+			}
+			console.debug('[CsgResultMesh] vectors:', raw.length)
+			this._vectorsCache = raw
+		}
+		return this._vectorsCache
 	}
 
 	protected toMesh(): MeshSpecification {
@@ -234,6 +284,23 @@ async function subtract3(mesh1: AMesh, mesh2: AMesh): Promise<AMesh> {
 	const a = ameshToArrays(mesh1)
 	const b = ameshToArrays(mesh2)
 	const result = mod.csg_subtract(a.vertices, a.faces, b.vertices, b.faces)
+
+	// Immediate validation: check face indices vs vertex count
+	const vc = result.vertices.length / 3
+	const fc = result.faces.length / 3
+	let oobFaces = 0
+	let firstOOB = -1
+	for (let i = 0; i < fc; i++) {
+		const fa = result.faces[i * 3], fb = result.faces[i * 3 + 1], fci = result.faces[i * 3 + 2]
+		if (fa >= vc || fb >= vc || fci >= vc) {
+			oobFaces++
+			if (firstOOB < 0) firstOOB = i
+		}
+	}
+	if (oobFaces > 0) {
+		console.error(`[ts-csg] subtract OOB: ${oobFaces}/${fc} faces reference indices >= ${vc} vertices. First at face ${firstOOB}: [${result.faces[firstOOB*3]}, ${result.faces[firstOOB*3+1]}, ${result.faces[firstOOB*3+2]}]`)
+	}
+
 	return new CsgResultMesh(result.vertices, result.faces)
 }
 
