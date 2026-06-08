@@ -42,6 +42,8 @@
 		"test": "vitest run",
 		"test:coverage": "vitest run --coverage",
 		"test:ui": "vitest --ui",
+		"test:csg:rust": "cd crates/ts-csg && cargo test",
+		"test:csg:rust:verbose": "cd crates/ts-csg && cargo test -- --nocapture",
 		"e2e": "playwright test --config=e2e/playwright.config.ts",
 		"example:pack": "npm run build:lib && rm -rf example/.tsculpt-packs && mkdir -p example/.tsculpt-packs && npm pack --pack-destination example/.tsculpt-packs",
 		"example:install": "npm run example:pack && rm -rf example/node_modules/tsculpt example/package-lock.json && npm install --prefix example --force",

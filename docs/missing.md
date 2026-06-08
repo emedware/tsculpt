@@ -3,36 +3,46 @@
 Comprehensive inventory of what this CAD system is missing, based on analysis of the full codebase (core modules, types, algorithms, examples, docs, and dependencies).
 
 See also: [`plans/ts-csg-wasm.md`](../plans/ts-csg-wasm.md) — detailed plan for the Rust/WASM CSG engine.
+See also: [`plans/ts-csg-testing.md`](../plans/ts-csg-testing.md) — testing strategy for the CSG engine.
 
 ---
 
 ## 🔴 Critical Gaps (blocking production use)
 
-### 1. CSG/WASM Boolean Engine [✅ IMPLEMENTED — SECONDARY]
+### 1. CSG/WASM Boolean Engine [✅ IMPLEMENTED — PRIMARY]
 
-The Rust/WASM CSG engine is built and operational. It runs as a **secondary** engine behind JSCAD.
+The Rust/WASM CSG engine is built, operational, and now runs as the **primary** 3D boolean engine.
 
 **What was built:**
 - Pure Rust BSP-tree CSG in [`crates/ts-csg/src/bsp.rs`](../crates/ts-csg/src/bsp.rs) (union, intersect, subtract, convex hull)
-- Zero C/C++ dependencies — compiles to 44KB WASM binary via `wasm-pack`
-- TypeScript adapter at [`src/algorithms/ts-csg.ts`](../src/algorithms/ts-csg.ts) with `CsgResultMesh` (lazy `IntermediateMesh`), `booleanReduce()` for multi-mesh ops
-- 5/5 Rust tests passing (convex mesh union, intersection, subtraction, hull, coplanar robustness)
+- Zero C/C++ dependencies — compiles to ~84KB WASM binary via `wasm-pack`
+- TypeScript adapter at [`src/algorithms/ts-csg.ts`](../src/algorithms/ts-csg.ts) with `CsgResultMesh` (lazy `IntermediateMesh`), `booleanReduce()` for multi-mesh ops, diagnostic logging for union/subtract
+- 13/13 Rust tests passing covering: union, intersect, subtract, coplanar faces, single-sided BSP branches, self-union, non-overlapping meshes, 4-way cylinder union, 4-way cylinder-from-plate subtraction
 - WASM loads at startup via DI, build script: `npm run build:wasm:csg`
+- `debug_csg_union` WASM export for runtime diagnostics (returns trace log alongside mesh data)
 
-**Current DI order** (in [`vite.config.ts:24`](../vite.config.ts:24)):
+**Current DI order** (in [`vite.config.ts:54`](../vite.config.ts:54)):
 ```
-ecmaPoly → earcut → jscad → clipper2 → ts-extrude → ts-csg
+ecmaPoly → earcut → ts-csg → clipper2 → ts-extrude → jscad
 ```
-JSCAD is primary for all 3D booleans. `ts-csg` is registered last so its functions are discarded by DI's first-registered-wins.
+`ts-csg` is now first for all 3D booleans. JSCAD is kept as fallback.
 
-**Promotion path:** See [`plans/ts-csg-wasm.md`](../plans/ts-csg-wasm.md) § "How to promote ts-csg to primary" for the 3 tasks needed before swapping the DI order.
+**Bugs fixed during promotion:**
+- Cylinder center-vertex index bug ([`geometries.ts:201`](../src/core/geometries.ts)) — caps fanned from circumference vertices instead of true center, producing self-intersecting triangles
+- Coplanar face routing in BSP `split()` — coplanar faces were sent to front/back buckets instead of coplanar bucket, causing discard in `clip_polygons`
+- Single-sided BSP branch leaf handling — missing-child in single-sided branches was treated as "inside", dropping non-overlapping geometry for union
+- BSP tree truncation on single-sided splits — `build_with_depth` was returning `None` for valid classifying nodes
+
+**Known remaining issue:**
+- Subtraction with multi-component B operand (e.g., plate minus union-of-4-cylinders) may still produce incorrect results. See [`plans/ts-csg-testing.md`](../plans/ts-csg-testing.md) § "Class D".
 
 **Files:**
-- [`crates/ts-csg/src/bsp.rs`](../crates/ts-csg/src/bsp.rs) — BSP engine
-- [`crates/ts-csg/src/lib.rs`](../crates/ts-csg/src/lib.rs) — WASM glue
-- [`src/algorithms/ts-csg.ts`](../src/algorithms/ts-csg.ts) — TS adapter
-- [`src/algorithms/jscad.ts`](../src/algorithms/jscad.ts) — primary engine (unchanged)
-- [`src/core/ts/di.ts`](../src/core/ts/di.ts) — DI surface unchanged
+- [`crates/ts-csg/src/bsp.rs`](../crates/ts-csg/src/bsp.rs) — BSP engine (13 tests)
+- [`crates/ts-csg/src/lib.rs`](../crates/ts-csg/src/lib.rs) — WASM glue with `debug_csg_union`
+- [`src/algorithms/ts-csg.ts`](../src/algorithms/ts-csg.ts) — TS adapter with diagnostic logging
+- [`src/algorithms/jscad.ts`](../src/algorithms/jscad.ts) — fallback engine
+- [`src/core/ts/di.ts`](../src/core/ts/di.ts) — DI surface
+- [`plans/ts-csg-testing.md`](../plans/ts-csg-testing.md) — testing strategy
 
 ### 2. 2D Offset Operation [✅ IMPLEMENTED]
 

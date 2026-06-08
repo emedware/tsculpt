@@ -197,8 +197,8 @@ export function cylinder(spec: CylinderSpec = {}): Mesh {
 	}
 
 	// Add center vertices for top and bottom faces
-	const bottomCenter = segments
-	const topCenter = segments + 1
+	const bottomCenter = segments * 2
+	const topCenter = segments * 2 + 1
 	vertices.push(v3(0, 0, -height / 2), v3(0, 0, height / 2))
 
 	// Create faces

@@ -44,11 +44,15 @@ class JscadMesh extends IntermediateMesh implements Geom3 {
 	}
 }
 
-function jscadMesh(mesh: AMesh): JscadMesh {
+function jscadMesh(mesh: AMesh, label?: string): JscadMesh {
 	if (mesh instanceof JscadMesh) return mesh
 
 	// Validate mesh has valid data
-	if (mesh.verticed.length === 0) {
+	const faceCount = mesh.verticed.length
+	if (label) {
+		console.log(`[jscad] ${label}: ${faceCount} faces, ${mesh.vectors.length} vectors`)
+	}
+	if (faceCount === 0) {
 		return new JscadMesh(geom3.create([]))
 	}
 
@@ -57,19 +61,32 @@ function jscadMesh(mesh: AMesh): JscadMesh {
 		.filter((face) => face[0] && face[1] && face[2])
 		.map((face) => poly3.create(face as unknown as Vec3[]))
 
+	if (label && validPolys.length !== faceCount) {
+		console.log(`[jscad] ${label}: ${faceCount - validPolys.length} faces filtered out`)
+	}
+
 	if (validPolys.length === 0) {
 		return new JscadMesh(geom3.create([]))
 	}
 
-	return new JscadMesh(geom3.create(validPolys))
+	const result = new JscadMesh(geom3.create(validPolys))
+	if (label) {
+		console.log(
+			`[jscad] ${label} → Geom3: ${result.polygons.length} polys, ` +
+				`${result.polygons.reduce((s, p) => s + p.vertices.length, 0)} total verts`
+		)
+	}
+	return result
 }
-function jscadMeshes(meshes: AMesh[]): JscadMesh[] {
-	return meshes.map(jscadMesh)
+function jscadMeshes(meshes: AMesh[], label?: string): JscadMesh[] {
+	return meshes.map((m, i) => jscadMesh(m, label ? `${label}[${i}]` : undefined))
 }
 
 function union3(mesh1: AMesh, ...meshes: AMesh[]): AMesh {
-	const ops = jscadMeshes([mesh1, ...meshes])
-	return new JscadMesh(union(...ops))
+	const ops = jscadMeshes([mesh1, ...meshes], 'union-in')
+	const result = new JscadMesh(union(...ops))
+	console.log(`[jscad] union result: ${result.polygons.length} polys`)
+	return result
 }
 
 function intersect3(mesh1: AMesh, ...meshes: AMesh[]): AMesh {
@@ -78,8 +95,11 @@ function intersect3(mesh1: AMesh, ...meshes: AMesh[]): AMesh {
 }
 
 function subtract3(mesh1: AMesh, mesh2: AMesh): AMesh {
-	const [op1, op2] = jscadMeshes([mesh1, mesh2])
-	return new JscadMesh(subtract(op1, op2))
+	const [op1, op2] = jscadMeshes([mesh1, mesh2], 'sub-in')
+	console.log(`[jscad] subtract: A(${op1.polygons.length} polys) - B(${op2.polygons.length} polys)`)
+	const result = new JscadMesh(subtract(op1, op2))
+	console.log(`[jscad] subtract result: ${result.polygons.length} polys`)
+	return result
 }
 
 function hull3(mesh1: AMesh, ...meshes: AMesh[]): AMesh {

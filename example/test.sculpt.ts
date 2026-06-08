@@ -1,37 +1,19 @@
-import { type Decimal, hull, mesh } from 'tsculpt'
-import { box, sphere } from 'tsculpt'
+import { type Decimal, box, cylinder, mesh, union, v3 } from 'tsculpt'
 
-// Test for metadata/vite
+// Simple plate with one cylinder hole — minimal reproduction of mesh difference
+// Try reducing segments (6, 8, 12, 16, 32) to see where the problem starts
 
-function op({ radius = 5 as Decimal<1, 10>, hulled = false as boolean } = {}) {
-	const s1 = sphere({ radius })
-	const b1 = box({ radius: 4 })
+export default function plateWithHole({
+	'Plate width': w = 80 as Decimal<10, 300>,
+	'Plate height': h = 60 as Decimal<10, 300>,
+	'Plate depth': d = 3 as Decimal<1, 20>,
+	'Hole radius': holeR = 10 as Decimal<1, 30>,
+	'Hole segments': segments = 32 as Decimal<4, 128>,
+	'Hole distance': holeDist = 20 as Decimal<2, 50>, // mm from each border
+} = {}) {
+	const plate = box({ radius: v3(w / 2, h / 2, d / 2) })
+	const hole = cylinder({ radius: holeR, height: d + 0.1, segments })
+	const holes = union(hole.translate(v3(-holeDist, 0, 0)), hole.translate(v3(holeDist, 0, 0)))
 
-	// Original boolean subtraction
-	const subtracted = mesh`${s1} - ${b1}`
-
-	return hulled ? hull(subtracted) : subtracted
+	return mesh`${plate} - ${holes}`
 }
-
-//export default function scene({ radius: size = 5 as Decimal<1, 100>, center = [0, 0, 0] as Vector3 }) {
-// TODO Weird thing happen (really long generation + no edges visible) when radius going from 15 to 16
-export default ({
-	'Sphere radius': radius = 5 as Decimal<1, 10>,
-	"Geometries' hull": hulled = false as boolean,
-}) => op({ radius, hulled })
-
-export function directFunction({
-	'Sphere radius': radius = 5 as Decimal<1, 10>,
-	"Geometries' hull": hulled = false as boolean,
-}) {
-	return op({ radius, hulled })
-}
-
-export const constFunction = ({
-	'Sphere radius': radius = 5 as Decimal<1, 10>,
-	"Geometries' hull": hulled = false as boolean,
-}) => op({ radius, hulled })
-
-export { op }
-
-export const opDef = op()

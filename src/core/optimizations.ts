@@ -2,7 +2,7 @@ import { epsilon } from './math'
 import type { Vector } from './types/bunches'
 import { Vector3 } from './types/bunches'
 export class VectorMap<V extends Vector> {
-	private mapped = new Map<number, number>()
+	private mapped = new Map<string, number>()
 	public readonly vectors = [] as V[]
 
 	// Helper to get vector components from either tuple or object format
@@ -16,15 +16,14 @@ export class VectorMap<V extends Vector> {
 		return [v[0] ?? 0, v[1] ?? 0, v[2] ?? 0]
 	}
 
-	// Quantize coordinates to a grid of size epsilon
-	// Combine three quantized values into a single integer key
-	private key(v: V): number {
+	// Quantize coordinates to a grid of size epsilon.
+	// Uses string key to avoid JavaScript 32-bit bitwise truncation.
+	private key(v: V): string {
 		const [x, y, z] = this.getComponents(v)
 		const qx = Math.round(x / epsilon)
 		const qy = Math.round(y / epsilon)
 		const qz = Math.round(z / epsilon)
-		// Simple hash: combine using bit shifts
-		return (qx << 20) ^ (qy << 10) ^ qz
+		return `${qx},${qy},${qz}`
 	}
 
 	index(v: V): number {

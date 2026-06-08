@@ -70,7 +70,7 @@ describe('Geometry Primitives', () => {
 
 		it('should create a cylinder with custom segments', () => {
 			const mesh = cylinder({ segments: 16 })
-			expect(mesh.vectors.length).toBe(32) // 16 * 2 + 2 center vertices (actual implementation)
+			expect(mesh.vectors.length).toBe(34) // 16 bottom + 16 top + 2 center vertices
 		})
 	})
 

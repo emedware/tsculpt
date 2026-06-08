@@ -26,11 +26,27 @@ interface CsgModule {
 		b_faces: Uint32Array
 	): CsgResult
 	csg_hull(vertices: Float32Array, faces: Uint32Array): CsgResult
+	debug_csg_union(
+		a_vertices: Float32Array,
+		a_faces: Uint32Array,
+		b_vertices: Float32Array,
+		b_faces: Uint32Array
+	): CsgDebugResult
+	debug_csg_subtract(
+		a_vertices: Float32Array,
+		a_faces: Uint32Array,
+		b_vertices: Float32Array,
+		b_faces: Uint32Array
+	): CsgDebugResult
 }
 
 interface CsgResult {
 	vertices: Float32Array
 	faces: Uint32Array
+}
+
+interface CsgDebugResult extends CsgResult {
+	diagnostics: string
 }
 
 type CsgWasmModule = CsgModule & { default: CsgFactoryFunction }
@@ -47,7 +63,7 @@ async function ensureInitialized(): Promise<CsgModule> {
 		const wasmModule = (await import('ts-csg-wasm')) as unknown as CsgWasmModule
 		const initFn = wasmModule.default as CsgFactoryFunction
 		await initFn({
-			locateFile: () => 'ts-csg-wasm/ts_csg_bg.wasm',
+			locateFile: () => 'ts-csg-wasm/ts_csg_bg.wasm?v=13',
 		})
 
 		module = {
@@ -55,7 +71,11 @@ async function ensureInitialized(): Promise<CsgModule> {
 			csg_intersect: wasmModule.csg_intersect,
 			csg_subtract: wasmModule.csg_subtract,
 			csg_hull: wasmModule.csg_hull,
+			debug_csg_union: wasmModule.debug_csg_union,
+			debug_csg_subtract: wasmModule.debug_csg_subtract,
 		}
+
+		console.info('[ts-csg] WASM v13 loaded (VectorMap string-key fix)')
 
 		return module
 	} catch (error) {
@@ -128,6 +148,16 @@ function ameshToArrays(mesh: AMesh): {
 	vertices: Float32Array
 	faces: Uint32Array
 } {
+	if (mesh instanceof CsgResultMesh) {
+		if ((globalThis as any).__TSCULPT_CSG_DEBUG) {
+			console.debug('[ts-csg] ameshToArrays fast path: CsgResultMesh with', mesh.rawFaces.length / 3, 'faces')
+		}
+		return {
+			vertices: mesh.rawVertices,
+			faces: mesh.rawFaces,
+		}
+	}
+
 	const vertexMap = new Map<string, number>()
 	const vertices: number[] = []
 	const faces: number[] = []

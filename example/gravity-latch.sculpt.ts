@@ -1,0 +1,34 @@
+import { type Decimal, box, cylinder, mesh, union, v3 } from 'tsculpt'
+
+export default function backPlate({
+	Width: w = 80 as Decimal<10, 300>, // mm
+	Height: h = 60 as Decimal<10, 300>, // mm
+	Thickness: t = 3 as Decimal<1, 20>, // mm
+	'Hole distance': holeDist = 10 as Decimal<2, 50>, // mm from each border
+	'Hole radius': holeR = 2 as Decimal<0.5, 10>, // mm
+	'Axle radius': axleR = 4 as Decimal<1, 15>, // mm
+	'Axle height': axleH = 15 as Decimal<2, 50>, // mm — how far it sticks out
+} = {}) {
+	// Rectangular plate
+	const plate = box({ radius: v3(w / 2, h / 2, t / 2) })
+
+	// 4 screw holes — each holeDist mm from the nearest borders
+	const hole = cylinder({ radius: holeR, height: t + 0.1 })
+	const hx = w / 2 - holeDist
+	const hy = h / 2 - holeDist
+	const holes = union(
+		hole.translate(v3(-hx, -hy, 0)),
+		hole.translate(v3(hx, -hy, 0)),
+		hole.translate(v3(-hx, hy, 0)),
+		hole.translate(v3(hx, hy, 0))
+	)
+
+	// Axle pin sticking out from the center
+	const axle = cylinder({
+		radius: axleR,
+		height: axleH,
+		center: v3(0, 0, t / 2 + axleH / 2), // flush with front face, protrudes forward
+	})
+
+	return mesh`(${plate} - ${holes}) | ${axle}`
+}
