@@ -32,8 +32,19 @@ export class WorkerManager<Works extends Record<string, (...args: any[]) => any>
 	public requestTimeout = Number.POSITIVE_INFINITY // 30000 // 30 seconds default timeout, but none for debugging
 	constructor(worker: Worker) {
 		this.worker = worker
-		// Set up message handling
+		// Handle worker messages (including error reports from the worker itself)
 		worker.onmessage = (event) => {
+			if (event.data?.__worker_error) {
+				const ctx = event.data.context || 'unknown'
+				const msg = event.data.message || event.data.errorMessage || 'no details'
+				const stack = event.data.stack || ''
+				console.error(`[WorkerManager] Worker error (${ctx}):`, msg, '\n', stack, event.data)
+				const err = new Error(`Worker crashed (${ctx}): ${msg}`)
+				for (const [_, pendingRequest] of this.pendingRequests) pendingRequest.reject(err)
+				this.pendingRequests.clear()
+				// Don't return - let the normal handler also process other messages
+			}
+
 			const { requestId, result, error } = event.data
 
 			// Handle response messages
@@ -45,7 +56,16 @@ export class WorkerManager<Works extends Record<string, (...args: any[]) => any>
 
 		// Handle worker errors
 		worker.onerror = (event: ErrorEvent) => {
-			const msg = event.message || (event.error ? String(event.error) : 'Unknown worker error')
+			const details = [
+				event.message,
+				event.error ? String(event.error) : '',
+				event.filename ? `in ${event.filename}` : '',
+				event.lineno ? `at line ${event.lineno}` : '',
+				event.colno ? `col ${event.colno}` : '',
+			]
+				.filter(Boolean)
+				.join(' ')
+			const msg = details || `Unknown worker error (no message, filename, or error object on ErrorEvent)`
 			console.error('Worker error:', msg, event)
 			const err = new Error(msg)
 			for (const [_, pendingRequest] of this.pendingRequests) pendingRequest.reject(err)

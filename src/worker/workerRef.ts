@@ -37,10 +37,13 @@ export default function expose<
 				result,
 			})
 		} catch (error) {
-			console.error(error)
+			console.error(`[worker] ${type}:`, error)
+			const msg = error instanceof Error
+				? `${error.message}\n${error.stack || ''}`
+				: String(error)
 			self.postMessage({
 				requestId,
-				error: error instanceof Error ? error.message : String(error),
+				error: msg,
 			})
 		}
 	}

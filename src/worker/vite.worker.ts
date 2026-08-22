@@ -12,6 +12,42 @@ import tsCsg from '../algorithms/ts-csg'
 import tsExtrude from '../algorithms/ts-extrude'
 import { MeshPack, packMesh } from '../client/lib/pack'
 import expose from './workerRef'
+import { modules } from 'virtual:sculpt-modules'
+
+// ---------------------------------------------------------------------------
+// Error boundary: report any worker crash back to the main thread with
+// as much detail as possible.  This fires before `expose()` installs its
+// own onmessage handler, so the main thread sees a `__worker_error`
+// message instead of a silent ErrorEvent.
+// ---------------------------------------------------------------------------
+function reportError(context: string, detail: unknown) {
+	try {
+		const payload = typeof detail === 'object' && detail !== null
+			? detail
+			: { message: String(detail) }
+		self.postMessage({ __worker_error: true, context, ...(payload as Record<string, unknown>) })
+	} catch { /* nothing we can do */ }
+}
+
+self.addEventListener('error', (event: ErrorEvent) => {
+	console.error('[worker] uncaught error event', event)
+	reportError('error-event', {
+		message: event.message || '',
+		filename: event.filename || '',
+		lineno: event.lineno,
+		colno: event.colno,
+		errorMessage: event.error instanceof Error ? event.error.message : String(event.error || ''),
+		stack: event.error instanceof Error ? event.error.stack : '',
+	})
+})
+
+self.addEventListener('unhandledrejection', (event: PromiseRejectionEvent) => {
+	console.error('[worker] unhandled rejection', event.reason)
+	reportError('unhandledrejection', {
+		message: event.reason?.message || String(event.reason),
+		stack: event.reason?.stack || '',
+	})
+})
 
 // Explicit DI registration for the worker — the virtual:di-registrations
 // module cannot resolve inside esbuild-bundled ?worker imports.
@@ -24,10 +60,6 @@ try {
 const actualPath = (path: string) => `/${path}.sculpt.ts`
 const logicalPath = (path: string) => path.match(/^\/(.*)\.sculpt\.ts$/)?.[1]
 
-// The Vite plugin tsculpt:inject-sculpt-glob (enforce: 'pre') replaces
-// /__TSCULPT_SCULPT_DIR__/ with the absolute sculpt-dir path before
-// Vite's import-glob transform runs, so the glob is valid and static.
-const modules = import.meta.glob('/__TSCULPT_SCULPT_DIR__/**/*.sculpt.ts')
 const moduleCache = new Map<() => Promise<Module>, Promise<Module>>()
 type RenderableEntry =
 	| ((parameters: GenerationParameters) => MaybeComputable<AMesh>)

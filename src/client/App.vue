@@ -1,14 +1,3 @@
-<script lang="ts">
-const menuDataSymbol = Symbol('menuItems')
-export interface MenuData {
-	hashes: Ref<string[]>
-	extraMenuItems: Ref<MenuItem[]>
-	hash: Ref<string>
-}
-export function useMenuItems() {
-	return inject(menuDataSymbol) as MenuData
-}
-</script>
 <template>
 	<div class="layout" :class="{ 'dark': isDark }">
 		<Menubar :model="menuItems">
@@ -24,8 +13,9 @@ export function useMenuItems() {
 import Button from 'primevue/button'
 import Menubar from 'primevue/menubar'
 import { isDark, toggleTheme } from '@client/lib/stores'
+import { menuDataSymbol } from '@client/lib/menu'
 import type { MenuItem } from 'primevue/menuitem'
-import { computed, inject, provide, Ref, ref } from 'vue'
+import { computed, provide, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { router } from './router'
 const route = useRoute()

@@ -12,6 +12,11 @@ dist
 dist-ssr
 *.local
 
+# WASM build artifacts (built via `npm run build:wasm*`, shipped in the npm package)
+public/ts-extrude-wasm/
+public/ts-math-wasm/
+public/ts-csg-wasm/
+
 # Editor directories and files
 !.vscode/extensions.json
 .vscode/settings.json

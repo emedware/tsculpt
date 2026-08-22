@@ -4,6 +4,7 @@ import { Command } from 'commander'
 import dependencyInject from '../../vite/di'
 import meshPlugin from '../../vite/mesh'
 import paramMetadataInjector from '../../vite/paramMetadata'
+import sculptModulesPlugin from '../../vite/sculptModules'
 import { loadConfig, mergeConfig } from '../config'
 
 const currentDir = __dirname
@@ -52,20 +53,7 @@ export const devCommand = new Command('dev')
 
 			const server = await createServer({
 				plugins: [
-					{
-						// Inject the absolute sculpt-dir into the worker's glob
-						// BEFORE vite:import-glob processes it (enforce: 'pre').
-						name: 'tsculpt:inject-sculpt-glob',
-						enforce: 'pre',
-						transform(code, id) {
-							if (id.includes('vite.worker')) {
-								return code.replace(
-									'/__TSCULPT_SCULPT_DIR__/',
-									resolvedSculptDir + '/',
-								)
-							}
-						},
-					},
+					sculptModulesPlugin(resolvedSculptDir),
 					vue.default(),
 					paramMetadataInjector(),
 					meshPlugin(),
@@ -73,6 +61,16 @@ export const devCommand = new Command('dev')
 						dirs: [resolve(clientRoot, 'components')],
 						globs: [`${clientRoot}/**/*.vue`],
 						resolvers: [PrimeVueResolver()],
+						// The client .vue files live under
+						// example/node_modules/tsculpt/dist/client, but
+						// unplugin-vue-components excludes everything under
+						// node_modules by default. Override so the tsculpt
+						// package's own components still get auto-imports.
+						exclude: [
+							/[\\/]node_modules[\\/](?!tsculpt[\\/])/,
+							/[\\/]\.git[\\/]/,
+							/[\\/]\.nuxt[\\/]/,
+						],
 					}),
 					dependencyInject(['ecmaPoly', 'earcut', 'jscad', 'clipper2', 'ts-extrude', 'ts-csg'], {
 						algorithmImportBase,
@@ -84,6 +82,10 @@ export const devCommand = new Command('dev')
 						}
 					: {},
 				root: runtimeRoot,
+				// Serve the package's public/ dir (clipper2z.wasm, ts-*-wasm
+				// bundles, favicon) at the site root. The default publicDir would
+				// be <root>/public = dist/public, which doesn't exist.
+				publicDir: resolve(packageRoot, 'public'),
 				worker: {
 					format: 'es',
 				},
@@ -143,6 +145,18 @@ export const devCommand = new Command('dev')
 						'@jscad/x3d-deserializer',
 						'@jscad/x3d-serializer',
 						'three',
+						// Pre-bundle the full Vue ecosystem so that raw primevue/*
+						// subpath imports (e.g. primevue/menubar importing
+						// @vue/runtime-core directly) resolve to the SAME instance
+						// as the app's own `vue` import. Without this, two Vue
+						// runtimes exist → "Symbol(route location)" not found and
+						// Menubar renderSlot crashes.
+						'vue',
+						'vue-router',
+						'@vue/runtime-core',
+						'@vue/runtime-dom',
+						'@vue/reactivity',
+						'@vue/shared',
 					],
 					esbuildOptions: {
 						plugins: [

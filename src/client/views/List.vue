@@ -4,7 +4,7 @@
 			<div v-if="files.length === 0" class="empty-state">
 				<i class="pi pi-folder-open" style="font-size: 3rem; opacity: 0.4" />
 				<p>No sculpt files found</p>
-				<p class="hint">Place tsculpt source files in this directory and reload.</p>
+				<p class="hint">Place tsculpt source files in this directory or reconfigure.</p>
 			</div>
 			<Tree v-else :value="files" selectionMode="single" class="file-tree" toggleable>
 				<template #default="{ node }">

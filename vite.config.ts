@@ -1,5 +1,5 @@
 /// <reference types="vitest" />
-import { relative } from 'node:path'
+import { relative, resolve } from 'node:path'
 import { URL, fileURLToPath } from 'node:url'
 import { PrimeVueResolver } from '@primevue/auto-import-resolver'
 import vue from '@vitejs/plugin-vue'
@@ -8,6 +8,9 @@ import { type PluginOption, defineConfig } from 'vite'
 import dependencyInject from './src/vite/di'
 import meshPlugin from './src/vite/mesh'
 import paramMetadataInjector from './src/vite/paramMetadata'
+import sculptModulesPlugin from './src/vite/sculptModules'
+
+const sculptDir = resolve(process.cwd(), process.env.TSCULPT_SCULPT_DIR || './example')
 
 /**
  * Notify the client when .sculpt.ts files are added or removed so the
@@ -39,6 +42,7 @@ function sculptFileWatcher(): PluginOption {
 
 export default defineConfig({
 	plugins: [
+		sculptModulesPlugin(sculptDir),
 		vue(),
 		paramMetadataInjector(),
 		meshPlugin(),
