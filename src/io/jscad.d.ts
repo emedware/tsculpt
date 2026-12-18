@@ -1,7 +1,7 @@
 type JSCADGeometry = {
 	polygons: Array<{
 		vertices: number[][]
-		plane: number[]
+		plane?: number[]
 	}>
 	transforms: number[]
 	color?: any
@@ -14,8 +14,18 @@ declare module '@jscad/stl-deserializer' {
 	): JSCADResult
 }
 
+type JSCADSerializeOptions = { binary?: boolean; [key: string]: unknown }
+type JSCADSerializeChunk = string | ArrayBuffer | ArrayBufferView
+type JSCADSerialize = (
+	options: JSCADSerializeOptions,
+	...objects: JSCADGeometry[]
+) => JSCADSerializeChunk[]
+
 declare module '@jscad/stl-serializer' {
-	export function serialize(geom3: JSCADGeometry): ArrayBuffer
+	export function serialize(
+		options: JSCADSerializeOptions,
+		...objects: JSCADGeometry[]
+	): JSCADSerializeChunk[]
 }
 
 declare module '@jscad/obj-deserializer' {
@@ -26,7 +36,10 @@ declare module '@jscad/obj-deserializer' {
 }
 
 declare module '@jscad/obj-serializer' {
-	export function serialize(geom3: JSCADGeometry): ArrayBuffer
+	export function serialize(
+		options: JSCADSerializeOptions,
+		...objects: JSCADGeometry[]
+	): JSCADSerializeChunk[]
 }
 
 declare module '@jscad/amf-deserializer' {
@@ -58,17 +71,29 @@ declare module '@jscad/x3d-deserializer' {
 }
 
 declare module '@jscad/amf-serializer' {
-	export function serialize(geom3: JSCADGeometry): ArrayBuffer
+	export function serialize(
+		options: JSCADSerializeOptions,
+		...objects: JSCADGeometry[]
+	): JSCADSerializeChunk[]
 }
 
 declare module '@jscad/dxf-serializer' {
-	export function serialize(geom3: JSCADGeometry): ArrayBuffer
+	export function serialize(
+		options: JSCADSerializeOptions,
+		...objects: JSCADGeometry[]
+	): JSCADSerializeChunk[]
 }
 
 declare module '@jscad/svg-serializer' {
-	export function serialize(geom3: JSCADGeometry): ArrayBuffer
+	export function serialize(
+		options: JSCADSerializeOptions,
+		...objects: JSCADGeometry[]
+	): JSCADSerializeChunk[]
 }
 
 declare module '@jscad/x3d-serializer' {
-	export function serialize(geom3: JSCADGeometry): ArrayBuffer
+	export function serialize(
+		options: JSCADSerializeOptions,
+		...objects: JSCADGeometry[]
+	): JSCADSerializeChunk[]
 }

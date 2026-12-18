@@ -7,14 +7,14 @@ export default defineConfig({
 		timeout: 30_000,
 	},
 	use: {
-		baseURL: 'http://localhost:5173',
+		baseURL: 'http://localhost:5473',
 		browserName: 'chromium',
 		headless: true,
 		actionTimeout: 10_000,
 	},
 	webServer: {
 		command: 'npm run dev',
-		url: 'http://localhost:5173',
+		url: 'http://localhost:5473',
 		reuseExistingServer: !process.env.CI,
 		timeout: 30_000,
 	},

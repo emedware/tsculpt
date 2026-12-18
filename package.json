@@ -38,6 +38,7 @@
 		"build:wasm:math": "cd crates/ts-math && wasm-pack build --target web --out-dir ../../public/ts-math-wasm && rm -f ../../public/ts-math-wasm/.gitignore",
 		"build:wasm:csg": "cd crates/ts-csg && wasm-pack build --target web --out-dir ../../public/ts-csg-wasm && rm -f ../../public/ts-csg-wasm/.gitignore",
 		"biome": "biome check --fix",
+		"check:type": "tsc -p tsconfig.json --noEmit --composite false && tsc -p e2e/tsconfig.json",
 		"preview": "vite preview",
 		"test": "vitest run",
 		"test:coverage": "vitest run --coverage",

@@ -54,7 +54,7 @@ const { serialize: x3dSerialize } = x3dSerializerModule
 // Register built-in handlers
 import jscadGen from './jscadGen.js'
 
-registerHandler(jscadGen('stl', stlSerialize, stlDeserialize))
+registerHandler(jscadGen('stl', stlSerialize, stlDeserialize, { binary: true }))
 registerHandler(jscadGen('obj', objSerialize, objDeserialize))
 registerHandler(jscadGen('amf', amfSerialize, amfDeserialize))
 registerHandler(jscadGen('dxf', dxfSerialize, dxfDeserialize))

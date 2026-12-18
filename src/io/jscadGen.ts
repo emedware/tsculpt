@@ -1,4 +1,40 @@
+import modeling from '@jscad/modeling'
 import { type FileHandler, type MeshData, type Vector3Data } from './index.js'
+
+const { geom3, poly3 } = modeling.geometries
+
+/** Convert serializer chunks to the FileHandler contract (single ArrayBuffer or string). */
+export function normalizeChunks(chunks: readonly JSCADSerializeChunk[]): ArrayBuffer | string {
+	if (chunks.length === 0) return ''
+
+	if (chunks.every((chunk) => typeof chunk === 'string')) {
+		return chunks.join('')
+	}
+
+	if (chunks.every((chunk) => typeof chunk !== 'string')) {
+		// Normalize each binary chunk individually (ArrayBuffer or any view),
+		// so mixed binary representations concatenate correctly.
+		const bytes = chunks.map((chunk) =>
+			chunk instanceof ArrayBuffer
+				? new Uint8Array(chunk)
+				: ArrayBuffer.isView(chunk)
+					? new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength)
+					: null
+		)
+		if (bytes.every((b) => b !== null)) {
+			const total = bytes.reduce((sum, b) => sum + b!.byteLength, 0)
+			const out = new Uint8Array(total)
+			let offset = 0
+			for (const b of bytes as Uint8Array[]) {
+				out.set(b, offset)
+				offset += b.byteLength
+			}
+			return out.buffer
+		}
+	}
+
+	throw new Error('Unsupported serializer chunk types: chunks must be all text or all binary')
+}
 
 function arrayToVector3(arr: number[]): Vector3Data {
 	return [arr[0], arr[2], arr[1]] // Swap Y and Z
@@ -10,8 +46,9 @@ function vector3ToArray(v: Vector3Data): number[] {
 
 export default (
 	extension: string,
-	serialize: (geom3: JSCADGeometry) => ArrayBuffer,
-	deserialize: (options: { output?: string; filename?: string }, data: Buffer) => JSCADResult
+	serialize: JSCADSerialize,
+	deserialize: (options: { output?: string; filename?: string }, data: Buffer) => JSCADResult,
+	options: JSCADSerializeOptions = {}
 ): FileHandler => ({
 	extension,
 
@@ -58,25 +95,24 @@ export default (
 		return { faces }
 	},
 
-	write(meshData: MeshData): ArrayBuffer {
+	write(meshData: MeshData): ArrayBuffer | string {
 		const { vertices } = meshData
 		const v3a = vertices
 			? (v: Vector3Data | number) => vector3ToArray(vertices[v as number])
 			: (v: Vector3Data | number) => vector3ToArray(v as Vector3Data)
 
-		// Convert our format to JSCAD geometry
-		const polygons = meshData.faces.map((face) => ({
-			vertices: [v3a(face[0]), v3a(face[2]), v3a(face[1])],
-			plane: [0, 0, 1, 0], // Default plane, will be calculated by JSCAD
-		}))
+		// Convert our format to JSCAD geometry. poly3.create / geom3.create leave
+		// the plane unset so JSCAD derives it from the vertices (instead of a
+		// shared placeholder plane).
+		const polygons = meshData.faces.map((face) =>
+			poly3.create([v3a(face[0]), v3a(face[2]), v3a(face[1])] as Vector3Data[])
+		)
 
-		const geom3 = {
-			polygons,
-			transforms: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
-			color: undefined,
-		}
+		const geometry = geom3.create(polygons)
 
-		// Use JSCAD serializer
-		return serialize(geom3)
+		// JSCAD serializers take (options, ...objects) and return one chunk per
+		// part (e.g. binary STL: header, count, triangles). Normalize to the
+		// single ArrayBuffer | string FileHandler contract.
+		return normalizeChunks(serialize(options, geometry))
 	},
 })
