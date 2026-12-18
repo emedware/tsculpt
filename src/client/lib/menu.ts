@@ -1,6 +1,6 @@
+import type { MenuItem } from 'primevue/menuitem'
 import { inject } from 'vue'
 import type { Ref } from 'vue'
-import type { MenuItem } from 'primevue/menuitem'
 
 /**
  * Shared menu-data provider/injector.

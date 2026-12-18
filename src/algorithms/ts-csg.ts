@@ -134,7 +134,18 @@ class CsgResultMesh extends IntermediateMesh {
 				if (c > maxIdx) maxIdx = c
 				raw.push([a, b, c])
 			}
-			console.debug('[CsgResultMesh] faces:', raw.length, 'of', fc, 'kept (', skipped, 'skipped), max index', maxIdx, 'vertexCount', this._vertexCount)
+			console.debug(
+				'[CsgResultMesh] faces:',
+				raw.length,
+				'of',
+				fc,
+				'kept (',
+				skipped,
+				'skipped), max index',
+				maxIdx,
+				'vertexCount',
+				this._vertexCount
+			)
 			this._facesCache = raw
 		}
 		return this._facesCache
@@ -146,11 +157,13 @@ class CsgResultMesh extends IntermediateMesh {
 			const vc = this._vertexCount
 			const raw: Vector3[] = []
 			for (let i = 0; i < vc; i++) {
-				raw.push(new Vector3(
-					this._csgVertices[i * 3],
-					this._csgVertices[i * 3 + 1],
-					this._csgVertices[i * 3 + 2]
-				))
+				raw.push(
+					new Vector3(
+						this._csgVertices[i * 3],
+						this._csgVertices[i * 3 + 1],
+						this._csgVertices[i * 3 + 2]
+					)
+				)
 			}
 			console.debug('[CsgResultMesh] vectors:', raw.length)
 			this._vectorsCache = raw
@@ -200,7 +213,11 @@ function ameshToArrays(mesh: AMesh): {
 } {
 	if (mesh instanceof CsgResultMesh) {
 		if ((globalThis as any).__TSCULPT_CSG_DEBUG) {
-			console.debug('[ts-csg] ameshToArrays fast path: CsgResultMesh with', mesh.rawFaces.length / 3, 'faces')
+			console.debug(
+				'[ts-csg] ameshToArrays fast path: CsgResultMesh with',
+				mesh.rawFaces.length / 3,
+				'faces'
+			)
 		}
 		return {
 			vertices: mesh.rawVertices,
@@ -291,14 +308,18 @@ async function subtract3(mesh1: AMesh, mesh2: AMesh): Promise<AMesh> {
 	let oobFaces = 0
 	let firstOOB = -1
 	for (let i = 0; i < fc; i++) {
-		const fa = result.faces[i * 3], fb = result.faces[i * 3 + 1], fci = result.faces[i * 3 + 2]
+		const fa = result.faces[i * 3]
+		const fb = result.faces[i * 3 + 1]
+		const fci = result.faces[i * 3 + 2]
 		if (fa >= vc || fb >= vc || fci >= vc) {
 			oobFaces++
 			if (firstOOB < 0) firstOOB = i
 		}
 	}
 	if (oobFaces > 0) {
-		console.error(`[ts-csg] subtract OOB: ${oobFaces}/${fc} faces reference indices >= ${vc} vertices. First at face ${firstOOB}: [${result.faces[firstOOB*3]}, ${result.faces[firstOOB*3+1]}, ${result.faces[firstOOB*3+2]}]`)
+		console.error(
+			`[ts-csg] subtract OOB: ${oobFaces}/${fc} faces reference indices >= ${vc} vertices. First at face ${firstOOB}: [${result.faces[firstOOB * 3]}, ${result.faces[firstOOB * 3 + 1]}, ${result.faces[firstOOB * 3 + 2]}]`
+		)
 	}
 
 	return new CsgResultMesh(result.vertices, result.faces)

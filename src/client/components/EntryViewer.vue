@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { useMenuItems } from '@client/lib/menu'
 import Await from '@client/components/Await.vue'
 import Viewer from '@client/components/Viewer.vue'
+import { useMenuItems } from '@client/lib/menu'
 import { meshToMeshData } from '@client/lib/mesh-export'
 import { unpackMesh } from '@client/lib/pack'
 import { localStored } from '@client/lib/stores'

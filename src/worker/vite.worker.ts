@@ -1,3 +1,4 @@
+import { modules } from 'virtual:sculpt-modules'
 import type { SourceFiles } from '@client/lib/source'
 import { type Module, parameterizedExports } from '@meta'
 import { AMesh, GenerationParameters, ParametersConfig } from '@tsculpt'
@@ -12,7 +13,6 @@ import tsCsg from '../algorithms/ts-csg'
 import tsExtrude from '../algorithms/ts-extrude'
 import { MeshPack, packMesh } from '../client/lib/pack'
 import expose from './workerRef'
-import { modules } from 'virtual:sculpt-modules'
 
 // ---------------------------------------------------------------------------
 // Error boundary: report any worker crash back to the main thread with
@@ -22,11 +22,12 @@ import { modules } from 'virtual:sculpt-modules'
 // ---------------------------------------------------------------------------
 function reportError(context: string, detail: unknown) {
 	try {
-		const payload = typeof detail === 'object' && detail !== null
-			? detail
-			: { message: String(detail) }
+		const payload =
+			typeof detail === 'object' && detail !== null ? detail : { message: String(detail) }
 		self.postMessage({ __worker_error: true, context, ...(payload as Record<string, unknown>) })
-	} catch { /* nothing we can do */ }
+	} catch {
+		/* nothing we can do */
+	}
 }
 
 self.addEventListener('error', (event: ErrorEvent) => {

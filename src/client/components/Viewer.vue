@@ -353,7 +353,8 @@ function updateGeometry() {
 		const uint16trunc = maxFaceIndex > 65535
 		const oob = maxFaceIndex >= vertexCount
 		if (nanCount > 0 || infCount > 0 || uint16trunc || oob) {
-			console.warn('[Viewer] MESH INTEGRITY ISSUE:',
+			console.warn(
+				'[Viewer] MESH INTEGRITY ISSUE:',
 				`vertices=${vertexCount} maxIdx=${maxFaceIndex}`,
 				nanCount > 0 ? `NaN vertices:${nanCount}` : '',
 				infCount > 0 ? `Inf vertices:${infCount}` : '',
@@ -370,10 +371,19 @@ function updateGeometry() {
 			const v0 = props.viewed.vectors[f[0]]
 			const v1 = props.viewed.vectors[f[1]]
 			const v2 = props.viewed.vectors[f[2]]
-			sampleLines.push(`  face[${fi}]: [${f[0]} ${f[1]} ${f[2]}] => (${v0[0].toFixed(1)},${v0[1].toFixed(1)},${v0[2].toFixed(1)}) (${v1[0].toFixed(1)},${v1[1].toFixed(1)},${v1[2].toFixed(1)}) (${v2[0].toFixed(1)},${v2[1].toFixed(1)},${v2[2].toFixed(1)})`)
+			sampleLines.push(
+				`  face[${fi}]: [${f[0]} ${f[1]} ${f[2]}] => (${v0[0].toFixed(1)},${v0[1].toFixed(1)},${v0[2].toFixed(1)}) (${v1[0].toFixed(1)},${v1[1].toFixed(1)},${v1[2].toFixed(1)}) (${v2[0].toFixed(1)},${v2[1].toFixed(1)},${v2[2].toFixed(1)})`
+			)
 		}
-		console.debug('[Viewer] mesh faces:', props.viewed.faces.length, 'vertices:', vertexCount, 'maxIdx:', maxFaceIndex)
-		if (sampleLines.length) console.debug('[Viewer] sample faces:\n' + sampleLines.join('\n'))
+		console.debug(
+			'[Viewer] mesh faces:',
+			props.viewed.faces.length,
+			'vertices:',
+			vertexCount,
+			'maxIdx:',
+			maxFaceIndex
+		)
+		if (sampleLines.length) console.debug(`[Viewer] sample faces:\n${sampleLines.join('\n')}`)
 
 		const indices = new Uint32Array(faceIndices)
 

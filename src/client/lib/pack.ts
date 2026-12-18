@@ -44,12 +44,17 @@ export function packMesh(mesh: AMesh): MeshPack {
 		}
 		const cleanIndices = new Uint32Array(cleanFaces)
 
-		console.debug('[packMesh] CsgResultMesh fast path:',
-			'vertices=', vertexCount,
-			'rawFaces=', rawFaceCount,
-			'cleanFaces=', cleanFaces.length / 3,
+		console.debug(
+			'[packMesh] CsgResultMesh fast path:',
+			'vertices=',
+			vertexCount,
+			'rawFaces=',
+			rawFaceCount,
+			'cleanFaces=',
+			cleanFaces.length / 3,
 			oobSkipped > 0 ? `OOB skipped:${oobSkipped}` : '',
-			degenSkipped > 0 ? `degen skipped:${degenSkipped}` : '')
+			degenSkipped > 0 ? `degen skipped:${degenSkipped}` : ''
+		)
 		return {
 			vertices: rawVerts,
 			indices: cleanIndices,
@@ -79,8 +84,17 @@ export function packMesh(mesh: AMesh): MeshPack {
 		indices[i++] = face[1]
 		indices[i++] = face[2]
 	}
-	console.debug('[packMesh] slow path result:', mesh.faces.length, 'faces,', mesh.vectors.length, 'vertices, maxIdx', maxIdx,
-		'took', (performance.now() - vStart).toFixed(1), 'ms')
+	console.debug(
+		'[packMesh] slow path result:',
+		mesh.faces.length,
+		'faces,',
+		mesh.vectors.length,
+		'vertices, maxIdx',
+		maxIdx,
+		'took',
+		(performance.now() - vStart).toFixed(1),
+		'ms'
+	)
 
 	return { vertices, indices }
 }
@@ -96,8 +110,16 @@ export function unpackMesh(pack: MeshPack): AMesh {
 		if (pack.indices[i] >= vertexCount) oobCount++
 	}
 	if (oobCount > 0) {
-		console.warn('[unpackMesh] OOB indices:', oobCount, 'of', pack.indices.length,
-			'maxIdx', maxIdx, 'vertexCount', vertexCount)
+		console.warn(
+			'[unpackMesh] OOB indices:',
+			oobCount,
+			'of',
+			pack.indices.length,
+			'maxIdx',
+			maxIdx,
+			'vertexCount',
+			vertexCount
+		)
 	}
 	console.debug('[unpackMesh]', faceCount, 'faces,', vertexCount, 'vertices, maxIdx', maxIdx)
 
@@ -128,13 +150,25 @@ export function unpackMesh(pack: MeshPack): AMesh {
 		if (f[0] === f[1] || f[1] === f[2] || f[0] === f[2]) finalDegenerate++
 	}
 	const finalOob = finalMaxIdx >= finalVerts
-	console.debug('[unpackMesh] final mesh:', finalFaces, 'faces,', finalVerts, 'vertices, maxIdx', finalMaxIdx,
+	console.debug(
+		'[unpackMesh] final mesh:',
+		finalFaces,
+		'faces,',
+		finalVerts,
+		'vertices, maxIdx',
+		finalMaxIdx,
 		finalDegenerate > 0 ? `degenerate:${finalDegenerate}` : '',
-		finalOob ? 'OOB!' : '')
+		finalOob ? 'OOB!' : ''
+	)
 	if (finalOob || finalDegenerate > 0) {
 		console.warn('[unpackMesh] MESH CORRUPTION after construction:', {
-			originalFaces: faceCount, originalVerts: vertexCount,
-			finalFaces, finalVerts, finalMaxIdx, finalDegenerate, finalOob
+			originalFaces: faceCount,
+			originalVerts: vertexCount,
+			finalFaces,
+			finalVerts,
+			finalMaxIdx,
+			finalDegenerate,
+			finalOob,
 		})
 	}
 

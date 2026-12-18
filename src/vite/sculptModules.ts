@@ -1,4 +1,4 @@
-import { readdirSync } from 'node:fs'
+import { Dirent, readdirSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import type { Plugin } from 'vite'
 
@@ -16,7 +16,7 @@ const resolvedId = `\0${VIRTUAL_SCULPT_MODULES_ID}`
 function listSculptFiles(dir: string): string[] {
 	const results: string[] = []
 	const walk = (current: string) => {
-		let entries
+		let entries: Dirent[]
 		try {
 			entries = readdirSync(current, { withFileTypes: true })
 		} catch {
@@ -49,9 +49,9 @@ export default function sculptModulesPlugin(sculptDir: string): Plugin {
 			const entries = files.map((file) => {
 				// Keys mirror what import.meta.glob used to return for a
 				// root-relative pattern: '/<relative-path>.sculpt.ts'.
-				const logical = '/' + relative(sculptDir, file).split(sep).join('/')
+				const logical = `/${relative(sculptDir, file).split(sep).join('/')}`
 				// Load via Vite's /@fs/ prefix so the file resolves outside the root.
-				const url = '/@fs' + file
+				const url = `/@fs${file}`
 				return `\t${JSON.stringify(logical)}: () => import(${JSON.stringify(url)}),`
 			})
 			return `export const modules = {\n${entries.join('\n')}\n}\n`

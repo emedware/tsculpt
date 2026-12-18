@@ -125,7 +125,7 @@ export default function paramMetadataInjector(): Plugin {
 									for (let i = 0; i < segments.length; i++) {
 										result[i] = segments[i] || currentParts[i] || ''
 									}
-									currentGroup = result.filter(s => s).join(' > ')
+									currentGroup = result.filter((s) => s).join(' > ')
 								}
 								break
 							}

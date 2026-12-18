@@ -107,7 +107,7 @@ export const devCommand = new Command('dev')
 						},
 					},
 				},
-					resolve: {
+				resolve: {
 					alias: {
 						'@client': clientRoot,
 						'@tsculpt': coreRoot,

@@ -65,7 +65,8 @@ export class WorkerManager<Works extends Record<string, (...args: any[]) => any>
 			]
 				.filter(Boolean)
 				.join(' ')
-			const msg = details || `Unknown worker error (no message, filename, or error object on ErrorEvent)`
+			const msg =
+				details || 'Unknown worker error (no message, filename, or error object on ErrorEvent)'
 			console.error('Worker error:', msg, event)
 			const err = new Error(msg)
 			for (const [_, pendingRequest] of this.pendingRequests) pendingRequest.reject(err)

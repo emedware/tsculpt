@@ -10,10 +10,10 @@
 </template>
 
 <script setup lang="ts">
+import { menuDataSymbol } from '@client/lib/menu'
+import { isDark, toggleTheme } from '@client/lib/stores'
 import Button from 'primevue/button'
 import Menubar from 'primevue/menubar'
-import { isDark, toggleTheme } from '@client/lib/stores'
-import { menuDataSymbol } from '@client/lib/menu'
 import type { MenuItem } from 'primevue/menuitem'
 import { computed, provide, ref } from 'vue'
 import { useRoute } from 'vue-router'
@@ -26,7 +26,7 @@ const hash = computed(() => route.hash.slice(1) || 'default')
 provide(menuDataSymbol, {
 	extraMenuItems,
 	hashes,
-	hash
+	hash,
 })
 const menuItems = computed(() => [
 	{
@@ -39,24 +39,28 @@ const menuItems = computed(() => [
 					router.push('/')
 				},
 			},
-			... hashes.value.length > 0 ? [
-				{ separator: true },
-				...hashes.value.map((gotoHash) => ({
-					label: gotoHash,
-					icon: gotoHash === hash.value ? 'pi pi-fw pi-check' : 'pi pi-fw pi-file',
-					command: () => {
-						router.push(gotoHash === 'default' ? '#' : `#${gotoHash}`)
-					},
-					...(gotoHash === 'default' ? {
-						style: {
-							fontWeight: 'bold',
-						}
-					} : {})
-				})),
-			] : []
+			...(hashes.value.length > 0
+				? [
+						{ separator: true },
+						...hashes.value.map((gotoHash) => ({
+							label: gotoHash,
+							icon: gotoHash === hash.value ? 'pi pi-fw pi-check' : 'pi pi-fw pi-file',
+							command: () => {
+								router.push(gotoHash === 'default' ? '#' : `#${gotoHash}`)
+							},
+							...(gotoHash === 'default'
+								? {
+										style: {
+											fontWeight: 'bold',
+										},
+									}
+								: {}),
+						})),
+					]
+				: []),
 		],
 	},
-	...extraMenuItems.value
+	...extraMenuItems.value,
 ])
 </script>
 

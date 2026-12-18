@@ -19,7 +19,7 @@ const VERT_ROUND = 5 // decimal places for vertex dedup
  */
 function normalKey(nx: number, ny: number, nz: number): string {
 	const r = 10 ** NORMAL_ROUND
-	return `${(nx * r | 0)},${(ny * r | 0)},${(nz * r | 0)}`
+	return `${(nx * r) | 0},${(ny * r) | 0},${(nz * r) | 0}`
 }
 
 /**
@@ -27,13 +27,18 @@ function normalKey(nx: number, ny: number, nz: number): string {
  */
 function vertexKey(x: number, y: number, z: number): string {
 	const r = 10 ** VERT_ROUND
-	return `${(x * r | 0)},${(y * r | 0)},${(z * r | 0)}`
+	return `${(x * r) | 0},${(y * r) | 0},${(z * r) | 0}`
 }
 
 /**
  * Compute the unit normal of face (i0,i1,i2) from the given vertex array.
  */
-function faceNormal(vertices: Float32Array, i0: number, i1: number, i2: number): [number, number, number] {
+function faceNormal(
+	vertices: Float32Array,
+	i0: number,
+	i1: number,
+	i2: number
+): [number, number, number] {
 	const ax = vertices[i1 * 3] - vertices[i0 * 3]
 	const ay = vertices[i1 * 3 + 1] - vertices[i0 * 3 + 1]
 	const az = vertices[i1 * 3 + 2] - vertices[i0 * 3 + 2]
@@ -51,23 +56,50 @@ function faceNormal(vertices: Float32Array, i0: number, i1: number, i2: number):
 /**
  * Given a plane normal, return two orthonormal basis vectors in that plane.
  */
-function basisFromNormal(nx: number, ny: number, nz: number): { u: [number, number, number]; v: [number, number, number] } {
-	let ux: number, uy: number, uz: number
+function basisFromNormal(
+	nx: number,
+	ny: number,
+	nz: number
+): { u: [number, number, number]; v: [number, number, number] } {
+	let ux: number
+	let uy: number
+	let uz: number
 	if (Math.abs(nx) <= Math.abs(ny) && Math.abs(nx) <= Math.abs(nz)) {
 		// Cross (1,0,0) with n → (0, nz, -ny) normalized
 		const len = Math.sqrt(ny * ny + nz * nz)
-		if (len < 1e-12) { ux = 0; uy = 1; uz = 0 }
-		else { ux = 0; uy = nz / len; uz = -ny / len }
+		if (len < 1e-12) {
+			ux = 0
+			uy = 1
+			uz = 0
+		} else {
+			ux = 0
+			uy = nz / len
+			uz = -ny / len
+		}
 	} else if (Math.abs(ny) <= Math.abs(nz)) {
 		// Cross (0,1,0) with n → (nz, 0, -nx) normalized
 		const len = Math.sqrt(nx * nx + nz * nz)
-		if (len < 1e-12) { ux = 0; uy = 0; uz = 1 }
-		else { ux = nz / len; uy = 0; uz = -nx / len }
+		if (len < 1e-12) {
+			ux = 0
+			uy = 0
+			uz = 1
+		} else {
+			ux = nz / len
+			uy = 0
+			uz = -nx / len
+		}
 	} else {
 		// Cross (0,0,1) with n → (ny, -nx, 0) normalized
 		const len = Math.sqrt(nx * nx + ny * ny)
-		if (len < 1e-12) { ux = 1; uy = 0; uz = 0 }
-		else { ux = ny / len; uy = -nx / len; uz = 0 }
+		if (len < 1e-12) {
+			ux = 1
+			uy = 0
+			uz = 0
+		} else {
+			ux = ny / len
+			uy = -nx / len
+			uz = 0
+		}
 	}
 	// v = n × u
 	const vx = ny * uz - nz * uy
@@ -80,12 +112,18 @@ function basisFromNormal(nx: number, ny: number, nz: number): { u: [number, numb
  * Project a 3D point to 2D using a plane defined by origin and basis u,v.
  */
 function projectTo2D(
-	px: number, py: number, pz: number,
-	ox: number, oy: number, oz: number,
+	px: number,
+	py: number,
+	pz: number,
+	ox: number,
+	oy: number,
+	oz: number,
 	u: [number, number, number],
 	v: [number, number, number]
 ): [number, number] {
-	const dx = px - ox, dy = py - oy, dz = pz - oz
+	const dx = px - ox
+	const dy = py - oy
+	const dz = pz - oz
 	return [dx * u[0] + dy * u[1] + dz * u[2], dx * v[0] + dy * v[1] + dz * v[2]]
 }
 
@@ -127,7 +165,9 @@ export function mergeCoplanarFaces(
 	const normals: ([number, number, number] | null)[] = []
 
 	for (let fi = 0; fi < faceCount; fi++) {
-		const i0 = faces[fi * 3], i1 = faces[fi * 3 + 1], i2 = faces[fi * 3 + 2]
+		const i0 = faces[fi * 3]
+		const i1 = faces[fi * 3 + 1]
+		const i2 = faces[fi * 3 + 2]
 		const n = faceNormal(vertices, i0, i1, i2)
 		normals.push(n[0] === 0 && n[1] === 0 && n[2] === 0 ? null : n)
 		if (!normals[fi]) continue // skip degenerate
@@ -158,7 +198,9 @@ export function mergeCoplanarFaces(
 			// Single face group — copy directly
 			for (const fi of faceList) {
 				if (merged.has(fi)) continue
-				const i0 = faces[fi * 3], i1 = faces[fi * 3 + 1], i2 = faces[fi * 3 + 2]
+				const i0 = faces[fi * 3]
+				const i1 = faces[fi * 3 + 1]
+				const i2 = faces[fi * 3 + 2]
 				const a = getOrAddVertex(vertices[i0 * 3], vertices[i0 * 3 + 1], vertices[i0 * 3 + 2])
 				const b = getOrAddVertex(vertices[i1 * 3], vertices[i1 * 3 + 1], vertices[i1 * 3 + 2])
 				const c = getOrAddVertex(vertices[i2 * 3], vertices[i2 * 3 + 1], vertices[i2 * 3 + 2])
@@ -171,7 +213,9 @@ export function mergeCoplanarFaces(
 		// Build edge → count of faces using it (within this group)
 		const edgeCount = new Map<string, number>()
 		for (const fi of faceList) {
-			const i0 = faces[fi * 3], i1 = faces[fi * 3 + 1], i2 = faces[fi * 3 + 2]
+			const i0 = faces[fi * 3]
+			const i1 = faces[fi * 3 + 1]
+			const i2 = faces[fi * 3 + 2]
 			const e0 = edgeHash(i0, i1)
 			const e1 = edgeHash(i1, i2)
 			const e2 = edgeHash(i2, i0)
@@ -196,7 +240,9 @@ export function mergeCoplanarFaces(
 			// Fallback: copy faces individually
 			for (const fi of faceList) {
 				if (merged.has(fi)) continue
-				const i0 = faces[fi * 3], i1 = faces[fi * 3 + 1], i2 = faces[fi * 3 + 2]
+				const i0 = faces[fi * 3]
+				const i1 = faces[fi * 3 + 1]
+				const i2 = faces[fi * 3 + 2]
 				const a = getOrAddVertex(vertices[i0 * 3], vertices[i0 * 3 + 1], vertices[i0 * 3 + 2])
 				const b = getOrAddVertex(vertices[i1 * 3], vertices[i1 * 3 + 1], vertices[i1 * 3 + 2])
 				const c = getOrAddVertex(vertices[i2 * 3], vertices[i2 * 3 + 1], vertices[i2 * 3 + 2])
@@ -219,16 +265,24 @@ export function mergeCoplanarFaces(
 			const oz = vertices[loop[0] * 3 + 2]
 			const proj: [number, number][] = []
 			for (const vi of loop) {
-				proj.push(projectTo2D(
-					vertices[vi * 3], vertices[vi * 3 + 1], vertices[vi * 3 + 2],
-					ox, oy, oz, u, v
-				))
+				proj.push(
+					projectTo2D(
+						vertices[vi * 3],
+						vertices[vi * 3 + 1],
+						vertices[vi * 3 + 2],
+						ox,
+						oy,
+						oz,
+						u,
+						v
+					)
+				)
 			}
 			projected2D.push(proj)
 		}
 
 		// Determine outer vs hole loops (largest absolute area is outer)
-		const areas = projected2D.map(p => signedArea2D(p))
+		const areas = projected2D.map((p) => signedArea2D(p))
 		let outerIdx = 0
 		let maxAbsArea = 0
 		for (let i = 0; i < areas.length; i++) {
@@ -263,12 +317,17 @@ export function mergeCoplanarFaces(
 		// Triangulate with earcut
 		let triIndices: number[]
 		try {
-			triIndices = earcut(flatVerts, holeIndices.length > 1 ? holeIndices : undefined) as unknown as number[]
+			triIndices = earcut(
+				flatVerts,
+				holeIndices.length > 1 ? holeIndices : undefined
+			) as unknown as number[]
 		} catch {
 			// Earcut failed — fall back to copying faces individually
 			for (const fi of faceList) {
 				if (merged.has(fi)) continue
-				const i0 = faces[fi * 3], i1 = faces[fi * 3 + 1], i2 = faces[fi * 3 + 2]
+				const i0 = faces[fi * 3]
+				const i1 = faces[fi * 3 + 1]
+				const i2 = faces[fi * 3 + 2]
 				const a = getOrAddVertex(vertices[i0 * 3], vertices[i0 * 3 + 1], vertices[i0 * 3 + 2])
 				const b = getOrAddVertex(vertices[i1 * 3], vertices[i1 * 3 + 1], vertices[i1 * 3 + 2])
 				const c = getOrAddVertex(vertices[i2 * 3], vertices[i2 * 3 + 1], vertices[i2 * 3 + 2])
@@ -304,7 +363,9 @@ export function mergeCoplanarFaces(
 	// ── Step 3: Copy any unmerged faces ──
 	for (let fi = 0; fi < faceCount; fi++) {
 		if (merged.has(fi)) continue
-		const i0 = faces[fi * 3], i1 = faces[fi * 3 + 1], i2 = faces[fi * 3 + 2]
+		const i0 = faces[fi * 3]
+		const i1 = faces[fi * 3 + 1]
+		const i2 = faces[fi * 3 + 2]
 		const a = getOrAddVertex(vertices[i0 * 3], vertices[i0 * 3 + 1], vertices[i0 * 3 + 2])
 		const b = getOrAddVertex(vertices[i1 * 3], vertices[i1 * 3 + 1], vertices[i1 * 3 + 2])
 		const c = getOrAddVertex(vertices[i2 * 3], vertices[i2 * 3 + 1], vertices[i2 * 3 + 2])
@@ -317,7 +378,9 @@ export function mergeCoplanarFaces(
 	if (faceCount > 0) {
 		const reduction = faceCount - Math.floor(resultFaces.length / 3)
 		if (reduction > 0) {
-			console.debug(`[mergeCoplanar] merged away ${reduction}/${faceCount} faces (${faceCount}→${Math.floor(resultFaces.length / 3)})`)
+			console.debug(
+				`[mergeCoplanar] merged away ${reduction}/${faceCount} faces (${faceCount}→${Math.floor(resultFaces.length / 3)})`
+			)
 		}
 	}
 
