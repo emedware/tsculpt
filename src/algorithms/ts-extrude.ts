@@ -133,9 +133,27 @@ async function ensureTsExtrudeInitialized(): Promise<TsExtrudeModule> {
 			default: TsExtrudeFactoryFunction
 		}
 		const initFn = wasmModule.default as TsExtrudeFactoryFunction
-		await initFn({
-			locateFile: () => 'ts-extrude-wasm/ts_extrude_bg.wasm',
-		})
+		if (typeof process !== 'undefined' && process.versions?.node) {
+			// See ts-csg.ts: pass wasm bytes under Node (no fetch/import.meta in bundle).
+			const { readFileSync } = await import('node:fs')
+			const { createRequire } = await import('node:module')
+			const req =
+				(globalThis as any).require ??
+				createRequire(
+					typeof __filename !== 'undefined' ? __filename : new URL(import.meta.url).pathname,
+				)
+			const bytes = readFileSync(req.resolve('ts-extrude-wasm/ts_extrude_bg.wasm'))
+			await initFn({
+				module_or_path: bytes.buffer.slice(
+					bytes.byteOffset,
+					bytes.byteOffset + bytes.byteLength,
+				) as ArrayBuffer,
+			} as never)
+		} else {
+			await initFn({
+				locateFile: () => 'ts-extrude-wasm/ts_extrude_bg.wasm',
+			})
+		}
 		// Keep the JS wrapper exports; raw WASM exports return pointers.
 		module = wasmModule as unknown as TsExtrudeModule
 	} catch (error) {

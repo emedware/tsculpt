@@ -4,7 +4,7 @@ import { type Module, parameterizedExports } from '@meta'
 import { AMesh, GenerationParameters, ParametersConfig } from '@tsculpt'
 import { withGlobals } from '@tsculpt/globals'
 import { MaybeComputable, resolveComputable } from '@tsculpt/ts/async'
-import { DIError, register } from '@tsculpt/ts/di'
+import { registerOnce } from '@tsculpt/ts/algorithmOrder'
 import clipper2 from '../algorithms/clipper2'
 import earcut from '../algorithms/earcut'
 import ecmaPoly from '../algorithms/ecmaPoly'
@@ -52,11 +52,9 @@ self.addEventListener('unhandledrejection', (event: PromiseRejectionEvent) => {
 
 // Explicit DI registration for the worker — the virtual:di-registrations
 // module cannot resolve inside esbuild-bundled ?worker imports.
-try {
-	register(ecmaPoly, earcut, jscad, clipper2, tsExtrude, tsCsg)
-} catch (error) {
-	if (!(error instanceof DIError) || !error.message.includes('already')) throw error
-}
+// Order must match RUNTIME_ALGORITHMS in @tsculpt/ts/algorithmOrder
+// (WASM ts-csg before JSCAD fallback); register() is first-wins per capability.
+registerOnce(ecmaPoly, earcut, tsCsg, clipper2, tsExtrude, jscad)
 
 const actualPath = (path: string) => `/${path}.sculpt.ts`
 const logicalPath = (path: string) => path.match(/^\/(.*)\.sculpt\.ts$/)?.[1]

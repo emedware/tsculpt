@@ -1,6 +1,7 @@
 import { readFile, unlink, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { resolve } from 'node:path'
+import { dirname, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { serialize as serializeAMF } from '@jscad/amf-serializer'
 import { serialize as serializeDXF } from '@jscad/dxf-serializer'
 import modeling from '@jscad/modeling'
@@ -9,10 +10,50 @@ import { serialize as serializeSTL } from '@jscad/stl-serializer'
 import { serialize as serializeSVG } from '@jscad/svg-serializer'
 import { serialize as serializeX3D } from '@jscad/x3d-serializer'
 import { type MeshType, type Vector3 } from '../core'
+import { registerOnce } from '../core/ts/algorithmOrder'
 import { resolveComputable } from '../core/ts/async'
+// Static algorithm imports, registered in documented preference order
+// (RUNTIME_ALGORITHMS in ../core/ts/algorithmPolicy.ts: ts-csg WASM
+// preferred, jscad fallback). These MUST be static imports here, not a
+// dynamic `import('../algorithms/' + name)`: the CLI is shipped as a
+// single esbuild CJS bundle, esbuild rewrites a literal dynamic import
+// into a bundle-module lookup keyed by the resolved path
+// ("../algorithms/ecmaPoly.ts"), so a computed extensionless specifier
+// fails at runtime with "Module not found in bundle".
+import clipper2 from '../algorithms/clipper2'
+import earcut from '../algorithms/earcut'
+import ecmaPoly from '../algorithms/ecmaPoly'
+import jscad from '../algorithms/jscad'
+import tsCsg from '../algorithms/ts-csg'
+import tsExtrude from '../algorithms/ts-extrude'
 
 // Use createRequire with __filename (will be transpiled correctly)
 const require = createRequire(__filename)
+
+/** Structural subset of the `typescript` module used by rewriteTsculptImports. */
+interface TsNode {
+	moduleSpecifier?: TsStringLiteralNode
+	arguments?: readonly TsNode[]
+	expression?: { kind: number }
+	moduleReference?: { expression?: TsStringLiteralNode }
+}
+interface TsStringLiteralNode extends TsNode {
+	text: string
+	getStart(sourceFile?: unknown): number
+	getEnd(): number
+}
+interface TsModule {
+	ScriptTarget: { ES2022: unknown }
+	SyntaxKind: { ImportKeyword: number }
+	createSourceFile(name: string, code: string, target: unknown, setParentNodes: boolean): unknown
+	isImportDeclaration(node: TsNode): boolean
+	isExportDeclaration(node: TsNode): boolean
+	isCallExpression(node: TsNode): boolean
+	isImportEqualsDeclaration(node: TsNode): boolean
+	isExternalModuleReference(node: unknown): boolean
+	isStringLiteral(node: TsNode): node is TsNode & TsStringLiteralNode
+	forEachChild(node: TsNode, cb: (n: TsNode) => void): void
+}
 
 export interface CompileOptions {
 	output?: string
@@ -34,6 +75,10 @@ const serializers = {
 }
 
 export async function compileMesh(filePath: string, options: CompileOptions): Promise<void> {
+	// Initialize geometry services with the same backend preference as the
+	// browser/worker (ts-csg WASM preferred, jscad fallback). Idempotent:
+	// repeated compiles in one process keep the first registration.
+	registerOnce(ecmaPoly, earcut, tsCsg, clipper2, tsExtrude, jscad)
 	const resolvedPath = resolve(process.cwd(), filePath)
 	const fileContent = await readFile(resolvedPath, 'utf-8')
 
@@ -53,12 +98,20 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 		},
 	})
 
+	// Point bare `tsculpt` imports at this bundle (the CLI's own module
+	// graph, which re-exports the core surface — see src/cli/index.ts) so
+	// the sculpt file shares one DI instance and mesh classes with the
+	// registration above. Importing the installed package's dist/index.js
+	// instead would load a second DI instance (booleans fail with
+	// "No registration done/pending") whose AMesh class also fails
+	// instanceof checks against meshes returned by this bundle's backends.
+	const outputText = rewriteTsculptImports(result.outputText, __filename, ts)
 	// Write transpiled code to a temporary file
-	await writeFile(tempModulePath, result.outputText)
+	await writeFile(tempModulePath, outputText)
 
 	try {
 		// Import the transpiled module
-		const moduleUrl = `file://${tempModulePath}`
+		const moduleUrl = pathToFileURL(tempModulePath).href
 		const module = await import(moduleUrl)
 
 		// Get the specified export or default export
@@ -123,6 +176,63 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 		// Clean up temporary file
 		await unlink(tempModulePath).catch(() => {})
 	}
+}
+
+/**
+ * Point bare `tsculpt` / `tsculpt/core` module specifiers in transpiled
+ * sculpt code at this bundle, so the sculpt file shares one DI instance
+ * (and mesh classes) with the registration in compileMesh. `selfPath` is
+ * this module's filename: the bundle path when bundled; under tsx (source
+ * run) it is src/cli/compiler.ts, whose package entry is ../index.ts.
+ *
+ * Specifiers are located through the TypeScript AST — only the exact text
+ * ranges of ImportDeclaration / ExportDeclaration / dynamic import() /
+ * import-equals specifier literals are spliced. String literals and
+ * comments that merely contain the text `import "tsculpt"` are untouched
+ * (a regex replacement would corrupt them).
+ */
+export function rewriteTsculptImports(code: string, selfPath: string, ts: TsModule): string {
+	const target = selfPath.endsWith('.cjs')
+		? pathToFileURL(selfPath).href
+		: pathToFileURL(resolve(dirname(selfPath), '..', 'index.ts')).href
+	const specifier = JSON.stringify(target)
+
+	const sourceFile = ts.createSourceFile(
+		'temp.sculpt.js',
+		code,
+		ts.ScriptTarget.ES2022,
+		true
+	) as TsNode
+	const edits: { start: number; end: number }[] = []
+	const visit = (node: TsNode): void => {
+		let specifierNode: TsStringLiteralNode | undefined
+		if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+			specifierNode = node.moduleSpecifier
+		} else if (ts.isCallExpression(node) && node.expression?.kind === ts.SyntaxKind.ImportKeyword) {
+			const first = node.arguments?.[0]
+			if (first && ts.isStringLiteral(first)) specifierNode = first
+		} else if (
+			ts.isImportEqualsDeclaration(node) &&
+			ts.isExternalModuleReference(node.moduleReference)
+		) {
+			specifierNode = node.moduleReference?.expression
+		}
+		if (
+			specifierNode &&
+			ts.isStringLiteral(specifierNode) &&
+			(specifierNode.text === 'tsculpt' || specifierNode.text === 'tsculpt/core')
+		) {
+			edits.push({ start: specifierNode.getStart(sourceFile), end: specifierNode.getEnd() })
+		}
+		ts.forEachChild(node, visit)
+	}
+	visit(sourceFile)
+
+	// Splice back-to-front so earlier offsets stay valid.
+	let output = code
+	for (const edit of edits.sort((a, b) => b.start - a.start))
+		output = output.slice(0, edit.start) + specifier + output.slice(edit.end)
+	return output
 }
 
 function isMeshLike(value: unknown): value is MeshType {

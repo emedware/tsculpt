@@ -62,9 +62,29 @@ async function ensureInitialized(): Promise<CsgModule> {
 	try {
 		const wasmModule = (await import('ts-csg-wasm')) as unknown as CsgWasmModule
 		const initFn = wasmModule.default as CsgFactoryFunction
-		await initFn({
-			locateFile: () => 'ts-csg-wasm/ts_csg_bg.wasm',
-		})
+		if (typeof process !== 'undefined' && process.versions?.node) {
+			// wasm-pack web glue resolves the .wasm via new URL(..., import.meta.url)
+			// + fetch(), both unavailable/empty in the CJS CLI bundle and under
+			// Node generally. Pass the bytes directly.
+			const { readFileSync } = await import('node:fs')
+			const { createRequire } = await import('node:module')
+			const req =
+				(globalThis as any).require ??
+				createRequire(
+					typeof __filename !== 'undefined' ? __filename : new URL(import.meta.url).pathname,
+				)
+			const bytes = readFileSync(req.resolve('ts-csg-wasm/ts_csg_bg.wasm'))
+			await initFn({
+				module_or_path: bytes.buffer.slice(
+					bytes.byteOffset,
+					bytes.byteOffset + bytes.byteLength,
+				) as ArrayBuffer,
+			} as never)
+		} else {
+			await initFn({
+				locateFile: () => 'ts-csg-wasm/ts_csg_bg.wasm',
+			})
+		}
 
 		module = {
 			csg_union: wasmModule.csg_union,

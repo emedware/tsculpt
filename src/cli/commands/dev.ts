@@ -1,6 +1,7 @@
 import { existsSync, rmSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { Command } from 'commander'
+import { RUNTIME_ALGORITHMS } from '../../core/ts/algorithmPolicy'
 import dependencyInject from '../../vite/di'
 import meshPlugin from '../../vite/mesh'
 import paramMetadataInjector from '../../vite/paramMetadata'
@@ -72,7 +73,8 @@ export const devCommand = new Command('dev')
 							/[\\/]\.nuxt[\\/]/,
 						],
 					}),
-					dependencyInject(['ecmaPoly', 'earcut', 'jscad', 'clipper2', 'ts-extrude', 'ts-csg'], {
+					// Same backend policy as browser/worker: ts-csg WASM preferred, jscad fallback.
+					dependencyInject([...RUNTIME_ALGORITHMS], {
 						algorithmImportBase,
 					}),
 				],

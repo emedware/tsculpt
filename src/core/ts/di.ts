@@ -38,22 +38,66 @@ export class DIError extends Error {
 	}
 }
 let registration: Promise<void> | 'none' | 'done' = 'none'
+let rejectRegistration: ((reason?: unknown) => void) | undefined
+/**
+ * Register services; the first service providing a capability wins.
+ *
+ * Duplicate initialization is idempotent: calling `register()` again while
+ * a registration is pending or complete is a no-op (the original winner
+ * keeps serving) instead of throwing. Unrelated failures are not swallowed:
+ * an invalid service on the *first* registration still raises `DIError`
+ * and leaves the registry unregistered so a corrected retry can succeed.
+ */
 export function register(...services: Service[]) {
-	if (registration !== 'none') throw new DIError('Registration already in progress')
+	if (registration !== 'none') return
 	let resolve: (value: void | PromiseLike<void>) => void
-	registration = new Promise((r) => {
+	registration = new Promise<void>((r, reject) => {
 		resolve = r
+		rejectRegistration = reject
 	})
-	services = services.map((service) => (typeof service === 'function' ? service() : service))
-	maybeAwait(services, (services) => {
-		for (const [i, service] of services.entries()) {
-			if (typeof service !== 'object') throw new DIError(`Service ${i} is not a service`)
-			for (const [functionName, functionValue] of Object.entries(service))
-				dependencies[functionName] ??= functionValue
+	// Forwarders awaiting `registration` observe failures via that promise;
+	// this branch only prevents an unhandled rejection when nobody is waiting yet.
+	;(registration as Promise<void>).catch(() => {})
+	// NOTE: `fail` must not throw when used as a promise rejection handler:
+	// the resulting derived promise would be unhandled and crash the process,
+	// and the registry reset must complete regardless.
+	const resetAfterFailure = (error: unknown) => {
+		registration = 'none'
+		rejectRegistration?.(error)
+		rejectRegistration = undefined
+	}
+	const fail = (error: unknown): never => {
+		resetAfterFailure(error)
+		throw error
+	}
+	try {
+		services = services.map((service) => (typeof service === 'function' ? service() : service))
+		const awaited = maybeAwait(services, (services) => {
+			// Validate every service BEFORE committing any dependency: a failed
+			// registration must leave no stale entries behind, or a corrected
+			// retry would still lose to services from the failed attempt.
+			for (const [i, service] of services.entries()) {
+				if (typeof service !== 'object' || service === null)
+					throw new DIError(`Service ${i} is not a service`)
+			}
+			const pending: Record<string, ServiceFunction> = Object.create(null)
+			for (const service of services) {
+				for (const [functionName, functionValue] of Object.entries(service))
+					pending[functionName] ??= functionValue
+			}
+			Object.assign(dependencies, pending)
+			resolve!()
+			registration = 'done'
+		})
+		// Async failures (a rejected service promise) arrive via the returned
+		// promise, not a sync throw: route them through the same cleanup so
+		// the registry does not stay pending forever / 'No registration'.
+		if (awaited && typeof (awaited as PromiseLike<unknown>).then === 'function') {
+			;(awaited as PromiseLike<unknown>).then(undefined, resetAfterFailure)
 		}
-		resolve()
-		registration = 'done'
-	})
+	} catch (error) {
+		fail(error)
+	}
 }
 
 function forwarderFunction(functionName: string) {

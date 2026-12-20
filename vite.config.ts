@@ -5,6 +5,7 @@ import { PrimeVueResolver } from '@primevue/auto-import-resolver'
 import vue from '@vitejs/plugin-vue'
 import Components from 'unplugin-vue-components/vite'
 import { type PluginOption, defineConfig } from 'vite'
+import { RUNTIME_ALGORITHMS, TEST_ALGORITHMS } from './src/core/ts/algorithmPolicy'
 import dependencyInject from './src/vite/di'
 import meshPlugin from './src/vite/mesh'
 import paramMetadataInjector from './src/vite/paramMetadata'
@@ -54,8 +55,8 @@ export default defineConfig({
 		}),
 		dependencyInject(
 			process.env.NODE_ENV === 'test' || process.env.VITEST
-				? ['ecmaPoly', 'earcut', 'op3.tester', 'op2.tester']
-				: ['ecmaPoly', 'earcut', 'ts-csg', 'clipper2', 'ts-extrude', 'jscad']
+				? ['ecmaPoly', 'earcut', ...TEST_ALGORITHMS]
+				: [...RUNTIME_ALGORITHMS]
 		),
 	],
 	worker: {

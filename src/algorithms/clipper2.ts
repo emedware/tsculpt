@@ -368,16 +368,46 @@ function distinctPolygons(polygons: APolygon[]): boolean {
 	return true // No intersections found, polygons are distinct
 }
 
+const isNode =
+	typeof process !== 'undefined' && process.versions != null && process.versions.node != null
+
 export default async () => {
 	try {
-		// Dynamic import to avoid issues with SSR
-		const wasm = (await import('clipper2-wasm/dist/es/clipper2z')) as any
+		// Explicit .js extension so the specifier also resolves under plain
+		// Node ESM (the bundled CLI), where extensionless subpaths fail.
+		const wasm = (await import('clipper2-wasm/dist/es/clipper2z.js')) as any
 		const Clipper2ZFactory = wasm.default as Clipper2ZFactoryFunction
 
+		let wasmPath = '/clipper2z.wasm'
+		let wasmBinaryNode: ArrayBuffer | undefined
+		if (isNode) {
+			// Under Node (e.g. the bundled CLI), resolve the shipped wasm via
+			// require.resolve. Prefer __filename (present in esbuild CJS
+			// bundles, where import.meta.url is an empty object); fall back to
+			// import.meta.url under plain ESM. Loaded dynamically so browser
+			// builds never pull in node:module.
+			const { createRequire } = await import('node:module')
+			const req =
+				(globalThis as any).require ??
+				createRequire(
+					typeof __filename !== 'undefined' ? __filename : new URL(import.meta.url).pathname,
+				)
+			// Emscripten code here is web-targeted (ENVIRONMENT_IS_WEB): it loads
+			// the wasm via fetch(), which cannot read file:// URLs under Node.
+			// Supply the bytes directly so no fetch is needed.
+			const { readFileSync } = await import('node:fs')
+			const wasmBytes = readFileSync(req.resolve('clipper2-wasm/dist/es/clipper2z.wasm'))
+			wasmBinaryNode = wasmBytes.buffer.slice(
+				wasmBytes.byteOffset,
+				wasmBytes.byteOffset + wasmBytes.byteLength,
+			) as ArrayBuffer
+		}
+
 		module = await Clipper2ZFactory({
+			...(wasmBinaryNode ? { wasmBinary: wasmBinaryNode } : {}),
 			locateFile: () => {
-				// In a browser environment, the WASM file should be in the public directory
-				return '/clipper2z.wasm'
+				// In a browser environment, the WASM file should be in the public directory.
+				return wasmPath
 			},
 		})
 	} catch (error) {
