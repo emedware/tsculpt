@@ -1,0 +1,4 @@
+interface:
+  display_name: "tSculpt CSG"
+  short_description: "Cut and join solids with tsculpt booleans"
+  default_prompt: "Use $tsculpt-csg to cut and join solids with tsculpt booleans in this project."

@@ -83,7 +83,7 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 	const fileContent = await readFile(resolvedPath, 'utf-8')
 
 	// Create a temporary module to evaluate the sculpt file
-	const tempModulePath = `${resolvedPath}.temp.js`
+	const tempModulePath = `${resolvedPath}.temp.mjs`
 
 	// Transpile TypeScript to JavaScript
 	const ts = require('typescript')

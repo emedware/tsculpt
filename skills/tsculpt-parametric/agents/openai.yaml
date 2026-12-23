@@ -1,0 +1,4 @@
+interface:
+  display_name: "tSculpt Parametric"
+  short_description: "Expose editable tsculpt dimensions"
+  default_prompt: "Use $tsculpt-parametric to expose editable tsculpt dimensions in this project."

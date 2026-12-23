@@ -1,7 +1,7 @@
 {
 	"name": "tsculpt",
 	"private": false,
-	"version": "0.0.0",
+	"version": "0.1.0",
 	"type": "module",
 	"main": "dist/index.js",
 	"types": "dist/index.d.ts",
@@ -41,6 +41,7 @@
 		"check:type": "tsc -p tsconfig.json --noEmit --composite false && tsc -p e2e/tsconfig.json",
 		"preview": "vite preview",
 		"test": "vitest run",
+		"test:skills": "npm run build:lib && node scripts/test-skills.mjs",
 		"test:coverage": "vitest run --coverage",
 		"test:ui": "vitest --ui",
 		"test:csg:rust": "cd crates/ts-csg && cargo test",
@@ -102,6 +103,7 @@
 		"vitest": "^3.2.1"
 	},
 	"files": [
+		"skills",
 		"dist",
 		"public",
 		"README.md",

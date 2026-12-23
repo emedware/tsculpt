@@ -36,7 +36,8 @@ try {
 	// Create a wrapper script with shebang (must be .cjs because package.json has "type": "module")
 	const wrapperPath = join(distDir, 'cli', 'index.cjs')
 	const wrapperContent = `#!/usr/bin/env node
-require('./index.bundle.cjs');
+const { program } = require('./index.bundle.cjs');
+if (require.main === module) program.parse();
 `
 	writeFileSync(wrapperPath, wrapperContent)
 

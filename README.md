@@ -1,12 +1,35 @@
 # tsculpt
 
-A TypeScript-based 3D mesh generation library with CLI support for compiling sculpt files and a development server for interactive mesh editing.
+A TypeScript-based 3D mesh generation library with CLI support for compiling sculpt files and a development server for interactive mesh editing with HMR model preview.
 
 ## Installation
 
 ```bash
 npm install tsculpt
 ```
+
+## Agent skills
+
+From the project where you installed tsculpt, run
+
+```sh
+npx tsculpt skills install
+```
+
+This copies eight bundled skills to `.agents/skills/` in the current directory.
+For Claude Code use `npx tsculpt skills install --dir .claude/skills`.
+Choose any project skills directory with `--dir`. Reload your agent if necessary.
+Try “Use $tsculpt-modeling to create an 80 × 50 × 4 mm mounting plate
+with four 5 mm through holes, then compile it and check the dimensions.”
+
+Start with [modeling](skills/tsculpt-modeling/SKILL.md). The other skills cover
+primitives, CSG, profiles, parametric controls, mechanical fits, validation and export.
+Each includes a runnable scene. The validation skill includes a binary STL checker.
+
+Installation skips existing skill directories. After updating the npm dependency,
+review local edits before running `npx tsculpt skills install --force` to replace
+bundled files. The installer leaves unrelated files alone. Installing the npm
+dependency itself does not change your agent settings.
 
 ## Usage
 
@@ -209,17 +232,17 @@ tsculpt dev -e myShape
 
 ### Mesh Operations
 
-- `mesh${a} - ${b}` - Boolean subtraction
-- `mesh${a} | ${b}` - Boolean union
-- `mesh${a} & ${b}` - Boolean intersection
+- ``mesh`${a} - ${b}` `` - Boolean subtraction
+- ``mesh`${a} | ${b}` `` - Boolean union
+- ``mesh`${a} & ${b}` `` - Boolean intersection
 - `hull(...meshes)` - Create convex hull
 
 ### Extrusions
 
-- `linearExtrude(contour, height)` - Linear extrusion
+- `linearExtrude(contour, { height })` - Linear extrusion
 - `rotateExtrude(contour)` - Rotational extrusion
-- `sweep(contour, path)` - Sweep along path
-- `loft(contours)` - Loft between contours
+- `sweep(pathFn)` - Build a path for `extrude`
+- `loft(polygon1, polygon2)` - Build a varying contour for `extrude`
 
 ## License
 

@@ -1,0 +1,4 @@
+interface:
+  display_name: "tSculpt Primitives"
+  short_description: "Size and position tsculpt solids"
+  default_prompt: "Use $tsculpt-primitives to size and position tsculpt solids in this project."

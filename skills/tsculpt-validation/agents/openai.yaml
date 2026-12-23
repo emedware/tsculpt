@@ -1,0 +1,4 @@
+interface:
+  display_name: "tSculpt Validation"
+  short_description: "Verify tsculpt geometry and dimensions"
+  default_prompt: "Use $tsculpt-validation to verify tsculpt geometry and dimensions in this project."

@@ -1,0 +1,4 @@
+interface:
+  display_name: "tSculpt Export"
+  short_description: "Compile and export tsculpt models"
+  default_prompt: "Use $tsculpt-export to compile and export tsculpt models in this project."

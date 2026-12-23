@@ -1,0 +1,4 @@
+interface:
+  display_name: "tSculpt Profiles"
+  short_description: "Extrude and revolve tsculpt profiles"
+  default_prompt: "Use $tsculpt-profiles to extrude and revolve tsculpt profiles in this project."

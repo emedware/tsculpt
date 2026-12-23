@@ -1,0 +1,4 @@
+interface:
+  display_name: "tSculpt Modeling"
+  short_description: "Build a model from a dimensional brief"
+  default_prompt: "Use $tsculpt-modeling to build a model from a dimensional brief in this project."
