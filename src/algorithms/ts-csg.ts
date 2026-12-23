@@ -71,13 +71,13 @@ async function ensureInitialized(): Promise<CsgModule> {
 			const req =
 				(globalThis as any).require ??
 				createRequire(
-					typeof __filename !== 'undefined' ? __filename : new URL(import.meta.url).pathname,
+					typeof __filename !== 'undefined' ? __filename : new URL(import.meta.url).pathname
 				)
 			const bytes = readFileSync(req.resolve('ts-csg-wasm/ts_csg_bg.wasm'))
 			await initFn({
 				module_or_path: bytes.buffer.slice(
 					bytes.byteOffset,
-					bytes.byteOffset + bytes.byteLength,
+					bytes.byteOffset + bytes.byteLength
 				) as ArrayBuffer,
 			} as never)
 		} else {
@@ -97,7 +97,9 @@ async function ensureInitialized(): Promise<CsgModule> {
 
 		return module
 	} catch (error) {
-		console.warn('ts-csg WASM not available, 3D booleans will use JSCAD fallback:', error)
+		// Selection happens at registration only: there is no runtime fallback to
+		// another backend here, so surface the failure instead of implying one.
+		console.warn('ts-csg WASM failed to initialize; 3D booleans will fail:', error)
 		throw error
 	}
 }
@@ -366,9 +368,11 @@ async function hull3(mesh1: AMesh, ...meshes: AMesh[]): Promise<AMesh> {
 	return new CsgResultMesh(result.vertices, result.faces)
 }
 
-// Pre-initialize on module load (non-blocking)
+// Pre-initialize on module load (non-blocking). Failures are swallowed here;
+// each boolean call retries and surfaces the initialization error (there is no
+// runtime fallback to another backend).
 ensureInitialized().catch(() => {
-	// Silently fail — DI will use JSCAD fallback
+	// Silently fail pre-init; the first boolean call retries and throws
 })
 
 export default {

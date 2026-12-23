@@ -1,5 +1,5 @@
 import type { AContour, AMesh, APolygon, AShape, Surface, Vector2, Vector3 } from '@tsculpt/types'
-import { MaybePromise, Resolved, maybeAwait } from './async'
+import { MaybePromise, Resolved, isPromiseLike, maybeAwait } from './async'
 export interface AlgorithmsDef {
 	union2(contour1: AContour, ...contours: AContour[]): AContour
 	intersect2(contour1: AContour, ...contours: AContour[]): AContour
@@ -26,7 +26,7 @@ export type Algorithms = ServiceMethods<AlgorithmsDef>
 
 type ServiceFunction = (...args: any[]) => MaybePromise<any>
 type DIService = Record<string, ServiceFunction>
-type Service = MaybePromise<DIService> | (() => MaybePromise<DIService>)
+export type Service = MaybePromise<DIService> | (() => MaybePromise<DIService>)
 
 const dependencies: Record<string, ServiceFunction> = {}
 const forwarders: Record<string, any> = {}
@@ -71,7 +71,15 @@ export function register(...services: Service[]) {
 		throw error
 	}
 	try {
-		services = services.map((service) => (typeof service === 'function' ? service() : service))
+		services = services.map((service) => {
+			const result = typeof service === 'function' ? service() : service
+			// Handle any rejection right away: if a later factory throws before
+			// maybeAwait attaches its own handlers, this promise would otherwise
+			// surface as an unhandled rejection. The real error still propagates
+			// through maybeAwait/fail below (or through the pending registration).
+			if (isPromiseLike(result)) result.then(undefined, () => {})
+			return result
+		})
 		const awaited = maybeAwait(services, (services) => {
 			// Validate every service BEFORE committing any dependency: a failed
 			// registration must leave no stale entries behind, or a corrected

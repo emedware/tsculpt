@@ -54,6 +54,8 @@ export default defineConfig({
 			resolvers: [PrimeVueResolver()],
 		}),
 		dependencyInject(
+			// Test environment: only the polygon/triangulation backends needed by
+			// computation unit tests plus the fakes — never a runtime entry point.
 			process.env.NODE_ENV === 'test' || process.env.VITEST
 				? ['ecmaPoly', 'earcut', ...TEST_ALGORITHMS]
 				: [...RUNTIME_ALGORITHMS]

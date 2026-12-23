@@ -140,13 +140,13 @@ async function ensureTsExtrudeInitialized(): Promise<TsExtrudeModule> {
 			const req =
 				(globalThis as any).require ??
 				createRequire(
-					typeof __filename !== 'undefined' ? __filename : new URL(import.meta.url).pathname,
+					typeof __filename !== 'undefined' ? __filename : new URL(import.meta.url).pathname
 				)
 			const bytes = readFileSync(req.resolve('ts-extrude-wasm/ts_extrude_bg.wasm'))
 			await initFn({
 				module_or_path: bytes.buffer.slice(
 					bytes.byteOffset,
-					bytes.byteOffset + bytes.byteLength,
+					bytes.byteOffset + bytes.byteLength
 				) as ArrayBuffer,
 			} as never)
 		} else {

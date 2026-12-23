@@ -9,23 +9,10 @@ import { serialize as serializeOBJ } from '@jscad/obj-serializer'
 import { serialize as serializeSTL } from '@jscad/stl-serializer'
 import { serialize as serializeSVG } from '@jscad/svg-serializer'
 import { serialize as serializeX3D } from '@jscad/x3d-serializer'
+import { algorithmModules } from '../algorithms/registry'
 import { type MeshType, type Vector3 } from '../core'
-import { registerOnce } from '../core/ts/algorithmOrder'
+import { registerRuntimeAlgorithms } from '../core/ts/algorithmOrder'
 import { resolveComputable } from '../core/ts/async'
-// Static algorithm imports, registered in documented preference order
-// (RUNTIME_ALGORITHMS in ../core/ts/algorithmPolicy.ts: ts-csg WASM
-// preferred, jscad fallback). These MUST be static imports here, not a
-// dynamic `import('../algorithms/' + name)`: the CLI is shipped as a
-// single esbuild CJS bundle, esbuild rewrites a literal dynamic import
-// into a bundle-module lookup keyed by the resolved path
-// ("../algorithms/ecmaPoly.ts"), so a computed extensionless specifier
-// fails at runtime with "Module not found in bundle".
-import clipper2 from '../algorithms/clipper2'
-import earcut from '../algorithms/earcut'
-import ecmaPoly from '../algorithms/ecmaPoly'
-import jscad from '../algorithms/jscad'
-import tsCsg from '../algorithms/ts-csg'
-import tsExtrude from '../algorithms/ts-extrude'
 
 // Use createRequire with __filename (will be transpiled correctly)
 const require = createRequire(__filename)
@@ -76,9 +63,9 @@ const serializers = {
 
 export async function compileMesh(filePath: string, options: CompileOptions): Promise<void> {
 	// Initialize geometry services with the same backend preference as the
-	// browser/worker (ts-csg WASM preferred, jscad fallback). Idempotent:
-	// repeated compiles in one process keep the first registration.
-	registerOnce(ecmaPoly, earcut, tsCsg, clipper2, tsExtrude, jscad)
+	// browser/worker (RUNTIME_ALGORITHMS over the shared registry: ts-csg WASM
+	// before jscad). Idempotent: repeated compiles keep the first registration.
+	registerRuntimeAlgorithms(algorithmModules)
 	const resolvedPath = resolve(process.cwd(), filePath)
 	const fileContent = await readFile(resolvedPath, 'utf-8')
 
@@ -182,8 +169,9 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
  * Point bare `tsculpt` / `tsculpt/core` module specifiers in transpiled
  * sculpt code at this bundle, so the sculpt file shares one DI instance
  * (and mesh classes) with the registration in compileMesh. `selfPath` is
- * this module's filename: the bundle path when bundled; under tsx (source
- * run) it is src/cli/compiler.ts, whose package entry is ../index.ts.
+ * this module's filename: a bundled CLI entry (CJS or ESM) points sculpts at
+ * itself; a TypeScript source entry under `src/cli/` points at its package
+ * source entry (`src/index.ts`), whose DI module is the one it also uses.
  *
  * Specifiers are located through the TypeScript AST — only the exact text
  * ranges of ImportDeclaration / ExportDeclaration / dynamic import() /
@@ -192,9 +180,10 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
  * (a regex replacement would corrupt them).
  */
 export function rewriteTsculptImports(code: string, selfPath: string, ts: TsModule): string {
-	const target = selfPath.endsWith('.cjs')
-		? pathToFileURL(selfPath).href
-		: pathToFileURL(resolve(dirname(selfPath), '..', 'index.ts')).href
+	const sourceEntry = selfPath.endsWith('.ts') || selfPath.endsWith('.tsx')
+	const target = sourceEntry
+		? pathToFileURL(resolve(dirname(selfPath), '..', 'index.ts')).href
+		: pathToFileURL(selfPath).href
 	const specifier = JSON.stringify(target)
 
 	const sourceFile = ts.createSourceFile(

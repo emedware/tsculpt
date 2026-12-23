@@ -378,7 +378,7 @@ export default async () => {
 		const wasm = (await import('clipper2-wasm/dist/es/clipper2z.js')) as any
 		const Clipper2ZFactory = wasm.default as Clipper2ZFactoryFunction
 
-		let wasmPath = '/clipper2z.wasm'
+		const wasmPath = '/clipper2z.wasm'
 		let wasmBinaryNode: ArrayBuffer | undefined
 		if (isNode) {
 			// Under Node (e.g. the bundled CLI), resolve the shipped wasm via
@@ -390,7 +390,7 @@ export default async () => {
 			const req =
 				(globalThis as any).require ??
 				createRequire(
-					typeof __filename !== 'undefined' ? __filename : new URL(import.meta.url).pathname,
+					typeof __filename !== 'undefined' ? __filename : new URL(import.meta.url).pathname
 				)
 			// Emscripten code here is web-targeted (ENVIRONMENT_IS_WEB): it loads
 			// the wasm via fetch(), which cannot read file:// URLs under Node.
@@ -399,7 +399,7 @@ export default async () => {
 			const wasmBytes = readFileSync(req.resolve('clipper2-wasm/dist/es/clipper2z.wasm'))
 			wasmBinaryNode = wasmBytes.buffer.slice(
 				wasmBytes.byteOffset,
-				wasmBytes.byteOffset + wasmBytes.byteLength,
+				wasmBytes.byteOffset + wasmBytes.byteLength
 			) as ArrayBuffer
 		}
 

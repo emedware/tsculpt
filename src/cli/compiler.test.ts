@@ -62,4 +62,22 @@ describe('rewriteTsculptImports (AST-based specifier rewriting)', () => {
 		const code = `import x from 'tsculpt-foo'\nimport y from '@tsculpt/core'`
 		expect(rewriteTsculptImports(code, SELF, ts)).toBe(code)
 	})
+
+	it('points a source-mode entry at the package source entry', () => {
+		const out = rewriteTsculptImports(
+			`import { box } from 'tsculpt'`,
+			'/pkg/src/cli/compiler.ts',
+			ts
+		)
+		expect(out).toBe('import { box } from "file:///pkg/src/index.ts"')
+	})
+
+	it('points sculpts at a non-CJS bundle at the bundle itself', () => {
+		const out = rewriteTsculptImports(
+			`import { box } from 'tsculpt'`,
+			'/pkg/dist/cli/index.bundle.mjs',
+			ts
+		)
+		expect(out).toBe('import { box } from "file:///pkg/dist/cli/index.bundle.mjs"')
+	})
 })

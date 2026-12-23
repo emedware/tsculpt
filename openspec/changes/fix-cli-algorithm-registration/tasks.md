@@ -1,5 +1,14 @@
 # Tasks
 
+> Status (2026-12-23): the CLI initialization and the sculpt import rewrite
+> landed in `8f8d3e5` under `unify-algorithm-registration` (`compileMesh` now
+> registers the runtime backends through the shared order, and
+> `rewriteTsculptImports` shares the bundle's DI instance). The bundled CLI
+> build now compiles boolean and extrusion sculpts (see the verification in
+> `unify-algorithm-registration/tasks.md`); the packaged (npm pack) install
+> check of a subtraction sculpt remains open, so the two changes are no longer
+> tracked as independent work.
+
 ## 1. Scoped implementation and regressions
 
 - [ ] 1.1 Add a regression exercising the observed failure in src/cli/compiler.ts and src/core/ts/di.ts. Verify the current behavior fails the stated scenario or demonstrates the coverage gap.

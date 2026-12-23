@@ -1,15 +1,12 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
+import { algorithmModules } from '../../algorithms/registry'
 import {
 	DOCUMENTED_BACKEND_PREFERENCE,
 	RUNTIME_ALGORITHMS,
 	TEST_ALGORITHMS,
-	isDuplicateRegistrationError,
-	selectBackendWinner,
 } from './algorithmOrder'
-import di, { DIError, register } from './di'
-
 // Registration is process-global in di.ts and cannot be reset, so each test
 // that needs a functioning registry runs in its own module instance.
 function freshDI() {
@@ -30,21 +27,18 @@ describe('documented backend preference (algorithm-selection)', () => {
 		expect(RUNTIME_ALGORITHMS).toEqual(DOCUMENTED_BACKEND_PREFERENCE)
 	})
 
-	it('first registration wins, so the earliest backend providing a capability wins', () => {
-		const winner = selectBackendWinner([
-			{ name: 'jscad', provides: ['union3'] },
-			{ name: 'ts-csg', provides: ['union3'] },
-		])
-		expect(winner).toBe('jscad') // illustrates the old worker/CLI order bug
-
-		const documented = selectBackendWinner(
-			[...RUNTIME_ALGORITHMS].map((name) => ({
-				name,
-				provides: name === 'ts-csg' || name === 'jscad' ? ['union3'] : [],
-			})),
-			'union3'
-		)
-		expect(documented).toBe('ts-csg')
+	it('the module registry provides exactly the runtime order, and ts-csg wins union3', () => {
+		expect(Object.keys(algorithmModules).sort()).toEqual([...RUNTIME_ALGORITHMS].sort())
+		const declares = (name: string) => Object.keys(algorithmModules[name as never] as object)
+		// Both equivalent 3D backends provide the capability the spec compares.
+		expect(declares('ts-csg')).toContain('union3')
+		expect(declares('jscad')).toContain('union3')
+		// First-wins: the earliest backend declaring the capability is the winner.
+		const winner = RUNTIME_ALGORITHMS.find((name) => {
+			const service = algorithmModules[name] as object
+			return 'union3' in service
+		})
+		expect(winner).toBe('ts-csg')
 	})
 
 	it('keeps fake test services out of the runtime order', () => {
@@ -52,36 +46,27 @@ describe('documented backend preference (algorithm-selection)', () => {
 		for (const fake of TEST_ALGORITHMS) expect(RUNTIME_ALGORITHMS).not.toContain(fake)
 	})
 
-	it('every runtime consumer uses the shared order instead of a hard-coded list', () => {
+	it('every runtime entry point registers through the shared order, not a hard-coded list', () => {
 		const root = join(__dirname, '../../..')
 		const read = (rel: string) => readFileSync(join(root, rel), 'utf-8')
 
-		const viteConfig = read('vite.config.ts')
-		const worker = read('src/worker/vite.worker.ts')
-		const cliDev = read('src/cli/commands/dev.ts')
-		const cliCompile = read('src/cli/compiler.ts')
-
-		for (const [file, source] of [
-			['vite.config.ts', viteConfig],
-			['src/worker/vite.worker.ts', worker],
-			['src/cli/commands/dev.ts', cliDev],
-		] as const) {
+		// Browser and CLI dev hand the order to the Vite DI plugin.
+		for (const file of ['vite.config.ts', 'src/cli/commands/dev.ts']) {
+			const source = read(file)
 			expect(source, file).toMatch(/RUNTIME_ALGORITHMS/)
 			expect(source, file).not.toMatch(
 				/\['ecmaPoly',\s*'earcut',\s*'(?:ts-csg|jscad|clipper2|ts-extrude)'/
 			)
-			expect(source, file).not.toMatch(/'(?:ts-csg|jscad)',\s*'(?:clipper2|jscad|ts-csg)'/)
 		}
-		// CLI compile must initialize geometry services through the same policy.
-		expect(cliCompile).toMatch(
-			/registerOnce\(ecmaPoly,\s*earcut,\s*tsCsg,\s*clipper2,\s*tsExtrude,\s*jscad\)/
-		) // static imports: no dynamic computed import (fails in esbuild bundle)
-		expect(cliCompile).toMatch(/rewriteTsculptImports/) // sculpt shares the bundle DI instance
-		expect(cliCompile).not.toMatch(/import\(`\.\.\/algorithms\//)
-		// Worker imports the shared registrar rather than hand-listing services
-		// (which previously put jscad before tsCsg).
-		expect(worker).toMatch(/registerOnce\(ecmaPoly,\s*earcut,\s*tsCsg/) // shared order: ts-csg before jscad
-		expect(worker).not.toMatch(/register\(ecmaPoly,\s*earcut,\s*jscad/)
+		// Worker and bundled CLI iterate the shared order over the registry; a
+		// positional register() call here is what previously put jscad first.
+		for (const file of ['src/worker/vite.worker.ts', 'src/cli/compiler.ts']) {
+			const source = read(file)
+			expect(source, file).toMatch(/registerRuntimeAlgorithms\(algorithmModules\)/)
+			expect(source, file).not.toMatch(
+				/register(?:Once)?\(\s*(?:ecmaPoly|earcut|tsCsg|clipper2|tsExtrude|jscad)/
+			)
+		}
 	})
 })
 
@@ -144,28 +129,31 @@ describe('register() duplicate initialization', () => {
 		expect(() => (algos as never as Record<string, () => unknown>).hull3()).toThrow(mod.DIError)
 	})
 
-	it('recognises only the duplicate-registration DIError', () => {
-		expect(isDuplicateRegistrationError(new DIError('Registration already in progress'))).toBe(true)
-		expect(isDuplicateRegistrationError(new DIError('Function x not found in service'))).toBe(false)
-		expect(isDuplicateRegistrationError(new Error('Registration already in progress'))).toBe(false)
-		expect(isDuplicateRegistrationError('Registration already in progress')).toBe(false)
-	})
-
 	it('throws when no registration has happened', async () => {
 		vi.resetModules()
 		const mod = await import('./di')
 		expect(() => mod.default().union3()).toThrow(mod.DIError)
 	})
 
-	it('the shared runtime registrar tolerates a preceding register()', async () => {
+	it('the shared registrar tolerates a preceding register() and stays idempotent', async () => {
 		const mod = await freshDI()
 		const { registerRuntimeAlgorithms } = await import('./algorithmOrder')
 		// The shared registrar itself must tolerate being called after register().
 		mod.register({ union3: () => 'wasm' as never })
-		await expect(
-			registerRuntimeAlgorithms(async () => ({ union3: () => 'jscad' as never }))
-		).resolves.toBeUndefined()
+		const modules = Object.fromEntries(
+			RUNTIME_ALGORITHMS.map((name) => [name, { union3: () => 'jscad' as never }])
+		) as never
+		expect(() => registerRuntimeAlgorithms(modules)).not.toThrow()
+		expect(() => registerRuntimeAlgorithms(modules)).not.toThrow()
 		expect(mod.default().union3()).toBe('wasm')
+	})
+
+	it('refuses a runtime order naming a backend with no module', async () => {
+		const mod = await freshDI()
+		const { registerRuntimeAlgorithms } = await import('./algorithmOrder')
+		const partial = { ecmaPoly: { union3: () => 'wasm' as never } } as never
+		expect(() => registerRuntimeAlgorithms(partial)).toThrow(mod.DIError)
+		expect(() => registerRuntimeAlgorithms(partial)).toThrow(/earcut/)
 	})
 
 	it('a failed registration leaves no stale dependencies for a corrected retry', async () => {
@@ -199,5 +187,38 @@ describe('register() duplicate initialization', () => {
 		// Registry was left unregistered, so a corrected retry succeeds.
 		mod.register({ union3: () => 'wasm' as never })
 		expect(mod.default().union3()).toBe('wasm')
+	})
+
+	it('a duplicate register() while pending is a no-op and keeps the first winner', async () => {
+		const mod = await freshDI()
+		let resolvePending!: (service: { union3: () => never }) => void
+		const pending = new Promise<{ union3: () => never }>((resolve) => {
+			resolvePending = resolve
+		})
+		mod.register(pending as never)
+		expect(() => mod.register({ union3: () => 'second' as never })).not.toThrow()
+		resolvePending({ union3: () => 'first' as never })
+		await expect(mod.default().union3()).resolves.toBe('first')
+	})
+
+	it('an async resolved invalid service resets registration and can be retried', async () => {
+		const mod = await freshDI()
+		mod.register(Promise.resolve(null as never))
+		// A forwarder issued while registration is pending sees the validation error.
+		await expect(mod.default().union3()).rejects.toThrow(mod.DIError)
+		mod.register({ union3: () => 'corrected' as never })
+		expect(mod.default().union3()).toBe('corrected')
+	})
+
+	it('does not leave an unhandled rejection when a later factory throws', async () => {
+		const mod = await freshDI()
+		const rejected = Promise.reject(new Error('async init failed'))
+		expect(() =>
+			mod.register(rejected as never, () => {
+				throw new Error('factory failed')
+			})
+		).toThrow('factory failed')
+		mod.register({ union3: () => 'corrected' as never })
+		expect(mod.default().union3()).toBe('corrected')
 	})
 })

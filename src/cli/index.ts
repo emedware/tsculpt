@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { pathToFileURL } from 'node:url'
 import { Command } from 'commander'
 import { compileCommand } from './commands/compile'
 import { devCommand } from './commands/dev'
@@ -17,10 +18,11 @@ program.addCommand(compileCommand)
 program.addCommand(devCommand)
 program.addCommand(skillsCommand)
 
-// The npm wrapper handles symlinked bins. Importing the bundle from a sculpt
-// file must never parse the arguments a second time.
+// The npm wrapper parses its own invocation (and handles symlinked bins).
+// Importing the bundle from a sculpt file must never parse argv a second time.
+const entryUrl = process.argv[1] ? pathToFileURL(process.argv[1]).href : undefined
 if (
 	(typeof require !== 'undefined' && typeof module !== 'undefined' && require.main === module) ||
-	import.meta.url === `file://${process.argv[1]}`
+	(entryUrl !== undefined && import.meta.url === entryUrl)
 )
 	program.parse()

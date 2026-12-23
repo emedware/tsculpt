@@ -88,17 +88,22 @@ ecmaPoly → earcut → ts-csg → clipper2 → ts-extrude → jscad
 
 Registration is first-wins per capability, so for 3D booleans
 (`union3`/`intersect3`/`subtract3`/`hull3`) the **ts-csg WASM backend is
-preferred** and JSCAD is registered only as a fallback. Previously the
-worker and CLI listed JSCAD before ts-csg, so they silently used JSCAD
-while the browser used ts-csg WASM; this is now unified. Fake test
-services (`op3.tester`, `op2.tester`) are used only by computation unit
-tests and never appear in a runtime order.
+selected** and JSCAD, last in the order, contributes only the capabilities
+nothing earlier provides. Note that this is a registration-time preference,
+not a runtime fallback: if ts-csg WASM fails to initialize, the boolean
+call fails — JSCAD is not called in its place. Fake test services
+(`op3.tester`, `op2.tester`) are used only by computation unit tests and
+never appear in a runtime order.
+
+The order is consumed, not copied: the browser and `tsculpt dev` pass
+`RUNTIME_ALGORITHMS` to the Vite DI plugin, and the worker and the bundled
+CLI compiler iterate it over a name-keyed registry (`src/algorithms/registry.ts`).
 
 Calling the registration more than once in a process (e.g. duplicate
 worker/browser injection, or repeated CLI compiles) is idempotent: the
 first registration wins and later calls are no-ops. Unrelated DI failures
-are not swallowed — an invalid first registration still raises an error
-and can be retried.
+are not swallowed — a first registration that throws or rejects commits
+nothing and can be retried.
 
 ### CLI Commands
 

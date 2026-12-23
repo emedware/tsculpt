@@ -3,14 +3,9 @@ import type { SourceFiles } from '@client/lib/source'
 import { type Module, parameterizedExports } from '@meta'
 import { AMesh, GenerationParameters, ParametersConfig } from '@tsculpt'
 import { withGlobals } from '@tsculpt/globals'
+import { registerRuntimeAlgorithms } from '@tsculpt/ts/algorithmOrder'
 import { MaybeComputable, resolveComputable } from '@tsculpt/ts/async'
-import { registerOnce } from '@tsculpt/ts/algorithmOrder'
-import clipper2 from '../algorithms/clipper2'
-import earcut from '../algorithms/earcut'
-import ecmaPoly from '../algorithms/ecmaPoly'
-import jscad from '../algorithms/jscad'
-import tsCsg from '../algorithms/ts-csg'
-import tsExtrude from '../algorithms/ts-extrude'
+import { algorithmModules } from '../algorithms/registry'
 import { MeshPack, packMesh } from '../client/lib/pack'
 import expose from './workerRef'
 
@@ -52,9 +47,9 @@ self.addEventListener('unhandledrejection', (event: PromiseRejectionEvent) => {
 
 // Explicit DI registration for the worker — the virtual:di-registrations
 // module cannot resolve inside esbuild-bundled ?worker imports.
-// Order must match RUNTIME_ALGORITHMS in @tsculpt/ts/algorithmOrder
-// (WASM ts-csg before JSCAD fallback); register() is first-wins per capability.
-registerOnce(ecmaPoly, earcut, tsCsg, clipper2, tsExtrude, jscad)
+// The shared registrar iterates RUNTIME_ALGORITHMS over the name-keyed
+// registry (WASM ts-csg before JSCAD); register() is first-wins per capability.
+registerRuntimeAlgorithms(algorithmModules)
 
 const actualPath = (path: string) => `/${path}.sculpt.ts`
 const logicalPath = (path: string) => path.match(/^\/(.*)\.sculpt\.ts$/)?.[1]
