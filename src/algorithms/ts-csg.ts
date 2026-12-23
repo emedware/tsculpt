@@ -1,5 +1,6 @@
 import { Algorithms } from '@tsculpt/ts/di'
 import { type AMesh, IntermediateMesh, type MeshSpecification, Vector3 } from '@tsculpt/types'
+import jscad from './jscad'
 
 /**
  * Factory function type for ts-csg-wasm module initialization
@@ -56,9 +57,43 @@ let module: CsgModule = null!
 /**
  * Lazy-initialize the WASM module
  */
-async function ensureInitialized(): Promise<CsgModule> {
-	if (module) return module
+/**
+ * Cached initialization attempt. The module is initialized at most once per
+ * process: concurrent and later callers share this promise (and its outcome),
+ * so a successful init is never repeated and a failed init latches the fallback
+ * instead of being retried on every boolean call.
+ */
+let initPromise: Promise<CsgModule | null> | null = null
+let fallbackWarned = false
 
+function warnFallbackOnce(error: unknown) {
+	if (fallbackWarned) return
+	fallbackWarned = true
+	console.warn(
+		'ts-csg WASM failed to initialize; falling back to JSCAD for 3D booleans:',
+		error
+	)
+}
+
+/**
+ * Initialize the WASM module, resolving to `null` (rather than rejecting) when
+ * initialization or loading fails. Geometry computation errors are not raised
+ * here — they happen later, in the boolean ops — so they are never masked as
+ * initialization failures and never trigger the fallback.
+ */
+async function ensureInitialized(): Promise<CsgModule | null> {
+	if (module) return module
+	initPromise ??= initialize().then(
+		(initialized) => initialized,
+		(error: unknown) => {
+			warnFallbackOnce(error)
+			return null
+		}
+	)
+	return initPromise
+}
+
+async function initialize(): Promise<CsgModule> {
 	try {
 		const wasmModule = (await import('ts-csg-wasm')) as unknown as CsgWasmModule
 		const initFn = wasmModule.default as CsgFactoryFunction
@@ -97,9 +132,8 @@ async function ensureInitialized(): Promise<CsgModule> {
 
 		return module
 	} catch (error) {
-		// Selection happens at registration only: there is no runtime fallback to
-		// another backend here, so surface the failure instead of implying one.
-		console.warn('ts-csg WASM failed to initialize; 3D booleans will fail:', error)
+		// Initialization/loading only (compute errors surface later, in the ops).
+		// `ensureInitialized` converts this into the latched JSCAD fallback.
 		throw error
 	}
 }
@@ -307,19 +341,28 @@ async function booleanReduce(
 }
 
 // ── DI algorithm implementations ──
+//
+// Explicit backend dispatch: the registered ts-csg service prefers the WASM
+// module (selected first by `RUNTIME_ALGORITHMS`), and falls back to JSCAD
+// only when WASM initialization/loading failed (`ensureInitialized` resolved
+// `null`). Errors thrown by the WASM ops themselves are geometry computation
+// errors: they propagate to the caller and never reroute to JSCAD.
 
 async function union3(mesh1: AMesh, ...meshes: AMesh[]): Promise<AMesh> {
 	const mod = await ensureInitialized()
+	if (mod === null) return jscad.union3(mesh1, ...meshes)
 	return booleanReduce([mesh1, ...meshes], mod.csg_union)
 }
 
 async function intersect3(mesh1: AMesh, ...meshes: AMesh[]): Promise<AMesh> {
 	const mod = await ensureInitialized()
+	if (mod === null) return jscad.intersect3(mesh1, ...meshes)
 	return booleanReduce([mesh1, ...meshes], mod.csg_intersect)
 }
 
 async function subtract3(mesh1: AMesh, mesh2: AMesh): Promise<AMesh> {
 	const mod = await ensureInitialized()
+	if (mod === null) return jscad.subtract3(mesh1, mesh2)
 	const a = ameshToArrays(mesh1)
 	const b = ameshToArrays(mesh2)
 	const result = mod.csg_subtract(a.vertices, a.faces, b.vertices, b.faces)
@@ -349,6 +392,7 @@ async function subtract3(mesh1: AMesh, mesh2: AMesh): Promise<AMesh> {
 
 async function hull3(mesh1: AMesh, ...meshes: AMesh[]): Promise<AMesh> {
 	const mod = await ensureInitialized()
+	if (mod === null) return jscad.hull3(mesh1, ...meshes)
 
 	if (meshes.length === 0) {
 		const single = ameshToArrays(mesh1)
@@ -368,12 +412,10 @@ async function hull3(mesh1: AMesh, ...meshes: AMesh[]): Promise<AMesh> {
 	return new CsgResultMesh(result.vertices, result.faces)
 }
 
-// Pre-initialize on module load (non-blocking). Failures are swallowed here;
-// each boolean call retries and surfaces the initialization error (there is no
-// runtime fallback to another backend).
-ensureInitialized().catch(() => {
-	// Silently fail pre-init; the first boolean call retries and throws
-})
+// Pre-initialize on module load (non-blocking). Initialization is cached, so
+// this attempt is also the one every boolean call shares: on failure it
+// latches the one-time warning and the JSCAD fallback instead of retrying.
+void ensureInitialized()
 
 export default {
 	union3,

@@ -63,9 +63,13 @@ Fake services used by computation unit tests (`TEST_ALGORITHMS`: `op3.tester`,
 ### Requirement: Backend selection happens only at registration
 
 A backend that fails at call time SHALL surface its error to the caller. A later
-backend in the order SHALL NOT be used as a runtime fallback.
+backend in the order SHALL NOT be used as a runtime fallback, with one exception:
+when the `ts-csg` WASM module cannot load or initialize, the 3D operations
+(`union3`, `intersect3`, `subtract3`, `hull3`) dispatch to JSCAD under the
+`algorithm-fallback` capability, implemented inside the ts-csg service rather
+than by DI re-selection.
 
 #### Scenario: ts-csg WASM initialization failure
 
 - **WHEN** `ts-csg` WASM fails to initialize at call time
-- **THEN** the boolean call rejects and no other backend is invoked (runtime fallback is out of scope for this change; see `fix-algorithm-fallback`)
+- **THEN** the operation executes using JSCAD per the `algorithm-fallback` capability, with a single diagnostic identifying the fallback

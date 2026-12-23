@@ -6,8 +6,10 @@
  *
  * `register()` in `./di` is first-wins per capability, so this order *is*
  * the backend preference: WASM `ts-csg` is selected for 3D booleans and
- * `jscad`, last, supplies only capabilities nothing earlier provides. This is
- * a registration-time preference, not a runtime fallback. Browser, worker,
+ * `jscad`, last, supplies only capabilities nothing earlier provides. The
+ * one runtime fallback (ts-csg WASM init failure → JSCAD dispatch inside the
+ * ts-csg service) is implemented in `src/algorithms/ts-csg.ts`, not here.
+ * Browser, worker,
  * and CLI must all consume this list — hand-listing it previously put `jscad`
  * first in worker/CLI.
  *

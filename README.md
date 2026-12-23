@@ -89,9 +89,14 @@ ecmaPoly → earcut → ts-csg → clipper2 → ts-extrude → jscad
 Registration is first-wins per capability, so for 3D booleans
 (`union3`/`intersect3`/`subtract3`/`hull3`) the **ts-csg WASM backend is
 selected** and JSCAD, last in the order, contributes only the capabilities
-nothing earlier provides. Note that this is a registration-time preference,
-not a runtime fallback: if ts-csg WASM fails to initialize, the boolean
-call fails — JSCAD is not called in its place. Fake test services
+nothing earlier provides. There is one explicit runtime fallback, inside the
+ts-csg service: if the WASM module cannot be loaded or initialized, the
+boolean is dispatched to JSCAD instead, a single `console.warn` diagnostic
+(`ts-csg WASM failed to initialize; falling back to JSCAD for 3D booleans`)
+identifies the fallback, and the failure is latched for the rest of the
+process (initialization is attempted once and cached). Errors thrown by the
+WASM boolean computation itself are *not* initialization failures: they
+propagate to the caller and do not reroute to JSCAD. Fake test services
 (`op3.tester`, `op2.tester`) are used only by computation unit tests and
 never appear in a runtime order.
 

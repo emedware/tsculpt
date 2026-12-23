@@ -1,4 +1,4 @@
-1	unify-algorithm-registration	Establish consistent backend selection first.
+V	unify-algorithm-registration	Establish consistent backend selection first.
 2	fix-algorithm-fallback	Make unavailable WASM recover through JSCAD.
 3	fix-cli-algorithm-registration	Connect CLI compilation to the shared initialization.
 4	add-geometry-integration-tests	Establish real-backend checks before changing geometry algorithms.
