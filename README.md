@@ -309,6 +309,24 @@ tsculpt dev -e myShape
 - ``mesh`${a} & ${b}` `` - Boolean intersection
 - `hull(...meshes)` - Create convex hull
 
+### Transforms
+
+- `mesh.rotateX(angle)` / `rotateY(angle)` / `rotateZ(angle)` - Rotate around a coordinate axis by `angle` radians (right-hand rule)
+- `mesh.rotate(axis, angle?)` - Rotate around an arbitrary `axis` (a `Vector3`)
+- `mesh.translate(vector)`, `mesh.scale(factor)`, `mesh.transform(matrix)` - Translate, scale, apply a `Matrix4`
+
+`rotate(axis, angle)` follows the right-hand rule around the supplied axis
+direction. For example, `mesh.rotate(v3(-1, 0, 0), a)` is equivalent to
+`mesh.rotateX(-a)`. When `angle` is omitted, the vector length supplies
+the angle in radians and the vector direction supplies the axis.
+For example, `mesh.rotate(v3(0, 0, -1.5))` rotates around Z by -1.5
+radians. A zero axis leaves the mesh unchanged, including when an explicit
+angle is given.
+
+Earlier versions treated rotations around the negative X, Y, and Z axes
+as rotations around the corresponding positive axes. Sculpts that rely on
+the old behavior can preserve it by passing the positive coordinate axis.
+
 ### Extrusions
 
 - `linearExtrude(contour, { height })` - Linear extrusion

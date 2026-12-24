@@ -35,6 +35,22 @@ describe('Transformation Methods', () => {
 			}
 		})
 
+		it.each([Number.MIN_VALUE, 1e-200, Number.MAX_VALUE])(
+			'preserves a diagonal axis direction at scale %s',
+			(scale) => {
+				const mesh = createTestMesh()
+				const angle = Math.PI / 3
+				expect(mesh.rotate(v3(-scale, scale, 0), angle).vectors).toEqual(
+					mesh.rotate(v3(-1, 1, 0), angle).vectors
+				)
+			}
+		)
+
+		it('uses the signed component for a large axis-aligned rotation vector', () => {
+			const mesh = createTestMesh()
+			expect(mesh.rotate(v3(-1e200, 0, 0)).vectors).toEqual(mesh.rotateX(-1e200).vectors)
+		})
+
 		it('should apply custom transformation matrix', () => {
 			const sourceMesh = createTestMesh()
 			const translationMatrix = new Matrix4(
@@ -188,6 +204,74 @@ describe('Transformation Methods', () => {
 			expect(rotated2).toBeInstanceOf(AMesh)
 			// Both should produce the same result
 			expect(rotated1.vectors).toEqual(rotated2.vectors)
+		})
+
+		it('rotate around (-1, 0, 0) by a equals rotateX(-a)', () => {
+			const sourceMesh = createTestMesh()
+			const angle = Math.PI / 3
+			const rotated = sourceMesh.rotate(v3(-1, 0, 0), angle)
+			const expected = sourceMesh.rotateX(-angle)
+
+			expect(rotated.vectors.length).toBe(expected.vectors.length)
+			for (let i = 0; i < expected.vectors.length; i++) {
+				expect(rotated.vectors[i][0]).toBeCloseTo(expected.vectors[i][0])
+				expect(rotated.vectors[i][1]).toBeCloseTo(expected.vectors[i][1])
+				expect(rotated.vectors[i][2]).toBeCloseTo(expected.vectors[i][2])
+			}
+		})
+
+		it('rotate around negative Y and Z axes negates the angle', () => {
+			const sourceMesh = createTestMesh()
+			const angle = Math.PI / 4
+
+			const rotatedY = sourceMesh.rotate(v3(0, -1, 0), angle)
+			const expectedY = sourceMesh.rotateY(-angle)
+			const rotatedZ = sourceMesh.rotate(v3(0, 0, -1), angle)
+			const expectedZ = sourceMesh.rotateZ(-angle)
+
+			for (let i = 0; i < expectedY.vectors.length; i++) {
+				expect(rotatedY.vectors[i][0]).toBeCloseTo(expectedY.vectors[i][0])
+				expect(rotatedY.vectors[i][1]).toBeCloseTo(expectedY.vectors[i][1])
+				expect(rotatedY.vectors[i][2]).toBeCloseTo(expectedY.vectors[i][2])
+				expect(rotatedZ.vectors[i][0]).toBeCloseTo(expectedZ.vectors[i][0])
+				expect(rotatedZ.vectors[i][1]).toBeCloseTo(expectedZ.vectors[i][1])
+				expect(rotatedZ.vectors[i][2]).toBeCloseTo(expectedZ.vectors[i][2])
+			}
+		})
+
+		it('rotate with omitted angle applies the axis sign to its magnitude', () => {
+			const sourceMesh = createTestMesh()
+
+			// Rotation-vector semantics: the axis magnitude is the angle, so a
+			// negative axis component rotates by the negated magnitude.
+			const rotatedX = sourceMesh.rotate(v3(-Math.PI / 2, 0, 0))
+			const expectedX = sourceMesh.rotateX(-Math.PI / 2)
+			const rotatedZ = sourceMesh.rotate(v3(0, 0, -1.5))
+			const expectedZ = sourceMesh.rotateZ(-1.5)
+
+			expect(rotatedX.vectors).toEqual(expectedX.vectors)
+			expect(rotatedZ.vectors).toEqual(expectedZ.vectors)
+		})
+
+		it('rotate around a zero axis is the identity', () => {
+			const sourceMesh = createTestMesh()
+
+			const withAngle = sourceMesh.rotate(v3(0, 0, 0), Math.PI / 2)
+			const withoutAngle = sourceMesh.rotate(v3(0, 0, 0))
+
+			expect(withAngle.vectors).toEqual(sourceMesh.vectors)
+			expect(withoutAngle.vectors).toEqual(sourceMesh.vectors)
+		})
+
+		it('rotate around a tiny nonzero axis applies the explicit angle', () => {
+			const sourceMesh = createTestMesh()
+
+			// 1e-200 squares to 0 in doubles, so a magnitude-based zero check
+			// (axis.size) would misclassify this axis as zero and skip the turn.
+			const rotated = sourceMesh.rotate(v3(1e-200, 0, 0), Math.PI / 2)
+			const expected = sourceMesh.rotateX(Math.PI / 2)
+
+			expect(rotated.vectors).toEqual(expected.vectors)
 		})
 
 		it('should apply custom transformation matrix', () => {

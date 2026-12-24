@@ -88,31 +88,36 @@ export abstract class AMesh {
 		return this.transform(rotationMatrix)
 	}
 
+	/**
+	 * Rotate around `axis` by `angle` radians (right-hand rule).
+	 *
+	 * The axis direction matters: rotating around (-1, 0, 0) by `a` is the
+	 * same as `rotateX(-a)` — the normalized axis sign is applied to the
+	 * angle. When `angle` is omitted, the rotation-vector convention
+	 * applies: the axis magnitude is the angle (`rotate(v3(0, 0, -1.5))`
+	 * rotates around Z by -1.5), with the axis sign negating it. A zero
+	 * axis has no direction and rotates by nothing (identity), regardless
+	 * of any explicit angle.
+	 */
 	rotate(axis: Vector3, angle?: number): AMesh {
-		// If no angle provided, use the length of the axis vector
-		const rotationAngle = angle ?? axis.size
+		const { x: ax, y: ay, z: az } = axis
+		if (ax === 0 && ay === 0 && az === 0) return this
 
-		// Special case: if axis is [0, 0, z], use rotateZ
-		if (axis.x === 0 && axis.y === 0 && axis.z !== 0) {
-			return this.rotateZ(rotationAngle)
-		}
+		// A single component already contains the signed rotation-vector angle.
+		if (ax === 0 && ay === 0) return this.rotateZ(angle === undefined ? az : Math.sign(az) * angle)
+		if (ay === 0 && az === 0) return this.rotateX(angle === undefined ? ax : Math.sign(ax) * angle)
+		if (ax === 0 && az === 0) return this.rotateY(angle === undefined ? ay : Math.sign(ay) * angle)
 
-		// Special case: if axis is [x, 0, 0], use rotateX
-		if (axis.x !== 0 && axis.y === 0 && axis.z === 0) {
-			return this.rotateX(rotationAngle)
-		}
-
-		// Special case: if axis is [0, y, 0], use rotateY
-		if (axis.x === 0 && axis.y !== 0 && axis.z === 0) {
-			return this.rotateY(rotationAngle)
-		}
-
-		// General case: rotate around arbitrary axis using Rodrigues' rotation formula
-		// Normalize the axis
-		const normalizedAxis = axis.normalized
-		const x = normalizedAxis.x
-		const y = normalizedAxis.y
-		const z = normalizedAxis.z
+		// Scale first so even subnormal or very large axes retain their direction.
+		const scale = Math.max(Math.abs(ax), Math.abs(ay), Math.abs(az))
+		const scaledX = ax / scale
+		const scaledY = ay / scale
+		const scaledZ = az / scale
+		const length = Math.hypot(scaledX, scaledY, scaledZ)
+		const x = scaledX / length
+		const y = scaledY / length
+		const z = scaledZ / length
+		const rotationAngle = angle ?? scale * length
 
 		const cos = Math.cos(rotationAngle)
 		const sin = Math.sin(rotationAngle)
