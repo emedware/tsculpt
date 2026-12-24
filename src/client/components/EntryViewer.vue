@@ -119,17 +119,14 @@ const printabilitySummary: Record<Printability, string> = {
 	'not-watertight':
 		'This mesh is NOT watertight — it has holes. The slicer may fail or produce unexpected results.',
 	'non-manifold': 'This mesh has non-manifold edges. 3D printing will likely fail.',
+	'inconsistent-orientation':
+		'This mesh has inconsistently oriented faces (neighbouring faces traverse a shared edge in the same direction). 3D printing will likely fail.',
 	degenerate: 'This mesh is degenerate. It cannot be 3D printed.',
 }
 
 function printabilityWarning(stats: GeometryStats): string {
 	if (stats.printability === 'printable') return ''
-	if (stats.printability === 'degenerate' && stats.signedVolume < 0) {
-		return 'This mesh appears to be inside-out (negative signed volume). Try Repair before exporting.'
-	}
-	if (stats.printability === 'degenerate') {
-		return 'This mesh has zero or near-zero volume. It cannot be 3D printed.'
-	}
+	if (stats.printability === 'degenerate') return stats.issues.join(' ')
 	return printabilitySummary[stats.printability]
 }
 

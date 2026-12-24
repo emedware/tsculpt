@@ -327,6 +327,47 @@ Earlier versions treated rotations around the negative X, Y, and Z axes
 as rotations around the corresponding positive axes. Sculpts that rely on
 the old behavior can preserve it by passing the positive coordinate axis.
 
+### Mesh analysis
+
+`mesh.analyze()` / `analyzeGeometry(mesh)` returns `GeometryStats`: bounding
+box, surface area, signed/total volume, watertight/manifold flags, a
+`printability` status, and precise `issues` diagnostics.
+
+`printability` is one of `'printable'`, `'not-watertight'`, `'non-manifold'`,
+`'inconsistent-orientation'`, or `'degenerate'`. Before classifying a mesh as
+printable, analysis checks — locally, independently of total signed volume —
+that neighbouring faces traverse every shared edge in opposite directions
+(`isConsistentOrientation` / `inconsistentOrientationEdges`; only edges
+shared by exactly two faces count, non-manifold edges are reported via
+`nonManifoldEdges`), and rejects meshes with out-of-range face indices
+(`invalidIndices`), non-finite vertex coordinates (`nonFiniteVertices`), or
+zero-area faces (`degenerateFaces`). Zero-area is judged scale-independently
+(edge collinearity), so valid small triangles — e.g. a closed cube of side
+0.0005 — remain printable. For an otherwise closed, manifold mesh a local
+winding conflict takes precedence over the signed-volume check, since
+translating such a mesh can flip its (origin-dependent) signed volume
+without changing the conflict.
+Faces with invalid indices, non-finite coordinates, or zero area are excluded from area/volume/edge totals and reported in
+`issues`; invalid/non-finite/zero-area data maps to the existing
+`'degenerate'` status. For example, a closed cube with one reversed triangle
+still has positive signed volume (6.667 for an origin-centred cube of side 2) but
+is now reported as `inconsistent-orientation` instead of `printable`:
+
+```ts
+const stats = cubeWithOneReversedFace.analyze()
+stats.printability // 'inconsistent-orientation'
+stats.isConsistentOrientation // false
+stats.inconsistentOrientationEdges // 3
+stats.issues // ['inconsistent orientation: 3 edge(s) traversed in the same direction by neighbouring faces']
+```
+
+Compatibility: meshes with any of the defects above previously reported
+`'printable'` (or were silently partially skipped) and now report
+`'inconsistent-orientation'` / `'degenerate'` with diagnostics in `issues`.
+Existing status values are otherwise preserved; a fully inside-out mesh
+still reports `'degenerate'`. Validation does not exhaustively detect
+self-intersecting geometry (e.g. folded-over triangles sharing no edges).
+
 ### Extrusions
 
 - `linearExtrude(contour, { height })` - Linear extrusion

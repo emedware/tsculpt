@@ -83,13 +83,15 @@ const printabilityLabels: Record<string, string> = {
 	printable: '\u2705 Printable',
 	'not-watertight': '\u26A0\uFE0F Not watertight (has holes)',
 	'non-manifold': '\u26A0\uFE0F Non-manifold edges',
-	degenerate: '\u274C Degenerate (zero/negative volume)',
+	'inconsistent-orientation': '\u26A0\uFE0F Inconsistent orientation (reversed faces)',
+	degenerate: '\u274C Degenerate mesh',
 }
 
 const printabilityClasses: Record<string, string> = {
 	printable: 'status-ok',
 	'not-watertight': 'status-warning',
 	'non-manifold': 'status-warning',
+	'inconsistent-orientation': 'status-warning',
 	degenerate: 'status-error',
 }
 
@@ -152,6 +154,34 @@ const statistics = computed(() => {
 		entries.push({
 			field: 'non-manifold edges',
 			value: stats.nonManifoldEdges,
+			cssClass: 'status-error',
+		})
+	}
+	if (!stats.isConsistentOrientation) {
+		entries.push({
+			field: 'inconsistent orientation edges',
+			value: stats.inconsistentOrientationEdges,
+			cssClass: 'status-warning',
+		})
+	}
+	if (stats.degenerateFaces > 0) {
+		entries.push({
+			field: 'degenerate faces',
+			value: stats.degenerateFaces,
+			cssClass: 'status-error',
+		})
+	}
+	if (stats.invalidIndices > 0) {
+		entries.push({
+			field: 'invalid face indices',
+			value: stats.invalidIndices,
+			cssClass: 'status-error',
+		})
+	}
+	if (stats.nonFiniteVertices > 0) {
+		entries.push({
+			field: 'non-finite vertices',
+			value: stats.nonFiniteVertices,
 			cssClass: 'status-error',
 		})
 	}

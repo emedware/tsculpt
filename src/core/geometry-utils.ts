@@ -4,12 +4,32 @@ import { epsilon } from './math'
 
 /**
  * Printability status of a mesh.
- * - 'printable': watertight, manifold, positive volume — ready for 3D printing
+ * - 'printable': watertight, manifold, consistently oriented, positive volume — ready for 3D printing
  * - 'not-watertight': at least one edge is shared by ≠2 faces — has holes
  * - 'non-manifold': at least one edge shared by >2 faces — self-intersections or flaps
- * - 'degenerate': zero or negative volume — flat or inside-out
+ * - 'inconsistent-orientation': at least one pair of faces sharing an edge
+ *   traverse it in the same direction (e.g. one reversed triangle in an
+ *   otherwise closed cube) — detected locally and given precedence over the
+ *   signed-volume check for an otherwise closed, manifold mesh (translating
+ *   such a cube can flip its signed volume without changing the winding
+ *   conflicts). Reported only for otherwise manifold meshes.
+ * - 'degenerate': zero or negative volume, empty, or a face with an invalid
+ *   index, a non-finite vertex coordinate, or zero area — flat or inside-out.
+ *   Zero-area is judged scale-independently (collinearity of the face edges),
+ *   so valid small triangles are not discarded by an absolute-area cutoff.
+ *
+ * Individual invalid/non-finite/zero-area faces are skipped for the
+ * area/volume/edge totals and counted in {@link GeometryStats.issues}
+ * diagnostics instead of being silently dropped. Self-intersecting
+ * geometry (folded-over triangles that share no edges) is not exhaustively
+ * detected.
  */
-export type Printability = 'printable' | 'not-watertight' | 'non-manifold' | 'degenerate'
+export type Printability =
+	| 'printable'
+	| 'not-watertight'
+	| 'non-manifold'
+	| 'inconsistent-orientation'
+	| 'degenerate'
 
 /**
  * Geometry statistics and analysis
@@ -37,6 +57,28 @@ export interface GeometryStats {
 	boundaryEdges: number
 	/** Number of non-manifold edges (edges shared by >2 faces) */
 	nonManifoldEdges: number
+	/**
+	 * Local winding consistency: for every undirected edge shared by exactly
+	 * two faces, the faces must traverse it in opposite directions. Boundary
+	 * (single-face) edges cannot disagree, and edges shared by >2 faces are
+	 * already reported as non-manifold, so neither affects this flag.
+	 */
+	isConsistentOrientation: boolean
+	/** Number of edges shared by exactly two faces in the same direction. */
+	inconsistentOrientationEdges: number
+	/** Number of faces with zero area (collinear or repeated vertices). */
+	degenerateFaces: number
+	/** Number of faces referencing a vertex index outside `vectors`. */
+	invalidIndices: number
+	/** Number of vertices with a non-finite (NaN/Infinity) coordinate. */
+	nonFiniteVertices: number
+	/**
+	 * Human-readable diagnostics for every failed check, most severe first.
+	 * Empty for a printable mesh. Faces counted in `invalidIndices`,
+	 * `nonFiniteVertices`, or `degenerateFaces` are excluded from the
+	 * area/volume/edge totals above.
+	 */
+	issues: string[]
 }
 /**
  * Calculate comprehensive geometry statistics
@@ -48,7 +90,12 @@ export function analyzeGeometry(mesh: AMesh): GeometryStats {
 
 	// Bounding box
 	const bbox = new Box3()
+	let nonFiniteVertices = 0
 	for (const v of mesh.vectors) {
+		if (![v[0], v[1], v[2]].every(Number.isFinite)) {
+			nonFiniteVertices++
+			continue
+		}
 		bbox.expandByPoint(new ThreeVector3(v[0], v[1], v[2]))
 	}
 
@@ -57,69 +104,135 @@ export function analyzeGeometry(mesh: AMesh): GeometryStats {
 	const size = bbox.getSize(new ThreeVector3())
 	const center = bbox.getCenter(new ThreeVector3())
 
-	// Surface area
-	let surfaceArea = 0
+	// Vertex/index sanity: faces that cannot be trusted are counted and
+	// excluded below instead of being silently skipped (previously only a
+	// `>= vc` check, which let negative/non-integer indices and non-finite
+	// coordinates through).
 	const vc = mesh.vectors.length
+	let invalidIndices = 0
+	let degenerateFaces = 0
+	const validFaces: (readonly number[])[] = []
+	let surfaceArea = 0
+	let volume = 0
 	for (const face of mesh.faces) {
-		if (face[0] >= vc || face[1] >= vc || face[2] >= vc) continue
-		const v1 = mesh.vectors[face[0]]
-		const v2 = mesh.vectors[face[1]]
-		const v3 = mesh.vectors[face[2]]
+		const [a, b, c] = face
+		if (
+			![a, b, c].every(
+				(i) => Number.isInteger(i) && i >= 0 && i < vc,
+			)
+		) {
+			invalidIndices++
+			continue
+		}
+		const [v1, v2, v3] = [mesh.vectors[a], mesh.vectors[b], mesh.vectors[c]]
+		if (
+			![v1, v2, v3].every(
+				(v) => Number.isFinite(v[0]) && Number.isFinite(v[1]) && Number.isFinite(v[2]),
+			)
+		)
+			continue
 
-		// Calculate face area using cross product
 		const edge1 = [v2[0] - v1[0], v2[1] - v1[1], v2[2] - v1[2]]
 		const edge2 = [v3[0] - v1[0], v3[1] - v1[1], v3[2] - v1[2]]
-
 		const cross = [
 			edge1[1] * edge2[2] - edge1[2] * edge2[1],
 			edge1[2] * edge2[0] - edge1[0] * edge2[2],
 			edge1[0] * edge2[1] - edge1[1] * edge2[0],
 		]
-
-		const area = Math.sqrt(cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2]) / 2
-		surfaceArea += area
-	}
-
-	// Volume (using signed tetrahedron volume)
-	let volume = 0
-	for (const face of mesh.faces) {
-		if (face[0] >= vc || face[1] >= vc || face[2] >= vc) continue
-		const v1 = mesh.vectors[face[0]]
-		const v2 = mesh.vectors[face[1]]
-		const v3 = mesh.vectors[face[2]]
+		const doubleArea = Math.hypot(cross[0], cross[1], cross[2])
+		if (doubleArea === 0) {
+			degenerateFaces++
+			continue
+		}
+		validFaces.push(face)
+		surfaceArea += doubleArea / 2
 
 		// Signed volume of tetrahedron
 		const det =
 			v1[0] * (v2[1] * v3[2] - v2[2] * v3[1]) +
 			v1[1] * (v2[2] * v3[0] - v2[0] * v3[2]) +
 			v1[2] * (v2[0] * v3[1] - v2[1] * v3[0])
-
 		volume += det / 6
 	}
 
-	// Check if watertight (all edges shared by exactly 2 faces)
+	// Edge counts (undirected) for watertight/manifold, plus directed
+	// traversals so a shared edge seen twice in the same direction —
+	// i.e. one face reversed relative to its neighbour — is caught even
+	// when the total signed volume stays positive.
 	const edgeMap = new Map<string, number>()
-	for (const face of mesh.faces) {
+	const directedEdgeMap = new Map<string, number>()
+	for (const face of validFaces) {
 		for (let i = 0; i < 3; i++) {
-			const v1 = Math.min(face[i], face[(i + 1) % 3])
-			const v2 = Math.max(face[i], face[(i + 1) % 3])
-			const edge = `${v1}-${v2}`
+			const from = face[i]
+			const to = face[(i + 1) % 3]
+			const edge = `${Math.min(from, to)}-${Math.max(from, to)}`
 			edgeMap.set(edge, (edgeMap.get(edge) || 0) + 1)
+			const directed = `${from}->${to}`
+			directedEdgeMap.set(directed, (directedEdgeMap.get(directed) || 0) + 1)
 		}
 	}
 
 	const edgeCounts = Array.from(edgeMap.values())
-	const isWatertight = edgeCounts.every((count) => count === 2)
+	const isWatertight = validFaces.length > 0 && edgeCounts.every((count) => count === 2)
 	const isManifold = edgeCounts.every((count) => count <= 2)
 	const boundaryEdges = edgeCounts.filter((count) => count === 1).length
 	const nonManifoldEdges = edgeCounts.filter((count) => count > 2).length
 
-	// Determine printability
+	let inconsistentOrientationEdges = 0
+	for (const [directed, count] of directedEdgeMap) {
+		if (count < 2) continue
+		const [from, to] = directed.split('->').map(Number)
+		const opposite = directedEdgeMap.get(`${to}->${from}`) ?? 0
+		// Only edges shared by exactly two faces can be winding conflicts.
+		// Non-manifold edges (>2 traversals, e.g. twice forward + once
+		// backward) are reported via `nonManifoldEdges` instead.
+		if (count + opposite !== 2) continue
+		// Both traversals in the same direction means the neighbouring
+		// faces disagree on winding (one is reversed).
+		if (opposite < count) inconsistentOrientationEdges++
+	}
+	const isConsistentOrientation = inconsistentOrientationEdges === 0
+
 	const signedVolume = volume
 	const absVolume = Math.abs(signedVolume)
-	const isDegenerate = mesh.faces.length === 0 || absVolume < 1e-12 || signedVolume < 0
+	const hasInvalidData = invalidIndices > 0 || nonFiniteVertices > 0 || degenerateFaces > 0
+	const issues: string[] = []
+	if (invalidIndices > 0)
+		issues.push(`invalid vertex indices: ${invalidIndices} face(s) reference an out-of-range vertex`)
+	if (nonFiniteVertices > 0)
+		issues.push(`non-finite vertex coordinates: ${nonFiniteVertices} vertex(es)`)
+	if (degenerateFaces > 0)
+		issues.push(`zero-area (degenerate) faces: ${degenerateFaces} face(s)`)
+	const hasWindingConflict = isManifold && isWatertight && !isConsistentOrientation
+	const invalidTotals = !Number.isFinite(signedVolume) || !Number.isFinite(surfaceArea)
+	if (invalidTotals) issues.push('surface area or signed volume exceeds numeric range')
+	if (!validFaces.length) issues.push('mesh contains no valid faces')
+	else if (!hasWindingConflict && absVolume < 1e-12) issues.push('zero or near-zero volume')
+	if (!hasInvalidData && isWatertight && isConsistentOrientation && signedVolume < 0)
+		issues.push('negative signed volume (mesh appears inside-out)')
+	else if (!hasWindingConflict && signedVolume < 0)
+		issues.push('negative signed volume')
+	if (!isManifold)
+		issues.push(`non-manifold edges: ${nonManifoldEdges} edge(s) shared by more than 2 faces`)
+	if (!isConsistentOrientation)
+		issues.push(
+			`inconsistent orientation: ${inconsistentOrientationEdges} edge(s) traversed in the same direction by neighbouring faces`,
+		)
+	if (boundaryEdges > 0)
+		issues.push(`not watertight: ${boundaryEdges} boundary edge(s)`)
+
 	let printability: Printability
-	if (isDegenerate) {
+	// Local winding conflicts take precedence over the (origin-dependent)
+	// signed-volume check for an otherwise closed, manifold mesh:
+	// translating the same reversed-face cube can flip its signed volume
+	// negative, but the diagnosis must stay "inconsistent orientation",
+	// not "inside-out". A consistently wound mesh with negative volume
+	// (fully inside-out) still reports 'degenerate' below.
+	if (hasInvalidData || invalidTotals || validFaces.length === 0) {
+		printability = 'degenerate'
+	} else if (hasWindingConflict) {
+		printability = 'inconsistent-orientation'
+	} else if (signedVolume < 0 || absVolume < 1e-12) {
 		printability = 'degenerate'
 	} else if (!isManifold) {
 		printability = 'non-manifold'
@@ -148,6 +261,12 @@ export function analyzeGeometry(mesh: AMesh): GeometryStats {
 		printability,
 		boundaryEdges,
 		nonManifoldEdges,
+		isConsistentOrientation,
+		inconsistentOrientationEdges,
+		degenerateFaces,
+		invalidIndices,
+		nonFiniteVertices,
+		issues,
 	}
 }
 
