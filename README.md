@@ -138,6 +138,24 @@ tsculpt compile my-sculpt.sculpt.ts -o output.stl --params '{"radius": 10, "heig
 - `--params <json>` - Parameters as JSON string
 - `-c, --config <path>` - Path to config file (default: tsculpt.config.json)
 
+**Packaged CLI and boolean sculpts:** `compile` registers the runtime
+geometry backends (shared order above) once before evaluating the sculpt,
+and bare `tsculpt` / `tsculpt/core` imports in the sculpt are rewritten to
+the CLI bundle itself, so the sculpt and the CLI share one DI instance and
+one set of mesh classes. Compiling a boolean sculpt (e.g.
+`box(...).subtract(...)`) through the installed package therefore succeeds
+without a second, unregistered DI instance failing with
+`No registration done/pending`. This is covered end-to-end by
+`npm run test:cli-packaged` (pack → install into a scratch project →
+compile a subtraction sculpt and a primitive through the packaged bin).
+
+Known backend limitation: ts-csg boolean output can contain degenerate rim
+triangles and, for through-cuts such as a box minus a through-cylinder,
+open cap seams (unmatched boundary edges) even though bounding box and
+volume are correct. Watertightness of that output is tracked separately
+(`fix-csg-intersection`); the packaged-CLI regression records those
+backend metrics without treating them as CLI failures.
+
 #### 2. Dev Command
 
 Start a development server for interactive sculpt file editing:

@@ -1,0 +1,183 @@
+// Packaged-CLI regression for fix-cli-algorithm-registration.
+//
+// Packs the library (npm pack), installs the tarball into a scratch consumer
+// project, and compiles a sculpt containing subtraction through the packaged
+// `tsculpt` bin. Before the CLI registered the runtime backends before
+// evaluating sculpts (and before sculpt `tsculpt` imports were rewritten to
+// the CLI bundle so both sides share one DI instance), this failed with
+// "No registration done/pending" from src/core/ts/di.ts.
+//
+// Assertions cover the CLI-visible contract (see
+// openspec/changes/fix-cli-algorithm-registration/specs/cli-geometry-compilation/spec.md):
+// exit 0, no "No registration done/pending" DI error, valid nonempty binary
+// STL, expected bounding box, and analytic volume within tolerance.
+// Degenerate-triangle and boundary-edge counts are ts-csg backend quality
+// metrics: they are printed for tracking (fix-csg-intersection follow-up)
+// but do not fail this regression, because backend watertightness is not a
+// CLI registration property. They are attributed to ts-csg only after the
+// subtraction's combined stdout/stderr shows `[CsgResultMesh]` execution
+// evidence and no JSCAD fallback markers — otherwise a fallback-produced
+// STL could pass the geometry checks while being mislabeled as ts-csg.
+//
+// Requires a prior `npm run build:lib` (dist/ is packed as-is), exactly like
+// scripts/test-skills.mjs. Run via `npm run test:cli-packaged`.
+import assert from 'node:assert/strict'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const repoRoot = join(import.meta.dirname, '..')
+const cwd = mkdtempSync(join(tmpdir(), 'tsculpt-cli-packaged-'))
+const run = (bin, args, opts = {}) =>
+	execFileSync(bin, args, { cwd, encoding: 'utf8', stdio: 'pipe', timeout: 300_000, ...opts })
+
+/**
+ * Run the packaged CLI capturing exit status and BOTH stdout and stderr.
+ * execFileSync returns only stdout on success, so a DI diagnostic written
+ * to stderr would escape a stdout-only check; spawnSync keeps both streams
+ * (and a nonzero exit surfaces as status instead of a thrown error with
+ * only partial output attached).
+ */
+function runCli(args) {
+	const result = spawnSync(join(cwd, 'node_modules/.bin/tsculpt'), args, {
+		cwd,
+		encoding: 'utf8',
+		timeout: 300_000,
+	})
+	assert.equal(result.error, undefined, `packaged CLI spawned: ${result.error?.message ?? ''}`)
+	const stdout = result.stdout ?? ''
+	const stderr = result.stderr ?? ''
+	return { status: result.status, stdout, stderr, diagnostics: stdout + stderr }
+}
+
+/** Assert a successful CLI compile with no DI registration error anywhere. */
+function assertSuccessfulCompile(result, label) {
+	assert.equal(
+		result.status,
+		0,
+		`${label}: packaged CLI exits 0 (got ${result.status})\n${result.diagnostics}`
+	)
+	assert.doesNotMatch(
+		result.diagnostics,
+		/No registration done\/pending/,
+		`${label}: no DI registration error in stdout or stderr`
+	)
+}
+const write = (file, data) => writeFileSync(join(cwd, file), data)
+
+// --- minimal STL validator (same checks as skills/tsculpt-validation/scripts/check-stl.mjs)
+function checkStl(file) {
+	const data = readFileSync(file)
+	const triangles = data.readUInt32LE(80)
+	assert.ok(triangles > 0 && data.length === 84 + 50 * triangles, 'nonempty binary STL size')
+	const edges = new Map()
+	const min = [Infinity, Infinity, Infinity]
+	const max = [-Infinity, -Infinity, -Infinity]
+	let volume = 0
+	let degenerate = 0
+	const vertex = (offset) =>
+		min.map((_, i) => {
+			const value = data.readFloatLE(offset + i * 4)
+			assert.ok(Number.isFinite(value), 'finite coordinate')
+			min[i] = Math.min(min[i], value)
+			max[i] = Math.max(max[i], value)
+			return value
+		})
+	for (let offset = 96; offset < data.length; offset += 50) {
+		const a = vertex(offset)
+		const b = vertex(offset + 12)
+		const c = vertex(offset + 24)
+		const u = b.map((_, i) => b[i] - a[i])
+		const v = c.map((_, i) => c[i] - a[i])
+		const normal = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+		if (normal.every((x) => x === 0)) degenerate++
+		volume += (normal[0] * a[0] + normal[1] * a[1] + normal[2] * a[2]) / 6
+		const points = [a, b, c].map(String)
+		for (const [i, p] of points.entries()) {
+			const q = points[(i + 1) % 3]
+			const key = p < q ? p + '|' + q : q + '|' + p
+			const edge = edges.get(key) ?? { count: 0, balance: 0 }
+			edge.count++
+			edge.balance += p < q ? 1 : -1
+			edges.set(key, edge)
+		}
+	}
+	const badEdges = [...edges.values()].filter((e) => e.count !== 2 || e.balance !== 0).length
+	return { triangles, size: max.map((x, i) => x - min[i]), volume, degenerate, badEdges }
+}
+
+try {
+	const archive = execFileSync('npm', ['pack', '--silent', '--pack-destination', cwd], {
+		cwd: repoRoot,
+		encoding: 'utf8',
+		timeout: 300_000,
+	}).trim()
+	write('package.json', '{"private":true,"type":"module"}')
+	run('npm', ['install', '--no-audit', '--no-fund', '--prefer-offline', './' + archive])
+
+	// Subtraction through the packaged CLI: box r=10 (20^3 = 8000) minus a
+	// through-cylinder r=3 (pi * 3^2 * 20 of material removed).
+	write(
+		'subtract.sculpt.ts',
+		[
+			"import { box, cylinder } from 'tsculpt'",
+			'export default () => box({ radius: 10 }).subtract(cylinder({ radius: 3, height: 30 }))',
+			'',
+		].join('\n')
+	)
+	const subtractRun = runCli(['compile', 'subtract.sculpt.ts', '-o', 'subtract.stl'])
+	assertSuccessfulCompile(subtractRun, 'subtraction')
+	assert.match(
+		subtractRun.diagnostics,
+		/Successfully compiled to subtract\.stl/,
+		'subtraction: CLI reports success'
+	)
+	// Backend attribution (finding P2-1): geometry checks alone cannot tell
+	// ts-csg WASM output from the JSCAD fallback. Require the ts-csg
+	// execution markers and reject the fallback markers before the STL
+	// metrics below may be labeled ts-csg.
+	assert.match(
+		subtractRun.diagnostics,
+		/\[CsgResultMesh\] faces:/,
+		'subtraction: ts-csg WASM executed (CsgResultMesh evidence)'
+	)
+	assert.doesNotMatch(
+		subtractRun.diagnostics,
+		/ts-csg WASM failed to initialize; falling back to JSCAD/,
+		'subtraction: no ts-csg→JSCAD fallback'
+	)
+	assert.doesNotMatch(
+		subtractRun.diagnostics,
+		/\[jscad\] subtract/,
+		'subtraction: JSCAD backend did not compute the boolean'
+	)
+
+	const stl = checkStl(join(cwd, 'subtract.stl'))
+	assert.ok(stl.volume > 0, 'positive volume')
+	for (const [i, expected] of [20, 20, 20].entries())
+		assert.ok(Math.abs(stl.size[i] - expected) < 1e-3, `size[${i}] is ${expected}, got ${stl.size[i]}`)
+	const expectedVolume = 20 ** 3 - Math.PI * 3 ** 2 * 20
+	assert.ok(
+		Math.abs(stl.volume - expectedVolume) < expectedVolume * 0.02,
+		`volume ~${expectedVolume.toFixed(1)}, got ${stl.volume.toFixed(1)}`
+	)
+
+	// Primitive-only regression guard: no boolean, no DI boolean path needed.
+	write('primitive.sculpt.ts', "import { box } from 'tsculpt'\nexport default () => box({ radius: 5 })\n")
+	const primitiveRun = runCli(['compile', 'primitive.sculpt.ts', '-o', 'primitive.stl'])
+	assertSuccessfulCompile(primitiveRun, 'primitive')
+	const primitive = checkStl(join(cwd, 'primitive.stl'))
+	assert.ok(Math.abs(primitive.volume - 1000) < 1, `primitive volume ~1000, got ${primitive.volume}`)
+
+	// ts-csg backend quality metrics (tracked, not asserted — see header).
+	console.log(
+		`ts-csg metrics for subtraction STL: degenerate=${stl.degenerate}, badEdges=${stl.badEdges} ` +
+			'(fix-csg-intersection follow-up; not a CLI registration failure)'
+	)
+	console.log(
+		`Packaged CLI compiled subtraction (${stl.triangles} triangles, volume ${stl.volume.toFixed(1)}) from ${archive}`
+	)
+} finally {
+	rmSync(cwd, { recursive: true, force: true })
+}

@@ -43,6 +43,7 @@
 		"preview": "vite preview",
 		"test": "vitest run",
 		"test:skills": "npm run build:lib && node scripts/test-skills.mjs",
+		"test:cli-packaged": "npm run build:lib && node scripts/test-cli-packaged.mjs",
 		"test:coverage": "vitest run --coverage",
 		"test:ui": "vitest --ui",
 		"test:csg:rust": "cd crates/ts-csg && cargo test",
