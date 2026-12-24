@@ -107,7 +107,7 @@ pub fn debug_csg_union(
 
     let mut result = Vec::new();
     if let Some(ref bsp_b) = tree_b {
-        result.extend(bsp_b.clip_polygons(&polys_a, false));
+        result.extend(bsp_b.clip_polygons(&polys_a, false, bsp::Boundary::Same));
         let _ = writeln!(log, "  after clip A outside B: {} polys", result.len());
     } else {
         let a_len = polys_a.len();
@@ -115,7 +115,7 @@ pub fn debug_csg_union(
         let _ = writeln!(log, "  tree_b None → kept all A ({} polys)", a_len);
     }
     if let Some(ref bsp_a) = tree_a {
-        result.extend(bsp_a.clip_polygons(&polys_b, false));
+        result.extend(bsp_a.clip_polygons(&polys_b, false, bsp::Boundary::Neither));
         let _ = writeln!(
             log,
             "  after clip B outside A: {} polys total",
@@ -183,7 +183,7 @@ pub fn debug_csg_subtract(
 
     let mut result = Vec::new();
     if let Some(ref bsp_b) = tree_b {
-        result.extend(bsp_b.clip_polygons(&polys_a, false));
+        result.extend(bsp_b.clip_polygons(&polys_a, false, bsp::Boundary::Opposite));
         let _ = writeln!(log, "  after clip A outside B: {} polys", result.len());
     } else {
         let a_len = polys_a.len();
@@ -193,7 +193,7 @@ pub fn debug_csg_subtract(
     if let Some(ref bsp_a) = tree_a {
         result.extend(
             bsp_a
-                .clip_polygons(&polys_b, true)
+                .clip_polygons(&polys_b, true, bsp::Boundary::Neither)
                 .into_iter()
                 .map(|p| p.flip()),
         );

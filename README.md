@@ -138,14 +138,20 @@ faces. Native Rust tests live in `crates/ts-extrude` and `crates/ts-math`
 (run with `npm run test:rust`); `crates/ts-csg` keeps its own
 `cargo test` suite.
 
-Known backend limits recorded by these fixtures (not fixed here; tracked
-by the separate `fix-csg-intersection` / `fix-convex-hull` /
-`fix-export-orientation` changes): ts-csg boolean volumes/face counts
-deviate from analytic values (union ≈14.67 vs 12, intersect ≈1.33 vs 4,
-hull degenerate ≈0) while extents stay exact, and
-`extrudeParallelWasm` yields no faces for a 2-sample sweep. Tighten the
-loose volume bounds in `src/integration/csg.integration.test.ts` when
-those fixes land.
+Known backend limits recorded by these fixtures (tracked by the separate
+`fix-convex-hull` / `fix-export-orientation` changes): the ts-csg hull is
+degenerate (≈0 vs an analytic 12) while extents stay exact, and
+`extrudeParallelWasm` yields no faces for a 2-sample sweep.
+
+For the two overlapping boxes in the integration fixtures, the ts-csg
+backend returns volumes of 12 for union, 4 for intersection, and 4 for
+subtraction. The intersection is a closed slab. Its clipped faces share
+edge subdivisions, so each edge has two triangles with opposite winding.
+
+Boxes that touch only along a face have an empty solid intersection.
+Subtracting a box that touches only part of a face preserves the first
+box's boundary and volume. Union with an empty mesh preserves the other
+solid, and intersection with an empty mesh returns an empty mesh.
 
 ### CLI Commands
 

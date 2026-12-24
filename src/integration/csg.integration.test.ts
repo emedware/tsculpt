@@ -10,13 +10,11 @@ import { bounds, signedVolume } from './helpers'
 // (vol 4), A−B x∈[-1,0] (vol 4). Extents are exact regardless of backend
 // triangulation, so they are asserted strictly.
 //
-// Known pending backend defects (tracked by the separate
-// `fix-csg-intersection` / `fix-convex-hull` changes, deliberately NOT fixed
-// here): ts-csg volumes/face counts currently deviate (union ≈14.67 with
-// extra rim faces, intersect ≈1.33 with missing faces, hull degenerate).
-// Volume/face-count are therefore recorded as loose upper bounds below and
-// the analytic values are documented in README "Geometry backend selection"
-// so the fixtures tighten when those fixes land.
+// The coplanar-boolean defects formerly tracked by `fix-csg-intersection`
+// are fixed in the native backend: union/intersect/subtract on these
+// fixtures now return the analytic volumes (12/4/4), asserted strictly
+// below. The hull is still degenerate (tracked by `fix-convex-hull`), so
+// its volume stays a loose bound until that lands.
 const a = () => box({ radius: 1 })
 const b = () => box({ radius: 1, center: v3(1, 0, 0) })
 
@@ -42,10 +40,8 @@ describe('real ts-csg WASM booleans (fake op3.tester must not serve)', () => {
 			expect(result.constructor.name).toBe('CsgResultMesh')
 			expect(warn.mock.calls.flat().join(' ')).not.toContain('falling back to JSCAD')
 			expectBoxExtents(result, [-1, 2])
-			// Analytic volume is 12; current ts-csg overshoots (≈14.67, see
-			// header). Loose bound: the union cannot exceed 2× one box + overlap.
-			expect(Math.abs(signedVolume(result))).toBeLessThanOrEqual(16)
-			expect(Math.abs(signedVolume(result))).toBeGreaterThan(8)
+			// Analytic volume 12 (regression-fixed; see header).
+			expect(Math.abs(signedVolume(result))).toBeCloseTo(12, 3)
 		} finally {
 			warn.mockRestore()
 		}
@@ -55,28 +51,19 @@ describe('real ts-csg WASM booleans (fake op3.tester must not serve)', () => {
 		const result = await tsCsg.intersect3!(a(), b())
 		expect(result.constructor.name).toBe('CsgResultMesh')
 		expectBoxExtents(result, [0, 1])
-		// Analytic volume is 4. Current ts-csg under-reports (≈1.33, missing
-		// faces — `fix-csg-intersection`). Record only that it is positive and
-		// cannot exceed any single input box (8).
-		const vol = Math.abs(signedVolume(result))
-		expect(vol).toBeGreaterThan(0)
-		expect(vol).toBeLessThanOrEqual(8)
+		// Analytic volume 4 (coplanar faces formerly lost — regression got 1.33).
+		expect(Math.abs(signedVolume(result))).toBeCloseTo(4, 3)
 	})
 
-	it('subtract3 is served by the WASM backend (extents owned by the geometry fix)', async () => {
+	it('subtract3 produces the analytic half-slab via the WASM backend', async () => {
 		const result = await tsCsg.subtract3!(a(), b())
-		// Backend identity only. The analytic difference is the x∈[-1,0]
-		// slab (volume 4). Its X extents are checked in the
-		// regression owned by `fix-csg-intersection`
-		// (bsp.rs `subtract_x_offset_cube_leaves_half_slab`). Current ts-csg instead spans
-		// [-1,1] with vol ≈6.67, so asserting extents here would turn
-		// green exactly when the backend is wrong and red when it is fixed.
 		expect(result.constructor.name).toBe('CsgResultMesh')
-		expect(result.faces.length).toBeGreaterThan(0)
-		expect(result.vectors.length).toBeGreaterThan(0)
-		const vol = Math.abs(signedVolume(result))
-		expect(vol).toBeGreaterThan(0)
-		expect(vol).toBeLessThanOrEqual(8)
+		// Analytic difference is the x∈[-1,0] slab, volume 4. Formerly the
+		// backend spanned [-1,1] with vol ≈6.67 (removed block retained);
+		// the native regression is bsp.rs
+		// `subtract_x_offset_cube_leaves_half_slab`.
+		expectBoxExtents(result, [-1, 0])
+		expect(Math.abs(signedVolume(result))).toBeCloseTo(4, 3)
 	})
 
 	it('hull3 spans both boxes', async () => {

@@ -159,6 +159,91 @@ impl Polygon {
 
 // ── Array ↔ Polygon conversion ──
 
+/// Split unmatched edges at boundary vertices left by independent face clipping.
+/// Only original boundary edges need subdivision: the diagonals introduced
+/// inside each triangle already have a partner in that triangle.
+fn stitch_t_junctions(vertices: &[V3], faces: Vec<Tri>) -> Vec<Tri> {
+    let edge_key = |a: u32, b: u32| (a.min(b), a.max(b));
+    let mut counts = HashMap::new();
+    for face in &faces {
+        for i in 0..3 {
+            *counts
+                .entry(edge_key(face[i], face[(i + 1) % 3]))
+                .or_insert(0usize) += 1;
+        }
+    }
+    let mut candidates: Vec<u32> = counts
+        .iter()
+        .filter(|(_, count)| **count == 1)
+        .flat_map(|(&(a, b), _)| [a, b])
+        .collect();
+    if candidates.is_empty() {
+        return faces;
+    }
+    candidates.sort_unstable();
+    candidates.dedup();
+    let x = |id: u32| vertices[id as usize][0];
+    candidates.sort_by(|&a, &b| x(a).total_cmp(&x(b)));
+    let mut result = Vec::with_capacity(faces.len());
+    for face in faces {
+        let start = result.len();
+        result.push(face);
+        for i in 0..3 {
+            let a = face[i];
+            let b = face[(i + 1) % 3];
+            if counts[&edge_key(a, b)] != 1 {
+                continue;
+            }
+            let lo = candidates.partition_point(|&id| x(id) < x(a).min(x(b)) - EPSILON);
+            let hi = candidates.partition_point(|&id| x(id) <= x(a).max(x(b)) + EPSILON);
+            let ab = v3_sub(&vertices[b as usize], &vertices[a as usize]);
+            let len2 = v3_dot(&ab, &ab);
+            let mut splits = Vec::new();
+            for &id in &candidates[lo..hi] {
+                if face.contains(&id) {
+                    continue;
+                }
+                let aw = v3_sub(&vertices[id as usize], &vertices[a as usize]);
+                let t = v3_dot(&aw, &ab) / len2;
+                if t <= 0.0 || t >= 1.0 {
+                    continue;
+                }
+                let offset = v3_sub(&aw, &v3_scale(&ab, t));
+                if v3_dot(&offset, &offset) <= EPSILON * EPSILON {
+                    splits.push((t, id));
+                }
+            }
+            if splits.is_empty() {
+                continue;
+            }
+            splits.sort_by(|left, right| left.0.total_cmp(&right.0));
+            // Earlier subdivisions preserve this directed original edge
+            // in exactly one child triangle.
+            let (index, opposite) = result[start..]
+                .iter()
+                .enumerate()
+                .find_map(|(j, tri)| {
+                    (0..3)
+                        .find(|&k| tri[k] == a && tri[(k + 1) % 3] == b)
+                        .map(|k| (start + j, tri[(k + 2) % 3]))
+                })
+                .expect("original edge retained in a child triangle");
+            let mut prev = a;
+            for (_, id) in splits {
+                result.push([prev, id, opposite]);
+                prev = id;
+            }
+            result[index] = [prev, b, opposite];
+        }
+    }
+    result.retain(|f| {
+        let [a, b, c] = f.map(|id| vertices[id as usize]);
+        let normal = v3_cross(&v3_sub(&b, &a), &v3_sub(&c, &a));
+        v3_dot(&normal, &normal).sqrt() >= EPSILON * 10.0
+    });
+    result
+}
+
 pub fn polygons_to_arrays(polygons: &[Polygon]) -> (Vec<V3>, Vec<Tri>) {
     let inv_eps = 1.0 / EPSILON;
     let mut vertex_map: HashMap<(i64, i64, i64), u32> = HashMap::new();
@@ -191,6 +276,7 @@ pub fn polygons_to_arrays(polygons: &[Polygon]) -> (Vec<V3>, Vec<Tri>) {
             faces.push([a, b, c]);
         }
     }
+    let faces = stitch_t_junctions(&vertices, faces);
     (vertices, faces)
 }
 
@@ -220,7 +306,37 @@ fn is_convex_polys(polygons: &[Polygon]) -> bool {
     true
 }
 
-fn clip_outside_convex(polygons: &[Polygon], cutter: &[Polygon]) -> Vec<Polygon> {
+/// True when every vertex of `poly` lies on `plane` (within EPSILON).
+fn is_coplanar_with(poly: &Polygon, plane: &Plane) -> bool {
+    poly.vertices
+        .iter()
+        .all(|v| point_plane_dist(v, plane).abs() <= EPSILON)
+}
+
+/// Which coincident faces this operand contributes to the result.
+#[derive(Clone, Copy)]
+pub(crate) enum Boundary {
+    Same,
+    Opposite,
+    Neither,
+}
+
+impl Boundary {
+    fn keeps(self, normal_dot: f32) -> bool {
+        match self {
+            Self::Same => normal_dot > 0.0,
+            Self::Opposite => normal_dot < 0.0,
+            Self::Neither => false,
+        }
+    }
+}
+
+/// Clip against every cutter plane before deciding ownership of a shared face.
+fn clip_outside_convex(
+    polygons: &[Polygon],
+    cutter: &[Polygon],
+    boundary: Boundary,
+) -> Vec<Polygon> {
     let mut remaining = polygons.to_vec();
     let mut outside = Vec::new();
 
@@ -229,21 +345,15 @@ fn clip_outside_convex(polygons: &[Polygon], cutter: &[Polygon]) -> Vec<Polygon>
 
         for poly in remaining {
             let (front, back, coplanar) = poly.split(&cutter_poly.plane);
-            // Front = outside this cutter face
-            outside.extend(front);
-            // Keep back + coplanar for clipping against remaining cutter faces
-            next_remaining.extend(back);
-            for cop in coplanar {
-                let d = v3_dot(&cop.plane.0, &cutter_poly.plane.0);
-                if d > 0.0 {
-                    // Coplanar same-normal: on the boundary, keep outside
-                    outside.push(cop);
-                }
-                // Coplanar opposite-normal or d=0: continue clipping
-                else {
-                    next_remaining.push(cop);
+            for f in front {
+                if is_coplanar_with(&f, &cutter_poly.plane) {
+                    next_remaining.push(f);
+                } else {
+                    outside.push(f);
                 }
             }
+            next_remaining.extend(back);
+            next_remaining.extend(coplanar);
         }
 
         remaining = next_remaining;
@@ -252,25 +362,44 @@ fn clip_outside_convex(polygons: &[Polygon], cutter: &[Polygon]) -> Vec<Polygon>
         }
     }
 
+    if !matches!(boundary, Boundary::Neither) {
+        for poly in remaining {
+            if cutter.iter().any(|c| {
+                is_coplanar_with(&poly, &c.plane)
+                    && boundary.keeps(v3_dot(&poly.plane.0, &c.plane.0))
+            }) {
+                outside.push(poly);
+            }
+        }
+    }
+
     outside
 }
 
-fn clip_inside_convex(polygons: &[Polygon], clipper: &[Polygon]) -> Vec<Polygon> {
+/// Polygons of `polygons` inside the convex solid enclosed by `clipper`.
+/// With `keep_coplanar_same`, same-normal coincident fragments continue
+/// clipping (they are on the inside boundary, e.g. the shared face planes
+/// of an intersection) and survive at the end; without it they are dropped
+/// (difference hole walls, and the second operand of an intersection whose
+/// coincident faces are already supplied by the first).
+fn clip_inside_convex(
+    polygons: &[Polygon],
+    clipper: &[Polygon],
+    keep_coplanar_same: bool,
+) -> Vec<Polygon> {
     let mut remaining = polygons.to_vec();
 
     for clipper_poly in clipper {
         let mut next_remaining = Vec::new();
 
         for poly in remaining {
-            let (_front, back, coplanar) = poly.split(&clipper_poly.plane);
-            next_remaining.extend(back);
-            for cop in coplanar {
-                let d = v3_dot(&cop.plane.0, &clipper_poly.plane.0);
-                if d < 0.0 {
-                    // Coplanar opposite-normal: on the inside boundary, keep
-                    next_remaining.push(cop);
+            if is_coplanar_with(&poly, &clipper_poly.plane) {
+                if keep_coplanar_same && v3_dot(&poly.plane.0, &clipper_poly.plane.0) > 0.0 {
+                    next_remaining.push(poly);
                 }
-                // Coplanar same-normal or d=0: on outside / ambiguous, drop
+            } else {
+                let (_, back, _) = poly.split(&clipper_poly.plane);
+                next_remaining.extend(back);
             }
         }
 
@@ -352,15 +481,17 @@ impl BspNode {
         let mut front_polys = Vec::new();
         let mut back_polys = Vec::new();
         for poly in polygons {
+            // Skip polygons lying on the splitter plane: `split` routes
+            // same-normal coplanar faces to the front bucket, so recursing
+            // into them would just re-split against this same plane until
+            // MAX_BSP_DEPTH, truncating the subtree below it. The plane
+            // itself is stored on this node, so classification is unaffected.
+            if is_coplanar_with(&poly, &plane) {
+                continue;
+            }
             let (f, b, _) = poly.split(&plane);
             front_polys.extend(f);
             back_polys.extend(b);
-        }
-        // Only return None if truly all coplanar (nothing to split).
-        // Single-sided splits produce valid classifying nodes — the
-        // leaf handler in clip_polygons accounts for the missing side.
-        if front_polys.is_empty() && back_polys.is_empty() {
-            return None;
         }
         Some(Box::new(BspNode {
             plane,
@@ -399,17 +530,13 @@ impl BspNode {
         let mut front_polys = Vec::new();
         let mut back_polys = Vec::new();
         for poly in &polygons {
+            // Same coplanar skip as build_with_depth (see there).
+            if is_coplanar_with(poly, &plane) {
+                continue;
+            }
             let (f, b, _) = poly.split(&plane);
             front_polys.extend(f);
             back_polys.extend(b);
-        }
-        if front_polys.is_empty() && back_polys.is_empty() {
-            let _ = writeln!(
-                log,
-                "  BSP build depth={}: all coplanar, returning None",
-                depth
-            );
-            return None;
         }
         let _ = writeln!(
             log,
@@ -428,37 +555,41 @@ impl BspNode {
         }))
     }
 
-    pub fn clip_polygons(&self, polygons: &[Polygon], keep_inside: bool) -> Vec<Polygon> {
+    pub fn clip_polygons(
+        &self,
+        polygons: &[Polygon],
+        keep_inside: bool,
+        boundary: Boundary,
+    ) -> Vec<Polygon> {
         if polygons.is_empty() {
             return vec![];
         }
         let mut front = Vec::new();
         let mut back = Vec::new();
-        let mut result = Vec::new();
         for poly in polygons {
-            let (f, b, _c) = poly.split(&self.plane);
-            front.extend(f);
-            back.extend(b);
-            // Coplanar polygons (d=0) — treat as unclassified, pass through
-            // to both subtrees so other planes can clip them.
-            // NOTE: split() now routes coplanar-same-normal to front and
-            // coplanar-opposite to back. Only truly coincident (d=0) ends up
-            // in the coplanar bucket; we pass it to both subtrees.
-            for cop in _c {
-                front.push(cop.clone());
-                back.push(cop);
+            if is_coplanar_with(poly, &self.plane) {
+                // Classify ownership on this plane, then let the chosen
+                // subtree trim the fragment against the remaining planes.
+                if boundary.keeps(v3_dot(&poly.plane.0, &self.plane.0)) == keep_inside {
+                    back.push(poly.clone());
+                } else {
+                    front.push(poly.clone());
+                }
+            } else {
+                let (f, b, _) = poly.split(&self.plane);
+                front.extend(f);
+                back.extend(b);
             }
         }
-        if let Some(ref front_node) = self.front {
-            result.extend(front_node.clip_polygons(&front, keep_inside));
+        let mut result = Vec::new();
+        if let Some(node) = &self.front {
+            result.extend(node.clip_polygons(&front, keep_inside, boundary));
         } else if !keep_inside {
-            // Front of an outward-facing BSP plane is outside the solid.
             result.extend(front);
         }
-        if let Some(ref back_node) = self.back {
-            result.extend(back_node.clip_polygons(&back, keep_inside));
+        if let Some(node) = &self.back {
+            result.extend(node.clip_polygons(&back, keep_inside, boundary));
         } else if keep_inside {
-            // Back of an outward-facing BSP plane is inside the solid.
             result.extend(back);
         }
         result
@@ -470,16 +601,33 @@ impl BspNode {
 pub fn csg_union(va: &[V3], fa: &[Tri], vb: &[V3], fb: &[Tri]) -> (Vec<V3>, Vec<Tri>) {
     let polys_a = arrays_to_polygons(va, fa);
     let polys_b = arrays_to_polygons(vb, fb);
+    // Empty operands (e.g. a chained disjoint intersection): A∪∅ = A.
+    // Must precede the convex dispatch — an empty operand is vacuously
+    // "convex" and would enter the clip with zero planes.
+    if polys_a.is_empty() {
+        return polygons_to_arrays(&polys_b);
+    }
+    if polys_b.is_empty() {
+        return polygons_to_arrays(&polys_a);
+    }
+    if is_convex_polys(&polys_a) && is_convex_polys(&polys_b) {
+        // Convex operands: keep each surface outside the other solid.
+        // Coincident-boundary fragments survive on the A side only, so
+        // A∪A keeps its boundary exactly once.
+        let mut result = clip_outside_convex(&polys_a, &polys_b, Boundary::Same);
+        result.extend(clip_outside_convex(&polys_b, &polys_a, Boundary::Neither));
+        return polygons_to_arrays(&result);
+    }
     let tree_b = BspNode::build(polys_b.clone());
     let tree_a = BspNode::build(polys_a.clone());
     let mut result = Vec::new();
     if let Some(ref bsp_b) = tree_b {
-        result.extend(bsp_b.clip_polygons(&polys_a, false));
+        result.extend(bsp_b.clip_polygons(&polys_a, false, Boundary::Same));
     } else {
         result.extend(polys_a);
     }
     if let Some(ref bsp_a) = tree_a {
-        result.extend(bsp_a.clip_polygons(&polys_b, false));
+        result.extend(bsp_a.clip_polygons(&polys_b, false, Boundary::Neither));
     } else {
         result.extend(polys_b);
     }
@@ -489,14 +637,27 @@ pub fn csg_union(va: &[V3], fa: &[Tri], vb: &[V3], fb: &[Tri]) -> (Vec<V3>, Vec<
 pub fn csg_intersection(va: &[V3], fa: &[Tri], vb: &[V3], fb: &[Tri]) -> (Vec<V3>, Vec<Tri>) {
     let polys_a = arrays_to_polygons(va, fa);
     let polys_b = arrays_to_polygons(vb, fb);
+    // A∩∅ = ∅ (see csg_union: empty must not enter the convex dispatch).
+    if polys_a.is_empty() || polys_b.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    if is_convex_polys(&polys_a) && is_convex_polys(&polys_b) {
+        // Convex operands: keep each surface inside the other solid.
+        // A's coincident (same-normal) boundary is retained — this is what
+        // supplies the closed faces of a coplanar partial overlap; B's is
+        // dropped to avoid duplicating A's coincident faces.
+        let mut result = clip_inside_convex(&polys_a, &polys_b, true);
+        result.extend(clip_inside_convex(&polys_b, &polys_a, false));
+        return polygons_to_arrays(&result);
+    }
     let tree_b = BspNode::build(polys_b.clone());
     let tree_a = BspNode::build(polys_a.clone());
     let mut result = Vec::new();
     if let Some(ref bsp_b) = tree_b {
-        result.extend(bsp_b.clip_polygons(&polys_a, true));
+        result.extend(bsp_b.clip_polygons(&polys_a, true, Boundary::Same));
     }
     if let Some(ref bsp_a) = tree_a {
-        result.extend(bsp_a.clip_polygons(&polys_b, true));
+        result.extend(bsp_a.clip_polygons(&polys_b, true, Boundary::Neither));
     }
     polygons_to_arrays(&result)
 }
@@ -508,11 +669,23 @@ pub fn csg_difference(va: &[V3], fa: &[Tri], vb: &[V3], fb: &[Tri]) -> (Vec<V3>,
     let polys_a = arrays_to_polygons(va, fa);
     let polys_b = arrays_to_polygons(vb, fb);
 
+    // Empty operands: A\∅ = A, ∅\B = ∅. (An empty cutter is vacuously
+    // "convex" and would otherwise enter the convex dispatch.)
+    if polys_b.is_empty() {
+        return polygons_to_arrays(&polys_a);
+    }
+    if polys_a.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+
     if is_convex_polys(&polys_b) {
-        // Single convex cutter — use half-space clipping
-        let mut result = clip_outside_convex(&polys_a, &polys_b);
+        // Single convex cutter — use half-space clipping. Hole walls use
+        // the strict inside clip: B's faces coincident with A's boundary
+        // are boundary of the result already via the A side, and emitting
+        // them flipped would resurrect the removed interior block.
+        let mut result = clip_outside_convex(&polys_a, &polys_b, Boundary::Opposite);
         result.extend(
-            clip_inside_convex(&polys_b, &polys_a)
+            clip_inside_convex(&polys_b, &polys_a, false)
                 .into_iter()
                 .map(|p| p.flip()),
         );
@@ -528,13 +701,13 @@ pub fn csg_difference(va: &[V3], fa: &[Tri], vb: &[V3], fb: &[Tri]) -> (Vec<V3>,
         let mut remaining_a = polys_a.clone();
         for comp in &components {
             if is_convex_polys(comp) {
-                let result = clip_outside_convex(&remaining_a, comp);
+                let result = clip_outside_convex(&remaining_a, comp, Boundary::Opposite);
                 remaining_a = result;
             } else {
                 // Non-convex component — fall back to BSP for this step
                 let tree = BspNode::build(comp.clone());
                 if let Some(ref bsp) = tree {
-                    remaining_a = bsp.clip_polygons(&remaining_a, false);
+                    remaining_a = bsp.clip_polygons(&remaining_a, false, Boundary::Opposite);
                 }
             }
         }
@@ -543,14 +716,14 @@ pub fn csg_difference(va: &[V3], fa: &[Tri], vb: &[V3], fb: &[Tri]) -> (Vec<V3>,
         for comp in &components {
             if is_convex_polys(comp) {
                 remaining_a.extend(
-                    clip_inside_convex(comp, &polys_a)
+                    clip_inside_convex(comp, &polys_a, false)
                         .into_iter()
                         .map(|p| p.flip()),
                 );
             } else if let Some(ref bsp_a) = tree_a {
                 remaining_a.extend(
                     bsp_a
-                        .clip_polygons(comp, true)
+                        .clip_polygons(comp, true, Boundary::Neither)
                         .into_iter()
                         .map(|p| p.flip()),
                 );
@@ -580,7 +753,7 @@ pub fn csg_difference(va: &[V3], fa: &[Tri], vb: &[V3], fb: &[Tri]) -> (Vec<V3>,
 
     let mut result = Vec::new();
     if let Some(ref bsp_b) = tree_b {
-        result.extend(bsp_b.clip_polygons(&polys_a, false));
+        result.extend(bsp_b.clip_polygons(&polys_a, false, Boundary::Opposite));
         #[cfg(not(target_arch = "wasm32"))]
         eprintln!("  after clip A outside B: {} polys", result.len());
     } else {
@@ -589,7 +762,7 @@ pub fn csg_difference(va: &[V3], fa: &[Tri], vb: &[V3], fb: &[Tri]) -> (Vec<V3>,
     if let Some(ref bsp_a) = tree_a {
         result.extend(
             bsp_a
-                .clip_polygons(&polys_b, true)
+                .clip_polygons(&polys_b, true, Boundary::Neither)
                 .into_iter()
                 .map(|p| p.flip()),
         );
@@ -845,9 +1018,8 @@ mod tests {
         // must lie in A and outside B's interior: a vertex inside B's
         // x/y/z ranges must sit on a cut plane (y≈1 or z≈0), and A's
         // corner planes must survive.
-        // (Owned by `fix-csg-intersection`; the TS integration suite
-        // asserts backend identity only for subtract — see
-        // src/integration/csg.integration.test.ts.)
+        // (The TS integration suite asserts the same analytic region via
+        // the WASM backend — see src/integration/csg.integration.test.ts.)
         let (va, fa) = cube_a();
         let (vb, fb) = cube_b();
         let (rv, rf) = csg_difference(&va, &fa, &vb, &fb);
@@ -866,9 +1038,18 @@ mod tests {
         }
         // A's corner planes survive the subtraction.
         assert!(rv.iter().any(|v| v[1].abs() < 1e-3), "missing minY=0");
-        assert!(rv.iter().any(|v| (v[1] - 2.0).abs() < 1e-3), "missing maxY=2");
-        assert!(rv.iter().any(|v| (v[2] + 1.0).abs() < 1e-3), "missing minZ=-1");
-        assert!(rv.iter().any(|v| (v[2] - 1.0).abs() < 1e-3), "missing maxZ=1");
+        assert!(
+            rv.iter().any(|v| (v[1] - 2.0).abs() < 1e-3),
+            "missing maxY=2"
+        );
+        assert!(
+            rv.iter().any(|v| (v[2] + 1.0).abs() < 1e-3),
+            "missing minZ=-1"
+        );
+        assert!(
+            rv.iter().any(|v| (v[2] - 1.0).abs() < 1e-3),
+            "missing maxZ=1"
+        );
     }
 
     #[test]
@@ -2191,12 +2372,50 @@ mod tests {
             !rf.is_empty(),
             "Intersection of partially overlapping boxes should not be empty"
         );
-        // Intersection is [2,3]×[0,2]×[0,2] — a thin slab, ~12 faces
+        // Intersection is the closed slab [2,3]×[0,2]×[0,2] with volume 4.
+        // Assert the analytic geometry (extents + signed volume), not just a
+        // face count: the coplanar y/z faces of the slab were previously lost,
+        // leaving only the two x faces (4 triangles, volume 0).
         assert!(
             rf.len() >= 8,
             "Intersection should have >=8 faces, got {}",
             rf.len()
         );
+        for v in &rv {
+            assert!(v[0] >= 1.999 && v[0] <= 3.001, "x outside slab: {v:?}");
+            assert!(v[1] >= -0.001 && v[1] <= 2.001, "y outside slab: {v:?}");
+            assert!(v[2] >= -0.001 && v[2] <= 2.001, "z outside slab: {v:?}");
+        }
+        // Every slab plane must be present.
+        assert!(
+            rv.iter().any(|v| (v[0] - 2.0).abs() < 1e-3),
+            "missing minX=2"
+        );
+        assert!(
+            rv.iter().any(|v| (v[0] - 3.0).abs() < 1e-3),
+            "missing maxX=3"
+        );
+        assert!(rv.iter().any(|v| v[1].abs() < 1e-3), "missing minY=0");
+        assert!(
+            rv.iter().any(|v| (v[1] - 2.0).abs() < 1e-3),
+            "missing maxY=2"
+        );
+        assert!(rv.iter().any(|v| v[2].abs() < 1e-3), "missing minZ=0");
+        assert!(
+            rv.iter().any(|v| (v[2] - 2.0).abs() < 1e-3),
+            "missing maxZ=2"
+        );
+        let volume = signed_volume(&rv, &rf);
+        assert!(
+            (volume - 4.0).abs() < 1e-3,
+            "slab volume should be 4 (faces outward), got {volume}"
+        );
+
+        // Closed manifold: every directed edge occurs exactly once with
+        // its reverse also present exactly once. (Clipped side faces used
+        // to introduce vertices on the cap edges that the cap triangles
+        // did not share — T-junctions leaving an open boundary.)
+        assert_closed_manifold(&rv, &rf);
 
         // Verify no degenerate faces
         for f in &rf {
@@ -2207,5 +2426,136 @@ mod tests {
             let area = (cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2]).sqrt();
             assert!(area > EPSILON, "Degenerate face in coplanar intersect");
         }
+    }
+
+    /// Boxes sharing only the face x=3: intersection is empty (zero
+    /// volume), not a double-sided contact sheet.
+    #[test]
+    fn intersect_face_touching_boxes_is_empty() {
+        let (a_v, a_f) = box_mesh_for_tests([0.0, 0.0, 0.0], [3.0, 2.0, 2.0]);
+        let (b_v, b_f) = box_mesh_for_tests([3.0, 0.0, 0.0], [6.0, 2.0, 2.0]);
+        let (rv, rf) = csg_intersection(&a_v, &a_f, &b_v, &b_f);
+        assert!(
+            rf.is_empty(),
+            "face-touching intersection should be empty, got {} faces",
+            rf.len()
+        );
+        assert!(rv.is_empty(), "face-touching intersection vertices");
+        // Order-symmetric.
+        let (rv, rf) = csg_intersection(&b_v, &b_f, &a_v, &a_f);
+        assert!(rf.is_empty() && rv.is_empty(), "reversed face-touching");
+    }
+
+    #[test]
+    fn intersect_disconnected_operand_clips_shared_planes() {
+        let (mut av, mut af) = box_mesh_for_tests([0., 0., 0.], [2., 2., 2.]);
+        let (remote, faces) = box_mesh_for_tests([5., 0., 0.], [7., 2., 2.]);
+        let offset = av.len() as u32;
+        av.extend(remote);
+        af.extend(faces.iter().map(|tri| tri.map(|id| id + offset)));
+        let (bv, bf) = box_mesh_for_tests([1., 0., 0.], [3., 2., 2.]);
+        for (v, f) in [
+            csg_intersection(&av, &af, &bv, &bf),
+            csg_intersection(&bv, &bf, &av, &af),
+        ] {
+            assert_closed_manifold(&v, &f);
+            assert!((signed_volume(&v, &f) - 4.).abs() < EPSILON);
+        }
+    }
+
+    #[test]
+    fn subtract_face_touching_box_preserves_boundary() {
+        let (av, af) = box_mesh_for_tests([0., 0., 0.], [2., 2., 2.]);
+        let (bv, bf) = box_mesh_for_tests([2., 0.5, 0.5], [3., 1.5, 1.5]);
+        let (v, f) = csg_difference(&av, &af, &bv, &bf);
+        assert_closed_manifold(&v, &f);
+        assert!((signed_volume(&v, &f) - 8.).abs() < EPSILON);
+    }
+
+    /// Empty operands: A∪∅ = A, A∩∅ = ∅, A\∅ = A, ∅\A = ∅, both orders.
+    #[test]
+    fn empty_operand_booleans() {
+        let (bv, bf) = box_mesh_for_tests([0.0, 0.0, 0.0], [2.0, 2.0, 2.0]);
+        let ev: Vec<V3> = Vec::new();
+        let ef: Vec<Tri> = Vec::new();
+
+        let (rv, rf) = csg_union(&bv, &bf, &ev, &ef);
+        assert_eq!(rf.len(), 12, "box ∪ ∅ keeps the box");
+        assert!((signed_volume(&rv, &rf) - 8.0).abs() < 1e-3, "box∪∅ volume");
+        let (rv, rf) = csg_union(&ev, &ef, &bv, &bf);
+        assert_eq!(rf.len(), 12, "∅ ∪ box keeps the box");
+        assert!((signed_volume(&rv, &rf) - 8.0).abs() < 1e-3, "∅∪box volume");
+
+        let (rv, rf) = csg_intersection(&bv, &bf, &ev, &ef);
+        assert!(rf.is_empty() && rv.is_empty(), "box ∩ ∅ is empty");
+        let (rv, rf) = csg_intersection(&ev, &ef, &bv, &bf);
+        assert!(rf.is_empty() && rv.is_empty(), "∅ ∩ box is empty");
+
+        let (_rv, rf) = csg_difference(&bv, &bf, &ev, &ef);
+        assert_eq!(rf.len(), 12, "box \\ ∅ keeps the box");
+        let (rv, rf) = csg_difference(&ev, &ef, &bv, &bf);
+        assert!(rf.is_empty() && rv.is_empty(), "∅ \\ box is empty");
+
+        // Chained: disjoint intersection -> empty, then union with a box.
+        let (a_v, a_f) = box_mesh_for_tests([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]);
+        let (b_v, b_f) = box_mesh_for_tests([5.0, 0.0, 0.0], [6.0, 1.0, 1.0]);
+        let (iv, iffacts) = csg_intersection(&a_v, &a_f, &b_v, &b_f);
+        assert!(iffacts.is_empty(), "disjoint intersection is empty");
+        let (rv, rf) = csg_union(&iv, &iffacts, &a_v, &a_f);
+        assert_eq!(rf.len(), 12, "∅(chained) ∪ box keeps the box");
+        assert!(
+            (signed_volume(&rv, &rf) - 1.0).abs() < 1e-3,
+            "chained volume"
+        );
+    }
+
+    fn box_mesh_for_tests(lo: V3, hi: V3) -> (Vec<V3>, Vec<Tri>) {
+        let v = vec![
+            [lo[0], lo[1], lo[2]],
+            [hi[0], lo[1], lo[2]],
+            [hi[0], hi[1], lo[2]],
+            [lo[0], hi[1], lo[2]],
+            [lo[0], lo[1], hi[2]],
+            [hi[0], lo[1], hi[2]],
+            [hi[0], hi[1], hi[2]],
+            [lo[0], hi[1], hi[2]],
+        ];
+        (v, cube_faces())
+    }
+
+    /// Assert every undirected edge is shared by exactly two triangles
+    /// traversing it in opposite directions.
+    fn assert_closed_manifold(vertices: &[V3], faces: &[Tri]) {
+        use std::collections::HashMap;
+        let mut directed: HashMap<(u32, u32), usize> = HashMap::new();
+        for f in faces {
+            for i in 0..3 {
+                *directed.entry((f[i], f[(i + 1) % 3])).or_insert(0) += 1;
+            }
+        }
+        for (&(a, b), &count) in &directed {
+            assert_eq!(
+                count, 1,
+                "directed edge ({a},{b}) occurs {count} times (vertices {:?} -> {:?})",
+                vertices[a as usize], vertices[b as usize]
+            );
+            assert_eq!(
+                directed.get(&(b, a)).copied(),
+                Some(1),
+                "edge ({a},{b}) lacks its reverse (open or same-direction boundary)"
+            );
+        }
+    }
+
+    /// Signed volume of a closed, outward-oriented triangle mesh.
+    fn signed_volume(vertices: &[V3], faces: &[Tri]) -> f32 {
+        let mut vol = 0.0f32;
+        for f in faces {
+            let a = &vertices[f[0] as usize];
+            let b = &vertices[f[1] as usize];
+            let c = &vertices[f[2] as usize];
+            vol += v3_dot(a, &v3_cross(b, c)) / 6.0;
+        }
+        vol
     }
 }
