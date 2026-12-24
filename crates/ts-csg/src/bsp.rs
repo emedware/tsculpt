@@ -774,55 +774,339 @@ pub fn csg_difference(va: &[V3], fa: &[Tri], vb: &[V3], fb: &[Tri]) -> (Vec<V3>,
 
 // ── Convex Hull ──
 
-pub fn convex_hull(vertices: &[V3]) -> (Vec<V3>, Vec<Tri>) {
-    if vertices.len() < 4 {
-        return (vertices.to_vec(), vec![]);
-    }
-    let origin = vertices[0];
-    let mut furthest = 0;
-    let mut max_dist = 0.0f32;
-    for (i, v) in vertices.iter().enumerate() {
-        let d =
-            (v[0] - origin[0]).powi(2) + (v[1] - origin[1]).powi(2) + (v[2] - origin[2]).powi(2);
-        if d > max_dist {
-            max_dist = d;
-            furthest = i;
-        }
-    }
-    let p1 = vertices[furthest];
-    let line_dir = v3_normalize(&v3_sub(&p1, &origin));
-    let mut furthest2 = 0;
-    let mut max_dist2 = 0.0f32;
-    for (i, v) in vertices.iter().enumerate() {
-        let to_v = v3_sub(v, &origin);
-        let proj = v3_scale(&line_dir, v3_dot(&to_v, &line_dir));
-        let d =
-            (to_v[0] - proj[0]).powi(2) + (to_v[1] - proj[1]).powi(2) + (to_v[2] - proj[2]).powi(2);
-        if d > max_dist2 {
-            max_dist2 = d;
-            furthest2 = i;
-        }
-    }
-    let p2 = vertices[furthest2];
-    let plane_n = v3_normalize(&v3_cross(&v3_sub(&p1, &origin), &v3_sub(&p2, &origin)));
-    let mut furthest3 = 0;
-    let mut max_dist3 = 0.0f32;
-    for (i, v) in vertices.iter().enumerate() {
-        let d = (v3_dot(v, &plane_n) - v3_dot(&origin, &plane_n)).abs();
-        if d > max_dist3 {
-            max_dist3 = d;
-            furthest3 = i;
-        }
-    }
-    let p3 = vertices[furthest3];
-    let p3_correct = if v3_dot(&v3_sub(&p3, &origin), &plane_n) < 0.0 {
-        origin
-    } else {
-        p3
+/// Relative tolerance for hull visibility predicates, applied to
+/// coordinates normalized by the bounding-box diagonal (so normalized
+/// extents are O(1)). A point counts as outside a face only when its
+/// signed distance to the face plane exceeds this tolerance; points
+/// within it are treated as on the surface.
+const HULL_REL_TOL: f64 = 1e-12;
+/// Deduplication / rank threshold in the same normalized units. Points
+/// within this Euclidean distance of an already-retained point collapse to
+/// one vertex (first occurrence wins), and inputs whose extent
+/// perpendicular to the seed line/plane does not exceed it are treated as
+/// collinear/coplanar (no solid emitted). Retained points therefore stay
+/// more than HULL_DEDUP_TOL apart, so every face the hull creates from a
+/// horizon edge (length > HULL_DEDUP_TOL) and a point visible beyond
+/// HULL_REL_TOL has normalized cross-length above HULL_DEDUP_TOL *
+/// HULL_REL_TOL.
+const HULL_DEDUP_TOL: f64 = 1e-9;
+
+type P3 = [f64; 3];
+
+fn p3_sub(a: &P3, b: &P3) -> P3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+fn p3_dot(a: &P3, b: &P3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+fn p3_cross(a: &P3, b: &P3) -> P3 {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+fn p3_len(a: &P3) -> f64 {
+    p3_dot(a, a).sqrt()
+}
+
+/// Signed distance from `p` to the oriented plane through (a, b, c) along
+/// the face normal; positive is outside. Degenerate faces (zero normal)
+/// report 0 — never visible.
+///
+/// The normal is built from the apex whose two incident edges have the
+/// smallest length product (the largest angle), taking a cyclic rotation so
+/// the outward direction is unchanged. This avoids catastrophic cancellation
+/// on sliver triangles whose two long edges are nearly parallel, keeping
+/// coplanarity decisions reliable for near-collinear point clusters.
+fn hull_face_dist(a: &P3, b: &P3, c: &P3, p: &P3) -> f64 {
+    let d2 = |u: &P3, v: &P3| {
+        let d = p3_sub(u, v);
+        p3_dot(&d, &d)
     };
-    let hull_verts = vec![origin, p1, p2, p3_correct];
-    let hull_tris: Vec<Tri> = vec![[0, 1, 2], [0, 2, 3], [0, 3, 1], [1, 3, 2]];
-    (hull_verts, hull_tris)
+    let (ab, bc, ca) = (d2(a, b), d2(b, c), d2(c, a));
+    let (o, u, v) = if ab * ca <= ab * bc && ab * ca <= bc * ca {
+        (a, b, c)
+    } else if ab * bc <= bc * ca {
+        (b, c, a)
+    } else {
+        (c, a, b)
+    };
+    let n = p3_cross(&p3_sub(u, o), &p3_sub(v, o));
+    let len = p3_len(&n);
+    if len == 0.0 {
+        return 0.0;
+    }
+    p3_dot(&p3_sub(p, o), &n) / len
+}
+
+/// Complete incremental 3D convex hull of `vertices`.
+///
+/// Coordinates are normalized around the bounding-box center by the
+/// bounding-box diagonal and all predicates run in f64 with the relative
+/// tolerances above, so behavior is translation- and scale-invariant;
+/// original f32 coordinates are emitted. Output vertices are only the
+/// referenced extreme points (compacted, first-appearance order), faces
+/// are outward-wound with positive signed volume. Empty, coincident,
+/// collinear, and coplanar inputs (rank < 3 within tolerance, or fewer
+/// than four distinct points) return no triangles — this 3D API never
+/// fabricates a degenerate solid. Non-finite coordinates are skipped.
+pub fn convex_hull(vertices: &[V3]) -> (Vec<V3>, Vec<Tri>) {
+    let empty = (Vec::new(), Vec::new());
+    let finite: Vec<V3> = vertices
+        .iter()
+        .copied()
+        .filter(|v| v.iter().all(|c| c.is_finite()))
+        .collect();
+    if finite.len() < 4 {
+        return empty;
+    }
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for v in &finite {
+        for i in 0..3 {
+            lo[i] = lo[i].min(f64::from(v[i]));
+            hi[i] = hi[i].max(f64::from(v[i]));
+        }
+    }
+    let extent = p3_sub(&hi, &lo);
+    let scale = p3_len(&extent);
+    if !(scale > 0.0) {
+        return empty; // all points coincident
+    }
+    let center = [
+        (lo[0] + hi[0]) / 2.0,
+        (lo[1] + hi[1]) / 2.0,
+        (lo[2] + hi[2]) / 2.0,
+    ];
+
+    // Normalize + deterministic epsilon deduplication: bucket by rounding
+    // in HULL_DEDUP_TOL cells, then reject a point within HULL_DEDUP_TOL
+    // (Euclidean, normalized) of any already-retained point in the 27
+    // surrounding cells. First occurrence wins, and any point within a cell
+    // of an existing one is always inside those cells, so retained points
+    // stay more than HULL_DEDUP_TOL apart.
+    let inv_cell = 1.0 / HULL_DEDUP_TOL;
+    let dedup_tol2 = HULL_DEDUP_TOL * HULL_DEDUP_TOL;
+    let mut grid: HashMap<(i64, i64, i64), u32> = HashMap::new();
+    let mut pts: Vec<P3> = Vec::new();
+    let mut origs: Vec<V3> = Vec::new();
+    for v in &finite {
+        let p = [
+            (f64::from(v[0]) - center[0]) / scale,
+            (f64::from(v[1]) - center[1]) / scale,
+            (f64::from(v[2]) - center[2]) / scale,
+        ];
+        let cell = (
+            (p[0] * inv_cell).round() as i64,
+            (p[1] * inv_cell).round() as i64,
+            (p[2] * inv_cell).round() as i64,
+        );
+        let mut duplicate = false;
+        'neighbours: for dx in -1..=1 {
+            for dy in -1..=1 {
+                for dz in -1..=1 {
+                    if let Some(&idx) = grid.get(&(cell.0 + dx, cell.1 + dy, cell.2 + dz)) {
+                        let delta = p3_sub(&p, &pts[idx as usize]);
+                        if p3_dot(&delta, &delta) <= dedup_tol2 {
+                            duplicate = true;
+                            break 'neighbours;
+                        }
+                    }
+                }
+            }
+        }
+        if duplicate {
+            continue;
+        }
+        grid.insert(cell, pts.len() as u32);
+        pts.push(p);
+        origs.push(*v);
+    }
+    if pts.len() < 4 {
+        return empty;
+    }
+    let n = pts.len();
+
+    // Seed tetrahedron by successive farthest-point selection (ties keep
+    // the lowest index, so the choice is deterministic).
+    let p0 = 0usize;
+    let mut p1 = 0usize;
+    let mut best = -1.0f64;
+    for i in 0..n {
+        let d = p3_dot(&p3_sub(&pts[i], &pts[p0]), &p3_sub(&pts[i], &pts[p0]));
+        if d > best {
+            best = d;
+            p1 = i;
+        }
+    }
+    let dir = p3_sub(&pts[p1], &pts[p0]);
+    let dir_len = p3_len(&dir);
+    let mut p2 = 0usize;
+    best = -1.0;
+    for i in 0..n {
+        let d = p3_len(&p3_cross(&dir, &p3_sub(&pts[i], &pts[p0])));
+        if d > best {
+            best = d;
+            p2 = i;
+        }
+    }
+    if best <= HULL_DEDUP_TOL * dir_len {
+        return empty; // collinear within tolerance
+    }
+    let base_normal = p3_cross(&p3_sub(&pts[p1], &pts[p0]), &p3_sub(&pts[p2], &pts[p0]));
+    let base_len = p3_len(&base_normal);
+    let mut p3 = 0usize;
+    best = -1.0;
+    for i in 0..n {
+        let d = p3_dot(&base_normal, &p3_sub(&pts[i], &pts[p0])).abs() / base_len;
+        if d > best {
+            best = d;
+            p3 = i;
+        }
+    }
+    if best <= HULL_DEDUP_TOL {
+        return empty; // coplanar within tolerance
+    }
+    // Seed tetrahedron, outward-oriented against a fixed interior point
+    // (centroid of the four seeds — strictly inside the seed solid).
+    let interior = [
+        (pts[p0][0] + pts[p1][0] + pts[p2][0] + pts[p3][0]) / 4.0,
+        (pts[p0][1] + pts[p1][1] + pts[p2][1] + pts[p3][1]) / 4.0,
+        (pts[p0][2] + pts[p1][2] + pts[p2][2] + pts[p3][2]) / 4.0,
+    ];
+    let seeds = [p0, p1, p2, p3];
+    let mut faces: Vec<[u32; 3]> = Vec::new();
+    for i in 0..4 {
+        let tri = [
+            seeds[i] as u32,
+            seeds[(i + 2) % 4] as u32,
+            seeds[(i + 3) % 4] as u32,
+        ];
+        let (a, b, c) = (
+            pts[tri[0] as usize],
+            pts[tri[1] as usize],
+            pts[tri[2] as usize],
+        );
+        let d = p3_dot(
+            &p3_cross(&p3_sub(&b, &a), &p3_sub(&c, &a)),
+            &p3_sub(&interior, &a),
+        );
+        faces.push(if d < 0.0 {
+            tri
+        } else {
+            [tri[0], tri[2], tri[1]]
+        });
+    }
+    let in_seed: std::collections::HashSet<usize> = seeds.iter().copied().collect();
+
+    // Incremental expansion: for each remaining point outside the current
+    // hull, remove every visible face and stitch the horizon (edges whose
+    // neighbouring face is not visible) to the new point.
+    for pi in 0..n {
+        if in_seed.contains(&pi) {
+            continue;
+        }
+        let p = &pts[pi];
+        let dist: Vec<f64> = faces
+            .iter()
+            .map(|f| {
+                hull_face_dist(
+                    &pts[f[0] as usize],
+                    &pts[f[1] as usize],
+                    &pts[f[2] as usize],
+                    p,
+                )
+            })
+            .collect();
+        let mut visible: Vec<bool> = dist.iter().map(|&d| d > HULL_REL_TOL).collect();
+        if !visible.iter().any(|&v| v) {
+            continue; // inside or on the current hull
+        }
+        // Directed edge -> owning face index.
+        let mut owner: HashMap<(u32, u32), usize> = HashMap::new();
+        for (fi, f) in faces.iter().enumerate() {
+            for k in 0..3 {
+                owner.insert((f[k], f[(k + 1) % 3]), fi);
+            }
+        }
+        // A point coplanar with a facet beyond its boundary still extends
+        // the hull. Flood from the strictly visible faces into every
+        // edge-connected coplanar neighbour (|distance| <= HULL_REL_TOL) so
+        // the whole tangent facet — including any collinear subdivision
+        // vertices on its edges — retires as one patch instead of leaving
+        // stale coplanar faces and an open or non-convex surface.
+        let mut frontier: Vec<usize> = (0..faces.len()).filter(|&fi| visible[fi]).collect();
+        while let Some(fi) = frontier.pop() {
+            for k in 0..3 {
+                let (a, b) = (faces[fi][k], faces[fi][(k + 1) % 3]);
+                if let Some(&nf) = owner.get(&(b, a)) {
+                    if !visible[nf] && dist[nf].abs() <= HULL_REL_TOL {
+                        visible[nf] = true;
+                        frontier.push(nf);
+                    }
+                }
+            }
+        }
+        let mut horizon: Vec<(u32, u32)> = Vec::new();
+        for (fi, f) in faces.iter().enumerate() {
+            if !visible[fi] {
+                continue;
+            }
+            for k in 0..3 {
+                let (a, b) = (f[k], f[(k + 1) % 3]);
+                let neighbour_visible = owner.get(&(b, a)).map(|&nf| visible[nf]).unwrap_or(false);
+                if !neighbour_visible {
+                    horizon.push((a, b));
+                }
+            }
+        }
+        let mut next: Vec<[u32; 3]> = Vec::with_capacity(faces.len() + horizon.len());
+        for (fi, f) in faces.iter().enumerate() {
+            if !visible[fi] {
+                next.push(*f);
+            }
+        }
+        for (a, b) in horizon {
+            next.push([a, b, pi as u32]);
+        }
+        faces = next;
+    }
+
+    // Compact to referenced vertices (first-appearance order). The
+    // deduplication guarantee keeps every hull edge longer than
+    // HULL_DEDUP_TOL; the two guards below are defensive filters for
+    // round-off-scale faces and duplicate triangles and do not fire for
+    // the fixtures, which assert closed topology, nonzero face area and
+    // outward winding.
+    let mut remap: HashMap<u32, u32> = HashMap::new();
+    let mut out_verts: Vec<V3> = Vec::new();
+    let mut out_faces: Vec<Tri> = Vec::new();
+    let mut seen: std::collections::HashSet<[u32; 3]> = std::collections::HashSet::new();
+    for f in &faces {
+        let (a, b, c) = (pts[f[0] as usize], pts[f[1] as usize], pts[f[2] as usize]);
+        let area2 = p3_len(&p3_cross(&p3_sub(&b, &a), &p3_sub(&c, &a)));
+        if area2 <= 1e-24 {
+            continue;
+        }
+        let mut key = *f;
+        key.sort_unstable();
+        if !seen.insert(key) {
+            continue;
+        }
+        let mut mapped = [0u32; 3];
+        for (slot, &idx) in mapped.iter_mut().zip(f.iter()) {
+            *slot = *remap.entry(idx).or_insert_with(|| {
+                out_verts.push(origs[idx as usize]);
+                (out_verts.len() - 1) as u32
+            });
+        }
+        out_faces.push(mapped);
+    }
+    if out_faces.is_empty() || out_verts.len() < 4 {
+        return empty;
+    }
+    (out_verts, out_faces)
 }
 
 // ── Diagnostics ──
@@ -1270,25 +1554,421 @@ mod tests {
         // Degenerate faces may increase with more segments — just report, don't assert
     }
 
+    // ── Convex hull geometric checks ──
+
+    fn f64_sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+        [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+    }
+
+    /// Assert `faces` form a closed, outward-wound convex hull of `input`:
+    /// valid indices, nonzero-area faces, no duplicate triangles, exactly
+    /// one directed incident triangle per directed edge (opposite pair per
+    /// undirected edge), every input point inside or on every face plane,
+    /// outward normals (away from the vertex centroid), positive volume.
+    /// Returns the signed volume.
+    fn assert_valid_convex_hull(
+        input: &[V3],
+        verts: &[V3],
+        faces: &[Tri],
+        expected_volume: Option<f64>,
+    ) -> f64 {
+        assert!(!faces.is_empty(), "hull should have faces");
+        assert!(!verts.is_empty(), "hull should have vertices");
+
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        for v in input {
+            for i in 0..3 {
+                lo[i] = lo[i].min(f64::from(v[i]));
+                hi[i] = hi[i].max(f64::from(v[i]));
+            }
+        }
+        let diag = ((0..3).map(|i| (hi[i] - lo[i]).powi(2)).sum::<f64>()).sqrt();
+        let tol = 1e-5 * diag.max(1e-12);
+
+        for v in verts {
+            assert!(
+                v.iter().all(|c| c.is_finite()),
+                "hull vertex non-finite: {v:?}"
+            );
+        }
+
+        let mut seen_tris = std::collections::HashSet::new();
+        let mut directed: HashMap<(u32, u32), usize> = HashMap::new();
+        for f in faces {
+            assert!(
+                f[0] != f[1] && f[1] != f[2] && f[2] != f[0],
+                "face repeats a vertex: {f:?}"
+            );
+            for &idx in f {
+                assert!(
+                    (idx as usize) < verts.len(),
+                    "face index {idx} out of range ({} verts)",
+                    verts.len()
+                );
+            }
+            let mut key = *f;
+            key.sort_unstable();
+            assert!(seen_tris.insert(key), "duplicate triangle: {f:?}");
+
+            let a: [f64; 3] = verts[f[0] as usize].map(f64::from);
+            let b: [f64; 3] = verts[f[1] as usize].map(f64::from);
+            let c: [f64; 3] = verts[f[2] as usize].map(f64::from);
+            let ab = f64_sub(b, a);
+            let ac = f64_sub(c, a);
+            let n = [
+                ab[1] * ac[2] - ab[2] * ac[1],
+                ab[2] * ac[0] - ab[0] * ac[2],
+                ab[0] * ac[1] - ab[1] * ac[0],
+            ];
+            let cross_len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            assert!(
+                cross_len > 1e-12 * diag * diag,
+                "zero-area hull face {f:?} (cross_len={cross_len:e})"
+            );
+            for i in 0..3 {
+                *directed.entry((f[i], f[(i + 1) % 3])).or_insert(0) += 1;
+            }
+        }
+        for (&(a, b), &count) in &directed {
+            assert_eq!(count, 1, "directed edge ({a},{b}) used {count} times");
+            assert_eq!(
+                directed.get(&(b, a)),
+                Some(&1),
+                "edge ({a},{b}) lacks its opposite directed partner"
+            );
+        }
+
+        // Centroid of hull vertices is interior for a full-dimensional hull.
+        let centroid = verts.iter().fold([0.0f64; 3], |acc, v| {
+            [
+                acc[0] + f64::from(v[0]),
+                acc[1] + f64::from(v[1]),
+                acc[2] + f64::from(v[2]),
+            ]
+        });
+        let centroid = centroid.map(|s| s / verts.len() as f64);
+
+        for f in faces {
+            let a: [f64; 3] = verts[f[0] as usize].map(f64::from);
+            let b: [f64; 3] = verts[f[1] as usize].map(f64::from);
+            let c: [f64; 3] = verts[f[2] as usize].map(f64::from);
+            let ab = f64_sub(b, a);
+            let ac = f64_sub(c, a);
+            let n = [
+                ab[1] * ac[2] - ab[2] * ac[1],
+                ab[2] * ac[0] - ab[0] * ac[2],
+                ab[0] * ac[1] - ab[1] * ac[0],
+            ];
+            let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            let unit = n.map(|x| x / len);
+            // Outward winding: normal points away from the interior centroid.
+            let outward = unit[0] * (a[0] - centroid[0])
+                + unit[1] * (a[1] - centroid[1])
+                + unit[2] * (a[2] - centroid[2]);
+            assert!(outward > 0.0, "face {f:?} not outward-wound");
+            // Containment: no input point strictly outside this face plane.
+            for p in input {
+                let pf: [f64; 3] = p.map(f64::from);
+                let d =
+                    unit[0] * (pf[0] - a[0]) + unit[1] * (pf[1] - a[1]) + unit[2] * (pf[2] - a[2]);
+                assert!(
+                    d <= tol,
+                    "input point {p:?} outside hull face {f:?} by {d:e} (tol {tol:e})"
+                );
+            }
+        }
+
+        let volume = hull_signed_volume(verts, faces);
+        assert!(volume > 0.0, "hull volume must be positive, got {volume}");
+        if let Some(expected) = expected_volume {
+            let expected_tol = 1e-4 * expected.abs().max(1e-12);
+            assert!(
+                (volume - expected).abs() <= expected_tol,
+                "hull volume {volume} != expected {expected} (tol {expected_tol:e})"
+            );
+        }
+        volume
+    }
+
+    fn cube_corners(half: f32) -> Vec<V3> {
+        let mut pts = Vec::new();
+        for x in [-half, half] {
+            for y in [-half, half] {
+                for z in [-half, half] {
+                    pts.push([x, y, z]);
+                }
+            }
+        }
+        pts
+    }
+
+    fn hull_signed_volume(verts: &[V3], faces: &[Tri]) -> f64 {
+        let mut volume = 0.0f64;
+        for f in faces {
+            let a: [f64; 3] = verts[f[0] as usize].map(f64::from);
+            let b: [f64; 3] = verts[f[1] as usize].map(f64::from);
+            let c: [f64; 3] = verts[f[2] as usize].map(f64::from);
+            volume += a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0])
+                + a[2] * (b[0] * c[1] - b[1] * c[0]);
+        }
+        volume / 6.0
+    }
+
     #[test]
     fn hull_of_cube_vertices() {
-        let pts = vec![
-            [-1.0, -1.0, -1.0],
-            [1.0, -1.0, -1.0],
-            [1.0, 1.0, -1.0],
-            [-1.0, 1.0, -1.0],
-            [-1.0, -1.0, 1.0],
-            [1.0, -1.0, 1.0],
-            [1.0, 1.0, 1.0],
-            [-1.0, 1.0, 1.0],
-        ];
-        // select extreme points to get 8 distinct vertices in result
+        // Eight corners of a cube of side 2: the hull must be the cube
+        // itself — 8 extreme vertices, 12 triangles, volume 8.
+        let pts = cube_corners(1.0);
         let (rv, rf) = convex_hull(&pts);
-        // With our simple QuickHull, we get 4 vertices (the initial tetrahedron).
-        assert!(!rv.is_empty(), "Hull should have vertices");
-        assert!(!rf.is_empty(), "Hull should have faces");
-        // The simple hull picks 4 extreme points forming a tetrahedron
-        assert!(rv.len() >= 4, "Hull should have at least 4 vertices");
+        assert_eq!(rv.len(), 8, "cube hull should keep all 8 corners");
+        assert_eq!(rf.len(), 12, "cube hull should have 12 triangles");
+        assert_valid_convex_hull(&pts, &rv, &rf, Some(8.0));
+    }
+
+    #[test]
+    fn hull_tetrahedron_both_orientations() {
+        let tet_a: Vec<V3> = vec![
+            [0.0, 0.0, 0.0],
+            [2.0, 0.0, 0.0],
+            [0.0, 2.0, 0.0],
+            [0.0, 0.0, 2.0],
+        ];
+        // Same tetrahedron with two vertices swapped (opposite orientation).
+        let tet_b: Vec<V3> = vec![
+            [0.0, 0.0, 0.0],
+            [0.0, 2.0, 0.0],
+            [2.0, 0.0, 0.0],
+            [0.0, 0.0, 2.0],
+        ];
+        for tet in [&tet_a, &tet_b] {
+            let (rv, rf) = convex_hull(tet);
+            assert_eq!(rv.len(), 4);
+            assert_eq!(rf.len(), 4);
+            assert_valid_convex_hull(tet, &rv, &rf, Some(8.0 / 6.0));
+        }
+    }
+
+    #[test]
+    fn hull_asymmetric_solid() {
+        // Irregular convex point set: perturbed box corners plus an apex.
+        let pts: Vec<V3> = vec![
+            [0.0, 0.0, 0.0],
+            [3.0, 0.2, 0.0],
+            [2.6, 2.0, 0.3],
+            [0.2, 1.8, 0.0],
+            [0.4, 0.3, 1.5],
+            [2.8, 0.5, 1.2],
+            [2.2, 2.2, 1.7],
+            [0.0, 1.6, 1.3],
+            [1.4, 0.9, 3.0],
+            [1.5, 1.0, 0.8], // interior
+        ];
+        let (rv, rf) = convex_hull(&pts);
+        assert_valid_convex_hull(&pts, &rv, &rf, None);
+        // Interior point must not appear as a hull vertex.
+        assert!(
+            !rv.iter().any(|v| *v == [1.5, 1.0, 0.8]),
+            "interior point leaked into hull vertices"
+        );
+    }
+
+    #[test]
+    fn hull_duplicate_and_interior_points() {
+        let mut pts = cube_corners(1.0);
+        pts.push([1.0, 1.0, 1.0]); // exact duplicate
+        pts.push([0.0, 0.0, 0.0]); // centre
+        pts.push([1.0, 0.0, 0.0]); // face centre
+        pts.push([-1.0, -1.0, -1.0]); // duplicate
+        let (rv, rf) = convex_hull(&pts);
+        assert_eq!(rv.len(), 8);
+        assert_eq!(rf.len(), 12);
+        assert_valid_convex_hull(&pts, &rv, &rf, Some(8.0));
+    }
+
+    #[test]
+    fn hull_dedup_collapses_points_across_grid_cell_boundaries() {
+        // A and B are distinct f32 points closer than HULL_DEDUP_TOL in
+        // normalized space that land in *different* rounding cells. A grid
+        // lookup alone keeps both (B is a hull vertex of the tetrahedron
+        // A,C,D,E); the adjacent-cell distance check must collapse B into A.
+        let diag = 2.0f64.sqrt();
+        // A's normalized x cell coordinate is -(100000 + 0.65): just past a
+        // cell boundary, so a 0.4-cell step crosses into the next cell.
+        let r = 100_000.65e-9f64;
+        let sx = (8.0 * r * r / (1.0 - 4.0 * r * r)).sqrt();
+        let dx = 0.4e-9 * diag;
+        let a = [0.0f32, 0.0, 0.0];
+        let b = [dx as f32, 0.0, 0.0];
+        let pts: Vec<V3> = vec![
+            a,
+            b,
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [sx as f32, 0.5, 0.5],
+        ];
+        // Preconditions under the implementation's normalization.
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        for v in &pts {
+            for i in 0..3 {
+                lo[i] = lo[i].min(f64::from(v[i]));
+                hi[i] = hi[i].max(f64::from(v[i]));
+            }
+        }
+        let center = [
+            (lo[0] + hi[0]) / 2.0,
+            (lo[1] + hi[1]) / 2.0,
+            (lo[2] + hi[2]) / 2.0,
+        ];
+        let scale = p3_len(&p3_sub(&hi, &lo));
+        let norm = |v: V3| -> P3 {
+            [
+                (f64::from(v[0]) - center[0]) / scale,
+                (f64::from(v[1]) - center[1]) / scale,
+                (f64::from(v[2]) - center[2]) / scale,
+            ]
+        };
+        let inv = 1.0 / HULL_DEDUP_TOL;
+        let cell = |p: P3| -> (i64, i64, i64) {
+            (
+                (p[0] * inv).round() as i64,
+                (p[1] * inv).round() as i64,
+                (p[2] * inv).round() as i64,
+            )
+        };
+        let (na, nb) = (norm(a), norm(b));
+        assert_ne!(cell(na), cell(nb), "points must straddle a cell boundary");
+        let sep = p3_len(&p3_sub(&nb, &na));
+        assert!(
+            sep < HULL_DEDUP_TOL,
+            "points must be within tolerance: {sep:e}"
+        );
+
+        let (rv, rf) = convex_hull(&pts);
+        assert_eq!(rv.len(), 4, "B must collapse into A (tetrahedron only)");
+        assert_eq!(rf.len(), 4, "tetrahedron has four faces");
+        assert!(
+            !rv.iter().any(|v| *v == b),
+            "collapsed point must not be emitted"
+        );
+        assert_valid_convex_hull(&pts, &rv, &rf, None);
+    }
+
+    #[test]
+    fn hull_collinear_cluster_on_edge_is_closed() {
+        // Three f32 points collinear along x just outside a hull edge near
+        // the origin, inserted from the middle outwards. The middle point
+        // must retire when the outer points arrive instead of leaving stale
+        // coplanar faces (the pre-fix hull returned 6 vertices / 7 faces
+        // with three unpaired directed edges).
+        let line = |x: f32| [x, -0.00082468835, -0.0006184377];
+        let pts: Vec<V3> = vec![
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [1.0, -0.5, 0.5],
+            line(0.00016915103),
+            line(0.00016952564),
+            line(0.00016971961),
+        ];
+        let (rv, rf) = convex_hull(&pts);
+        assert_eq!(rv.len(), 5, "middle collinear point must retire");
+        assert_eq!(rf.len(), 6, "closed 5-vertex hull has 6 faces");
+        assert!(
+            !rv.iter().any(|v| *v == line(0.00016952564)),
+            "middle collinear point must not be emitted"
+        );
+        assert_valid_convex_hull(&pts, &rv, &rf, None);
+    }
+
+    #[test]
+    fn hull_coplanar_facet_extension_is_supported() {
+        // A point in the top-face plane beyond the cube extends that facet;
+        // the coplanar flood retires and restitches the tangent facet.
+        let mut pts = cube_corners(1.0);
+        pts.push([2.0, 0.0, 1.0]);
+        let (rv, rf) = convex_hull(&pts);
+        assert_eq!(rv.len(), 9);
+        assert_eq!(rf.len(), 14);
+        assert_valid_convex_hull(&pts, &rv, &rf, None);
+    }
+
+    #[test]
+    fn hull_permuted_translated_scaled() {
+        let base = cube_corners(1.0);
+        let mut permuted: Vec<V3> = base.iter().rev().copied().collect();
+        permuted.rotate_left(3);
+        let (rv, rf) = convex_hull(&permuted);
+        assert_valid_convex_hull(&permuted, &rv, &rf, Some(8.0));
+
+        let moved: Vec<V3> = base
+            .iter()
+            .map(|v| [v[0] + 10.0, v[1] - 5.0, v[2] + 3.0])
+            .collect();
+        let (rv, rf) = convex_hull(&moved);
+        assert_valid_convex_hull(&moved, &rv, &rf, Some(8.0));
+
+        let big: Vec<V3> = base
+            .iter()
+            .map(|v| [v[0] * 1000.0, v[1] * 1000.0, v[2] * 1000.0])
+            .collect();
+        let (rv, rf) = convex_hull(&big);
+        assert_valid_convex_hull(&big, &rv, &rf, Some(8.0e9));
+
+        let tiny: Vec<V3> = base
+            .iter()
+            .map(|v| [v[0] * 0.001, v[1] * 0.001, v[2] * 0.001])
+            .collect();
+        let (rv, rf) = convex_hull(&tiny);
+        assert_valid_convex_hull(&tiny, &rv, &rf, Some(8.0e-9));
+    }
+
+    #[test]
+    fn hull_lower_dimensional_inputs_emit_no_faces() {
+        // Empty
+        assert!(convex_hull(&[]).1.is_empty());
+        // Fewer than four points
+        assert!(
+            convex_hull(&[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+                .1
+                .is_empty()
+        );
+        // Coincident
+        assert!(convex_hull(&[[1.0, 2.0, 3.0]; 6]).1.is_empty());
+        // Collinear
+        let line: Vec<V3> = (0..5)
+            .map(|i| [i as f32, 2.0 * i as f32, -i as f32])
+            .collect();
+        assert!(
+            convex_hull(&line).1.is_empty(),
+            "collinear must emit no faces"
+        );
+        // Coplanar
+        let plane: Vec<V3> = vec![
+            [0.0, 0.0, 0.0],
+            [2.0, 0.0, 0.0],
+            [2.0, 2.0, 0.0],
+            [0.0, 2.0, 0.0],
+            [1.0, 1.0, 0.0],
+        ];
+        assert!(
+            convex_hull(&plane).1.is_empty(),
+            "coplanar must emit no faces"
+        );
+        // Near-coplanar, apex within HULL_DEDUP_TOL of the plane (normalized
+        // height 1e-10 / diag ≈ 3.5e-11 < 1e-9): still no solid.
+        let mut shallow = plane.clone();
+        shallow.push([1.0, 1.0, 1e-10]);
+        assert!(
+            convex_hull(&shallow).1.is_empty(),
+            "within-tolerance near-coplanar must emit no faces"
+        );
+        // Near-coplanar but above tolerance (normalized ≈ 3.5e-7 > 1e-9):
+        // a real, thin solid with pyramid volume (1/3)·4·1e-6.
+        let mut thin = plane.clone();
+        thin.push([1.0, 1.0, 1e-6]);
+        let (rv, rf) = convex_hull(&thin);
+        assert_valid_convex_hull(&thin, &rv, &rf, Some(4.0e-6 / 3.0));
     }
 
     // ── Regression: coplanar face handling ──

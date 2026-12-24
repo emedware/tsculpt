@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AMesh } from '../core/types'
+import { v3 } from '../core/types/builders'
 
 // Shared mock state (hoisted so vi.mock/vi.doMock factories can reach it).
 const state = vi.hoisted(() => ({
@@ -8,6 +9,8 @@ const state = vi.hoisted(() => ({
 	computeThrows: false,
 	jscadCalls: [] as string[],
 	sentinel: { id: 'jscad-result' },
+	unionCalls: 0,
+	hullCalls: [] as { vertices: number[]; faces: unknown }[],
 }))
 
 function fakeCsgResult() {
@@ -22,15 +25,25 @@ function wasmFactory() {
 		if (state.computeThrows) throw new Error('geometry exploded')
 		return fakeCsgResult()
 	}
+	const unionOp = () => {
+		state.unionCalls++
+		return op()
+	}
+	const hullOp = (vertices: Float32Array, faces: Uint32Array) => {
+		// Round to 6dp: values pass through Float32Array storage in the adapter.
+		const rounded = Array.from(vertices, (v) => Math.round(v * 1e6) / 1e6)
+		state.hullCalls.push({ vertices: rounded, faces })
+		return op()
+	}
 	return {
 		default: async () => {
 			state.initCalls++
 			if (state.initMode === 'fail') throw new Error('wasm init boom')
 		},
-		csg_union: op,
+		csg_union: unionOp,
 		csg_intersect: op,
 		csg_subtract: op,
-		csg_hull: op,
+		csg_hull: hullOp,
 		debug_csg_union: op,
 		debug_csg_subtract: op,
 	}
@@ -74,6 +87,8 @@ describe('ts-csg fallback to JSCAD (fix-algorithm-fallback)', () => {
 		state.computeThrows = false
 		state.initCalls = 0
 		state.jscadCalls.length = 0
+		state.unionCalls = 0
+		state.hullCalls.length = 0
 	})
 
 	it('executes booleans via JSCAD when WASM initialization fails, warning once', async () => {
@@ -125,6 +140,76 @@ describe('ts-csg fallback to JSCAD (fix-algorithm-fallback)', () => {
 		expect(state.jscadCalls).toEqual([])
 		// Pre-init plus both calls share one initialization.
 		expect(state.initCalls).toBe(1)
+	})
+
+	it('hull3 collects vertices directly and never calls the union op', async () => {
+		state.initMode = 'ok'
+		const tsCsg = await loadTsCsg()
+		await settle()
+		// Mock console.debug noise from CsgResultMesh accessors.
+		const debug = vi.spyOn(console, 'debug').mockImplementation(() => {})
+		try {
+			// Distinct coordinate markers per mesh so collection can be checked
+			// exactly: a() spans x∈{10,11}, b() x∈{20,21}, contained c() x∈{10.5}.
+			const tri = (pts: [number, number, number][]): AMesh =>
+				({ verticed: [pts.map((p) => v3(p[0], p[1], p[2]))] }) as unknown as AMesh
+			const a = tri([
+				[10, 0, 0],
+				[11, 0, 0],
+				[10, 1, 0],
+			])
+			const b = tri([
+				[20, 0, 0],
+				[21, 0, 0],
+				[20, 1, 0],
+			])
+			const contained = tri([
+				[10.5, 0.1, 0],
+				[10.6, 0.1, 0],
+				[10.5, 0.2, 0],
+			])
+			// Genuinely overlapping a(): shares a's x range and extends in +y.
+			const overlapping = tri([
+				[10.5, 0, 0],
+				[11, 0, 0],
+				[10.5, 1.5, 0],
+			])
+
+			// Single mesh: one hull call, its vertices verbatim.
+			await tsCsg.hull3!(a)
+			expect(state.hullCalls).toHaveLength(1)
+			expect(state.hullCalls[0].vertices).toEqual([10, 0, 0, 11, 0, 0, 10, 1, 0])
+			expect(state.hullCalls[0].faces).toBeInstanceOf(Uint32Array)
+			expect((state.hullCalls[0].faces as Uint32Array).length).toBe(0)
+
+			// Disjoint meshes: both meshes' vertices reach WASM in one call.
+			await tsCsg.hull3!(a, b)
+			expect(state.hullCalls).toHaveLength(2)
+			expect(state.hullCalls[1].vertices).toEqual([
+				10, 0, 0, 11, 0, 0, 10, 1, 0, 20, 0, 0, 21, 0, 0, 20, 1, 0,
+			])
+
+			// Overlapping mesh: exact concatenation in argument order.
+			await tsCsg.hull3!(a, overlapping)
+			expect(state.hullCalls).toHaveLength(3)
+			expect(state.hullCalls[2].vertices).toEqual([
+				10, 0, 0, 11, 0, 0, 10, 1, 0, 10.5, 0, 0, 11, 0, 0, 10.5, 1.5, 0,
+			])
+
+			// Contained mesh: its vertices are collected verbatim too (the
+			// Rust hull ignores interior points; nothing is filtered here).
+			await tsCsg.hull3!(a, contained, b)
+			expect(state.hullCalls).toHaveLength(4)
+			expect(state.hullCalls[3].vertices).toEqual([
+				10, 0, 0, 11, 0, 0, 10, 1, 0, 10.5, 0.1, 0, 10.6, 0.1, 0, 10.5, 0.2, 0, 20, 0, 0,
+				21, 0, 0, 20, 1, 0,
+			])
+
+			expect(state.unionCalls).toBe(0)
+			expect(state.jscadCalls).toEqual([])
+		} finally {
+			debug.mockRestore()
+		}
 	})
 
 	it('does not mask geometry computation errors as initialization failures', async () => {

@@ -399,10 +399,78 @@ pub fn csg_subtract(
     flatten_result(&result.0, &result.1)
 }
 
-/// Convex Hull of a single mesh (gift-wrapping algorithm)
+/// Convex Hull of a single mesh's vertices (incremental hull in bsp.rs).
+///
+/// `faces` is accepted for ABI compatibility but ignored: the hull depends
+/// only on the vertex coordinates. Vertex triples are passed raw — no
+/// fixed-epsilon deduplication preprocessing, which would collapse
+/// small-scale extreme points — because `convex_hull` normalizes by the
+/// bounding-box diagonal and deduplicates in relative units internally.
+/// An empty `faces` array is therefore valid input.
 #[wasm_bindgen]
 pub fn csg_hull(vertices: &[f32], faces: &[u32]) -> MeshResult {
-    let (v, _f) = build_deduplicated(vertices, faces, 1e-5);
+    let _ = faces;
+    let v: Vec<[f32; 3]> = vertices
+        .chunks_exact(3)
+        .map(|c| [c[0], c[1], c[2]])
+        .collect();
     let result = bsp::convex_hull(&v);
     flatten_result(&result.0, &result.1)
+}
+
+#[cfg(test)]
+mod hull_boundary_tests {
+    use super::*;
+
+    #[test]
+    fn csg_hull_retains_small_scale_extremes_with_empty_faces() {
+        // Cube of side 4e-6: every corner coordinate (|c| = 2e-6) rounds to
+        // the same cell of the old fixed 1e-5 build_deduplicated grid, so
+        // that preprocessing collapsed all corners into one point and could
+        // not form a solid. The raw path must keep all eight extreme
+        // vertices with the exact extents.
+        let half = 2e-6f32;
+        let mut vertices = Vec::new();
+        for x in [-half, half] {
+            for y in [-half, half] {
+                for z in [-half, half] {
+                    vertices.extend_from_slice(&[x, y, z]);
+                }
+            }
+        }
+        let result = csg_hull(&vertices, &[]);
+        assert_eq!(result.vertices.len() / 3, 8, "all 8 corners retained");
+        assert_eq!(result.faces.len() / 3, 12, "12 triangles");
+        for c in result.vertices.chunks_exact(3) {
+            for &v in c {
+                assert!(
+                    (v.abs() - half).abs() < 1e-12,
+                    "corner coordinate {v} != ±{half}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn csg_hull_accepts_empty_faces_and_degenerate_points() {
+        // Tetrahedron points with an empty face array (points-only input).
+        let vertices = vec![
+            0.0, 0.0, 0.0, //
+            2.0, 0.0, 0.0, //
+            0.0, 2.0, 0.0, //
+            0.0, 0.0, 2.0,
+        ];
+        let result = csg_hull(&vertices, &[]);
+        assert_eq!(result.vertices.len() / 3, 4);
+        assert_eq!(result.faces.len() / 3, 4);
+
+        // Lower-dimensional input: no faces, no panic.
+        let collinear = vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 2.0, 0.0, 0.0, 3.0, 0.0, 0.0];
+        let result = csg_hull(&collinear, &[]);
+        assert!(result.faces.is_empty(), "collinear input emits no faces");
+
+        // Empty input.
+        let result = csg_hull(&[], &[]);
+        assert!(result.vertices.is_empty() && result.faces.is_empty());
+    }
 }

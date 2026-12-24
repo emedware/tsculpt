@@ -394,21 +394,19 @@ async function hull3(mesh1: AMesh, ...meshes: AMesh[]): Promise<AMesh> {
 	const mod = await ensureInitialized()
 	if (mod === null) return jscad.hull3(mesh1, ...meshes)
 
-	if (meshes.length === 0) {
-		const single = ameshToArrays(mesh1)
-		const result = mod.csg_hull(single.vertices, single.faces)
-		return new CsgResultMesh(result.vertices, result.faces)
+	// The hull depends only on vertex coordinates, so gather every mesh's
+	// transformed vertices directly and call csg_hull once — no boolean
+	// union first. The faces argument is retained for ABI compatibility;
+	// Rust ignores it, so pass a correctly typed empty array.
+	const perMesh = [mesh1, ...meshes].map((m) => ameshToArrays(m).vertices)
+	const total = perMesh.reduce((sum, v) => sum + v.length, 0)
+	const allVertices = new Float32Array(total)
+	let offset = 0
+	for (const v of perMesh) {
+		allVertices.set(v, offset)
+		offset += v.length
 	}
-
-	// Union all meshes first, then hull the combined result
-	const unionResult = await booleanReduce([mesh1, ...meshes], mod.csg_union)
-	if (unionResult instanceof CsgResultMesh) {
-		const result = mod.csg_hull(unionResult.rawVertices, unionResult.rawFaces)
-		return new CsgResultMesh(result.vertices, result.faces)
-	}
-	// Shouldn't reach here (booleanReduce always returns CsgResultMesh)
-	const arrays = ameshToArrays(unionResult)
-	const result = mod.csg_hull(arrays.vertices, arrays.faces)
+	const result = mod.csg_hull(allVertices, new Uint32Array(0))
 	return new CsgResultMesh(result.vertices, result.faces)
 }
 

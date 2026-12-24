@@ -138,10 +138,10 @@ faces. Native Rust tests live in `crates/ts-extrude` and `crates/ts-math`
 (run with `npm run test:rust`); `crates/ts-csg` keeps its own
 `cargo test` suite.
 
-Known backend limits recorded by these fixtures (tracked by the separate
-`fix-convex-hull` / `fix-export-orientation` changes): the ts-csg hull is
-degenerate (≈0 vs an analytic 12) while extents stay exact, and
-`extrudeParallelWasm` yields no faces for a 2-sample sweep.
+Known backend limit recorded by these fixtures (tracked by the separate
+`fix-export-orientation` change): `extrudeParallelWasm` yields no faces for
+a 2-sample sweep. (The ts-csg hull fixture formerly recorded a degenerate
+≈0 volume vs the analytic 12; it now asserts the exact analytic volume.)
 
 For the two overlapping boxes in the integration fixtures, the ts-csg
 backend returns volumes of 12 for union, 4 for intersection, and 4 for
@@ -314,6 +314,23 @@ tsculpt dev -e myShape
 - ``mesh`${a} | ${b}` `` - Boolean union
 - ``mesh`${a} & ${b}` `` - Boolean intersection
 - `hull(...meshes)` - Create convex hull
+
+#### Convex hull behavior
+
+`hull(mesh, ...more)` returns the complete convex envelope of **all
+vertices** across its inputs (in their transformed positions): every input
+vertex lies inside or on the result, interior and duplicate vertices do
+not change it, and contained meshes leave the envelope unchanged. The
+ts-csg backend gathers vertices directly — no boolean union runs first —
+and the public `hull(...)` API is unchanged.
+
+For full-dimensional inputs the result is a closed, outward-wound solid
+(positive volume, every edge shared by exactly two oppositely-wound
+triangles). Inputs with no three-dimensional extent — empty, coincident,
+collinear, or coplanar point sets (rank below 3, judged with the hull's
+relative tolerance after normalizing by the bounding-box diagonal) —
+return **no triangles** rather than a fabricated solid. The 3D hull API
+never emits planar surfaces.
 
 ### Transforms
 
