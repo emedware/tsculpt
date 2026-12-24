@@ -36,10 +36,6 @@ impl VertexMap {
     pub fn vertices(&self) -> &[[f32; 3]] {
         &self.vertices
     }
-
-    pub fn len(&self) -> usize {
-        self.vertices.len()
-    }
 }
 
 #[cfg(test)]
@@ -52,7 +48,7 @@ mod tests {
         let a = m.index(1.0, 2.0, 3.0, 1e-6);
         let b = m.index(1.0, 2.0, 3.0, 1e-6);
         assert_eq!(a, b);
-        assert_eq!(m.len(), 1);
+        assert_eq!(m.vertices().len(), 1);
     }
 
     #[test]
@@ -62,7 +58,7 @@ mod tests {
         // Within half an epsilon quantum: same key.
         let b = m.index(1.0004, 2.0, 3.0, 1e-3);
         assert_eq!(a, b);
-        assert_eq!(m.len(), 1);
+        assert_eq!(m.vertices().len(), 1);
     }
 
     #[test]
@@ -74,7 +70,7 @@ mod tests {
         assert_ne!(a, b);
         assert_ne!(b, c);
         assert_ne!(a, c);
-        assert_eq!(m.len(), 3);
+        assert_eq!(m.vertices().len(), 3);
         assert_eq!(m.vertices()[a], [0.0, 0.0, 0.0]);
         assert_eq!(m.vertices()[b], [1.0, 0.0, 0.0]);
     }

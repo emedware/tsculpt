@@ -1,6 +1,7 @@
 use wasm_bindgen::prelude::*;
 
-/// Transform a 3D vector by a 4x4 matrix
+/// Apply the first three rows of a 4x4 matrix to (x, y, z, 1).
+/// The final row computes the homogeneous w coordinate, which this XYZ result omits.
 #[wasm_bindgen]
 pub fn transform_vector(
     x: f32,
@@ -18,10 +19,10 @@ pub fn transform_vector(
     m21: f32,
     m22: f32,
     m23: f32,
-    m30: f32,
-    m31: f32,
-    m32: f32,
-    m33: f32,
+    _m30: f32,
+    _m31: f32,
+    _m32: f32,
+    _m33: f32,
 ) -> Vec<f32> {
     let rx = m00 * x + m01 * y + m02 * z + m03;
     let ry = m10 * x + m11 * y + m12 * z + m13;

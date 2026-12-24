@@ -1,4 +1,8 @@
-# tsculpt
+<p align="center">
+  <img src="https://raw.githubusercontent.com/emedware/tsculpt/main/public/tsculpt.svg" width="96" height="96" alt="TSculpt logo" />
+</p>
+
+# TSculpt
 
 [![npm version](https://img.shields.io/npm/v/tsculpt.svg)](https://www.npmjs.com/package/tsculpt)
 [![npm downloads](https://img.shields.io/npm/dm/tsculpt.svg)](https://www.npmjs.com/package/tsculpt)

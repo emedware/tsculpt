@@ -49,7 +49,7 @@
 	"main": "dist/index.js",
 	"types": "dist/index.d.ts",
 	"bin": {
-		"tsculpt": "./dist/cli/index.cjs"
+		"tsculpt": "bin/tsculpt.cjs"
 	},
 	"exports": {
 		".": {
@@ -140,6 +140,7 @@
 		"vitest": "^3.2.1"
 	},
 	"files": [
+		"bin/tsculpt.cjs",
 		"docs/dsl.md",
 		"skills",
 		"dist",
