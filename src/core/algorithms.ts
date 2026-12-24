@@ -1,4 +1,4 @@
-import di from '@tsculpt/ts/di'
+import di from './ts/di'
 import './facades'
 import { createDerivedComputation } from './computed/base'
 import { computedRegistry } from './computed/registry'

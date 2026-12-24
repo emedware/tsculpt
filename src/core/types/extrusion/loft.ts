@@ -1,6 +1,6 @@
-import { epsilon, eq, lerp } from '@tsculpt/math'
-import { dicotomic } from '@tsculpt/optimizations'
-import { cached } from '@tsculpt/ts/decorators'
+import { epsilon, eq, lerp } from '../../math'
+import { dicotomic } from '../../optimizations'
+import { cached } from '../../ts/decorators'
 import { v2 } from '../builders'
 import { Vector2 } from '../bunches'
 

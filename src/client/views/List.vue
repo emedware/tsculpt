@@ -28,6 +28,7 @@ import { type ModulesChangedEvent, modules, onModulesChanged } from '@client/lib
 import Tree from 'primevue/tree'
 import type { TreeNode } from 'primevue/treenode'
 import { onUnmounted, ref } from 'vue'
+import { stripSculptSuffix } from '../../sculptFile'
 
 const modulePaths = new Set<string>()
 
@@ -57,7 +58,7 @@ function addNode(nodes: TreeNode[], path: string) {
 		label: file!,
 		selectable: true,
 		leaf: true,
-		path: path.replace(/\.sculpt\.ts$/, ''),
+		path: stripSculptSuffix(path),
 	})
 }
 

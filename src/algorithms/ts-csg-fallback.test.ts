@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 // Force the preferred CSG WASM backend to fail initialization; JSCAD is real.
-vi.mock('ts-csg-wasm', () => ({
+vi.mock('../../public/ts-csg-wasm/ts_csg.js', () => ({
 	default: async () => {
 		throw new Error('wasm unavailable')
 	},

@@ -13,7 +13,7 @@ Here a 6 mm pin has 0.2 mm radial clearance in a 6.4 mm bore. Compile the pin se
 
 ## Working example
 
-Save as `part.sculpt.ts` in the project and run `npx tsculpt compile part.sculpt.ts -f stl -o part.stl`. Use a fresh filename when needed.
+Save as `src/part.tsculpt.ts` in the project and run `npx tsculpt compile src/part.tsculpt.ts -f stl -o part.stl`. Use a fresh filename when needed.
 
 ```ts
 import { box, cylinder, mesh, v3 } from 'tsculpt'

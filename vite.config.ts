@@ -1,10 +1,10 @@
 /// <reference types="vitest" />
-import { relative, resolve } from 'node:path'
+import { resolve } from 'node:path'
 import { URL, fileURLToPath } from 'node:url'
 import { PrimeVueResolver } from '@primevue/auto-import-resolver'
 import vue from '@vitejs/plugin-vue'
 import Components from 'unplugin-vue-components/vite'
-import { type PluginOption, defineConfig } from 'vite'
+import { defineConfig } from 'vite'
 import { RUNTIME_ALGORITHMS, TEST_ALGORITHMS } from './src/core/ts/algorithmPolicy'
 import dependencyInject from './src/vite/di'
 import meshPlugin from './src/vite/mesh'
@@ -23,41 +23,12 @@ const isRealBackendRun =
 	!!process.env.TSCULPT_REAL_BACKENDS ||
 	process.argv.some((arg) => arg.includes('vitest.integration'))
 
-/**
- * Notify the client when .sculpt.ts files are added or removed so the
- * home-page file list can update without asking the worker's static glob
- * snapshot or triggering worker HMR.
- */
-function sculptFileWatcher(): PluginOption {
-	return {
-		name: 'tsculpt:file-watcher',
-		configureServer(server) {
-			const notify = (type: 'add' | 'unlink', path: string) => {
-				if (!path.endsWith('.sculpt.ts')) return
-				const modulePath = relative(server.config.root, path)
-					.split('\\')
-					.join('/')
-					.replace(/\.sculpt\.ts$/, '')
-
-				server.ws.send({
-					type: 'custom',
-					event: 'tsculpt:modules-changed',
-					data: { type, path: modulePath },
-				})
-			}
-			server.watcher.on('add', (path) => notify('add', path))
-			server.watcher.on('unlink', (path) => notify('unlink', path))
-		},
-	}
-}
-
 export default defineConfig({
 	plugins: [
 		sculptModulesPlugin(sculptDir),
 		vue(),
 		paramMetadataInjector(),
 		meshPlugin(),
-		sculptFileWatcher(),
 		Components({
 			dirs: ['./src/client/components'],
 			globs: ['src/client/**/*.vue'],

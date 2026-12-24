@@ -1,6 +1,6 @@
-import { MaybePromise } from '@tsculpt/ts/async'
-import { cached } from '@tsculpt/ts/decorators'
-import di from '@tsculpt/ts/di'
+import { MaybePromise } from '../ts/async'
+import { cached } from '../ts/decorators'
+import di from '../ts/di'
 import { markComputedMethod } from '../computed/decorators'
 import {
 	type GeometryStats,

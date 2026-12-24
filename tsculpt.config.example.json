@@ -3,7 +3,7 @@
   "defaultExport": "default",
   "defaultFormat": "stl",
   "outputDir": "./output",
-  "sculptDir": ".",
+  "sculptDir": "src",
   "port": "5573",
   "host": "localhost",
   "defaultParams": {

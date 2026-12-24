@@ -1,4 +1,4 @@
-import { lerp } from '@tsculpt/math'
+import { lerp } from '../math'
 import { generation } from '../globals'
 import { VectorMap } from '../optimizations'
 import { assert } from '../ts/debug'

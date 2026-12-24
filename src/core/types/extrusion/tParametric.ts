@@ -1,4 +1,4 @@
-import { cached } from '@tsculpt/ts/decorators'
+import { cached } from '../../ts/decorators'
 import Diamond from 'flat-diamond'
 
 export abstract class TParametric<T> extends Diamond() {

@@ -24,6 +24,16 @@ try {
 		}
 	)
 
+	// Bundled `tsculpt/core` entry: the tsc output under dist/core relies on
+	// Vite aliases and extensionless imports, which Node cannot resolve.
+	execSync(
+		'npx esbuild src/core/index.ts --bundle --platform=neutral --target=es2022 --format=esm --outfile=dist/core/index.bundle.js --packages=external',
+		{
+			stdio: 'inherit',
+			cwd: __dirname,
+		}
+	)
+
 	// Build CJS bundle for better compatibility with commander.js
 	execSync(
 		'npx esbuild src/cli/index.ts --bundle --platform=node --target=node20 --format=cjs --outfile=dist/cli/index.bundle.cjs --external:@jscad/* --external:typescript --external:vite --external:@vitejs/plugin-vue --external:unplugin-vue-components --external:@primevue/auto-import-resolver --external:three --external:primevue --external:vue --external:vue-router --external:clipper2-wasm --external:earcut --external:flat-diamond --external:ts-morph',
@@ -44,23 +54,11 @@ if (require.main === module) program.parse();
 	// Make the wrapper executable
 	chmodSync(wrapperPath, 0o755)
 
-	// Copy wasm modules
-	console.log('Copying wasm modules...')
-	const publicDir = join(__dirname, 'public')
-	const wasmModules = ['ts-extrude-wasm', 'ts-math-wasm', 'ts-csg-wasm']
-	for (const module of wasmModules) {
-		const source = join(publicDir, module)
-		const dest = join(distDir, module)
-		if (existsSync(source)) {
-			cpSync(source, dest, { recursive: true })
-			console.log(`✓ Copied ${module}`)
-		} else {
-			console.warn(`! Wasm module not found at ${source}`)
-		}
-	}
-
 	// Copy the Vite dev-server app sources that are not emitted by tsc, especially Vue SFCs.
-	cpSync(join(__dirname, 'src', 'client'), join(distDir, 'client'), { recursive: true })
+	cpSync(join(__dirname, 'src', 'client'), join(distDir, 'client'), {
+		recursive: true,
+		filter: (source) => !source.endsWith('.test.ts'),
+	})
 	cpSync(join(__dirname, 'src', 'worker'), join(distDir, 'worker'), { recursive: true })
 
 	const indexHtml = readFileSync(join(__dirname, 'index.html'), 'utf-8').replace(

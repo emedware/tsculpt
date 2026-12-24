@@ -11,7 +11,7 @@ Compile defaults, both valid ends and an invalid combination. Try `--params '{"O
 
 ## Working example
 
-Save as `part.sculpt.ts` in the project and run `npx tsculpt compile part.sculpt.ts -f stl -o part.stl`. Use a fresh filename when needed.
+Save as `src/part.tsculpt.ts` in the project and run `npx tsculpt compile src/part.tsculpt.ts -f stl -o part.stl`. Use a fresh filename when needed.
 
 ```ts
 import { type Decimal, cylinder, mesh } from 'tsculpt'

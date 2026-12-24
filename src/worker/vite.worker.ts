@@ -7,6 +7,7 @@ import { registerRuntimeAlgorithms } from '@tsculpt/ts/algorithmOrder'
 import { MaybeComputable, resolveComputable } from '@tsculpt/ts/async'
 import { algorithmModules } from '../algorithms/registry'
 import { MeshPack, packMesh } from '../client/lib/pack'
+import { SCULPT_SUFFIXES, isSculptFileName, stripSculptSuffix } from '../sculptFile'
 import expose from './workerRef'
 
 // ---------------------------------------------------------------------------
@@ -51,8 +52,16 @@ self.addEventListener('unhandledrejection', (event: PromiseRejectionEvent) => {
 // registry (WASM ts-csg before JSCAD); register() is first-wins per capability.
 registerRuntimeAlgorithms(algorithmModules)
 
-const actualPath = (path: string) => `/${path}.sculpt.ts`
-const logicalPath = (path: string) => path.match(/^\/(.*)\.sculpt\.ts$/)?.[1]
+const actualPath = (path: string) => {
+	const normalized = path.replace(/^\/+/, '')
+	for (const suffix of SCULPT_SUFFIXES) {
+		const candidate = `/${normalized}${suffix}`
+		if (candidate in modules) return candidate
+	}
+	return `/${normalized}${SCULPT_SUFFIXES[0]}`
+}
+const logicalPath = (path: string) =>
+	path.startsWith('/') && isSculptFileName(path) ? stripSculptSuffix(path.slice(1)) : undefined
 
 const moduleCache = new Map<() => Promise<Module>, Promise<Module>>()
 type RenderableEntry =

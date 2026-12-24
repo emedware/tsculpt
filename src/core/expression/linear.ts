@@ -1,5 +1,5 @@
-import { MaybePromise, maybeAwait } from '@tsculpt/ts/async'
-import di from '@tsculpt/ts/di'
+import { MaybePromise, maybeAwait } from '../ts/async'
+import di from '../ts/di'
 import { isComputation, isPromiseLike, resolveInputs } from '../computed/base'
 import type { Computable } from '../computed/types'
 import { Vector, Vector2, Vector3, isUnity, scale } from '../types/bunches'

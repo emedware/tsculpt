@@ -6,7 +6,11 @@ A TypeScript-based 3D mesh generation library with CLI support for compiling scu
 
 ```bash
 npm install tsculpt
+npx tsculpt init
+npm run dev
 ```
+
+Open the printed URL and select a model from `src/**/*.tsculpt.ts` to preview it or export it as STL or OBJ. If your project already has a `dev` script, start the viewer with `npx tsculpt dev`. The npm package includes the WASM backends, so consumers need only the npm install.
 
 ## Agent skills
 
@@ -33,18 +37,39 @@ dependency itself does not change your agent settings.
 
 ## Usage
 
-### As an npm package
+### Write a parametric sculpt
 
-Import tsculpt in your TypeScript/JavaScript projects:
+Save this as `src/parts/washer.tsculpt.ts`. Open **parts → washer** in the dev viewer, change **Bore diameter**, and choose **Export → Export STL** to download the displayed model.
 
-```typescript
-import { box, sphere, mesh } from 'tsculpt'
+```ts
+import { circle, contour, type Decimal, linearExtrude } from 'tsculpt'
 
-const myBox = box({ radius: 5 })
-const mySphere = sphere({ radius: 3 })
-
-const result = mesh`${myBox} - ${mySphere}`
+export default function washer({
+  'Bore diameter': bore = 6 as Decimal<2, 12>,
+} = {}) {
+  const rim = circle({ radius: 10 })
+  const hole = circle({ radius: bore / 2 })
+  const profile = contour`${rim} - ${hole}`
+  return linearExtrude(profile, { height: 3, center: true })
+}
 ```
+
+The two circles define a flat profile. Subtraction cuts the bore, and extrusion gives the washer its thickness. The literal property name supplies the viewer label and CLI parameter key. To export an 8-unit bore from the same file, run:
+
+```sh
+npx tsculpt compile src/parts/washer.tsculpt.ts --params '{"Bore diameter":8}' -o washer.stl
+```
+
+### Read and write DSL expressions
+
+Use `v2` and `v3` to calculate coordinates, `vector` for a vector of either dimension, `contour` for a 2D profile, and `mesh` for a 3D solid. All five tags use the same expression language.
+
+```ts
+const direction = v2`(1, 0) @ 90°`             // approximately (0, 1)
+const drilled = mesh`2 * ${body} - ${cutter}`  // scale the body before cutting
+```
+
+See the [DSL reference](docs/dsl.md) for all five tags, operands, operators, precedence, and a complete sculpt that combines vector, profile, and solid expressions.
 
 ### Configuration
 
@@ -55,8 +80,8 @@ tsculpt can be configured using a `tsculpt.config.json` file in your project roo
   "defaultExport": "default",
   "defaultFormat": "stl",
   "outputDir": "./output",
-  "sculptDir": ".",
-  "port": "5173",
+  "sculptDir": "src",
+  "port": "5573",
   "host": "localhost",
   "defaultParams": {
     "size": 10,
@@ -69,7 +94,7 @@ Configuration options:
 - `defaultExport` - Default export name to use
 - `defaultFormat` - Default output format (stl, obj, amf, dxf, svg, x3d)
 - `outputDir` - Default output directory
-- `sculptDir` - Directory containing sculpt files (default: current directory)
+- `sculptDir` - Directory containing sculpt files (default: current directory; `tsculpt init` sets `src`)
 - `port` - Default port for dev server
 - `host` - Default host for dev server
 - `defaultParams` - Default parameters for sculpt functions
@@ -192,24 +217,61 @@ solid, and intersection with an empty mesh returns an empty mesh.
 
 ### CLI Commands
 
-tsculpt provides two main CLI commands:
+tsculpt provides the following CLI commands:
 
-#### 1. Compile Command
+#### Create and Init Commands
+
+`tsculpt create <directory>` scaffolds a new project: it creates the directory and
+a `package.json` (`private: true`, `"type": "module"`), then runs the same setup
+as `tsculpt init`.
+
+```bash
+tsculpt create my-part
+cd my-part
+npm run dev
+```
+
+`tsculpt init` prepares an existing npm package (a directory with a `package.json`):
+
+- Adds `tsculpt` to `dependencies` (unless already listed) and runs `npm install`
+  when it is not installed in `node_modules`. The dependency is written as
+  `^<installed tsculpt version>` unless `--dep <specifier>` overrides it.
+- Adds a `dev` script (`tsculpt dev`) without overwriting an existing `dev` script.
+- Creates `tsculpt.config.json` (with `sculptDir: "src"`), `tsconfig.json`
+  (including `src/**/*.ts`), a starter `src/model.tsculpt.ts` (only when the
+  project has no `*.tsculpt.ts` or legacy `*.sculpt.ts` files), and a
+  `.gitignore` containing `node_modules/` and `output/`. Existing files are
+  never overwritten; missing `.gitignore` entries are appended.
+- Copies the bundled agent skills into `.agents/skills` (use
+  `--skills-dir .claude/skills` for Claude Code).
+
+Both commands are idempotent and never overwrite existing scripts, files or
+sculpts. They accept `--no-install` (record the dependency but skip
+`npm install`), `--no-skills`, `--skills-dir <directory>`, `--force` (refresh
+bundled skill files) and `--dep <specifier>`. `init` leaves an existing
+package's `"type"` unchanged; `create` writes `"type": "module"` for the new
+package. When run inside the tsculpt package itself, `init` skips adding
+tsculpt as its own dependency.
+
+#### Compile Command
 
 Compile a sculpt file to various 3D mesh formats:
 
 ```bash
 # Compile to STL (default)
-tsculpt compile my-sculpt.sculpt.ts -o output.stl
+tsculpt compile src/my-part.tsculpt.ts -o output.stl
 
 # Compile to OBJ
-tsculpt compile my-sculpt.sculpt.ts -o output.obj -f obj
+tsculpt compile src/my-part.tsculpt.ts -o output.obj -f obj
 
 # Compile with parameters
-tsculpt compile my-sculpt.sculpt.ts -o output.stl --params '{"radius": 10, "height": 5}'
+tsculpt compile src/my-part.tsculpt.ts -o output.stl --params '{"radius": 10, "height": 5}'
 
 # Supported formats: stl, obj, amf, dxf, svg, x3d
 ```
+
+Sculpt files use the `.tsculpt.ts` extension. Legacy `.sculpt.ts` files are
+still recognized by `tsculpt dev` and can be compiled as before.
 
 **Options:**
 - `-o, --output <file>` - Output file path (default: stdout)
@@ -259,12 +321,12 @@ longer overwritten or deleted. The source directory must be writable for
 compilation (as before); concurrent processes compiling the same source
 each use their own temp file, so no locking is needed.
 
-#### 2. Dev Command
+#### Dev Command
 
 Start a development server for interactive sculpt file editing:
 
 ```bash
-# Start dev server (default: port 5173, host localhost, sculpt directory)
+# Start dev server (default: port 5573, host localhost)
 tsculpt dev
 
 # Custom port and host
@@ -274,14 +336,23 @@ tsculpt dev -p 8080 -h 0.0.0.0
 tsculpt dev -d my-sculpts
 ```
 
+`tsculpt dev` recursively discovers every `.tsculpt.ts` file (and legacy
+`.sculpt.ts`) under the configured sculpt directory — by default `src/` in a
+`tsculpt init` project. Files added or removed while the server runs are
+picked up in the browser file list.
+
 **Options:**
-- `-p, --port <port>` - Port to run on (default: 5173)
+- `-p, --port <port>` - Port to run on (default: 5573)
 - `-h, --host <host>` - Host to run on (default: localhost)
 - `-d, --dir <directory>` - Directory containing sculpt files (default: current directory)
 - `-e, --export <name>` - Default export name to use (default: default export)
 - `-c, --config <path>` - Path to config file, honored exactly (default: discovered `tsculpt.config.*`; see Configuration above)
 
 ### Building
+
+For a release, install Rust, wasm-pack and the npm development dependencies.
+Both `npm pack` and `npm publish` build the three Rust WASM modules and the library and CLI before packaging.
+To check the consumer workflow locally, run `npx playwright install chromium` once, then `npm run test:init`. The test installs the tarball in a fresh project and downloads an STL from the running viewer.
 
 ```bash
 # Build the library and CLI
@@ -322,7 +393,7 @@ npm run e2e
 
 ## Sculpt File Format
 
-A sculpt file is a TypeScript file that exports a function returning a Mesh. You can use either a default export or named exports:
+A sculpt file (`.tsculpt.ts`) is a TypeScript file that exports a function returning a Mesh. You can use either a default export or named exports:
 
 ```typescript
 import { box, sphere, mesh, type Decimal } from 'tsculpt'

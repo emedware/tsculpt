@@ -1,4 +1,4 @@
-import type { AContour, AMesh, APolygon, AShape, Surface, Vector2, Vector3 } from '@tsculpt/types'
+import type { AContour, AMesh, APolygon, AShape, Surface, Vector2, Vector3 } from '../types'
 import { MaybePromise, Resolved, isPromiseLike, maybeAwait } from './async'
 export interface AlgorithmsDef {
 	union2(contour1: AContour, ...contours: AContour[]): AContour

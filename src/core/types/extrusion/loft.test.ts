@@ -1,4 +1,4 @@
-import { eq } from '@tsculpt/math'
+import { eq } from '../../math'
 import { describe, expect, it } from 'vitest'
 import { v2 } from '../builders'
 import { BrowseablePolygon } from './loft'

@@ -1,4 +1,4 @@
-import { zip } from '@tsculpt/ts/arrays'
+import { zip } from './arrays'
 import {
 	isComputation as isRuntimeComputation,
 	resolveComputable as resolveRuntimeComputable,

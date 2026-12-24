@@ -2,6 +2,19 @@
 	"name": "tsculpt",
 	"private": false,
 	"version": "0.1.0",
+	"description": "TypeScript 3D mesh generation library with a dev server and CLI for .tsculpt.ts sculpt files",
+	"license": "MIT",
+	"keywords": [
+		"3d",
+		"cad",
+		"mesh",
+		"typescript",
+		"csg",
+		"stl"
+	],
+	"engines": {
+		"node": ">=20"
+	},
 	"type": "module",
 	"main": "dist/index.js",
 	"types": "dist/index.d.ts",
@@ -16,42 +29,35 @@
 		},
 		"./core": {
 			"types": "./dist/core/index.d.ts",
-			"import": "./dist/core/index.js",
-			"default": "./dist/core/index.js"
+			"import": "./dist/core/index.bundle.js",
+			"default": "./dist/core/index.bundle.js"
 		},
-		"./cli/*": {
-			"types": "./dist/cli/*.d.ts",
-			"import": "./dist/cli/*.js",
-			"default": "./dist/cli/*.js"
-		},
-		"./*": {
-			"types": "./dist/core/*.d.ts",
-			"import": "./dist/core/*.js",
-			"default": "./dist/core/*.js"
-		}
+		"./package.json": "./package.json"
 	},
 	"scripts": {
 		"dev": "vite --port 5473",
 		"build": "vite build",
 		"build:lib": "rm -rf dist tsconfig.tsbuildinfo && tsc -p tsconfig.json && node build-cli.js",
-		"build:wasm": "cd crates/ts-extrude && wasm-pack build --target web --out-dir ../../public/ts-extrude-wasm && rm -f ../../public/ts-extrude-wasm/.gitignore",
-		"build:wasm:math": "cd crates/ts-math && wasm-pack build --target web --out-dir ../../public/ts-math-wasm && rm -f ../../public/ts-math-wasm/.gitignore",
-		"build:wasm:csg": "cd crates/ts-csg && wasm-pack build --target web --out-dir ../../public/ts-csg-wasm && rm -f ../../public/ts-csg-wasm/.gitignore",
+		"build:wasm": "cd crates/ts-extrude && wasm-pack build --target web --out-dir ../../public/ts-extrude-wasm && rm -f ../../public/ts-extrude-wasm/.gitignore ../../public/ts-extrude-wasm/package.json",
+		"build:wasm:math": "cd crates/ts-math && wasm-pack build --target web --out-dir ../../public/ts-math-wasm && rm -f ../../public/ts-math-wasm/.gitignore ../../public/ts-math-wasm/package.json",
+		"build:wasm:csg": "cd crates/ts-csg && wasm-pack build --target web --out-dir ../../public/ts-csg-wasm && rm -f ../../public/ts-csg-wasm/.gitignore ../../public/ts-csg-wasm/package.json",
 		"biome": "biome check --fix",
 		"check:type": "tsc -p tsconfig.json --noEmit --composite false && tsc -p tsconfig.test.json && tsc -p e2e/tsconfig.json",
 		"checktype": "npm run check:type",
+		"prepack": "node scripts/prepack.mjs",
 		"preview": "vite preview",
 		"test": "vitest run",
 		"test:integration": "TSCULPT_REAL_BACKENDS=1 vitest run --config vitest.integration.config.ts",
 		"test:rust": "cd crates && cargo test -p ts-extrude -p ts-math",
-		"test:skills": "npm run build:lib && node scripts/test-skills.mjs",
-		"test:cli-packaged": "npm run build:lib && node scripts/test-cli-packaged.mjs",
+		"test:skills": "node scripts/test-skills.mjs",
+		"test:init": "node scripts/test-init.mjs",
+		"test:cli-packaged": "node scripts/test-cli-packaged.mjs",
 		"test:coverage": "vitest run --coverage",
 		"test:ui": "vitest --ui",
 		"test:csg:rust": "cd crates/ts-csg && cargo test",
 		"test:csg:rust:verbose": "cd crates/ts-csg && cargo test -- --nocapture",
 		"e2e": "playwright test --config=e2e/playwright.config.ts",
-		"example:pack": "npm run build:lib && rm -rf example/.tsculpt-packs && mkdir -p example/.tsculpt-packs && npm pack --pack-destination example/.tsculpt-packs",
+		"example:pack": "rm -rf example/.tsculpt-packs && mkdir -p example/.tsculpt-packs && npm pack --pack-destination example/.tsculpt-packs",
 		"example:install": "npm run example:pack && rm -rf example/node_modules/tsculpt example/package-lock.json && npm install --prefix example --force",
 		"example:typecheck": "npm run example:install && npm --prefix example run typecheck",
 		"example:dev": "npm run example:install && npm --prefix example run dev"
@@ -82,9 +88,6 @@
 		"primevue": "^4.3.5",
 		"sass": "^1.89.1",
 		"three": "^0.177.0",
-		"ts-extrude-wasm": "file:./public/ts-extrude-wasm",
-		"ts-math-wasm": "file:./public/ts-math-wasm",
-		"ts-csg-wasm": "file:./public/ts-csg-wasm",
 		"ts-morph": "^26.0.0",
 		"typescript": "^5.2.2",
 		"unplugin-vue-components": "^29.0.0",
@@ -107,6 +110,7 @@
 		"vitest": "^3.2.1"
 	},
 	"files": [
+		"docs/dsl.md",
 		"skills",
 		"dist",
 		"public",

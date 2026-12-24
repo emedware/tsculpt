@@ -1,4 +1,4 @@
-import { epsilon } from '@tsculpt/math'
+import { epsilon } from '../math'
 import { describe, expect, it } from 'vitest'
 import { v3 } from '../types/builders'
 import { v2 } from '../types/builders'

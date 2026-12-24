@@ -1,8 +1,8 @@
-import { MaybePromise, maybeAwait } from '@tsculpt/ts/async'
-import { assert } from '@tsculpt/ts/debug'
-import { cache, cached } from '@tsculpt/ts/decorators'
-import di from '@tsculpt/ts/di'
-import { Indexable } from '@tsculpt/ts/indexable'
+import { MaybePromise, maybeAwait } from '../ts/async'
+import { assert } from '../ts/debug'
+import { cache, cached } from '../ts/decorators'
+import di from '../ts/di'
+import { Indexable } from '../ts/indexable'
 import { markComputedMethod } from '../computed/decorators'
 import { Matrix3, Vector2 } from './bunches'
 

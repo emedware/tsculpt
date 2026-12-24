@@ -1,4 +1,4 @@
-import { AMesh, MeshBase, Vector3 } from '@tsculpt/types'
+import { AMesh, MeshBase, Vector3 } from './types'
 import earcut from 'earcut'
 import { Box3, Vector3 as ThreeVector3 } from 'three'
 

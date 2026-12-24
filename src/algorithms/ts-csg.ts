@@ -1,6 +1,7 @@
 import { Algorithms } from '@tsculpt/ts/di'
 import { type AMesh, IntermediateMesh, type MeshSpecification, Vector3 } from '@tsculpt/types'
 import jscad from './jscad'
+import { readWasmBytes } from './wasm'
 
 /**
  * Factory function type for ts-csg-wasm module initialization
@@ -69,10 +70,7 @@ let fallbackWarned = false
 function warnFallbackOnce(error: unknown) {
 	if (fallbackWarned) return
 	fallbackWarned = true
-	console.warn(
-		'ts-csg WASM failed to initialize; falling back to JSCAD for 3D booleans:',
-		error
-	)
+	console.warn('ts-csg WASM failed to initialize; falling back to JSCAD for 3D booleans:', error)
 }
 
 /**
@@ -95,30 +93,20 @@ async function ensureInitialized(): Promise<CsgModule | null> {
 
 async function initialize(): Promise<CsgModule> {
 	try {
-		const wasmModule = (await import('ts-csg-wasm')) as unknown as CsgWasmModule
+		const wasmModule = (await import(
+			'../../public/ts-csg-wasm/ts_csg.js'
+		)) as unknown as CsgWasmModule
 		const initFn = wasmModule.default as CsgFactoryFunction
 		if (typeof process !== 'undefined' && process.versions?.node) {
 			// wasm-pack web glue resolves the .wasm via new URL(..., import.meta.url)
 			// + fetch(), both unavailable/empty in the CJS CLI bundle and under
 			// Node generally. Pass the bytes directly.
-			const { readFileSync } = await import('node:fs')
-			const { createRequire } = await import('node:module')
-			const req =
-				(globalThis as any).require ??
-				createRequire(
-					typeof __filename !== 'undefined' ? __filename : new URL(import.meta.url).pathname
-				)
-			const bytes = readFileSync(req.resolve('ts-csg-wasm/ts_csg_bg.wasm'))
 			await initFn({
-				module_or_path: bytes.buffer.slice(
-					bytes.byteOffset,
-					bytes.byteOffset + bytes.byteLength
-				) as ArrayBuffer,
+				module_or_path: (await readWasmBytes('../../public/ts-csg-wasm/ts_csg_bg.wasm')) as never,
 			} as never)
 		} else {
-			await initFn({
-				locateFile: () => 'ts-csg-wasm/ts_csg_bg.wasm',
-			})
+			// wasm-pack web glue defaults to `new URL('ts_csg_bg.wasm', import.meta.url)`.
+			await initFn({} as never)
 		}
 
 		module = {

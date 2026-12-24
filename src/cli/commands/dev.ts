@@ -7,12 +7,9 @@ import meshPlugin from '../../vite/mesh'
 import paramMetadataInjector from '../../vite/paramMetadata'
 import sculptModulesPlugin from '../../vite/sculptModules'
 import { loadConfig, mergeConfig } from '../config'
+import { findTsculptPackage } from '../package'
 
-const currentDir = __dirname
-const packageRoot =
-	[resolve(currentDir, '../../..'), resolve(currentDir, '../..'), process.cwd()].find((path) =>
-		existsSync(resolve(path, 'package.json'))
-	) ?? process.cwd()
+const packageRoot = findTsculptPackage().root
 const sourceRoot = existsSync(resolve(packageRoot, 'src/client/main.ts')) ? packageRoot : null
 const distRoot = resolve(packageRoot, 'dist')
 const runtimeRoot = sourceRoot ?? distRoot
@@ -39,7 +36,7 @@ export const devCommand = new Command('dev')
 				defaultExport: options.export,
 			})
 
-			const { createServer } = await import('vite')
+			const { createServer, optimizeDeps } = await import('vite')
 			const vue = await import('@vitejs/plugin-vue')
 			const Components = await import('unplugin-vue-components/vite')
 			const { PrimeVueResolver } = await import('@primevue/auto-import-resolver')
@@ -53,12 +50,14 @@ export const devCommand = new Command('dev')
 			if (existsSync(staleCacheDir)) rmSync(staleCacheDir, { recursive: true, force: true })
 
 			const server = await createServer({
+				configFile: false,
 				plugins: [
 					sculptModulesPlugin(resolvedSculptDir),
 					vue.default(),
 					paramMetadataInjector(),
 					meshPlugin(),
 					Components.default({
+						dts: false,
 						dirs: [resolve(clientRoot, 'components')],
 						globs: [`${clientRoot}/**/*.vue`],
 						resolvers: [PrimeVueResolver()],
@@ -95,7 +94,18 @@ export const devCommand = new Command('dev')
 					port: Number.parseInt(merged.port || '5573', 10),
 					host: merged.host || 'localhost',
 					fs: {
-						allow: [runtimeRoot, resolvedSculptDir],
+						// runtimeRoot serves the app (dist/), resolvedSculptDir holds
+						// the user's sculpt files, the project directory holds the
+						// consumer's node_modules/assets (e.g. primeicons fonts), and
+						// public holds the shipped WASM glue/binaries imported
+						// package-relatively (needed when sculptDir is nested, e.g.
+						// init's `src/`).
+						allow: [
+							runtimeRoot,
+							resolvedSculptDir,
+							resolve(process.cwd()),
+							resolve(packageRoot, 'public'),
+						],
 					},
 					headers: {
 						'Cross-Origin-Opener-Policy': 'same-origin',
@@ -155,6 +165,23 @@ export const devCommand = new Command('dev')
 						// Menubar renderSlot crashes.
 						'vue',
 						'vue-router',
+						'primevue/accordion',
+						'primevue/accordioncontent',
+						'primevue/accordionheader',
+						'primevue/accordionpanel',
+						'primevue/button',
+						'primevue/config',
+						'primevue/dialog',
+						'primevue/inputnumber',
+						'primevue/inputswitch',
+						'primevue/menubar',
+						'primevue/panel',
+						'primevue/progressspinner',
+						'primevue/select',
+						'primevue/slider',
+						'primevue/splitter',
+						'primevue/splitterpanel',
+						'primevue/tree',
 						'@vue/runtime-core',
 						'@vue/runtime-dom',
 						'@vue/reactivity',
@@ -174,14 +201,16 @@ export const devCommand = new Command('dev')
 					},
 				},
 				// Place the Vite cache outside the installed tsculpt package
-				// so it survives npm reinstalls and doesn't get confused.
-				cacheDir: resolve(resolvedSculptDir, 'node_modules', '.vite-tsculpt'),
+				// (and outside a nested sculpt dir like `src/`) so it survives
+				// npm reinstalls and doesn't get confused.
+				cacheDir: resolve(process.cwd(), 'node_modules', '.vite-tsculpt'),
 			})
 
+			// SFCs inside node_modules receive Vite dependency version queries.
+			// Prime the cache before the first page can import Vue under two hashes.
+			if (!sourceRoot) await optimizeDeps(server.config)
 			await server.listen()
-			console.log(
-				`\n  tsculpt dev server running at http://${merged.host || 'localhost'}:${merged.port || '5573'}`
-			)
+			server.printUrls()
 			console.log(`  Serving sculpt files from: ${resolvedSculptDir}\n`)
 		} catch (error) {
 			console.error('Failed to start dev server:', error instanceof Error ? error.message : error)

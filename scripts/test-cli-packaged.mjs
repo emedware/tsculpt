@@ -26,8 +26,6 @@
 // file at the legacy predictable `<sculpt>.temp.mjs` path survives untouched
 // while no unique temp file is left behind.
 //
-// Requires a prior `npm run build:lib` (dist/ is packed as-is), exactly like
-// scripts/test-skills.mjs. Run via `npm run test:cli-packaged`.
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'

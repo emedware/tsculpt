@@ -9,6 +9,7 @@ import type {
 	VariableDeclaration,
 } from 'ts-morph'
 import { Plugin } from 'vite'
+import { isSculptFileName } from '../sculptFile'
 
 function givenConstant(value: any) {
 	const text = typeof value === 'string' ? value : value.getText()
@@ -69,7 +70,7 @@ export default function paramMetadataInjector(): Plugin {
 		name: 'vite-plugin-param-metadata',
 		enforce: 'pre',
 		async transform(code, id) {
-			if (!id.endsWith('.sculpt.ts')) return
+			if (!isSculptFileName(id)) return
 
 			const project = new Project()
 			const sourceFile = project.createSourceFile('sculpt.ts', code, { overwrite: true })

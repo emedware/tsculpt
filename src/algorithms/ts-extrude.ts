@@ -1,7 +1,10 @@
 import { Algorithms } from '@tsculpt/ts/di'
 import { AMesh } from '@tsculpt/types'
 import type { AContour, ContourBase, Vector3 } from '@tsculpt/types'
-import type { ExtrusionResult, TsExtrudeFactoryFunction, TsExtrudeModule } from '../ts-extrude-wasm'
+import type { ExtrusionResult } from '../../public/ts-extrude-wasm/ts_extrude.js'
+import { readWasmBytes } from './wasm'
+
+type TsExtrudeModule = typeof import('../../public/ts-extrude-wasm/ts_extrude.js')
 
 let module: TsExtrudeModule | null = null
 
@@ -129,33 +132,18 @@ async function ensureTsExtrudeInitialized(): Promise<TsExtrudeModule> {
 	if (module) return module
 
 	try {
-		const wasmModule = (await import('ts-extrude-wasm')) as unknown as TsExtrudeModule & {
-			default: TsExtrudeFactoryFunction
-		}
-		const initFn = wasmModule.default as TsExtrudeFactoryFunction
+		const wasmModule = await import('../../public/ts-extrude-wasm/ts_extrude.js')
 		if (typeof process !== 'undefined' && process.versions?.node) {
 			// See ts-csg.ts: pass wasm bytes under Node (no fetch/import.meta in bundle).
-			const { readFileSync } = await import('node:fs')
-			const { createRequire } = await import('node:module')
-			const req =
-				(globalThis as any).require ??
-				createRequire(
-					typeof __filename !== 'undefined' ? __filename : new URL(import.meta.url).pathname
-				)
-			const bytes = readFileSync(req.resolve('ts-extrude-wasm/ts_extrude_bg.wasm'))
-			await initFn({
-				module_or_path: bytes.buffer.slice(
-					bytes.byteOffset,
-					bytes.byteOffset + bytes.byteLength
-				) as ArrayBuffer,
-			} as never)
-		} else {
-			await initFn({
-				locateFile: () => 'ts-extrude-wasm/ts_extrude_bg.wasm',
+			await wasmModule.default({
+				module_or_path: await readWasmBytes('../../public/ts-extrude-wasm/ts_extrude_bg.wasm'),
 			})
+		} else {
+			// wasm-pack web glue defaults to `new URL('ts_extrude_bg.wasm', import.meta.url)`.
+			await wasmModule.default()
 		}
 		// Keep the JS wrapper exports; raw WASM exports return pointers.
-		module = wasmModule as unknown as TsExtrudeModule
+		module = wasmModule
 	} catch (error) {
 		console.error('Failed to initialize TsExtrude WASM module:', error)
 		throw error

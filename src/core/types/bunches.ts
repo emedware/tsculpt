@@ -1,5 +1,5 @@
-import { zip } from '@tsculpt/ts/arrays'
-import { cached } from '@tsculpt/ts/decorators'
+import { zip } from '../ts/arrays'
+import { cached } from '../ts/decorators'
 
 // Type for vectors of any dimension
 export function zeroedArray(length: number, org: readonly number[], ones: number[]): number[] {

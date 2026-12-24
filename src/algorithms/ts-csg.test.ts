@@ -68,7 +68,7 @@ const mesh = { verticed: [] } as unknown as AMesh
 
 async function loadTsCsg() {
 	vi.resetModules()
-	vi.doMock('ts-csg-wasm', wasmFactory)
+	vi.doMock('../../public/ts-csg-wasm/ts_csg.js', wasmFactory)
 	vi.doMock('./jscad', jscadFactory)
 	return (await import('./ts-csg')).default
 }
@@ -201,8 +201,8 @@ describe('ts-csg fallback to JSCAD (fix-algorithm-fallback)', () => {
 			await tsCsg.hull3!(a, contained, b)
 			expect(state.hullCalls).toHaveLength(4)
 			expect(state.hullCalls[3].vertices).toEqual([
-				10, 0, 0, 11, 0, 0, 10, 1, 0, 10.5, 0.1, 0, 10.6, 0.1, 0, 10.5, 0.2, 0, 20, 0, 0,
-				21, 0, 0, 20, 1, 0,
+				10, 0, 0, 11, 0, 0, 10, 1, 0, 10.5, 0.1, 0, 10.6, 0.1, 0, 10.5, 0.2, 0, 20, 0, 0, 21, 0, 0,
+				20, 1, 0,
 			])
 
 			expect(state.unionCalls).toBe(0)
