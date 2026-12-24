@@ -19,11 +19,18 @@
 // evidence and no JSCAD fallback markers — otherwise a fallback-produced
 // STL could pass the geometry checks while being mislabeled as ts-csg.
 //
+// Also covers fix-cli-temp-files: compiling `sub dir #1/model.sculpt.ts`
+// through the packaged bin proves `pathToFileURL` escaping (spaces and `#`
+// percent-encoded) under plain Node — something Vitest cannot exercise, since
+// its module runner re-resolves file URLs itself — and that a preexisting
+// file at the legacy predictable `<sculpt>.temp.mjs` path survives untouched
+// while no unique temp file is left behind.
+//
 // Requires a prior `npm run build:lib` (dist/ is packed as-is), exactly like
 // scripts/test-skills.mjs. Run via `npm run test:cli-packaged`.
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -169,6 +176,37 @@ try {
 	assertSuccessfulCompile(primitiveRun, 'primitive')
 	const primitive = checkStl(join(cwd, 'primitive.stl'))
 	assert.ok(Math.abs(primitive.volume - 1000) < 1, `primitive volume ~1000, got ${primitive.volume}`)
+
+	// Escaped-path scenario (fix-cli-temp-files): the sculpt lives under a
+	// directory and filename containing spaces and `#`, which only import
+	// correctly if the temp module URL is built with pathToFileURL under
+	// plain Node. A sentinel at the legacy predictable temp path must
+	// survive, and no unique temp file may be left behind.
+	const escDir = join(cwd, 'sub dir #1')
+	mkdirSync(escDir, { recursive: true })
+	writeFileSync(
+		join(escDir, 'model.sculpt.ts'),
+		"import { box } from 'tsculpt'\nexport default () => box({ radius: 2 })\n"
+	)
+	const sentinel = '// user-owned sentinel - must survive compilation\n'
+	writeFileSync(join(escDir, 'model.sculpt.ts.temp.mjs'), sentinel)
+	const escapedRun = runCli([
+		'compile',
+		join('sub dir #1', 'model.sculpt.ts'),
+		'-o',
+		join('sub dir #1', 'out.stl'),
+	])
+	assertSuccessfulCompile(escapedRun, 'escaped-path')
+	const escaped = checkStl(join(escDir, 'out.stl'))
+	assert.ok(Math.abs(escaped.volume - 64) < 1, `escaped-path volume ~64, got ${escaped.volume}`)
+	assert.equal(
+		readFileSync(join(escDir, 'model.sculpt.ts.temp.mjs'), 'utf8'),
+		sentinel,
+		'escaped-path: legacy <sculpt>.temp.mjs sentinel untouched'
+	)
+	const escLeftovers = readdirSync(escDir).filter((name) => name.endsWith('.temp.mjs') && name !== 'model.sculpt.ts.temp.mjs')
+	assert.deepEqual(escLeftovers, [], `escaped-path: no temp leftovers, got ${escLeftovers.join(', ')}`)
+	assert.ok(existsSync(join(escDir, 'out.stl')), 'escaped-path: output exists')
 
 	// ts-csg backend quality metrics (tracked, not asserted — see header).
 	console.log(

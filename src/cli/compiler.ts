@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { readFile, unlink, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
@@ -69,8 +70,14 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 	const resolvedPath = resolve(process.cwd(), filePath)
 	const fileContent = await readFile(resolvedPath, 'utf-8')
 
-	// Create a temporary module to evaluate the sculpt file
-	const tempModulePath = `${resolvedPath}.temp.mjs`
+	// Create a temporary module to evaluate the sculpt file. It must sit
+	// beside the source so relative imports in the sculpt resolve exactly as
+	// they would from the source itself, but each compilation gets its own
+	// exclusively-created filename: a shared predictable path would let
+	// concurrent compiles clobber/delete each other's module, let Node's ESM
+	// cache serve a stale module after the source is edited, and overwrite
+	// (then delete) any preexisting file at that path.
+	const tempModulePath = `${resolvedPath}.${randomUUID()}.temp.mjs`
 
 	// Transpile TypeScript to JavaScript
 	const ts = require('typescript')
@@ -93,11 +100,24 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 	// "No registration done/pending") whose AMesh class also fails
 	// instanceof checks against meshes returned by this bundle's backends.
 	const outputText = rewriteTsculptImports(result.outputText, __filename, ts)
-	// Write transpiled code to a temporary file
-	await writeFile(tempModulePath, outputText)
+	// Write transpiled code to our own temporary file, failing rather than
+	// overwriting if the (unique) path somehow already exists. On a write
+	// failure after the file was created (ENOSPC/EIO/short write), remove the
+	// partial file; on EEXIST the file is not ours, so leave it untouched.
+	try {
+		await writeFile(tempModulePath, outputText, { flag: 'wx' })
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== 'EEXIST')
+			await unlink(tempModulePath).catch(() => {})
+		throw error
+	}
+
+	// From here the import, evaluation, and cleanup of exactly this file all
+	// happen in the try/finally below.
 
 	try {
-		// Import the transpiled module
+		// Import the transpiled module. `pathToFileURL` percent-encodes
+		// characters such as spaces and `#` that would otherwise corrupt the URL.
 		const moduleUrl = pathToFileURL(tempModulePath).href
 		const module = await import(moduleUrl)
 
@@ -160,7 +180,7 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 			process.stdout.write(outputBuffer)
 		}
 	} finally {
-		// Clean up temporary file
+		// Clean up only this compilation's own temporary file.
 		await unlink(tempModulePath).catch(() => {})
 	}
 }

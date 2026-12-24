@@ -10,7 +10,7 @@ Deliver the specified regression behavior and preserve unrelated public API beha
 
 ## Decisions
 
-Create exclusively allocated unique temporary module filenames beside the source to preserve relative imports. Use pathToFileURL for escaped paths and always clean up in finally. Unique URLs avoid stale module caching and concurrent collisions. Do not overwrite preexisting files.
+Create exclusively allocated unique temporary module filenames beside the source to preserve relative imports. Keep the existing pathToFileURL import for escaped paths (already used before this change; preserved and now covered by a packaged-CLI escaped-path scenario) and always clean up in finally. Unique URLs avoid stale module caching and concurrent collisions. Do not overwrite preexisting files.
 
 Use the existing project dependencies and focused regression fixtures. A broad rewrite would expand risk without strengthening the stated acceptance criteria.
 

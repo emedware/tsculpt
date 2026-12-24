@@ -199,6 +199,29 @@ volume are correct. Watertightness of that output is tracked separately
 (`fix-csg-intersection`); the packaged-CLI regression records those
 backend metrics without treating them as CLI failures.
 
+**Temporary evaluation module:** to evaluate a sculpt, `compile` transpiles
+it to a temporary `.mjs` module placed beside the source file (so relative
+imports in the sculpt resolve as they would from the source itself) and
+imports it via a `pathToFileURL` URL (paths with spaces or `#` are
+percent-encoded). Each compilation exclusively creates its own uniquely
+named temp file (`model.sculpt.ts.<uuid>.temp.mjs` for a sculpt named
+`model.sculpt.ts`, `wx` flag — never overwriting an existing file) and
+deletes only that file afterward, including when evaluation throws. This
+means concurrent compiles of the same source do not collide, recompiling
+after editing the sculpt file itself always evaluates its current source
+(no stale cached module for the entry file), and a preexisting file —
+including one left at the former predictable `model.sculpt.ts.temp.mjs` path —
+is left untouched. Known limit: modules the sculpt imports relatively are
+cached by URL within a process, so editing a helper and recompiling
+programmatically in the same process can reuse the cached helper; CLI
+invocations are one process per compile, so this does not affect the
+packaged CLI. Compatibility: nothing observable changes in the compiled
+output; the only difference is the temp filename during compilation and
+that leftover `model.sculpt.ts.temp.mjs` files from older versions are no
+longer overwritten or deleted. The source directory must be writable for
+compilation (as before); concurrent processes compiling the same source
+each use their own temp file, so no locking is needed.
+
 #### 2. Dev Command
 
 Start a development server for interactive sculpt file editing:
