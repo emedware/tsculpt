@@ -17,7 +17,7 @@ export const DEFAULT_CONFIG_FILE = 'tsculpt.config.json'
 export const DEFAULT_TSCONFIG_FILE = 'tsconfig.json'
 export const DEFAULT_SKILLS_DIR = '.agents/skills'
 export const DEFAULT_SCULPT_DIR = 'src'
-export const STARTER_SCULPT_FILE = `${DEFAULT_SCULPT_DIR}/model.tsculpt.ts`
+export const STARTER_SCULPT_FILE = `${DEFAULT_SCULPT_DIR}/model.sculpt.ts`
 export const DEFAULT_DEV_SCRIPT = 'tsculpt dev'
 
 export const DEFAULT_CONFIG_CONTENT = `${JSON.stringify(

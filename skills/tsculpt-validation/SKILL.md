@@ -13,7 +13,7 @@ Run `npx tsculpt dev -d .` from the model directory or use the existing preview.
 
 ## Working example
 
-Save as `src/part.tsculpt.ts` in the project and run `npx tsculpt compile src/part.tsculpt.ts -f stl -o part.stl`. Use a fresh filename when needed.
+Save as `src/part.sculpt.ts` in the project and run `npx tsculpt compile src/part.sculpt.ts -f stl -o part.stl`. Use a fresh filename when needed.
 
 ```ts
 import { box, v3 } from 'tsculpt'

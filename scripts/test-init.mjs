@@ -62,7 +62,7 @@ async function checkPackagedViewer() {
 		await page.goto(url)
 		await page.getByRole('link', { name: 'model' }).waitFor()
 		mkdirSync(join(cwd, 'src/nested'))
-		writeFileSync(join(cwd, 'src/nested/part.tsculpt.ts'), read('src/model.tsculpt.ts'))
+		writeFileSync(join(cwd, 'src/nested/part.sculpt.ts'), read('src/model.sculpt.ts'))
 		const folder = page.locator('[aria-expanded="false"]').filter({ hasText: 'nested' })
 		await folder.getByRole('button').click()
 		await page.getByRole('link', { name: 'part' }).click()
@@ -111,22 +111,22 @@ try {
 	assert.ok(pkg.dependencies.tsculpt, 'tsculpt dependency present')
 	assert.equal(readJson('tsculpt.config.json').defaultFormat, 'stl')
 	assert.ok(existsSync(join(cwd, 'tsconfig.json')))
-	assert.ok(existsSync(join(cwd, 'src/model.tsculpt.ts')))
+	assert.ok(existsSync(join(cwd, 'src/model.sculpt.ts')))
 	assert.ok(read('.gitignore').includes('node_modules/'))
 	assert.equal(readdirSync(join(cwd, '.agents/skills')).length, 8)
 
 	// The starter sculpt compiles through the packaged CLI.
-	const compiled = cli('compile', 'src/model.tsculpt.ts', '-o', 'model.stl')
+	const compiled = cli('compile', 'src/model.sculpt.ts', '-o', 'model.stl')
 	assert.equal(compiled.status, 0, compiled.stdout + compiled.stderr)
 	assert.ok(readFileSync(join(cwd, 'model.stl')).length > 84, 'starter STL is nonempty')
 
 	await checkPackagedViewer()
 
 	// A second init keeps user edits and does not duplicate package/gitignore entries.
-	writeFileSync(join(cwd, 'src/model.tsculpt.ts'), '// custom sculpt\n')
+	writeFileSync(join(cwd, 'src/model.sculpt.ts'), '// custom sculpt\n')
 	const second = cli('init')
 	assert.equal(second.status, 0, second.stdout + second.stderr)
-	assert.equal(read('src/model.tsculpt.ts'), '// custom sculpt\n')
+	assert.equal(read('src/model.sculpt.ts'), '// custom sculpt\n')
 	assert.equal(read('.gitignore').match(/node_modules/g).length, 1)
 
 	// create scaffolds a new project (skip npm install: no registry access here).
@@ -139,7 +139,7 @@ try {
 	assert.equal(createdPkg.scripts.dev, 'tsculpt dev')
 	assert.ok(createdPkg.dependencies.tsculpt)
 	assert.equal(readJson('new-part/tsculpt.config.json').sculptDir, 'src')
-	assert.ok(existsSync(join(cwd, 'new-part/src/model.tsculpt.ts')))
+	assert.ok(existsSync(join(cwd, 'new-part/src/model.sculpt.ts')))
 	assert.equal(readdirSync(join(cwd, 'new-part/.agents/skills')).length, 8)
 
 	// create refuses a non-empty target.

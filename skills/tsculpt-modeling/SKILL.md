@@ -1,6 +1,6 @@
 ---
 name: tsculpt-modeling
-description: "Create or revise a complete tsculpt TypeScript model from a description, sketch or measurements. Use for .tsculpt.ts projects and multi-feature parts."
+description: "Create or revise a complete tsculpt TypeScript model from a description, sketch or measurements. Use for .sculpt.ts projects and multi-feature parts."
 ---
 
 # Build a model from a dimensional brief
@@ -16,7 +16,7 @@ The example rests on Z=0 and measures 40 × 24 × 6.
 
 ## Working example
 
-Save as `src/part.tsculpt.ts` in the project and run `npx tsculpt compile src/part.tsculpt.ts -f stl -o part.stl`. Use a fresh filename when needed.
+Save as `src/part.sculpt.ts` in the project and run `npx tsculpt compile src/part.sculpt.ts -f stl -o part.stl`. Use a fresh filename when needed.
 
 ```ts
 import { box, v3 } from 'tsculpt'

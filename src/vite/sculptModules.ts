@@ -4,8 +4,8 @@ import type { Plugin } from 'vite'
 import { isSculptFileName, stripSculptSuffix } from '../sculptFile'
 
 /**
- * Virtual module that exposes the list of sculpt files (`.tsculpt.ts`, legacy
- * `.sculpt.ts`) found in the configured sculpt directory, along with a lazy
+ * Virtual module that exposes the list of sculpt files (`.sculpt.ts`, and the
+ * former `.tsculpt.ts`) found in the configured sculpt directory, along with a lazy
  * loader for each one.
  *
  * This replaces `import.meta.glob('/__TSCULPT_SCULPT_DIR__/**')` which cannot

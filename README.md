@@ -1,5 +1,12 @@
 # tsculpt
 
+[![npm version](https://img.shields.io/npm/v/tsculpt.svg)](https://www.npmjs.com/package/tsculpt)
+[![npm downloads](https://img.shields.io/npm/dm/tsculpt.svg)](https://www.npmjs.com/package/tsculpt)
+[![Support on Ko-fi](https://img.shields.io/badge/Support-Ko--fi-ff5e5b?style=for-the-badge&logo=kofi&logoColor=white)](https://ko-fi.com/emedware)
+
+> 📚 [Documentation](https://zread.ai/emedware/tsculpt)
+
+
 A TypeScript-based 3D mesh generation library with CLI support for compiling sculpt files and a development server for interactive mesh editing with HMR model preview.
 
 ## Installation
@@ -10,7 +17,7 @@ npx tsculpt init
 npm run dev
 ```
 
-Open the printed URL and select a model from `src/**/*.tsculpt.ts` to preview it or export it as STL or OBJ. If your project already has a `dev` script, start the viewer with `npx tsculpt dev`. The npm package includes the WASM backends, so consumers need only the npm install.
+Open the printed URL and select a model from `src/**/*.sculpt.ts` to preview it or export it as STL or OBJ. If your project already has a `dev` script, start the viewer with `npx tsculpt dev`. The npm package includes the WASM backends, so consumers need only the npm install.
 
 ## Agent skills
 
@@ -39,7 +46,7 @@ dependency itself does not change your agent settings.
 
 ### Write a parametric sculpt
 
-Save this as `src/parts/washer.tsculpt.ts`. Open **parts → washer** in the dev viewer, change **Bore diameter**, and choose **Export → Export STL** to download the displayed model.
+Save this as `src/parts/washer.sculpt.ts`. Open **parts → washer** in the dev viewer, change **Bore diameter**, and choose **Export → Export STL** to download the displayed model.
 
 ```ts
 import { circle, contour, type Decimal, linearExtrude } from 'tsculpt'
@@ -57,7 +64,7 @@ export default function washer({
 The two circles define a flat profile. Subtraction cuts the bore, and extrusion gives the washer its thickness. The literal property name supplies the viewer label and CLI parameter key. To export an 8-unit bore from the same file, run:
 
 ```sh
-npx tsculpt compile src/parts/washer.tsculpt.ts --params '{"Bore diameter":8}' -o washer.stl
+npx tsculpt compile src/parts/washer.sculpt.ts --params '{"Bore diameter":8}' -o washer.stl
 ```
 
 ### Read and write DSL expressions
@@ -238,8 +245,8 @@ npm run dev
   `^<installed tsculpt version>` unless `--dep <specifier>` overrides it.
 - Adds a `dev` script (`tsculpt dev`) without overwriting an existing `dev` script.
 - Creates `tsculpt.config.json` (with `sculptDir: "src"`), `tsconfig.json`
-  (including `src/**/*.ts`), a starter `src/model.tsculpt.ts` (only when the
-  project has no `*.tsculpt.ts` or legacy `*.sculpt.ts` files), and a
+  (including `src/**/*.ts`), a starter `src/model.sculpt.ts` (only when the
+  project has no `*.sculpt.ts` or former `*.tsculpt.ts` files), and a
   `.gitignore` containing `node_modules/` and `output/`. Existing files are
   never overwritten; missing `.gitignore` entries are appended.
 - Copies the bundled agent skills into `.agents/skills` (use
@@ -259,18 +266,18 @@ Compile a sculpt file to various 3D mesh formats:
 
 ```bash
 # Compile to STL (default)
-tsculpt compile src/my-part.tsculpt.ts -o output.stl
+tsculpt compile src/my-part.sculpt.ts -o output.stl
 
 # Compile to OBJ
-tsculpt compile src/my-part.tsculpt.ts -o output.obj -f obj
+tsculpt compile src/my-part.sculpt.ts -o output.obj -f obj
 
 # Compile with parameters
-tsculpt compile src/my-part.tsculpt.ts -o output.stl --params '{"radius": 10, "height": 5}'
+tsculpt compile src/my-part.sculpt.ts -o output.stl --params '{"radius": 10, "height": 5}'
 
 # Supported formats: stl, obj, amf, dxf, svg, x3d
 ```
 
-Sculpt files use the `.tsculpt.ts` extension. Legacy `.sculpt.ts` files are
+Sculpt files use the `.sculpt.ts` extension. Former `.tsculpt.ts` files are
 still recognized by `tsculpt dev` and can be compiled as before.
 
 **Options:**
@@ -336,8 +343,8 @@ tsculpt dev -p 8080 -h 0.0.0.0
 tsculpt dev -d my-sculpts
 ```
 
-`tsculpt dev` recursively discovers every `.tsculpt.ts` file (and legacy
-`.sculpt.ts`) under the configured sculpt directory — by default `src/` in a
+`tsculpt dev` recursively discovers every `.sculpt.ts` file (and former
+`.tsculpt.ts`) under the configured sculpt directory — by default `src/` in a
 `tsculpt init` project. Files added or removed while the server runs are
 picked up in the browser file list.
 
@@ -393,7 +400,7 @@ npm run e2e
 
 ## Sculpt File Format
 
-A sculpt file (`.tsculpt.ts`) is a TypeScript file that exports a function returning a Mesh. You can use either a default export or named exports:
+A sculpt file (`.sculpt.ts`) is a TypeScript file that exports a function returning a Mesh. You can use either a default export or named exports:
 
 ```typescript
 import { box, sphere, mesh, type Decimal } from 'tsculpt'
@@ -423,7 +430,7 @@ When using named exports, specify the export name with the `-e` option:
 
 ```bash
 # Compile a specific named export
-tsculpt compile my-sculpt.sculpt.ts -e myShape -o output.stl
+tsculpt compile my-model.sculpt.ts -e myShape -o output.stl
 
 # Start dev server with a specific default export
 tsculpt dev -e myShape

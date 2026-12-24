@@ -58,7 +58,7 @@ describe('initProject', () => {
 		expect(existsSync(join(dir, 'tsculpt.config.json'))).toBe(true)
 		expect(await loadConfig(dir)).toMatchObject({ defaultFormat: 'stl', sculptDir: 'src' })
 		expect(existsSync(join(dir, 'tsconfig.json'))).toBe(true)
-		expect(readFileSync(join(dir, 'src', 'model.tsculpt.ts'), 'utf-8')).toContain("from 'tsculpt'")
+		expect(readFileSync(join(dir, 'src', 'model.sculpt.ts'), 'utf-8')).toContain("from 'tsculpt'")
 		expect(readFileSync(join(dir, 'tsconfig.json'), 'utf-8')).toContain('src/**/*.ts')
 		expect(readFileSync(join(dir, '.gitignore'), 'utf-8')).toContain('node_modules/')
 		expect(readdirSync(join(dir, '.agents', 'skills'))).toHaveLength(8)
@@ -69,7 +69,7 @@ describe('initProject', () => {
 		const dir = scratch({ name: 'my-part' })
 		const firstCalls: string[] = []
 		await initProject({ cwd: dir, runInstall: stubInstaller(firstCalls) })
-		writeFileSync(join(dir, 'src', 'model.tsculpt.ts'), '// custom sculpt\n')
+		writeFileSync(join(dir, 'src', 'model.sculpt.ts'), '// custom sculpt\n')
 		writeFileSync(join(dir, 'tsconfig.json'), '{"custom":true}\n')
 		writeFileSync(
 			join(dir, 'tsculpt.config.json'),
@@ -83,7 +83,7 @@ describe('initProject', () => {
 		expect(second.actions.find((a) => a.item === 'node_modules/tsculpt')?.status).toBe(
 			'already-installed'
 		)
-		expect(readFileSync(join(dir, 'src', 'model.tsculpt.ts'), 'utf-8')).toBe('// custom sculpt\n')
+		expect(readFileSync(join(dir, 'src', 'model.sculpt.ts'), 'utf-8')).toBe('// custom sculpt\n')
 		expect(readFileSync(join(dir, 'tsconfig.json'), 'utf-8')).toBe('{"custom":true}\n')
 		expect((await loadConfig(dir)).defaultFormat).toBe('obj')
 		expect(readFileSync(join(dir, '.gitignore'), 'utf-8').match(/node_modules/g)).toHaveLength(1)
@@ -153,17 +153,17 @@ describe('initProject', () => {
 	it('does not create a starter sculpt when sculpt files already exist', async () => {
 		const dir = scratch({ name: 'app' })
 		mkdirSync(join(dir, 'src'), { recursive: true })
-		writeFileSync(join(dir, 'src', 'part.tsculpt.ts'), '// existing\n')
+		writeFileSync(join(dir, 'src', 'part.sculpt.ts'), '// existing\n')
 		const result = await initProject({ cwd: dir, skipInstall: true, skills: false })
-		expect(existsSync(join(dir, 'src', 'model.tsculpt.ts'))).toBe(false)
-		expect(result.actions.find((a) => a.item === 'src/model.tsculpt.ts')?.status).toBe('skipped')
+		expect(existsSync(join(dir, 'src', 'model.sculpt.ts'))).toBe(false)
+		expect(result.actions.find((a) => a.item === 'src/model.sculpt.ts')?.status).toBe('skipped')
 	})
 
-	it('also detects legacy .sculpt.ts files anywhere in the project', async () => {
+	it('also detects former .tsculpt.ts files anywhere in the project', async () => {
 		const dir = scratch({ name: 'app' })
-		writeFileSync(join(dir, 'part.sculpt.ts'), '// existing\n')
+		writeFileSync(join(dir, 'part.tsculpt.ts'), '// existing\n')
 		await initProject({ cwd: dir, skipInstall: true, skills: false })
-		expect(existsSync(join(dir, 'src', 'model.tsculpt.ts'))).toBe(false)
+		expect(existsSync(join(dir, 'src', 'model.sculpt.ts'))).toBe(false)
 	})
 
 	it('appends missing gitignore entries once and keeps existing ones', async () => {
@@ -221,7 +221,7 @@ describe('createProject', () => {
 		expect(pkg.scripts.dev).toBe('tsculpt dev')
 		expect(pkg.dependencies.tsculpt).toMatch(/^\^/)
 		expect(existsSync(join(result.directory, 'tsculpt.config.json'))).toBe(true)
-		expect(existsSync(join(result.directory, 'src', 'model.tsculpt.ts'))).toBe(true)
+		expect(existsSync(join(result.directory, 'src', 'model.sculpt.ts'))).toBe(true)
 		expect(readdirSync(join(result.directory, '.agents', 'skills'))).toHaveLength(8)
 		expect(result.nextSteps).toContain('npm run dev')
 	})

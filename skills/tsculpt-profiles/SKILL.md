@@ -13,7 +13,7 @@ For a curved path, `sweep(t => v3(...))` produces a path frame function. For cha
 
 ## Working example
 
-Save as `src/part.tsculpt.ts` in the project and run `npx tsculpt compile src/part.tsculpt.ts -f stl -o part.stl`. Use a fresh filename when needed.
+Save as `src/part.sculpt.ts` in the project and run `npx tsculpt compile src/part.sculpt.ts -f stl -o part.stl`. Use a fresh filename when needed.
 
 ```ts
 import { circle, linearExtrude, rotateExtrude, square, v2 } from 'tsculpt'

@@ -8,8 +8,8 @@ description: "Use the npm tsculpt CLI to select scene functions, override parame
 Run in the consuming project. Check `tsculpt.config.json` for default parameters. Create output directories first. Specify both format and filename. Avoid redirecting binary stdout into logs.
 
 ```sh
-npx tsculpt compile src/part.tsculpt.ts -e small --params '{"Radius":4}' -f stl -o small.stl
-npx tsculpt compile src/part.tsculpt.ts -f obj -o main.obj
+npx tsculpt compile src/part.sculpt.ts -e small --params '{"Radius":4}' -f stl -o small.stl
+npx tsculpt compile src/part.sculpt.ts -f obj -o main.obj
 npx tsculpt dev -d . -e small
 ```
 
@@ -17,7 +17,7 @@ Each selected export must be a function returning a mesh. For â€œnot a functionâ
 
 ## Working example
 
-Save as `src/part.tsculpt.ts` in the project and run `npx tsculpt compile src/part.tsculpt.ts -f stl -o part.stl`. Use a fresh filename when needed.
+Save as `src/part.sculpt.ts` in the project and run `npx tsculpt compile src/part.sculpt.ts -f stl -o part.stl`. Use a fresh filename when needed.
 
 ```ts
 import { sphere } from 'tsculpt'

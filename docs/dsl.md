@@ -52,7 +52,7 @@ The first two exports produce the same part: multiplication scales the box first
 
 ## From coordinates to an exported solid
 
-Save this complete example as `src/parts/plate.tsculpt.ts`. The rotated 2D vector places the hole five units above the center. Extrusion gives the plate thickness, and the 3D vector raises the finished mesh by two units.
+Save this complete example as `src/parts/plate.sculpt.ts`. The rotated 2D vector places the hole five units above the center. Extrusion gives the plate thickness, and the 3D vector raises the finished mesh by two units.
 
 ```ts
 import { circle, contour, linearExtrude, mesh, square, v2, v3 } from 'tsculpt'
@@ -68,7 +68,7 @@ export default function plate() {
 }
 ```
 
-Open **parts → plate** in the dev viewer, or run `npx tsculpt compile src/parts/plate.tsculpt.ts -o plate.stl`.
+Open **parts → plate** in the dev viewer, or run `npx tsculpt compile src/parts/plate.sculpt.ts -o plate.stl`.
 
 ## Diagnosing an expression
 

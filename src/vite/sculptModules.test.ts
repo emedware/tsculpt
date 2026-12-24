@@ -10,20 +10,20 @@ afterEach(() => {
 })
 
 describe('sculptModulesPlugin', () => {
-	it('lists .tsculpt.ts and legacy .sculpt.ts files recursively with their extensions', () => {
+	it('lists .sculpt.ts and former .tsculpt.ts files recursively with their extensions', () => {
 		const dir = mkdtempSync(join(tmpdir(), 'tsculpt-modules-'))
 		scratchDirs.push(dir)
 		mkdirSync(join(dir, 'nested'), { recursive: true })
-		writeFileSync(join(dir, 'a.tsculpt.ts'), 'export default () => {}\n')
-		writeFileSync(join(dir, 'nested', 'b.sculpt.ts'), 'export default () => {}\n')
+		writeFileSync(join(dir, 'a.sculpt.ts'), 'export default () => {}\n')
+		writeFileSync(join(dir, 'nested', 'b.tsculpt.ts'), 'export default () => {}\n')
 		writeFileSync(join(dir, 'nested', 'helper.ts'), 'export {}\n')
 
 		const plugin = sculptModulesPlugin(dir)
 		const resolved = (plugin.resolveId as (id: string) => string)(VIRTUAL_SCULPT_MODULES_ID)
 		const code = (plugin.load as (id: string) => string)(resolved)
 
-		expect(code).toContain('"/a.tsculpt.ts"')
-		expect(code).toContain('"/nested/b.sculpt.ts"')
+		expect(code).toContain('"/a.sculpt.ts"')
+		expect(code).toContain('"/nested/b.tsculpt.ts"')
 		expect(code).not.toContain('helper')
 	})
 })

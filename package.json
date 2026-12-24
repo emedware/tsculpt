@@ -2,15 +2,45 @@
 	"name": "tsculpt",
 	"private": false,
 	"version": "0.1.0",
-	"description": "TypeScript 3D mesh generation library with a dev server and CLI for .tsculpt.ts sculpt files",
+	"description": "TypeScript 3D mesh generation library with a dev server and CLI for .sculpt.ts sculpt files",
+	"author": {
+		"name": "François Marie De Mey",
+		"email": "fmdm@emedware.dev",
+		"url": "https://github.com/eddow"
+	},
 	"license": "MIT",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/emedware/tsculpt.git"
+	},
+	"homepage": "https://github.com/emedware/tsculpt",
+	"bugs": {
+		"url": "https://github.com/emedware/tsculpt/issues"
+	},
+	"publishConfig": {
+		"access": "public"
+	},
 	"keywords": [
 		"3d",
+		"3d-printing",
 		"cad",
-		"mesh",
-		"typescript",
+		"cli",
 		"csg",
-		"stl"
+		"dxf",
+		"stl",
+		"obj",
+		"amf",
+		"svg",
+		"x3d",
+		"mesh",
+		"parametric",
+		"extrusion",
+		"dev-server",
+		"wasm",
+		"typescript",
+		"geometry",
+		"modeling",
+		"tsculpt"
 	],
 	"engines": {
 		"node": ">=20"
