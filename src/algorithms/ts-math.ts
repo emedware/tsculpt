@@ -5,13 +5,39 @@ let module: TsMathModule | null = null
 async function ensureTsMathInitialized(): Promise<TsMathModule> {
 	if (module) return module
 
-	const tsMathModule = (
-		(await import('ts-math-wasm')) as unknown as { default: TsMathFactoryFunction }
-	).default
+	const wasmModule = (await import('ts-math-wasm')) as unknown as {
+		default: TsMathFactoryFunction
+	} & TsMathModule
+	const tsMathModule = wasmModule.default
 
-	module = await tsMathModule({
-		locateFile: () => 'ts-math-wasm/ts_math_bg.wasm',
-	})
+	if (typeof process !== 'undefined' && process.versions?.node) {
+		// Mirror ts-csg/ts-extrude: wasm-pack web glue resolves the .wasm via
+		// new URL(..., import.meta.url) + fetch(), unavailable under Node.
+		// Pass the bytes directly so the real backend also runs in Node tests/CLI.
+		const { readFileSync } = await import('node:fs')
+		const { createRequire } = await import('node:module')
+		const req =
+			(globalThis as any).require ??
+			createRequire(
+				typeof __filename !== 'undefined' ? __filename : new URL(import.meta.url).pathname
+			)
+		const bytes = readFileSync(req.resolve('ts-math-wasm/ts_math_bg.wasm'))
+		await tsMathModule({
+			module_or_path: bytes.buffer.slice(
+				bytes.byteOffset,
+				bytes.byteOffset + bytes.byteLength
+			) as ArrayBuffer,
+		})
+	} else {
+		await tsMathModule({
+			locateFile: () => 'ts-math-wasm/ts_math_bg.wasm',
+		})
+	}
+	// Keep the JS wrapper exports, not init()'s return value: wasm-pack's web
+	// init resolves to the raw WASM instance exports, whose array-returning
+	// functions take a retptr and return a bare pointer instead of an array
+	// (see ts-extrude.ts). The module namespace functions do the unwrapping.
+	module = wasmModule
 
 	return module
 }

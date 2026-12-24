@@ -109,9 +109,9 @@ No new IO wiring is needed. The formats already work through the [`jscadGen`](..
 
 | Issue | Details |
 |---|---|
-| **Extrusion WASM fallback** | [`extrusion.ts`](../src/core/types/extrusion.ts) logs `console.warn('WASM extrusion failed, falling back to JS')` — JS fallback doesn't use the WASM math crate either |
-| **WASM Math crate** | [`crates/ts-math/`](../crates/ts-math/) exists but no clear integration surface in TypeScript |
-| **WASM Extrude crate** | [`crates/ts-extrude/`](../crates/ts-extrude/) exists and is called as the primary path, but falls back to unoptimized JS |
+| **Extrusion WASM fallback** | [`extrusion.ts`](../src/core/types/extrusion.ts) logs `console.warn('WASM extrusion failed, falling back to JS')` — JS fallback doesn't use the WASM math crate either. The real-backend suite (`npm run test:integration`) now fails loudly instead of silently accepting this fallback |
+| **WASM Math crate** | [`crates/ts-math/`](../crates/ts-math/) is wrapped by [`src/algorithms/ts-math.ts`](../src/algorithms/ts-math.ts) (Node byte-init; JS-namespace exports) and covered by `src/integration/math.integration.test.ts` + native cargo tests, but is not yet wired into core transforms, which remain pure JS |
+| **WASM Extrude crate** | [`crates/ts-extrude/`](../crates/ts-extrude/) is the primary extrusion path (see `src/integration/extrusion.integration.test.ts`); the JS fallback still exists for init failures |
 
 ### Triangulation
 

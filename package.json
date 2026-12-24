@@ -42,6 +42,8 @@
 		"checktype": "npm run check:type",
 		"preview": "vite preview",
 		"test": "vitest run",
+		"test:integration": "TSCULPT_REAL_BACKENDS=1 vitest run --config vitest.integration.config.ts",
+		"test:rust": "cd crates && cargo test -p ts-extrude -p ts-math",
 		"test:skills": "npm run build:lib && node scripts/test-skills.mjs",
 		"test:cli-packaged": "npm run build:lib && node scripts/test-cli-packaged.mjs",
 		"test:coverage": "vitest run --coverage",

@@ -110,6 +110,43 @@ first registration wins and later calls are no-ops. Unrelated DI failures
 are not swallowed — a first registration that throws or rejects commits
 nothing and can be retried.
 
+#### Real-backend integration tests
+
+Two Vitest suites exist and never overlap:
+
+| Suite | Command | Backends | Needs WASM? |
+|---|---|---|---|
+| Fast facade | `npm test` | fake `op3.tester`/`op2.tester` + earcut/ecmaPoly | No |
+| Real-backend integration | `npm run test:integration` | full `RUNTIME_ALGORITHMS` (real ts-csg / ts-extrude / ts-math / clipper2 WASM) | **Yes — fails fast if missing** |
+
+```bash
+npm run build:wasm && npm run build:wasm:math && npm run build:wasm:csg  # required artifacts
+npm run test:integration   # backend identity, CSG booleans, extrusion, transforms, ts-math, STL/OBJ round trips
+npm run test:rust          # native ts-extrude + ts-math cargo tests (15 tests)
+```
+
+The integration suite (`vitest.integration.config.ts`, tests in
+`src/integration/*.integration.test.ts`) sets `TSCULPT_REAL_BACKENDS=1`, so
+`vite.config.ts` registers the full runtime order instead of the fakes, and
+`src/integration/requireWasm.ts` (globalSetup) fails the run with a clear
+error when a required `.wasm` artifact is absent — it never silently skips
+or falls back to fakes/JSCAD. Backend identity is asserted explicitly (e.g.
+`CsgResultMesh`/`ExtrusionMesh` result types and the absence of the
+`falling back to JSCAD` warning), with analytic fixtures (extents/volumes
+of known boxes) rather than face counts, since CSG backends subdivide
+faces. Native Rust tests live in `crates/ts-extrude` and `crates/ts-math`
+(run with `npm run test:rust`); `crates/ts-csg` keeps its own
+`cargo test` suite.
+
+Known backend limits recorded by these fixtures (not fixed here; tracked
+by the separate `fix-csg-intersection` / `fix-convex-hull` /
+`fix-export-orientation` changes): ts-csg boolean volumes/face counts
+deviate from analytic values (union ≈14.67 vs 12, intersect ≈1.33 vs 4,
+hull degenerate ≈0) while extents stay exact, and
+`extrudeParallelWasm` yields no faces for a 2-sample sweep. Tighten the
+loose volume bounds in `src/integration/csg.integration.test.ts` when
+those fixes land.
+
 ### CLI Commands
 
 tsculpt provides two main CLI commands:
@@ -197,8 +234,15 @@ npm run build:wasm
 # Start the web development server
 npm run dev
 
-# Run tests
+# Run tests (fast facade suite, fake backends — no WASM needed)
 npm test
+
+# Run real-backend integration tests (needs the WASM artifacts; fails if missing)
+npm run build:wasm && npm run build:wasm:math && npm run build:wasm:csg
+npm run test:integration
+
+# Run native Rust tests for the extrusion and math crates
+npm run test:rust
 
 # Run tests with coverage
 npm run test:coverage

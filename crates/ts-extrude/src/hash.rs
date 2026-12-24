@@ -41,3 +41,41 @@ impl VertexMap {
         self.vertices.len()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn index_deduplicates_identical_vertices() {
+        let mut m = VertexMap::new();
+        let a = m.index(1.0, 2.0, 3.0, 1e-6);
+        let b = m.index(1.0, 2.0, 3.0, 1e-6);
+        assert_eq!(a, b);
+        assert_eq!(m.len(), 1);
+    }
+
+    #[test]
+    fn index_quantizes_within_epsilon() {
+        let mut m = VertexMap::new();
+        let a = m.index(1.0, 2.0, 3.0, 1e-3);
+        // Within half an epsilon quantum: same key.
+        let b = m.index(1.0004, 2.0, 3.0, 1e-3);
+        assert_eq!(a, b);
+        assert_eq!(m.len(), 1);
+    }
+
+    #[test]
+    fn index_distinct_vertices_get_distinct_indices() {
+        let mut m = VertexMap::new();
+        let a = m.index(0.0, 0.0, 0.0, 1e-6);
+        let b = m.index(1.0, 0.0, 0.0, 1e-6);
+        let c = m.index(0.0, 1.0, 0.0, 1e-6);
+        assert_ne!(a, b);
+        assert_ne!(b, c);
+        assert_ne!(a, c);
+        assert_eq!(m.len(), 3);
+        assert_eq!(m.vertices()[a], [0.0, 0.0, 0.0]);
+        assert_eq!(m.vertices()[b], [1.0, 0.0, 0.0]);
+    }
+}

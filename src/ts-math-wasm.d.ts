@@ -28,4 +28,5 @@ export type TsMathModule = {
 
 export type TsMathFactoryFunction = (init: {
 	locateFile?: (file: string) => string
+	module_or_path?: ArrayBuffer
 }) => Promise<TsMathModule>

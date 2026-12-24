@@ -60,3 +60,71 @@ pub fn distance(ax: f32, ay: f32, az: f32, bx: f32, by: f32, bz: f32) -> f32 {
     let dz = az - bz;
     (dx * dx + dy * dy + dz * dz).sqrt()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn approx(a: f32, b: f32) {
+        assert!((a - b).abs() < 1e-5, "{a} != {b}");
+    }
+
+    #[test]
+    fn dot_product_exact_for_integers() {
+        approx(dot_product(1.0, 2.0, 3.0, 4.0, 5.0, 6.0), 32.0);
+        approx(dot_product(1.0, 0.0, 0.0, 0.0, 1.0, 0.0), 0.0);
+    }
+
+    #[test]
+    fn distance_3_4_5_triangle() {
+        approx(distance(0.0, 0.0, 0.0, 3.0, 4.0, 0.0), 5.0);
+        approx(distance(1.0, 1.0, 1.0, 1.0, 1.0, 1.0), 0.0);
+    }
+
+    #[test]
+    fn normalize_3_4_5() {
+        let v = normalize(3.0, 4.0, 0.0);
+        approx(v[0], 0.6);
+        approx(v[1], 0.8);
+        approx(v[2], 0.0);
+    }
+
+    #[test]
+    fn normalize_zero_vector_is_zero_not_nan() {
+        assert_eq!(normalize(0.0, 0.0, 0.0), vec![0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn cross_product_axes() {
+        assert_eq!(cross_product(1.0, 0.0, 0.0, 0.0, 1.0, 0.0), vec![0.0, 0.0, 1.0]);
+        assert_eq!(cross_product(0.0, 1.0, 0.0, 0.0, 0.0, 1.0), vec![1.0, 0.0, 0.0]);
+        // Anti-commutative.
+        assert_eq!(cross_product(0.0, 1.0, 0.0, 1.0, 0.0, 0.0), vec![0.0, 0.0, -1.0]);
+    }
+
+    #[test]
+    fn transform_vector_translation() {
+        // Row-major identity + translation column (10,20,30).
+        let v = transform_vector(
+            1.0, 2.0, 3.0, //
+            1.0, 0.0, 0.0, 10.0, //
+            0.0, 1.0, 0.0, 20.0, //
+            0.0, 0.0, 1.0, 30.0, //
+            0.0, 0.0, 0.0, 1.0,
+        );
+        assert_eq!(v, vec![11.0, 22.0, 33.0]);
+    }
+
+    #[test]
+    fn transform_vector_rotation_then_translation() {
+        // Rz(90°) then translate (1,2,3): (1,0,0) -> (0,1,0) -> (1,3,3).
+        let v = transform_vector(
+            1.0, 0.0, 0.0, //
+            0.0, -1.0, 0.0, 1.0, //
+            1.0, 0.0, 0.0, 2.0, //
+            0.0, 0.0, 1.0, 3.0, //
+            0.0, 0.0, 0.0, 1.0,
+        );
+        assert_eq!(v, vec![1.0, 3.0, 3.0]);
+    }
+}

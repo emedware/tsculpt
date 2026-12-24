@@ -378,3 +378,92 @@ pub fn extrude_wasm(
         faces,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Unit square contour swept 0→height along +Z with identity frames.
+    fn unit_cube_input(height: f32, caps: bool) -> ExtrusionResult {
+        extrude_wasm(
+            vec![0.0, 0.0, 0.0, 0.0, 0.0, height],
+            vec![1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+            vec![0.0, 1.0, 0.0, 0.0, 1.0, 0.0],
+            // Two identical square samples (offsets/lengths per sample).
+            vec![
+                -0.5, -0.5, 0.5, -0.5, 0.5, 0.5, -0.5, 0.5, //
+                -0.5, -0.5, 0.5, -0.5, 0.5, 0.5, -0.5, 0.5,
+            ],
+            vec![0, 4],
+            vec![4, 4],
+            caps,
+        )
+    }
+
+    #[test]
+    fn unit_square_sweep_is_unit_cube() {
+        let r = unit_cube_input(1.0, true);
+        assert_eq!(r.vertices.len() / 3, 8, "8 corners, got {:?}", r.vertices);
+        assert_eq!(r.faces.len() / 3, 12, "12 triangles");
+        // Every corner of the analytic cube is present exactly once.
+        let mut corners: Vec<[f32; 3]> = r
+            .vertices
+            .chunks(3)
+            .map(|v| [v[0], v[1], v[2]])
+            .collect();
+        corners.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        for x in [-0.5f32, 0.5] {
+            for y in [-0.5f32, 0.5] {
+                for z in [0.0f32, 1.0] {
+                    assert!(corners.iter().any(|v| *v == [x, y, z]), "missing [{x},{y},{z}]");
+                }
+            }
+        }
+        // All face indices reference real vertices.
+        for &i in &r.faces {
+            assert!((i as usize) < r.vertices.len() / 3);
+        }
+    }
+
+    #[test]
+    fn caps_false_omits_cap_faces() {
+        let capped = unit_cube_input(1.0, true);
+        let open = unit_cube_input(1.0, false);
+        assert_eq!(capped.faces.len() / 3, 12);
+        assert_eq!(open.faces.len() / 3, 8, "side walls only");
+        assert_eq!(open.vertices.len(), capped.vertices.len());
+    }
+
+    #[test]
+    fn single_sample_is_empty() {
+        let r = extrude_wasm(
+            vec![0.0, 0.0, 0.0],
+            vec![1.0, 0.0, 0.0],
+            vec![0.0, 1.0, 0.0],
+            vec![-0.5, -0.5, 0.5, -0.5, 0.5, 0.5, -0.5, 0.5],
+            vec![0],
+            vec![4],
+            true,
+        );
+        assert!(r.vertices.is_empty());
+        assert!(r.faces.is_empty());
+    }
+
+    #[test]
+    fn transform_vertex_applies_frame() {
+        let frame = Frame {
+            origin: [10.0, 20.0, 30.0],
+            x: [1.0, 0.0, 0.0],
+            y: [0.0, 0.0, 1.0],
+        };
+        // (2,3) in frame coords -> origin + 2*X + 3*Y.
+        assert_eq!(transform_vertex(2.0, 3.0, &frame), [12.0, 20.0, 33.0]);
+    }
+
+    #[test]
+    fn fan_triangulation_counts() {
+        assert_eq!(triangulate_index_fan(&[0, 1, 2], false), vec![0, 1, 2]);
+        assert_eq!(triangulate_index_fan(&[0, 1, 2, 3], false), vec![0, 1, 2, 0, 2, 3]);
+        assert_eq!(triangulate_index_fan(&[0, 1], false), Vec::<u32>::new());
+    }
+}

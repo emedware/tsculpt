@@ -839,11 +839,54 @@ mod tests {
 
     #[test]
     fn subtract_two_cubes() {
+        // cube_a spans x∈[-1,1], y∈[0,2], z∈[-1,1]; cube_b spans
+        // x∈[-1,1], y∈[-1,1], z∈[0,2]. A\B is the L-region
+        // {y≥1} ∪ {z≤0} within A (volume 8−2=6). Every result vertex
+        // must lie in A and outside B's interior: a vertex inside B's
+        // x/y/z ranges must sit on a cut plane (y≈1 or z≈0), and A's
+        // corner planes must survive.
+        // (Owned by `fix-csg-intersection`; the TS integration suite
+        // asserts backend identity only for subtract — see
+        // src/integration/csg.integration.test.ts.)
         let (va, fa) = cube_a();
         let (vb, fb) = cube_b();
         let (rv, rf) = csg_difference(&va, &fa, &vb, &fb);
         assert!(!rf.is_empty(), "Difference A\\B should not be empty");
         assert!(!rv.is_empty(), "Difference vertices should not be empty");
+        for v in &rv {
+            assert!(v[0] >= -1.001 && v[0] <= 1.001, "x out of A: {v:?}");
+            assert!(v[1] >= -0.001 && v[1] <= 2.001, "y out of A: {v:?}");
+            assert!(v[2] >= -1.001 && v[2] <= 1.001, "z out of A: {v:?}");
+            // No vertex strictly inside the removed block (y<1 ∧ z>0);
+            // vertices on the cut planes y=1 / z=0 are expected.
+            assert!(
+                !(v[1] < 0.999 && v[2] > 0.001),
+                "vertex strictly inside removed block B: {v:?}"
+            );
+        }
+        // A's corner planes survive the subtraction.
+        assert!(rv.iter().any(|v| v[1].abs() < 1e-3), "missing minY=0");
+        assert!(rv.iter().any(|v| (v[1] - 2.0).abs() < 1e-3), "missing maxY=2");
+        assert!(rv.iter().any(|v| (v[2] + 1.0).abs() < 1e-3), "missing minZ=-1");
+        assert!(rv.iter().any(|v| (v[2] - 1.0).abs() < 1e-3), "missing maxZ=1");
+    }
+
+    #[test]
+    fn subtract_x_offset_cube_leaves_half_slab() {
+        let (a, faces) = cube_a();
+        let b: Vec<V3> = a.iter().map(|v| [v[0] + 1.0, v[1], v[2]]).collect();
+        let (vertices, triangles) = csg_difference(&a, &faces, &b, &faces);
+        let mut min_x = f32::INFINITY;
+        let mut max_x = f32::NEG_INFINITY;
+        for face in triangles {
+            for index in face {
+                let x = vertices[index as usize][0];
+                min_x = min_x.min(x);
+                max_x = max_x.max(x);
+            }
+        }
+        assert!((min_x + 1.0).abs() < 1e-3, "expected minX=-1, got {min_x}");
+        assert!(max_x.abs() < 1e-3, "expected maxX=0, got {max_x}");
     }
 
     /// Verifies BSP tree doesn't infinitely recurse on coplanar faces.

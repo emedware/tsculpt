@@ -14,6 +14,16 @@ import sculptModulesPlugin from './src/vite/sculptModules'
 const sculptDir = resolve(process.cwd(), process.env.TSCULPT_SCULPT_DIR || './example')
 
 /**
+ * Real-backend integration run (vitest.integration.config.ts). Detected from
+ * the env flag the npm script sets, or the config filename in argv — the
+ * integration config sets the flag before importing this module, but ESM
+ * imports are hoisted, so argv is the reliable signal for direct invocations.
+ */
+const isRealBackendRun =
+	!!process.env.TSCULPT_REAL_BACKENDS ||
+	process.argv.some((arg) => arg.includes('vitest.integration'))
+
+/**
  * Notify the client when .sculpt.ts files are added or removed so the
  * home-page file list can update without asking the worker's static glob
  * snapshot or triggering worker HMR.
@@ -54,11 +64,16 @@ export default defineConfig({
 			resolvers: [PrimeVueResolver()],
 		}),
 		dependencyInject(
-			// Test environment: only the polygon/triangulation backends needed by
-			// computation unit tests plus the fakes — never a runtime entry point.
-			process.env.NODE_ENV === 'test' || process.env.VITEST
-				? ['ecmaPoly', 'earcut', ...TEST_ALGORITHMS]
-				: [...RUNTIME_ALGORITHMS]
+			// Real-backend integration tests (TSCULPT_REAL_BACKENDS=1, see
+			// vitest.integration.config.ts): the full runtime order, so DI picks
+			// the real WASM backends exactly as the browser/worker/CLI do.
+			// Fast facade tests: only the polygon/triangulation backends needed
+			// by computation unit tests plus the fakes — never a runtime entry point.
+			isRealBackendRun
+				? [...RUNTIME_ALGORITHMS]
+				: process.env.NODE_ENV === 'test' || process.env.VITEST
+					? ['ecmaPoly', 'earcut', ...TEST_ALGORITHMS]
+					: [...RUNTIME_ALGORITHMS]
 		),
 	],
 	worker: {
@@ -117,7 +132,14 @@ export default defineConfig({
 		assetsDir: 'assets',
 	},
 	test: {
-		include: ['src/**/*.test.ts'],
+		// Fast facade suite by default. The real-backend suite
+		// (vitest.integration.config.ts) sets include to *.integration.test.ts;
+		// Vitest concatenates both `include` and `exclude` across mergeConfig,
+		// so both must be conditional here to keep the two runs disjoint.
+		include: isRealBackendRun ? [] : ['src/**/*.test.ts'],
+		exclude: isRealBackendRun
+			? ['**/node_modules/**', '**/dist/**']
+			: ['**/*.integration.test.ts', '**/node_modules/**', '**/dist/**'],
 
 		coverage: {
 			provider: 'v8',
