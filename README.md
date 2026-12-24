@@ -76,6 +76,43 @@ Configuration options:
 
 CLI options override config file values.
 
+**Config file discovery and formats:** without `-c`, the CLI searches the
+current directory (in order) for `tsculpt.config.js`, `tsculpt.config.cjs`,
+`tsculpt.config.mjs`, `tsculpt.config.json`, then `tsculpt.config.ts`, and
+falls back to the built-in defaults (`defaultFormat: "stl"`, `sculptDir: "."`,
+`port: "5573"`, `host: "localhost"`) when none exists. All of these formats
+are actually evaluated: JSON is parsed, `.cjs` uses `module.exports`, `.mjs`
+(and `.js` when the nearest `package.json` has `"type": "module"`, following
+Node's own rule; otherwise `.js` is CommonJS) uses a default export, and
+`.ts` configs are transpiled with the `typescript` dependency and evaluated
+from a short-lived temp module beside the config, so relative imports resolve
+as they would from the config itself. Explicit configs may also be `.mts`
+(ESM) or `.cts` (CommonJS, evaluated in place without a temp module), and any
+config's exported value may be a (possibly async) function returning the
+config object. Values from the config are merged over the defaults above.
+
+**Explicit config (`-c`/`--config`):** the given path is honored exactly —
+that file is loaded, whatever its name (`-c ./configs/prod.json` works).
+Previously the directory of the path was searched for a default-named file.
+A missing or unsupported explicit config path is now an error instead of a
+silent fall back to defaults, as are evaluation failures and invalid values
+(e.g. an unsupported `defaultFormat`, a numeric `port`, or a non-object
+`defaultParams`); the error names the config path and the offending key.
+A path that names an existing directory still runs the discovery search inside
+that directory, so the programmatic `loadConfig(dir)` form and the earlier
+`-c <dir>` usage keep working. Unknown keys are ignored with a warning (so a
+copied `tsculpt.config.example.json` carrying a `$schema` key still loads).
+Compatibility: projects that relied on `.js`/`.cjs`/`.ts` configs being
+silently ignored, on invalid configs falling back to defaults, or on `-c`
+naming a non-default file being ignored will now see their config applied
+(or a load error). Known limits: relative imports in an evaluated config
+resolve from the config's directory (ESM relative imports need explicit
+extensions, as under plain Node), and TS configs are transpiled without
+type-checking. Programmatic loads are cached per resolved config path and
+re-evaluated when the config file changes (edits to modules a config imports
+do not invalidate that cache), so loading a different config later in the
+same process never reuses an earlier config's values.
+
 ### Geometry backend selection
 
 All geometry entry points — browser, worker, and CLI — register their
@@ -179,7 +216,7 @@ tsculpt compile my-sculpt.sculpt.ts -o output.stl --params '{"radius": 10, "heig
 - `-f, --format <format>` - Output format (stl, obj, amf, dxf, svg, x3d)
 - `-e, --export <name>` - Export name to use (default: default export)
 - `--params <json>` - Parameters as JSON string
-- `-c, --config <path>` - Path to config file (default: tsculpt.config.json)
+- `-c, --config <path>` - Path to config file, honored exactly (default: discovered `tsculpt.config.*`; see Configuration above)
 
 **Packaged CLI and boolean sculpts:** `compile` registers the runtime
 geometry backends (shared order above) once before evaluating the sculpt,
@@ -242,7 +279,7 @@ tsculpt dev -d my-sculpts
 - `-h, --host <host>` - Host to run on (default: localhost)
 - `-d, --dir <directory>` - Directory containing sculpt files (default: current directory)
 - `-e, --export <name>` - Default export name to use (default: default export)
-- `-c, --config <path>` - Path to config file (default: tsculpt.config.json)
+- `-c, --config <path>` - Path to config file, honored exactly (default: discovered `tsculpt.config.*`; see Configuration above)
 
 ### Building
 

@@ -1,4 +1,3 @@
-import { dirname } from 'node:path'
 import { Command } from 'commander'
 import { compileMesh } from '../compiler'
 import { loadConfig, mergeConfig } from '../config'
@@ -10,14 +9,14 @@ export const compileCommand = new Command('compile')
 	.option('-f, --format <format>', 'Output format (stl, obj, amf, dxf, svg, x3d)')
 	.option('-e, --export <name>', 'Export name to use (default: default export)')
 	.option('--params <json>', 'Parameters as JSON string')
-	.option('-c, --config <path>', 'Path to config file')
+	.option('-c, --config <path>', 'Path to config file (default: discovered tsculpt.config.*)')
 	.action(async (file, options) => {
 		try {
-			const config = await loadConfig(options.config ? dirname(options.config) : undefined)
+			const config = await loadConfig(options.config)
 			const merged = mergeConfig(config, {
 				output: options.output,
 				format: options.format ?? config.defaultFormat,
-				exportName: options.export,
+				exportName: options.export ?? config.defaultExport,
 			})
 
 			const params = options.params ? JSON.parse(options.params) : undefined

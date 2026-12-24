@@ -1,5 +1,5 @@
 import { existsSync, rmSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { resolve } from 'node:path'
 import { Command } from 'commander'
 import { RUNTIME_ALGORITHMS } from '../../core/ts/algorithmPolicy'
 import dependencyInject from '../../vite/di'
@@ -28,10 +28,10 @@ export const devCommand = new Command('dev')
 	.option('-h, --host <host>', 'Host to run on')
 	.option('-d, --dir <directory>', 'Directory containing sculpt files')
 	.option('-e, --export <name>', 'Default export name to use (default: default export)')
-	.option('-c, --config <path>', 'Path to config file')
+	.option('-c, --config <path>', 'Path to config file (default: discovered tsculpt.config.*)')
 	.action(async (options) => {
 		try {
-			const config = await loadConfig(options.config ? dirname(options.config) : undefined)
+			const config = await loadConfig(options.config)
 			const merged = mergeConfig(config, {
 				port: options.port,
 				host: options.host,
