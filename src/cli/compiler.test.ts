@@ -110,6 +110,48 @@ function stlExtent(data: Buffer): number {
 	return Math.max(...coords) - Math.min(...coords)
 }
 
+type Tri = [number[], number[], number[]]
+
+/** Decode a binary STL buffer into triangles, in file order. */
+function stlTriangles(data: Buffer): Tri[] {
+	const triangles = data.readUInt32LE(80)
+	const tris: Tri[] = []
+	for (let t = 0; t < triangles; t++) {
+		const base = 84 + t * 50 + 12 // skip the 12-byte facet normal
+		const tri: Tri = [[], [], []]
+		for (let v = 0; v < 3; v++) {
+			for (let axis = 0; axis < 3; axis++) {
+				tri[v]!.push(data.readFloatLE(base + (v * 3 + axis) * 4))
+			}
+		}
+		tris.push(tri)
+	}
+	return tris
+}
+
+function signedVolume(tris: Tri[]): number {
+	let v = 0
+	for (const [a, b, c] of tris)
+		v +=
+			(a[0]! * (b[1]! * c[2]! - b[2]! * c[1]!) -
+				a[1]! * (b[0]! * c[2]! - b[2]! * c[0]!) +
+				a[2]! * (b[0]! * c[1]! - b[1]! * c[0]!)) /
+			6
+	return v
+}
+
+function extents(tris: Tri[]) {
+	const mins = [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY]
+	const maxs = [Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY]
+	for (const t of tris)
+		for (const v of t)
+			for (let i = 0; i < 3; i++) {
+				mins[i] = Math.min(mins[i]!, v[i]!)
+				maxs[i] = Math.max(maxs[i]!, v[i]!)
+			}
+	return { mins, sizes: maxs.map((m, i) => m - mins[i]!) }
+}
+
 // Note: source paths needing URL escaping (spaces, `#`) are not exercised
 // here — Vitest's module runner re-resolves the file URL passed to
 // `import()` and mangles `#` regardless of `pathToFileURL`. That escaping is
@@ -211,6 +253,24 @@ describe('compileMesh temporary module handling', () => {
 
 		const stl = await compileToBuffer(file)
 		expect(stlExtent(stl)).toBeCloseTo(4, 4)
+	})
+
+	it('exports an asymmetric translated solid in source coordinates with outward winding', async () => {
+		const dir = await scratch()
+		const file = join(dir, 'model.sculpt.ts')
+		// Same solid as the browser-handler regression in jscadGen.test.ts:
+		// sizes 2x3x4 at corner (10,20,30), so both paths must decode to
+		// mins (10,20,30), sizes (2,3,4), signed volume +24.
+		await writeFile(
+			file,
+			`import { box, v3 } from 'tsculpt'\nexport default () => box({ radius: v3(1, 1.5, 2), center: v3(11, 21.5, 32) })\n`
+		)
+		const tris = stlTriangles(await compileToBuffer(file))
+		expect(tris).toHaveLength(12)
+		const { mins, sizes } = extents(tris)
+		mins.forEach((m, i) => expect(m).toBeCloseTo([10, 20, 30][i]!, 3))
+		sizes.forEach((s, i) => expect(s).toBeCloseTo([2, 3, 4][i]!, 3))
+		expect(signedVolume(tris)).toBeCloseTo(24, 3)
 	})
 
 	it('cleans up its own temp file when evaluation throws', async () => {

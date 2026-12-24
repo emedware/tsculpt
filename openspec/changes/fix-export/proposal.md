@@ -8,7 +8,7 @@ Exporting the rod hub to STL fails because the shared JSCAD adapter passes geome
 
 - Pass options and geometry in the correct positions to the registered serializers.
 - Return complete binary or text file contents from serializer chunks.
-- Construct valid polygon geometry with calculated planes while preserving the existing coordinate conversion and winding.
+- Construct valid polygon geometry with calculated planes while preserving source coordinates and winding (the earlier browser-only Y/Z swap and winding reversal were removed by `unify-export-orientation`).
 - Correct serializer declarations and cover STL and OBJ exports through the shared handler and browser download path.
 
 ## Capabilities

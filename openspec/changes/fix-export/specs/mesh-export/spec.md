@@ -21,11 +21,11 @@ Exporting a valid nonempty triangular mesh to OBJ SHALL produce valid text conta
 - **THEN** an OBJ reader can reconstruct the cube from the complete text without serialization artifacts or invalid face references
 
 ### Requirement: Preserve mesh geometry
-STL and OBJ export SHALL preserve all nondegenerate source triangles, dimensions, and outward orientation within format precision, applying the existing Y/Z coordinate swap and associated winding reversal. Indexed and explicit-triangle representations of the same mesh SHALL export equivalent geometry.
+STL and OBJ export SHALL preserve all nondegenerate source triangles, dimensions, and outward orientation within format precision, using the source mesh's coordinates and winding unchanged (no Y/Z swap and no winding reversal). Indexed and explicit-triangle representations of the same mesh SHALL export equivalent geometry.
 
 #### Scenario: Asymmetric mesh
 - **WHEN** a translated mesh with distinct X, Y, and Z extents is exported
-- **THEN** its decoded triangles match the established coordinate conversion and retain positive signed volume
+- **THEN** its decoded triangles match the source coordinates and retain positive signed volume
 
 #### Scenario: Equivalent input representations
 - **WHEN** equivalent indexed and explicit-triangle meshes are exported

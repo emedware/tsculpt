@@ -17,6 +17,22 @@ separator, binary chunks concatenated respecting each `ArrayBufferView`'s
 with explicit `{ binary: true }` options.
 
 Meshes are converted with `poly3.create` / `geom3.create` (planes derived by
-JSCAD from the vertices), applying the existing Y/Z swap and winding reversal.
+JSCAD from the vertices), preserving source coordinates and winding: exported
+STL/OBJ vertices are the mesh's `(x, y, z)` unchanged, with outward winding
+(positive signed volume for a closed solid). This matches the CLI exporter
+(`src/cli/compiler.ts`), so browser and CLI exports of the same sculpt agree.
 Indexed (`vertices` + index faces) and explicit-triangle inputs of the same
 mesh therefore export equivalent geometry.
+
+## Export orientation compatibility
+
+Browser export previously swapped Y/Z and reversed winding, so downloaded
+files had Y/Z-swapped coordinates relative to the source (e.g. a 2×3×4 box at
+`(10, 20, 30)` exported with sizes `(2, 4, 3)` and mins `(10, 30, 20)`).
+Exports now use source coordinates (sizes `(2, 3, 4)`, mins `(10, 20, 30)`);
+consumers that compensated for the old swap must remove that compensation.
+
+Import (`FileHandler.read`) is unchanged: it still swaps Y/Z and reverses
+winding, so a tsculpt `write` → `read` round trip does **not** preserve
+coordinates — it returns Y/Z-swapped extents. Decode exported files
+independently (or with a source-coordinate importer) to verify geometry.

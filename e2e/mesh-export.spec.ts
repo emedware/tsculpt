@@ -3,11 +3,11 @@ import type { Page } from '@playwright/test'
 
 // Fixture: example/export-fixture.sculpt.ts — an asymmetric box with a
 // user-editable Width parameter, translated in tsculpt coordinates by
-// (100, 200, 300). Defaults are extent 10 (x) x 6 (y) x 14 (z); after the
-// exporter's established Y/Z swap + winding reversal, downloaded geometry
-// has centre (100, 300, 200) and sizes (Width, 14, 6). Changing Width from
-// 10 to 26 before export must therefore produce sizes (26, 14, 6) and
-// volume 26*14*6 = 2184 — proving the download contains the *current* mesh.
+// (100, 200, 300). Defaults are extent 10 (x) x 6 (y) x 14 (z); export
+// preserves source coordinates (matching the CLI exporter), so downloaded
+// geometry has centre (100, 200, 300) and sizes (Width, 6, 14). Changing
+// Width from 10 to 26 before export must therefore produce sizes (26, 6, 14)
+// and volume 26*6*14 = 2184 — proving the download contains the *current* mesh.
 const URL = '/module/export-fixture'
 const DEFAULT_WIDTH = 10
 const CHANGED_WIDTH = 26
@@ -30,8 +30,8 @@ function signedVolume(tris: Tri[]): number {
 }
 
 function bounds(tris: Tri[]) {
-	const mins = [Infinity, Infinity, Infinity]
-	const maxs = [-Infinity, -Infinity, -Infinity]
+	const mins = [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY]
+	const maxs = [Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY]
 	for (const t of tris)
 		for (const v of t)
 			for (let i = 0; i < 3; i++) {
@@ -42,12 +42,12 @@ function bounds(tris: Tri[]) {
 }
 
 // Corners of the expected exported box, built independently of the exporter:
-// tsculpt box corners are center +- (W,H,D)/2. Export swaps Y/Z, so the
-// mins become (cx-W/2, cz-D/2, cy-H/2) and sizes (W, D, H).
+// tsculpt box corners are center +- (W,H,D)/2, and export preserves source
+// coordinates, so the mins are (cx-W/2, cy-H/2, cz-D/2) and sizes (W, H, D).
 function expectedTriangles(width: number): Tri[] {
 	const [cx, cy, cz] = TRANSLATE
-	const mins = [cx - width / 2, cz - DEPTH / 2, cy - HEIGHT / 2]
-	const sizes = [width, DEPTH, HEIGHT]
+	const mins = [cx - width / 2, cy - HEIGHT / 2, cz - DEPTH / 2]
+	const sizes = [width, HEIGHT, DEPTH]
 	const c: number[][] = []
 	for (const x of [0, 1])
 		for (const y of [0, 1])
@@ -77,18 +77,18 @@ function expectedTriangles(width: number): Tri[] {
 // positive signed volume are asserted too.
 function planeOf(tri: Tri): [number, number, number] {
 	const [a, b, c] = tri
-	const ux = b[0] - a[0],
-		uy = b[1] - a[1],
-		uz = b[2] - a[2]
-	const vx = c[0] - a[0],
-		vy = c[1] - a[1],
-		vz = c[2] - a[2]
+	const ux = b[0] - a[0]
+	const uy = b[1] - a[1]
+	const uz = b[2] - a[2]
+	const vx = c[0] - a[0]
+	const vy = c[1] - a[1]
+	const vz = c[2] - a[2]
 	return [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx]
 }
 function expectExactGeometry(tris: Tri[], width: number) {
 	const expected = expectedTriangles(width)
 	expect(tris).toHaveLength(expected.length)
-	const centre = [TRANSLATE[0], TRANSLATE[2], TRANSLATE[1]]
+	const centre = [TRANSLATE[0], TRANSLATE[1], TRANSLATE[2]]
 	const axisKey = (tri: Tri) => {
 		const n = planeOf(tri)
 		const axis =
@@ -142,13 +142,13 @@ function expectExactGeometry(tris: Tri[], width: number) {
 			expect(Math.sign(n[axis])).toBe(outward)
 		}
 		const axis = Number(key.split(':')[0])
-		const dimensions = [width, DEPTH, HEIGHT].filter((_, i) => i !== axis)
+		const dimensions = [width, HEIGHT, DEPTH].filter((_, i) => i !== axis)
 		expect(area).toBeCloseTo(dimensions[0] * dimensions[1], 1)
 	}
 	const { mins, sizes } = bounds(tris)
-	const expMins = [TRANSLATE[0] - width / 2, TRANSLATE[2] - DEPTH / 2, TRANSLATE[1] - HEIGHT / 2]
+	const expMins = [TRANSLATE[0] - width / 2, TRANSLATE[1] - HEIGHT / 2, TRANSLATE[2] - DEPTH / 2]
 	mins.forEach((m, i) => expect(m).toBeCloseTo(expMins[i], 3))
-	sizes.forEach((s, i) => expect(s).toBeCloseTo([width, DEPTH, HEIGHT][i], 3))
+	sizes.forEach((s, i) => expect(s).toBeCloseTo([width, HEIGHT, DEPTH][i], 3))
 	expect(signedVolume(tris)).toBeGreaterThan(0)
 	expect(signedVolume(tris)).toBeCloseTo(width * DEPTH * HEIGHT, 1)
 }
@@ -188,7 +188,7 @@ async function decodeObj(path: string): Promise<Tri[]> {
 		const p = line.trim().split(/\s+/)
 		if (p[0] === 'v') verts.push([+p[1], +p[2], +p[3]])
 		else if (p[0] === 'f') {
-			const idx = p.slice(1).map((t) => parseInt(t.split('/')[0], 10))
+			const idx = p.slice(1).map((t) => Number.parseInt(t.split('/')[0], 10))
 			for (const i of idx) {
 				expect(i).toBeGreaterThanOrEqual(1)
 				expect(i).toBeLessThanOrEqual(verts.length)

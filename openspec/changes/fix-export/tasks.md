@@ -4,7 +4,7 @@
 
 - [x] 1.1 Correct the serializer declarations and adapter signature to accept options followed by geometry and return typed chunks. Pass explicit binary STL options and verify registered serializer calls with focused tests and the project TypeScript check.
 - [x] 1.2 Normalize text and binary chunks to the existing FileHandler output contract. Verify exact concatenation, multiple chunks, and ArrayBufferView byte offsets and lengths with unit tests.
-- [x] 1.3 Replace placeholder planes with JSCAD polygon and geometry constructors, preserving coordinate conversion and winding. Verify equivalent indexed and explicit meshes produce matching decoded triangles and document the output contract in src/io/README.md.
+- [x] 1.3 Replace placeholder planes with JSCAD polygon and geometry constructors, preserving source coordinates and winding (the earlier browser-only Y/Z swap and winding reversal were removed by `unify-export-orientation`). Verify equivalent indexed and explicit meshes produce matching decoded triangles and document the output contract in src/io/README.md.
 
 ## 2. File correctness
 

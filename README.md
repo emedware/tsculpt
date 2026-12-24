@@ -175,8 +175,8 @@ faces. Native Rust tests live in `crates/ts-extrude` and `crates/ts-math`
 (run with `npm run test:rust`); `crates/ts-csg` keeps its own
 `cargo test` suite.
 
-Known backend limit recorded by these fixtures (tracked by the separate
-`fix-export-orientation` change): `extrudeParallelWasm` yields no faces for
+Known backend limit recorded by these fixtures (not addressed by any change
+listed under `openspec/changes/`): `extrudeParallelWasm` yields no faces for
 a 2-sample sweep. (The ts-csg hull fixture formerly recorded a degenerate
 ≈0 volume vs the analytic 12; it now asserts the exact analytic volume.)
 

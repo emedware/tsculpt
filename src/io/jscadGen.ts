@@ -37,11 +37,18 @@ export function normalizeChunks(chunks: readonly JSCADSerializeChunk[]): ArrayBu
 }
 
 function arrayToVector3(arr: number[]): Vector3Data {
-	return [arr[0], arr[2], arr[1]] // Swap Y and Z
+	// Import-side convention, unchanged by the export-orientation unification:
+	// read() swaps Y/Z and reverses winding (see below), so a file written by
+	// write() does NOT round-trip through read() to the source coordinates.
+	// Export (write) preserves source coordinates; see vector3ToArray.
+	return [arr[0], arr[2], arr[1]]
 }
 
 function vector3ToArray(v: Vector3Data): number[] {
-	return [v[0], v[2], v[1]] // Swap Y and Z
+	// Export preserves source coordinates (x, y, z) unchanged, matching the
+	// CLI exporter (src/cli/compiler.ts meshToJSCAD). No Y/Z swap and no
+	// winding reversal: both would diverge from the source solid.
+	return [v[0], v[1], v[2]]
 }
 
 export default (
@@ -70,7 +77,10 @@ export default (
 		const result = deserialize({ output: 'geometry' }, buffer)
 		const geom3 = Array.isArray(result) ? result[0] : result
 
-		// Convert JSCAD geometry to our format
+		// Convert JSCAD geometry to our format. Import convention (unchanged):
+		// swap Y/Z and reverse winding (vertices[0], vertices[i+2], vertices[i+1]).
+		// This is intentionally NOT the inverse of write(), which preserves
+		// source coordinates.
 		const faces: [Vector3Data, Vector3Data, Vector3Data][] = []
 
 		if (!geom3 || !geom3.polygons) {
@@ -105,7 +115,7 @@ export default (
 		// the plane unset so JSCAD derives it from the vertices (instead of a
 		// shared placeholder plane).
 		const polygons = meshData.faces.map((face) =>
-			poly3.create([v3a(face[0]), v3a(face[2]), v3a(face[1])] as Vector3Data[])
+			poly3.create([v3a(face[0]), v3a(face[1]), v3a(face[2])] as Vector3Data[])
 		)
 
 		const geometry = geom3.create(polygons)

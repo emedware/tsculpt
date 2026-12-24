@@ -22,7 +22,7 @@ Join text chunks without separators. Concatenate binary ArrayBuffer or ArrayBuff
 
 ### Use valid geometry constructors
 
-Convert indexed or explicit triangles using the existing Y/Z swap and winding reversal. Construct polygons with JSCAD poly3.create and geometry with geom3.create so triangle planes are calculated from vertices. Preserve all valid triangles and do not introduce mesh repair. Placeholder planes could otherwise make serializer generalization alter geometry incorrectly.
+Convert indexed or explicit triangles preserving source coordinates and winding (superseded by `unify-export-orientation`, which removed the earlier browser-only Y/Z swap and winding reversal so browser export matches the CLI exporter). Construct polygons with JSCAD poly3.create and geometry with geom3.create so triangle planes are calculated from vertices. Preserve all valid triangles and do not introduce mesh repair. Placeholder planes could otherwise make serializer generalization alter geometry incorrectly.
 
 ### Verify serialized files
 

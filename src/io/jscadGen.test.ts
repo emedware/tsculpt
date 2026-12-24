@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { getHandler, type MeshData, type Vector3Data } from './index'
+import { type MeshData, type Vector3Data, getHandler } from './index'
 import jscadGen, { normalizeChunks } from './jscadGen'
 
 type Tri = [Vector3Data, Vector3Data, Vector3Data]
@@ -83,7 +83,7 @@ function decodeObj(text: string): Tri[] {
 		if (p[0] === 'v') verts.push([+p[1], +p[2], +p[3]])
 		else if (p[0] === 'f') {
 			const idx = p.slice(1).map((tok) => {
-				const i = parseInt(tok.split('/')[0], 10)
+				const i = Number.parseInt(tok.split('/')[0], 10)
 				expect(i).toBeGreaterThanOrEqual(1)
 				expect(i).toBeLessThanOrEqual(verts.length)
 				return i - 1
@@ -99,8 +99,8 @@ const sortedTris = (tris: Tri[]) =>
 		.map((t) => t.map((v) => v.map((n) => Math.round(n * 1000) / 1000).join(',')).join('|'))
 		.sort()
 function extents(tris: Tri[]) {
-	const mins = [Infinity, Infinity, Infinity],
-		maxs = [-Infinity, -Infinity, -Infinity]
+	const mins = [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY]
+	const maxs = [Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY]
 	for (const t of tris)
 		for (const v of t)
 			for (let i = 0; i < 3; i++) {
@@ -144,6 +144,23 @@ describe('normalizeChunks', () => {
 	})
 })
 
+describe('export orientation (browser vs CLI source coordinates)', () => {
+	it('STL: browser handler preserves translated asymmetric coordinates and outward volume', () => {
+		const tris = decodeBinaryStl(getHandler('stl')!.write(box([2, 3, 4], [10, 20, 30])))
+		const { mins, sizes } = extents(tris)
+		mins.forEach((m, i) => expect(m).toBeCloseTo([10, 20, 30][i]!, 3))
+		sizes.forEach((s, i) => expect(s).toBeCloseTo([2, 3, 4][i]!, 3))
+		expect(signedVolume(tris)).toBeCloseTo(24, 3)
+	})
+	it('OBJ: browser handler preserves translated asymmetric coordinates and outward volume', () => {
+		const tris = decodeObj(getHandler('obj')!.write(box([2, 3, 4], [10, 20, 30])) as string)
+		const { mins, sizes } = extents(tris)
+		mins.forEach((m, i) => expect(m).toBeCloseTo([10, 20, 30][i]!, 3))
+		sizes.forEach((s, i) => expect(s).toBeCloseTo([2, 3, 4][i]!, 3))
+		expect(signedVolume(tris)).toBeCloseTo(24, 3)
+	})
+})
+
 describe('jscadGen adapter', () => {
 	it('passes options then geometry and uses real constructors', () => {
 		const serialize = vi.fn(() => ['ok'])
@@ -166,8 +183,8 @@ describe('jscadGen adapter', () => {
 		expect(options).toEqual({ binary: true })
 		expect(geom.polygons[0].vertices).toEqual([
 			[0, 0, 0],
-			[0, 0, 1],
 			[1, 0, 0],
+			[0, 1, 0],
 		])
 		expect(geom.polygons[0].plane).toBeUndefined()
 		expect(geom.transforms).toEqual([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])
@@ -181,11 +198,11 @@ describe('STL export', () => {
 		expect(tris).toHaveLength(12)
 		expect(signedVolume(tris)).toBeCloseTo(1, 5)
 	})
-	it('asymmetric translated solid preserves Y/Z swap and positive volume', () => {
+	it('asymmetric translated solid preserves source coordinates and positive volume', () => {
 		const tris = decodeBinaryStl(stl().write(box([2, 3, 4], [10, 20, 30])))
 		const { mins, sizes } = extents(tris)
-		mins.forEach((m, i) => expect(m).toBeCloseTo([10, 30, 20][i], 3))
-		sizes.forEach((s, i) => expect(s).toBeCloseTo([2, 4, 3][i], 3))
+		mins.forEach((m, i) => expect(m).toBeCloseTo([10, 20, 30][i], 3))
+		sizes.forEach((s, i) => expect(s).toBeCloseTo([2, 3, 4][i], 3))
 		expect(signedVolume(tris)).toBeCloseTo(24, 3)
 	})
 	it('indexed and explicit inputs export equivalent geometry', () => {
@@ -210,8 +227,8 @@ describe('OBJ export', () => {
 		for (const input of [m, explicit(m)]) {
 			const tris = decodeObj(obj().write(input) as string)
 			const { mins, sizes } = extents(tris)
-			mins.forEach((m, i) => expect(m).toBeCloseTo([10, 30, 20][i], 3))
-			sizes.forEach((s, i) => expect(s).toBeCloseTo([2, 4, 3][i], 3))
+			mins.forEach((m, i) => expect(m).toBeCloseTo([10, 20, 30][i], 3))
+			sizes.forEach((s, i) => expect(s).toBeCloseTo([2, 3, 4][i], 3))
 			expect(signedVolume(tris)).toBeCloseTo(24, 3)
 		}
 		expect(sortedTris(decodeObj(obj().write(m) as string))).toEqual(

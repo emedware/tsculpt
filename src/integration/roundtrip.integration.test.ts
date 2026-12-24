@@ -4,10 +4,13 @@ import { box } from '../core/geometries'
 import { v3 } from '../core/types/builders'
 import { type MeshData, type Vector3Data, getHandler } from '../io/index'
 
-// File round trips with analytic fixtures. The handlers swap Y/Z on
-// write and swap back on read (src/io/jscadGen.ts), so an asymmetric
-// translated box (2×3×4 at (10,20,30)) round-trips to the same extents;
-// the exact write-side swap is pinned by the fast jscadGen.test.ts.
+// File round trips with analytic fixtures. Export preserves source
+// coordinates (src/io/jscadGen.ts write), matching the CLI exporter, but
+// import still swaps Y/Z and reverses winding (read; unchanged), so a
+// tsculpt write→read round trip does NOT preserve coordinates: an
+// asymmetric translated box (2×3×4 at (10,20,30)) comes back with Y/Z
+// swapped extents. The write-side source coordinates are pinned by the
+// fast jscadGen.test.ts; the tests below pin the combined behavior.
 
 const handler = (ext: string) => {
 	const h = getHandler(ext)
@@ -49,20 +52,20 @@ function extentsOf(tris: [Vector3Data, Vector3Data, Vector3Data][]) {
 }
 
 describe('file round trips (real box through real handlers)', () => {
-	it('binary STL write→read preserves volume and Y/Z-swapped extents', () => {
+	it('binary STL write→read preserves volume; import Y/Z swap yields swapped extents', () => {
 		const mesh = box({ radius: v3(1, 1.5, 2), center: v3(10, 20, 30) })
 		const data = handler('stl').write(meshToMeshData(mesh) as never)
 		const back = handler('stl').read(data as ArrayBuffer)
 		const tris = trisOf(back)
 		expect(tris).toHaveLength(12)
-		// Analytic: 2×3×4 box → volume 24, export swaps y/z sizes → (2,4,3).
+		// Analytic: 2×3×4 box → volume 24. Export preserves source sizes
+		// (2,3,4); read swaps Y/Z, so the round-tripped sizes are (2,4,3)
+		// and mins (9,28,18.5) instead of the original (9,18.5,28).
+		// Pinned exactly by the fast jscadGen.test.ts (see there).
 		expect(Math.abs(volumeOf(tris))).toBeCloseTo(24, 2)
 		const { mins, sizes } = extentsOf(tris)
-		// Read swaps Y/Z back into tsculpt coordinates: sizes are the
-		// original (2,3,4) and mins the original (9,18.5,28).
-		// Pinned exactly by the fast jscadGen.test.ts (see there).
-		sizes.forEach((s, i) => expect(s).toBeCloseTo([2, 3, 4][i]!, 2))
-		mins.forEach((m, i) => expect(m).toBeCloseTo([9, 18.5, 28][i]!, 2))
+		sizes.forEach((s, i) => expect(s).toBeCloseTo([2, 4, 3][i]!, 2))
+		mins.forEach((m, i) => expect(m).toBeCloseTo([9, 28, 18.5][i]!, 2))
 	})
 
 	it('OBJ text write→read preserves volume', () => {
