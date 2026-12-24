@@ -1,6 +1,6 @@
 import { AMesh, MeshBase, Vector3 } from '@tsculpt/types'
+import earcut from 'earcut'
 import { Box3, Vector3 as ThreeVector3 } from 'three'
-import { epsilon } from './math'
 
 /**
  * Printability status of a mesh.
@@ -116,18 +116,14 @@ export function analyzeGeometry(mesh: AMesh): GeometryStats {
 	let volume = 0
 	for (const face of mesh.faces) {
 		const [a, b, c] = face
-		if (
-			![a, b, c].every(
-				(i) => Number.isInteger(i) && i >= 0 && i < vc,
-			)
-		) {
+		if (![a, b, c].every((i) => Number.isInteger(i) && i >= 0 && i < vc)) {
 			invalidIndices++
 			continue
 		}
 		const [v1, v2, v3] = [mesh.vectors[a], mesh.vectors[b], mesh.vectors[c]]
 		if (
 			![v1, v2, v3].every(
-				(v) => Number.isFinite(v[0]) && Number.isFinite(v[1]) && Number.isFinite(v[2]),
+				(v) => Number.isFinite(v[0]) && Number.isFinite(v[1]) && Number.isFinite(v[2])
 			)
 		)
 			continue
@@ -198,11 +194,12 @@ export function analyzeGeometry(mesh: AMesh): GeometryStats {
 	const hasInvalidData = invalidIndices > 0 || nonFiniteVertices > 0 || degenerateFaces > 0
 	const issues: string[] = []
 	if (invalidIndices > 0)
-		issues.push(`invalid vertex indices: ${invalidIndices} face(s) reference an out-of-range vertex`)
+		issues.push(
+			`invalid vertex indices: ${invalidIndices} face(s) reference an out-of-range vertex`
+		)
 	if (nonFiniteVertices > 0)
 		issues.push(`non-finite vertex coordinates: ${nonFiniteVertices} vertex(es)`)
-	if (degenerateFaces > 0)
-		issues.push(`zero-area (degenerate) faces: ${degenerateFaces} face(s)`)
+	if (degenerateFaces > 0) issues.push(`zero-area (degenerate) faces: ${degenerateFaces} face(s)`)
 	const hasWindingConflict = isManifold && isWatertight && !isConsistentOrientation
 	const invalidTotals = !Number.isFinite(signedVolume) || !Number.isFinite(surfaceArea)
 	if (invalidTotals) issues.push('surface area or signed volume exceeds numeric range')
@@ -210,16 +207,14 @@ export function analyzeGeometry(mesh: AMesh): GeometryStats {
 	else if (!hasWindingConflict && absVolume < 1e-12) issues.push('zero or near-zero volume')
 	if (!hasInvalidData && isWatertight && isConsistentOrientation && signedVolume < 0)
 		issues.push('negative signed volume (mesh appears inside-out)')
-	else if (!hasWindingConflict && signedVolume < 0)
-		issues.push('negative signed volume')
+	else if (!hasWindingConflict && signedVolume < 0) issues.push('negative signed volume')
 	if (!isManifold)
 		issues.push(`non-manifold edges: ${nonManifoldEdges} edge(s) shared by more than 2 faces`)
 	if (!isConsistentOrientation)
 		issues.push(
-			`inconsistent orientation: ${inconsistentOrientationEdges} edge(s) traversed in the same direction by neighbouring faces`,
+			`inconsistent orientation: ${inconsistentOrientationEdges} edge(s) traversed in the same direction by neighbouring faces`
 		)
-	if (boundaryEdges > 0)
-		issues.push(`not watertight: ${boundaryEdges} boundary edge(s)`)
+	if (boundaryEdges > 0) issues.push(`not watertight: ${boundaryEdges} boundary edge(s)`)
 
 	let printability: Printability
 	// Local winding conflicts take precedence over the (origin-dependent)
@@ -279,8 +274,17 @@ type Numbers3 = readonly [number, number, number]
 /** Report of what repair actions were taken */
 export interface RepairReport {
 	normalsFlipped: boolean
+	/** Faces re-wound by adjacency propagation (locally reversed triangles) */
+	reoriented: number
 	degenerateRemoved: number
 	holesFilled: number
+	/**
+	 * Diagnostics for repairs that were skipped (non-planar, self-intersecting,
+	 * ambiguous, or untraceable boundary loops; non-orientable components;
+	 * non-manifold edges) or input that was dropped (faces with invalid indices
+	 * or non-finite vertices). Empty when every repair succeeded on clean input.
+	 */
+	issues: string[]
 	totalActions: number
 }
 
@@ -300,7 +304,21 @@ function buildEdgeMap(faces: readonly Numbers3[]): Map<string, number> {
 	return edgeMap
 }
 
-function buildBoundaryLoops(faces: readonly Numbers3[]): number[][] {
+interface BoundaryLoopResult {
+	loops: number[][]
+	/** Diagnostics for boundary components that cannot be traced unambiguously */
+	issues: string[]
+}
+
+/**
+ * Trace boundary loops following the direction in which existing faces
+ * traverse their boundary edges. A vertex incident to other than exactly two
+ * boundary edges makes its whole boundary component ambiguous (e.g. two
+ * cones sharing a vertex), and a directed boundary cycle also needs exactly
+ * one incoming and one outgoing boundary edge per vertex. Either case is
+ * reported and left unfilled instead of pairing boundary edges arbitrarily.
+ */
+function buildBoundaryLoops(faces: readonly Numbers3[]): BoundaryLoopResult {
 	const edgeMap = buildEdgeMap(faces)
 	const boundaryEdges: [number, number][] = []
 
@@ -313,68 +331,332 @@ function buildBoundaryLoops(faces: readonly Numbers3[]): number[][] {
 			}
 		}
 	}
+	if (boundaryEdges.length === 0) return { loops: [], issues: [] }
 
-	const outgoing = new Map<number, number[]>()
+	const neighbors = new Map<number, number[]>()
 	for (const [a, b] of boundaryEdges) {
-		const edges = outgoing.get(a)
-		if (edges) {
-			edges.push(b)
-		} else {
-			outgoing.set(a, [b])
+		for (const [from, to] of [
+			[a, b],
+			[b, a],
+		] as const) {
+			const list = neighbors.get(from)
+			if (list) list.push(to)
+			else neighbors.set(from, [to])
 		}
 	}
 
-	const visitedEdges = new Set<string>()
+	// Connected components of the boundary graph (undirected).
+	const components: number[][] = []
+	const seenVertex = new Set<number>()
+	for (const vertex of neighbors.keys()) {
+		if (seenVertex.has(vertex)) continue
+		const component: number[] = []
+		const stack = [vertex]
+		seenVertex.add(vertex)
+		while (stack.length > 0) {
+			const v = stack.pop() as number
+			component.push(v)
+			for (const n of neighbors.get(v) ?? []) {
+				if (!seenVertex.has(n)) {
+					seenVertex.add(n)
+					stack.push(n)
+				}
+			}
+		}
+		components.push(component)
+	}
+
 	const loops: number[][] = []
+	const issues: string[] = []
+	const outgoing = new Map<number, number>()
+	for (const [a, b] of boundaryEdges) outgoing.set(a, b)
 
-	for (const [start, next] of boundaryEdges) {
-		const startKey = `${start}->${next}`
-		if (visitedEdges.has(startKey)) continue
+	const inDegree = new Map<number, number>()
+	const outDegree = new Map<number, number>()
+	for (const [a, b] of boundaryEdges) {
+		outDegree.set(a, (outDegree.get(a) ?? 0) + 1)
+		inDegree.set(b, (inDegree.get(b) ?? 0) + 1)
+	}
 
+	for (const component of components) {
+		// A directed boundary cycle needs exactly one incoming and one
+		// outgoing boundary edge at every vertex. Anything else (branching,
+		// degree-1 endpoints, or an in/out imbalance from a reversed face)
+		// makes the loop ambiguous: report it instead of dropping it silently.
+		const degreeAt = component.find((v) => (neighbors.get(v)?.length ?? 0) !== 2)
+		if (degreeAt !== undefined) {
+			issues.push(
+				`hole skipped: ambiguous boundary at vertex ${degreeAt} ` +
+					`(incident to ${neighbors.get(degreeAt)?.length ?? 0} boundary edges, expected 2)`
+			)
+			continue
+		}
+		const directionAt = component.find(
+			(v) => (inDegree.get(v) ?? 0) !== 1 || (outDegree.get(v) ?? 0) !== 1
+		)
+		if (directionAt !== undefined) {
+			issues.push(
+				`hole skipped: ambiguous boundary direction at vertex ${directionAt} ` +
+					`(${inDegree.get(directionAt) ?? 0} incoming, ${outDegree.get(directionAt) ?? 0} outgoing boundary edge(s), expected 1 each)`
+			)
+			continue
+		}
+		const start = component[0]
 		const loop: number[] = [start]
 		let current = start
-		let candidate = next
 		let closed = false
-
-		while (true) {
-			const directedKey = `${current}->${candidate}`
-			if (visitedEdges.has(directedKey)) break
-
-			visitedEdges.add(directedKey)
-			loop.push(candidate)
-
-			if (candidate === start) {
+		for (let steps = 0; steps <= component.length; steps++) {
+			const next = outgoing.get(current)
+			if (next === undefined) break
+			if (next === start) {
 				closed = true
 				break
 			}
-
-			const nextCandidates = outgoing
-				.get(candidate)
-				?.filter((n) => !visitedEdges.has(`${candidate}->${n}`))
-			if (!nextCandidates || nextCandidates.length !== 1) break
-
-			current = candidate
-			candidate = nextCandidates[0]
+			loop.push(next)
+			current = next
 		}
-
-		if (closed && loop.length >= 4) {
-			loops.push(loop.slice(0, -1))
+		if (closed && loop.length === component.length) {
+			loops.push(loop)
+		} else {
+			issues.push(
+				`hole skipped: boundary component (${component.length} vertices) does not trace as a single cycle`
+			)
 		}
 	}
 
-	return loops
+	return { loops, issues }
+}
+
+/** Newell normal of a polygon: direction follows the loop winding, magnitude = 2·area. */
+function newellNormal(
+	loop: readonly number[],
+	vectors: readonly Vector3[]
+): [number, number, number] {
+	let nx = 0
+	let ny = 0
+	let nz = 0
+	for (let i = 0; i < loop.length; i++) {
+		const a = vectors[loop[i]]
+		const b = vectors[loop[(i + 1) % loop.length]]
+		nx += (a[1] - b[1]) * (a[2] + b[2])
+		ny += (a[2] - b[2]) * (a[0] + b[0])
+		nz += (a[0] - b[0]) * (a[1] + b[1])
+	}
+	return [nx, ny, nz]
+}
+
+/** Signed 2D triangle area (positive ⇒ CCW in the projection plane). */
+function signedArea2(
+	ax: number,
+	ay: number,
+	bx: number,
+	by: number,
+	cx: number,
+	cy: number
+): number {
+	return ((bx - ax) * (cy - ay) - (by - ay) * (cx - ax)) / 2
+}
+
+function segmentsIntersect(
+	p1: readonly [number, number],
+	p2: readonly [number, number],
+	p3: readonly [number, number],
+	p4: readonly [number, number]
+): boolean {
+	const d1 = signedArea2(p3[0], p3[1], p4[0], p4[1], p1[0], p1[1])
+	const d2 = signedArea2(p3[0], p3[1], p4[0], p4[1], p2[0], p2[1])
+	const d3 = signedArea2(p1[0], p1[1], p2[0], p2[1], p3[0], p3[1])
+	const d4 = signedArea2(p1[0], p1[1], p2[0], p2[1], p4[0], p4[1])
+	if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0)))
+		return true
+	const onSegment = (
+		p: readonly [number, number],
+		a: readonly [number, number],
+		b: readonly [number, number]
+	) =>
+		signedArea2(a[0], a[1], b[0], b[1], p[0], p[1]) === 0 &&
+		p[0] >= Math.min(a[0], b[0]) &&
+		p[0] <= Math.max(a[0], b[0]) &&
+		p[1] >= Math.min(a[1], b[1]) &&
+		p[1] <= Math.max(a[1], b[1])
+	return (
+		onSegment(p1, p3, p4) || onSegment(p2, p3, p4) || onSegment(p3, p1, p2) || onSegment(p4, p1, p2)
+	)
 }
 
 /**
- * If the mesh has negative signed volume, flip all face windings.
- * Returns new face array; never mutates input.
+ * Triangulate a simple planar hole loop and return cap faces wound
+ * consistently with the adjacent surface (each boundary edge is traversed
+ * opposite to the existing face), or a diagnostic when the loop is
+ * unsuitable. The loop follows the boundary direction of the existing
+ * faces, so cap triangles use the reversed loop order.
  */
-export function repairNormals(
-	faces: Numbers3[],
+function triangulateHoleCap(
+	loop: readonly number[],
 	vectors: readonly Vector3[]
-): { faces: Numbers3[]; flipped: boolean } {
+): { faces: Numbers3[] } | { issue: string } {
+	const n = loop.length
+	if (n < 3) return { issue: 'hole skipped: boundary loop has fewer than 3 vertices' }
+	if (new Set(loop).size !== n)
+		return { issue: 'hole skipped: boundary loop revisits a vertex (not a simple loop)' }
+	const points = loop.map((i) => vectors[i])
+	if (
+		!points.every(
+			(v) => v && Number.isFinite(v[0]) && Number.isFinite(v[1]) && Number.isFinite(v[2])
+		)
+	)
+		return { issue: 'hole skipped: boundary loop references a non-finite vertex' }
+
+	let diagonalSquared = 0
+	for (let i = 0; i < n; i++) {
+		const a = points[i]
+		const b = points[(i + 1) % n]
+		diagonalSquared = Math.max(
+			diagonalSquared,
+			(b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2 + (b[2] - a[2]) ** 2
+		)
+	}
+	const edgeLength = Math.sqrt(diagonalSquared)
+	if (!(edgeLength > 0)) return { issue: 'hole skipped: boundary loop has zero extent' }
+
+	const normal = newellNormal(loop, vectors)
+	const normalLength = Math.hypot(normal[0], normal[1], normal[2])
+
+	// Planarity: every vertex must lie (within a scale-relative tolerance)
+	// in the plane through the first vertex with the Newell normal. Skipped
+	// when the loop has no net normal (zero area), which also lets the
+	// simple-polygon check below name a bowtie self-intersecting rather than
+	// zero-area.
+	if (normalLength > 0) {
+		const origin = points[0]
+		for (const p of points) {
+			const distance =
+				Math.abs(
+					(p[0] - origin[0]) * normal[0] +
+						(p[1] - origin[1]) * normal[1] +
+						(p[2] - origin[2]) * normal[2]
+				) / normalLength
+			if (distance > edgeLength * 1e-6) return { issue: 'hole skipped: non-planar boundary loop' }
+		}
+	}
+
+	// Simple-polygon check (on the least-extent projection), after the
+	// planarity check above. It still runs before the zero-area rejection
+	// below, so a bowtie (zero net Newell area) is named self-intersecting.
+	const extents = [0, 1, 2].map((axis) => {
+		const values = points.map((p) => p[axis])
+		return Math.max(...values) - Math.min(...values)
+	})
+	const extentDropAxis =
+		extents[0] <= extents[1] && extents[0] <= extents[2] ? 0 : extents[1] <= extents[2] ? 1 : 2
+	const extentAxes = ([0, 1, 2] as const).filter((a) => a !== extentDropAxis) as [number, number]
+	const extentProjected = points.map(
+		(p) => [p[extentAxes[0]], p[extentAxes[1]]] as readonly [number, number]
+	)
+	for (let i = 0; i < n; i++) {
+		for (let j = i + 1; j < n; j++) {
+			if (j === i + 1 || (i === 0 && j === n - 1)) continue
+			if (
+				segmentsIntersect(
+					extentProjected[i],
+					extentProjected[(i + 1) % n],
+					extentProjected[j],
+					extentProjected[(j + 1) % n]
+				)
+			)
+				return { issue: 'hole skipped: self-intersecting boundary loop' }
+		}
+	}
+
+	if (!(normalLength > 0)) return { issue: 'hole skipped: boundary loop has zero area' }
+
+	// Project onto the plane's dominant axis pair and triangulate with the
+	// existing earcut triangulator (same one as src/algorithms/earcut.ts).
+	const abs = [Math.abs(normal[0]), Math.abs(normal[1]), Math.abs(normal[2])]
+	const dropAxis = abs[0] >= abs[1] && abs[0] >= abs[2] ? 0 : abs[1] >= abs[2] ? 1 : 2
+	const axes = ([0, 1, 2] as const).filter((a) => a !== dropAxis) as [number, number]
+
+	// Cap triangles must traverse boundary edges opposite to the existing
+	// faces, i.e. the reverse of `loop`.
+	const capLoop = [...loop].reverse()
+	const flat = capLoop.flatMap((vi) => {
+		const p = vectors[vi]
+		return [p[axes[0]], p[axes[1]]]
+	})
+	const indices = earcut(flat)
+	if (indices.length !== (n - 2) * 3)
+		return { issue: 'hole skipped: triangulator could not fill boundary loop' }
+
+	const faces: Numbers3[] = []
+	let capArea = 0
+	for (let t = 0; t < indices.length; t += 3) {
+		let tri = [capLoop[indices[t]], capLoop[indices[t + 1]], capLoop[indices[t + 2]]] as Numbers3
+		// Earcut normalizes its output winding internally, so the returned
+		// order is not guaranteed to match the cap loop; normalize each
+		// triangle to the desired plane normal (opposite the loop's).
+		const [va, vb, vc] = tri.map((vi) => vectors[vi])
+		const ux = vb[0] - va[0]
+		const uy = vb[1] - va[1]
+		const uz = vb[2] - va[2]
+		const vx = vc[0] - va[0]
+		const vy = vc[1] - va[1]
+		const vz = vc[2] - va[2]
+		const dot =
+			(uy * vz - uz * vy) * -normal[0] +
+			(uz * vx - ux * vz) * -normal[1] +
+			(ux * vy - uy * vx) * -normal[2]
+		if (dot < 0) tri = [tri[0], tri[2], tri[1]]
+		faces.push(tri)
+		capArea += triangleArea(tri, vectors)
+	}
+
+	// Validate: cap area must equal the loop area (½·|Newell|); a mismatch
+	// means triangles overlap or leave gaps outside the loop.
+	const loopArea = normalLength / 2
+	if (Math.abs(capArea - loopArea) > loopArea * 1e-6)
+		return { issue: 'hole skipped: cap area does not match boundary loop area' }
+
+	// Validate winding: every cap triangle's normal must agree with the
+	// desired cap plane normal (opposite the loop's Newell normal, since
+	// the cap loop is reversed).
+	for (const tri of faces) {
+		const [va, vb, vc] = tri.map((vi) => vectors[vi])
+		const ux = vb[0] - va[0]
+		const uy = vb[1] - va[1]
+		const uz = vb[2] - va[2]
+		const vx = vc[0] - va[0]
+		const vy = vc[1] - va[1]
+		const vz = vc[2] - va[2]
+		const cx = uy * vz - uz * vy
+		const cy = uz * vx - ux * vz
+		const cz = ux * vy - uy * vx
+		if (cx * -normal[0] + cy * -normal[1] + cz * -normal[2] <= 0)
+			return { issue: 'hole skipped: cap winding is inconsistent with the boundary' }
+	}
+
+	return { faces }
+}
+
+function triangleArea(face: Numbers3, vectors: readonly Vector3[]): number {
+	const [a, b, c] = face.map((i) => vectors[i])
+	const ux = b[0] - a[0]
+	const uy = b[1] - a[1]
+	const uz = b[2] - a[2]
+	const vx = c[0] - a[0]
+	const vy = c[1] - a[1]
+	const vz = c[2] - a[2]
+	return Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) / 2
+}
+
+function signedVolumeOfFaces(
+	faces: readonly Numbers3[],
+	vectors: readonly Vector3[],
+	indices?: readonly number[]
+): number {
 	let volume = 0
-	for (const face of faces) {
+	const list = indices ?? faces.map((_, i) => i)
+	for (const i of list) {
+		const face = faces[i]
 		const v1 = vectors[face[0]]
 		const v2 = vectors[face[1]]
 		const v3 = vectors[face[2]]
@@ -384,25 +666,183 @@ export function repairNormals(
 			v1[2] * (v2[0] * v3[1] - v2[1] * v3[0])
 		volume += det / 6
 	}
-	if (volume >= 0) return { faces, flipped: false }
-	return {
-		faces: faces.map((f) => [f[0], f[2], f[1]] as Numbers3),
-		flipped: true,
-	}
+	return volume
 }
 
 /**
- * Remove faces whose surface area is below epsilon.
+ * Orient connected triangles consistently through adjacency, then flip each
+ * connected component whose signed volume is negative.
+ *
+ * A global volume-sign flip alone cannot repair a single locally reversed
+ * triangle in an otherwise outward mesh: the total volume stays positive
+ * while neighbouring faces conflict. BFS propagation re-winds each face
+ * that disagrees with its already-oriented neighbour across their shared
+ * edge. A component that cannot be oriented consistently (non-orientable,
+ * e.g. a Möbius strip) is left as-is and reported in `issues`.
+ *
+ * Returns a new face array; never mutates input.
+ */
+export function repairNormals(
+	faces: Numbers3[],
+	vectors: readonly Vector3[]
+): { faces: Numbers3[]; flipped: boolean; reoriented: number; issues: string[] } {
+	const result: Numbers3[] = faces.map((f) => [...f] as Numbers3)
+	const issues: string[] = []
+	let reoriented = 0
+	let flipped = false
+	if (result.length === 0) return { faces: result, flipped, reoriented, issues }
+
+	const edgeFaces = new Map<string, number[]>()
+	for (let fi = 0; fi < result.length; fi++) {
+		const face = result[fi]
+		for (let i = 0; i < 3; i++) {
+			const key = edgeKey(face[i], face[(i + 1) % 3])
+			const list = edgeFaces.get(key)
+			if (list) list.push(fi)
+			else edgeFaces.set(key, [fi])
+		}
+	}
+
+	const nonManifoldEdges = [...edgeFaces.values()].filter((list) => list.length > 2).length
+	if (nonManifoldEdges > 0)
+		issues.push(
+			`non-manifold edges: ${nonManifoldEdges} edge(s) shared by more than 2 faces (orientation not propagated across them)`
+		)
+
+	const visited = new Array<boolean>(result.length).fill(false)
+	const flipResultFace = (fi: number) => {
+		const f = result[fi]
+		result[fi] = [f[0], f[2], f[1]]
+	}
+	// Does `face` traverse the undirected edge {a,b} in direction a->b,
+	// once a buffered flip parity is applied to it?
+	const traverses = (face: Numbers3, a: number, b: number, flippedParity = false) => {
+		const from = flippedParity ? b : a
+		const to = flippedParity ? a : b
+		for (let i = 0; i < 3; i++) if (face[i] === from && face[(i + 1) % 3] === to) return true
+		return false
+	}
+
+	for (let seed = 0; seed < result.length; seed++) {
+		if (visited[seed]) continue
+		// Connected component via edges shared by exactly two faces only:
+		// propagating through a non-manifold edge would misdiagnose an
+		// orientable-but-non-manifold mesh as non-orientable.
+		const component: number[] = []
+		const stack = [seed]
+		visited[seed] = true
+		while (stack.length > 0) {
+			const current = stack.pop() as number
+			component.push(current)
+			const face = result[current]
+			for (let i = 0; i < 3; i++) {
+				const neighbours = edgeFaces.get(edgeKey(face[i], face[(i + 1) % 3])) ?? []
+				if (neighbours.length !== 2) continue
+				for (const other of neighbours) {
+					if (other === current || visited[other]) continue
+					visited[other] = true
+					stack.push(other)
+				}
+			}
+		}
+
+		// Buffer this component's flips by parity and commit them only if
+		// the component proves orientable; otherwise its faces are returned
+		// exactly as input, as the diagnostic below states.
+		const parity = new Map<number, boolean>()
+		parity.set(component[0], false)
+		const queue = [component[0]]
+		let orientable = true
+		while (queue.length > 0 && orientable) {
+			const current = queue.shift() as number
+			const face = result[current]
+			const currentFlipped = parity.get(current) ?? false
+			for (let i = 0; i < 3; i++) {
+				const a = face[i]
+				const b = face[(i + 1) % 3]
+				const neighbours = edgeFaces.get(edgeKey(a, b)) ?? []
+				if (neighbours.length !== 2) continue
+				const other = neighbours[0] === current ? neighbours[1] : neighbours[0]
+				// `other` must traverse a->b exactly when `current` (with its
+				// parity applied) does not, so they agree across the edge.
+				const otherFlipped =
+					traverses(result[other], a, b, false) === traverses(face, a, b, currentFlipped)
+				if (!parity.has(other)) {
+					parity.set(other, otherFlipped)
+					queue.push(other)
+				} else if (parity.get(other) !== otherFlipped) {
+					// Already assigned, but consistency demands the opposite
+					// parity: the component cannot be oriented consistently.
+					orientable = false
+					break
+				}
+			}
+		}
+		if (!orientable) {
+			issues.push(`non-orientable component (${component.length} faces) left as-is`)
+			continue
+		}
+		for (const fi of component) {
+			if (parity.get(fi)) {
+				flipResultFace(fi)
+				reoriented++
+			}
+		}
+		if (signedVolumeOfFaces(result, vectors, component) < 0) {
+			for (const fi of component) flipResultFace(fi)
+			flipped = true
+		}
+	}
+
+	return { faces: result, flipped, reoriented, issues }
+}
+
+/**
+ * One-line human-readable summary of a {@link RepairReport}, shared by the
+ * viewer toast and the parameters panel so the two cannot drift apart.
+ */
+export function repairReportText(report: RepairReport): string {
+	const parts: string[] = []
+	if (report.normalsFlipped) parts.push('normals flipped')
+	if (report.reoriented > 0) parts.push(`${report.reoriented} faces re-oriented`)
+	if (report.degenerateRemoved > 0)
+		parts.push(`${report.degenerateRemoved} degenerate faces removed`)
+	if (report.holesFilled > 0) parts.push(`${report.holesFilled} holes filled`)
+	if (report.issues.length > 0) parts.push(`${report.issues.length} issue(s) skipped`)
+	return parts.length > 0 ? parts.join(', ') : 'no changes needed'
+}
+
+/**
+ * Remove zero-area (collinear) faces. Zero-area is judged scale-
+ * independently — a face is degenerate only when its (doubled) area is
+ * negligible next to the squared lengths of its own edges — mirroring
+ * `analyzeGeometry`, so valid small triangles are never discarded by an
+ * absolute cutoff. Faces with invalid indices or non-finite vertices are
+ * skipped and counted in `invalid` rather than throwing.
  */
 export function removeDegenerateFaces(
 	faces: Numbers3[],
 	vectors: readonly Vector3[]
-): { faces: Numbers3[]; removed: number } {
+): { faces: Numbers3[]; removed: number; invalid: number } {
 	const result: Numbers3[] = []
+	let invalid = 0
 	for (const face of faces) {
-		const v1 = vectors[face[0]]
-		const v2 = vectors[face[1]]
-		const v3 = vectors[face[2]]
+		const [a, b, c] = face
+		if (![a, b, c].every((i) => Number.isInteger(i) && i >= 0 && i < vectors.length)) {
+			invalid++
+			continue
+		}
+		const v1 = vectors[a]
+		const v2 = vectors[b]
+		const v3 = vectors[c]
+		if (
+			![v1, v2, v3].every(
+				(v) => Number.isFinite(v[0]) && Number.isFinite(v[1]) && Number.isFinite(v[2])
+			)
+		) {
+			invalid++
+			continue
+		}
 		const e1x = v2[0] - v1[0]
 		const e1y = v2[1] - v1[1]
 		const e1z = v2[2] - v1[2]
@@ -412,55 +852,50 @@ export function removeDegenerateFaces(
 		const cx = e1y * e2z - e1z * e2y
 		const cy = e1z * e2x - e1x * e2z
 		const cz = e1x * e2y - e1y * e2x
-		const area = Math.sqrt(cx * cx + cy * cy + cz * cz) / 2
-		if (area > epsilon) {
+		const doubleAreaSquared = cx * cx + cy * cy + cz * cz
+		const e1Squared = e1x * e1x + e1y * e1y + e1z * e1z
+		const e2Squared = e2x * e2x + e2y * e2y + e2z * e2z
+		// Scale-relative collinearity: |e1 x e2|^2 negligible vs |e1|^2|e2|^2.
+		if (doubleAreaSquared > 0 && doubleAreaSquared > e1Squared * e2Squared * 1e-24) {
 			result.push(face)
 		}
 	}
-	return { faces: result, removed: faces.length - result.length }
+	return { faces: result, removed: faces.length - result.length - invalid, invalid }
 }
 
 /**
- * Detect boundary edge loops and fill each with a fan triangle from
- * the loop centroid. Returns new face array and any new centroid
- * vectors that need to be appended to the vector list.
+ * Detect boundary edge loops and fill each simple planar loop by projecting
+ * it onto its dominant plane and triangulating with earcut. Cap faces reuse
+ * the existing ring vertices (no centroid vertex is added) and are wound
+ * consistently with the adjacent surface. Ambiguous, self-intersecting, or
+ * non-planar loops are skipped and reported in `skipped` instead of being
+ * filled with an invented cap.
+ *
+ * (`newVectors` is retained for API compatibility and is always empty.)
+ *
+ * Returns a new face array (the input array is not mutated) plus any new
+ * vectors to append (always empty: caps reuse existing vertices).
  */
 export function fillHoles(
 	faces: Numbers3[],
 	vectors: readonly Vector3[]
-): { faces: Numbers3[]; newVectors: Vector3[]; holesFilled: number } {
-	const loops = buildBoundaryLoops(faces)
-	if (loops.length === 0) return { faces, newVectors: [], holesFilled: 0 }
-
-	// Fill each loop with fan triangulation from centroid
-	const allVectors = [...vectors] as Vector3[]
-	const newFaces = [...faces] as Numbers3[]
+): { faces: Numbers3[]; newVectors: Vector3[]; holesFilled: number; skipped: string[] } {
+	const { loops, issues } = buildBoundaryLoops(faces)
+	const skipped: string[] = [...issues]
+	const newFaces: Numbers3[] = faces.map((f) => [...f] as Numbers3)
 	let holesFilled = 0
 
 	for (const loop of loops) {
-		let cx = 0
-		let cy = 0
-		let cz = 0
-		for (const vi of loop) {
-			const v = allVectors[vi]
-			cx += v[0]
-			cy += v[1]
-			cz += v[2]
+		const cap = triangulateHoleCap(loop, vectors)
+		if ('issue' in cap) {
+			skipped.push(cap.issue)
+			continue
 		}
-		cx /= loop.length
-		cy /= loop.length
-		cz /= loop.length
-		const centerIdx = allVectors.length
-		allVectors.push([cx, cy, cz] as Vector3)
-
-		for (let i = 0; i < loop.length; i++) {
-			newFaces.push([loop[(i + 1) % loop.length], loop[i], centerIdx] as Numbers3)
-		}
+		newFaces.push(...cap.faces)
 		holesFilled++
 	}
 
-	const newVectors = allVectors.slice(vectors.length)
-	return { faces: newFaces, newVectors, holesFilled }
+	return { faces: newFaces, newVectors: [], holesFilled, skipped }
 }
 
 /**
@@ -473,32 +908,45 @@ export function repairMesh(mesh: AMesh): { repaired: MeshBase; report: RepairRep
 
 	const report: RepairReport = {
 		normalsFlipped: false,
+		reoriented: 0,
 		degenerateRemoved: 0,
 		holesFilled: 0,
+		issues: [],
 		totalActions: 0,
 	}
 
-	// 1. Fix inverted normals
-	const nr = repairNormals(faces, vectors)
-	faces = nr.faces
-	report.normalsFlipped = nr.flipped
-
-	// 2. Remove degenerate (zero-area) faces
+	// 1. Remove degenerate (zero-area) faces first so they cannot block
+	// orientation propagation or boundary tracing. Faces with invalid
+	// indices or non-finite vertices are dropped and reported (as
+	// `analyzeGeometry` flags them) instead of throwing.
 	const dr = removeDegenerateFaces(faces, vectors)
 	faces = dr.faces
 	report.degenerateRemoved = dr.removed
+	if (dr.invalid > 0)
+		report.issues.push(`${dr.invalid} face(s) with invalid indices or non-finite vertices removed`)
 
-	// 3. Fill boundary holes
+	// 2. Orient faces consistently through adjacency (this also flips each
+	// component whose signed volume is negative).
+	const nr = repairNormals(faces, vectors)
+	faces = nr.faces
+	report.normalsFlipped = nr.flipped
+	report.reoriented = nr.reoriented
+	report.issues.push(...nr.issues)
+
+	// 3. Fill boundary holes (simple planar loops only; others are reported).
 	const hr = fillHoles(faces, vectors)
 	faces = hr.faces
-	const allVectors = [...vectors, ...hr.newVectors]
 	report.holesFilled = hr.holesFilled
+	report.issues.push(...hr.skipped)
 
 	report.totalActions =
-		(report.normalsFlipped ? 1 : 0) + report.degenerateRemoved + report.holesFilled
+		(report.normalsFlipped ? 1 : 0) +
+		report.reoriented +
+		report.degenerateRemoved +
+		report.holesFilled
 
 	return {
-		repaired: new MeshBase(faces, allVectors),
+		repaired: new MeshBase(faces, vectors),
 		report,
 	}
 }

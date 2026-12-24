@@ -50,5 +50,6 @@ export {
 	type GeometryStats,
 	type Printability,
 	repairMesh,
+	repairReportText,
 	type RepairReport,
 } from './geometry-utils'

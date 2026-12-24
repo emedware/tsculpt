@@ -67,6 +67,7 @@
 <script setup lang="ts">
 import { localStored } from '@client/lib/stores'
 import { deepEqual } from '@client/lib/utils'
+import { repairReportText } from '@tsculpt'
 import type {
 	AMesh,
 	GenerationParameters,
@@ -195,15 +196,6 @@ const meshRepairable = computed(() => {
 	const stats = viewed.analyze()
 	return stats.printability !== 'printable'
 })
-
-function repairReportText(report: RepairReport): string {
-	const parts: string[] = []
-	if (report.normalsFlipped) parts.push('normals flipped')
-	if (report.degenerateRemoved > 0)
-		parts.push(`${report.degenerateRemoved} degenerate faces removed`)
-	if (report.holesFilled > 0) parts.push(`${report.holesFilled} holes filled`)
-	return parts.length > 0 ? parts.join(', ') : 'no changes needed'
-}
 
 const accordionRef = ref()
 

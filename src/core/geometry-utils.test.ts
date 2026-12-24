@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { analyzeGeometry } from './geometry-utils'
-import { v3, type Vector3 } from './types'
+import {
+	analyzeGeometry,
+	fillHoles,
+	repairMesh,
+	repairNormals,
+	repairReportText,
+} from './geometry-utils'
+import { type Vector3, v3 } from './types'
 import type { AMesh } from './types/mesh'
 
 // Closed unit cube (side 2, centred at origin), faces wound CCW from outside.
@@ -33,7 +39,7 @@ const cubeFaces: [number, number, number][] = [
 
 function meshWith(
 	faces: readonly (readonly number[])[],
-	vectors: readonly Vector3[] = cubeVectors,
+	vectors: readonly Vector3[] = cubeVectors
 ): AMesh {
 	return { faces, vectors } as unknown as AMesh
 }
@@ -76,7 +82,10 @@ describe('mesh validation (fix-mesh-validation)', () => {
 		expect(stats.issues.join('\n')).toMatch(/inconsistent orientation/i)
 	})
 
-	it.each([[-10, -20 / 3], [-5, 0]])('preserves local winding diagnosis at Z offset %s', (offset, volume) => {
+	it.each([
+		[-10, -20 / 3],
+		[-5, 0],
+	])('preserves local winding diagnosis at Z offset %s', (offset, volume) => {
 		const faces = cubeFaces.map((face, i) => (i === 0 ? reverseFace(face) : face))
 		const vectors = cubeVectors.map((v) => v3(v.x, v.y, v.z + offset))
 		const stats = analyzeGeometry(meshWith(faces, vectors))
@@ -121,9 +130,7 @@ describe('mesh validation (fix-mesh-validation)', () => {
 		]
 		// Duplicating the last face makes its three edges non-manifold:
 		// each is traversed twice in one direction and once in the other.
-		const stats = analyzeGeometry(
-			meshWith([...tetraFaces, tetraFaces[3]], tetraVectors),
-		)
+		const stats = analyzeGeometry(meshWith([...tetraFaces, tetraFaces[3]], tetraVectors))
 
 		expect(stats.printability).toBe('non-manifold')
 		expect(stats.nonManifoldEdges).toBe(3)
@@ -177,5 +184,304 @@ describe('mesh validation (fix-mesh-validation)', () => {
 		expect(stats.degenerateFaces).toBe(1)
 		expect(stats.printability).toBe('degenerate')
 		expect(stats.issues.join('\n')).toMatch(/zero-area \(degenerate\) faces: 1/)
+	})
+})
+
+// --- Mesh repair (improve-mesh-repair) -------------------------------------
+// Concave L-shaped prism (top face missing = concave planar hole) with one
+// locally reversed side triangle. The hole's centroid coincides with the
+// concave vertex, so a centroid fan degenerates and crosses the notch;
+// a global volume-sign flip cannot fix the single reversed triangle.
+const ring = [
+	[0, 0],
+	[2, 0],
+	[2, 1],
+	[1, 1],
+	[1, 2],
+	[0, 2],
+] as const
+// ring vertices at z=0 (0..5), then at z=1 (6..11)
+const prismVectors = [...ring.map(([x, y]) => v3(x, y, 0)), ...ring.map(([x, y]) => v3(x, y, 1))]
+const prismFaces: [number, number, number][] = [
+	// bottom (normal -z)
+	[0, 2, 1],
+	[0, 3, 2],
+	[0, 4, 3],
+	[0, 5, 4],
+	// sides
+	[0, 1, 7],
+	[0, 7, 6],
+	[1, 2, 8],
+	[1, 8, 7],
+	[2, 3, 9],
+	[2, 9, 8],
+	[3, 4, 10],
+	[3, 10, 9],
+	[4, 5, 11],
+	[4, 11, 10],
+	[5, 0, 6],
+	[5, 6, 11],
+]
+const prismArea = 3 // L area: 2x2 square minus the 1x1 notch
+
+function capAreaOf(repaired: {
+	faces: readonly (readonly number[])[]
+	vectors: readonly Vector3[]
+}) {
+	const before = new Set(prismFaces.map((f) => f.join(',')))
+	// The reversed input triangle is flipped in the output, so count the
+	// faces that are not part of the (possibly re-wound) prism surface.
+	let area = 0
+	let count = 0
+	for (const face of repaired.faces) {
+		if (before.has(face.join(','))) continue
+		const key = [...face].sort((a, b) => a - b).join(',')
+		const isOriginalSide = prismFaces.some((f) => [...f].sort((a, b) => a - b).join(',') === key)
+		if (isOriginalSide) continue
+		count++
+		const [a, b, c] = face.map((i) => repaired.vectors[i])
+		const ux = b.x - a.x
+		const uy = b.y - a.y
+		const uz = b.z - a.z
+		const vx = c.x - a.x
+		const vy = c.y - a.y
+		const vz = c.z - a.z
+		area += Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) / 2
+	}
+	return { area, count }
+}
+
+describe('mesh repair (improve-mesh-repair)', () => {
+	it('caps a concave planar hole and fixes a locally reversed triangle', () => {
+		const faces = prismFaces.map((f, i) => (i === 4 ? reverseFace(f) : f))
+		const mesh = meshWith(faces, prismVectors)
+		const facesBefore = JSON.stringify(mesh.faces)
+		const vectorsBefore = JSON.stringify(mesh.vectors)
+
+		const pre = analyzeGeometry(mesh)
+		expect(pre.isConsistentOrientation).toBe(false)
+		expect(pre.boundaryEdges).toBe(6)
+
+		const { repaired, report } = repairMesh(mesh)
+		const stats = analyzeGeometry(repaired as unknown as AMesh)
+
+		expect(analyzeGeometry(mesh).isConsistentOrientation).toBe(false) // input untouched by repair
+		expect(JSON.stringify(mesh.faces)).toBe(facesBefore)
+		expect(JSON.stringify(mesh.vectors)).toBe(vectorsBefore)
+
+		expect(report.holesFilled).toBe(1)
+		expect(report.issues).toEqual([])
+		expect(stats.printability).toBe('printable')
+		expect(stats.isWatertight).toBe(true)
+		expect(stats.isConsistentOrientation).toBe(true)
+		expect(stats.signedVolume).toBeCloseTo(prismArea, 9) // height 1
+
+		// No new vertices: the cap reuses the existing ring vertices.
+		expect(repaired.vectors.length).toBe(prismVectors.length)
+		const cap = capAreaOf(repaired)
+		expect(cap.count).toBe(4) // hexagon triangulates to 4 triangles
+		expect(cap.area).toBeCloseTo(prismArea, 9) // exact, non-overlapping
+	})
+
+	it('leaves a fully inside-out open solid outward after repair', () => {
+		// fix-mesh-validation coordination: an open solid whose triangles are
+		// all reversed has consistent local winding but negative volume once
+		// capped; adjacency orientation alone would keep it inside-out.
+		const faces = prismFaces.map(reverseFace)
+		const { repaired, report } = repairMesh(meshWith(faces, prismVectors))
+		const stats = analyzeGeometry(repaired as unknown as AMesh)
+
+		expect(report.holesFilled).toBe(1)
+		expect(stats.printability).toBe('printable')
+		expect(stats.signedVolume).toBeCloseTo(prismArea, 9)
+	})
+
+	it('skips a non-planar hole with a diagnostic instead of inventing a cap', () => {
+		const vectors = prismVectors.map((v, i) => (i === 6 ? v3(v.x, v.y, v.z + 0.5) : v))
+		const { faces, holesFilled, skipped } = fillHoles([...prismFaces], vectors)
+
+		expect(holesFilled).toBe(0)
+		expect(faces.length).toBe(prismFaces.length)
+		expect(skipped).toHaveLength(1)
+		expect(skipped[0]).toMatch(/non-planar/i)
+	})
+
+	it('skips a self-intersecting boundary loop with a diagnostic', () => {
+		// Bowtie loop in the z=1 plane: opposite edges cross.
+		const vectors = [v3(0, 0, 1), v3(2, 2, 1), v3(2, 0, 1), v3(0, 2, 1)]
+		const { faces, holesFilled, skipped } = fillHoles(
+			[
+				[0, 1, 4],
+				[1, 2, 4],
+				[2, 3, 4],
+				[3, 0, 4],
+			] as [number, number, number][],
+			[...vectors, v3(1, 1, 0)]
+		)
+
+		expect(holesFilled).toBe(0)
+		expect(faces.length).toBe(4)
+		expect(skipped.join('\n')).toMatch(/self-intersecting/i)
+	})
+
+	it('skips an ambiguous boundary with a diagnostic', () => {
+		// Figure-eight: two triangles sharing only the apex vertex 0. The
+		// shared vertex has four incident boundary edges, so the boundary
+		// cannot be traced as one cycle and must be skipped with a diagnostic.
+		const vectors = [v3(0, 0, 1), v3(1, 0, 1), v3(0, 1, 1), v3(-1, 0, 1)]
+		const { holesFilled, skipped } = fillHoles(
+			[
+				[0, 1, 2],
+				[2, 0, 3],
+			] as [number, number, number][],
+			vectors
+		)
+
+		expect(holesFilled).toBe(0)
+		expect(skipped.join('\n')).toMatch(/ambiguous/i)
+	})
+	it('still fills a simple triangular hole', () => {
+		// Closed prism (top cap added) with one bottom triangle removed.
+		const closed = [...prismFaces, [6, 7, 8], [6, 8, 9], [6, 9, 10], [6, 10, 11]] as [
+			number,
+			number,
+			number,
+		][]
+		const faces = closed.filter((_, i) => i !== 0)
+		const vectors = prismVectors
+		const { faces: filled, holesFilled, skipped } = fillHoles([...faces], vectors)
+		const stats = analyzeGeometry(meshWith(filled, vectors))
+
+		expect(holesFilled).toBe(1)
+		expect(skipped).toEqual([])
+		expect(stats.boundaryEdges).toBe(0)
+		expect(stats.isConsistentOrientation).toBe(true)
+	})
+
+	it('diagnoses a boundary left untraceable by a reversed hole-edge face', () => {
+		// Reversing the side triangle that owns a top-rim edge breaks the
+		// directed cycle of the hole boundary (in/out imbalance). Repair
+		// must re-orient it first, and fillHoles alone must diagnose the
+		// skipped hole rather than dropping it silently.
+		const faces = prismFaces.map((f, i) => (i === 5 ? reverseFace(f) : f))
+		const direct = fillHoles([...faces], prismVectors)
+		expect(direct.holesFilled).toBe(0)
+		expect(direct.skipped.join('\n')).toMatch(/ambiguous boundary direction/i)
+
+		const { repaired, report } = repairMesh(meshWith(faces, prismVectors))
+		const stats = analyzeGeometry(repaired as unknown as AMesh)
+		expect(report.holesFilled).toBe(1)
+		expect(stats.printability).toBe('printable')
+	})
+
+	it('preserves a valid small cube through repair (scale-relative degenerate check)', () => {
+		// Same side-0.0005 cube analyzeGeometry calls printable: repair must
+		// not delete every face via an absolute-area cutoff.
+		const vectors = cubeVectors.map((v) => v3(v.x * 0.00025, v.y * 0.00025, v.z * 0.00025))
+		const { repaired, report } = repairMesh(meshWith(cubeFaces, vectors))
+		const stats = analyzeGeometry(repaired as unknown as AMesh)
+		expect(report.degenerateRemoved).toBe(0)
+		expect(repaired.faces.length).toBe(cubeFaces.length)
+		expect(stats.printability).toBe('printable')
+	})
+
+	it('leaves a non-orientable Möbius component unchanged and reports it', () => {
+		// 6-station twisted strip (12 faces); verified non-orientable by
+		// parity propagation over its 2-face edges.
+		const mobiusVectors = [
+			v3(2.5, 0, 0),
+			v3(1.5, 0, 0),
+			v3(1.21650635094611, 0.25, 2.107050807568877),
+			v3(0.7834936490538905, -0.25, 1.3570508075688772),
+			v3(-1.1249999999999996, 0.4330127018922193, 1.9485571585149872),
+			v3(-0.8749999999999996, -0.4330127018922193, 1.5155444566227676),
+			v3(-2, 0.5, 0),
+			v3(-2, -0.5, 0),
+			v3(-0.8750000000000009, 0.43301270189221935, -1.5155444566227672),
+			v3(-1.1250000000000009, -0.43301270189221935, -1.9485571585149863),
+			v3(0.7834936490538905, 0.25, -1.3570508075688772),
+			v3(1.21650635094611, -0.25, -2.107050807568877),
+		]
+		const mobiusFaces: [number, number, number][] = [
+			[0, 2, 3],
+			[0, 3, 1],
+			[2, 4, 5],
+			[2, 5, 3],
+			[4, 6, 7],
+			[4, 7, 5],
+			[6, 8, 9],
+			[6, 9, 7],
+			[8, 10, 11],
+			[8, 11, 9],
+			[10, 1, 0],
+			[10, 0, 11],
+		]
+		const before = JSON.stringify(mobiusFaces)
+		const { faces, reoriented, flipped, issues } = repairNormals([...mobiusFaces], mobiusVectors)
+		expect(JSON.stringify(faces)).toBe(before)
+		expect(reoriented).toBe(0)
+		expect(flipped).toBe(false)
+		expect(issues.join('\n')).toMatch(/non-orientable/i)
+	})
+
+	it('reports non-manifold edges instead of misdiagnosing them as non-orientable', () => {
+		// Duplicate one tetra face: its edges become non-manifold (>2 faces).
+		// Orientation must not propagate across them, the component must not
+		// be called non-orientable, and the volume flip must still apply to a
+		// fully reversed duplicate.
+		const tetraVectors = [v3(0, 0, 0), v3(1, 0, 0), v3(0, 1, 0), v3(0, 0, 1)]
+		const tetraFaces: [number, number, number][] = [
+			[0, 2, 1],
+			[0, 1, 3],
+			[0, 3, 2],
+			[1, 2, 3],
+		]
+		const dup = [...tetraFaces, tetraFaces[3]]
+		const r1 = repairNormals([...dup], tetraVectors)
+		expect(r1.issues.join('\n')).toMatch(/non-manifold/i)
+		expect(r1.issues.join('\n')).not.toMatch(/non-orientable/i)
+
+		const reversedDup = dup.map(reverseFace)
+		const r2 = repairNormals([...reversedDup], tetraVectors)
+		expect(r2.flipped).toBe(true)
+		expect(r2.issues.join('\n')).not.toMatch(/non-orientable/i)
+	})
+
+	it('does not throw on invalid or non-finite faces; it drops and reports them', () => {
+		const faces: [number, number, number][] = [...cubeFaces, [0, 1, 99]]
+		const { repaired, report } = repairMesh(meshWith(faces))
+		expect(repaired.faces.length).toBe(cubeFaces.length)
+		expect(report.issues.join('\n')).toMatch(/invalid/i)
+		expect(analyzeGeometry(repaired as unknown as AMesh).printability).toBe('printable')
+
+		// A face referencing a non-finite vertex cannot be repaired either.
+		const vectors = cubeVectors.map((v, i) => (i === 0 ? v3(Number.NaN, v.y, v.z) : v))
+		const nonFinite = repairMesh(meshWith(cubeFaces, vectors))
+		expect(nonFinite.report.issues.join('\n')).toMatch(/invalid|non-finite/i)
+		expect(nonFinite.repaired.faces.length).toBeLessThan(cubeFaces.length)
+	})
+
+	it('summarizes actions and skipped issues in a shared report string', () => {
+		const base = {
+			normalsFlipped: false,
+			reoriented: 0,
+			degenerateRemoved: 0,
+			holesFilled: 0,
+			issues: [],
+			totalActions: 0,
+		}
+		expect(repairReportText(base)).toBe('no changes needed')
+		expect(
+			repairReportText({
+				...base,
+				normalsFlipped: true,
+				reoriented: 2,
+				degenerateRemoved: 1,
+				holesFilled: 1,
+				issues: ['hole skipped: non-planar boundary loop'],
+			})
+		).toBe(
+			'normals flipped, 2 faces re-oriented, 1 degenerate faces removed, 1 holes filled, 1 issue(s) skipped'
+		)
 	})
 })

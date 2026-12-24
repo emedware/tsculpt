@@ -5,6 +5,7 @@ import { useMenuItems } from '@client/lib/menu'
 import { meshToMeshData } from '@client/lib/mesh-export'
 import { unpackMesh } from '@client/lib/pack'
 import { localStored } from '@client/lib/stores'
+import { repairReportText } from '@tsculpt'
 import type {
 	AMesh,
 	GenerationParameters,
@@ -61,6 +62,7 @@ function toggleParameters() {
 // --- Repair functionality ---
 const repairedMesh = ref<AMesh | null>(null)
 const repairReport = ref<RepairReport | null>(null)
+const repairFailed = ref(false)
 const showRepairToast = ref(false)
 let repairToastTimeout: ReturnType<typeof setTimeout> | null = null
 
@@ -76,14 +78,28 @@ function hideRepairToastLater() {
 }
 
 async function handleRepair() {
-	const mesh = await viewedMesh.value
-	const result = mesh.repair()
-	repairedMesh.value = result.repaired
-	repairReport.value = result.report
+	try {
+		const mesh = await viewedMesh.value
+		const result = mesh.repair()
+		repairedMesh.value = result.repaired
+		repairReport.value = result.report
+		repairFailed.value = false
+	} catch (error) {
+		console.error('Mesh repair failed', error)
+		repairReport.value = {
+			normalsFlipped: false,
+			reoriented: 0,
+			degenerateRemoved: 0,
+			holesFilled: 0,
+			issues: [`repair failed: ${error instanceof Error ? error.message : String(error)}`],
+			totalActions: 0,
+		}
+		repairedMesh.value = null
+		repairFailed.value = true
+	}
 	showRepairToast.value = true
 	hideRepairToastLater()
 }
-
 function revertRepair() {
 	if (repairToastTimeout) {
 		clearTimeout(repairToastTimeout)
@@ -91,16 +107,8 @@ function revertRepair() {
 	}
 	repairedMesh.value = null
 	repairReport.value = null
+	repairFailed.value = false
 	showRepairToast.value = false
-}
-
-function repairReportText(report: RepairReport): string {
-	const parts: string[] = []
-	if (report.normalsFlipped) parts.push('normals flipped')
-	if (report.degenerateRemoved > 0)
-		parts.push(`${report.degenerateRemoved} degenerate faces removed`)
-	if (report.holesFilled > 0) parts.push(`${report.holesFilled} holes filled`)
-	return parts.length > 0 ? parts.join(', ') : 'no changes needed'
 }
 
 // --- Export functionality ---
@@ -273,7 +281,7 @@ if (extraMenuItems) {
 	<!-- Repair toast -->
 	<div v-if="showRepairToast && repairReport" class="repair-toast">
 		<div class="repair-toast-header">
-			<span class="repair-toast-title">Repair complete</span>
+			<span class="repair-toast-title" :class="{ error: repairFailed }">{{ repairFailed ? 'Repair failed' : 'Repair complete' }}</span>
 			<span class="repair-toast-changes">{{ repairReportText(repairReport) }}</span>
 		</div>
 		<button class="repair-toast-revert" @click="revertRepair">Revert</button>
@@ -394,6 +402,9 @@ if (extraMenuItems) {
 .repair-toast-title
 	font-weight: 700
 	color: #22c55e
+
+	&.error
+		color: #ef4444
 
 .repair-toast-changes
 	color: var(--text-color-secondary)
