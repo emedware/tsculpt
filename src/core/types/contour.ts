@@ -244,6 +244,44 @@ export abstract class AContour extends ArraySim<Shape>() {
 		return this.transform(rotationMatrix)
 	}
 
+	/**
+	 * Reflect across the line through `origin` (default origin) in direction
+	 * `axis`, reversing each polygon's vertex order so winding is restored
+	 * (outer CCW, holes CW). Source polygon arrays are not mutated.
+	 */
+	mirror(axis: Vector2, origin: Vector2 = new Vector2(0, 0)): Contour {
+		if (![...axis].every(Number.isFinite))
+			throw new Error('Mirror axis must have finite components')
+		if (![...origin].every(Number.isFinite))
+			throw new Error('Mirror origin must have finite components')
+		const scale = Math.max(Math.abs(axis[0]), Math.abs(axis[1]))
+		if (scale === 0) throw new Error('Mirror axis must be a non-zero vector')
+		const scaledX = axis[0] / scale
+		const scaledY = axis[1] / scale
+		const length = Math.hypot(scaledX, scaledY)
+		const ux = scaledX / length
+		const uy = scaledY / length
+		// Unit normal perpendicular to the axis line direction.
+		const nx = -uy
+		const ny = ux
+		const reflectVertex = (v: Vector2): Vector2 => {
+			const dx = v.x - origin.x
+			const dy = v.y - origin.y
+			const d = dx * nx + dy * ny
+			return new Vector2(v.x - 2 * d * nx, v.y - 2 * d * ny)
+		}
+		const mirrorPolygon = (polygon: APolygon): Polygon => {
+			const reflected = polygon.mapVertex(reflectVertex)
+			// Copy before reversing: APolygon.reversed mutates its source array.
+			return new Polygon(...[...reflected.array].reverse())
+		}
+		return new Contour(
+			...this.map(
+				(shape) => new Shape(mirrorPolygon(shape.polygon), shape.holes.map(mirrorPolygon))
+			)
+		)
+	}
+
 	union(...others: AContour[]): MaybePromise<AContour> {
 		return union2(this, ...others)
 	}
@@ -337,6 +375,7 @@ markComputedMethod(AContour.prototype, 'transform')
 markComputedMethod(AContour.prototype, 'translate')
 markComputedMethod(AContour.prototype, 'scale')
 markComputedMethod(AContour.prototype, 'rotate')
+markComputedMethod(AContour.prototype, 'mirror')
 markComputedMethod(AContour.prototype, 'union')
 markComputedMethod(AContour.prototype, 'intersect')
 markComputedMethod(AContour.prototype, 'hull')

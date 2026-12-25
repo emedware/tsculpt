@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { v3 } from './builders'
 import { Matrix4, Vector3 } from './bunches'
+import { box } from '../geometries'
 import { AMesh, Mesh } from './mesh'
 
 // Helper function to create a simple test mesh
@@ -327,6 +328,77 @@ describe('Transformation Methods', () => {
 				expect(vectors.length).toBe(sourceMesh.vectors.length)
 			}).not.toThrow()
 		})
+	})
+})
+
+describe('mesh mirroring', () => {
+	it('negates x and preserves volume and surface area with positive signed volume', () => {
+		const cube = box({})
+		const mirrored = cube.mirror(v3(1, 0, 0))
+
+		expect(mirrored.vectors.map((v) => [...v].map(Math.abs))).toEqual(
+			cube.vectors.map((v) => [...v].map(Math.abs))
+		)
+		const before = cube.analyze()
+		const after = mirrored.analyze()
+		expect(after.surfaceArea).toBeCloseTo(before.surfaceArea, 9)
+		expect(after.volume).toBeCloseTo(before.volume, 9)
+		expect(after.signedVolume).toBeGreaterThan(0)
+		expect(after.signedVolume).toBeCloseTo(before.signedVolume, 9)
+		expect(after.printability).toBe('printable')
+		expect(after.isConsistentOrientation).toBe(true)
+	})
+
+	it('reverses face winding relative to the reflection', () => {
+		const cube = box({})
+		const mirrored = cube.mirrorX()
+		expect(mirrored.faces).toEqual(cube.faces.map((face) => [face[0], face[2], face[1]]))
+	})
+
+	it('mirrorX/Y/Z equal mirror with the unit normal', () => {
+		const cube = box({})
+		for (const [viaHelper, viaMirror] of [
+			[cube.mirrorX(), cube.mirror(v3(1, 0, 0))],
+			[cube.mirrorY(), cube.mirror(v3(0, 1, 0))],
+			[cube.mirrorZ(), cube.mirror(v3(0, 0, 1))],
+		]) {
+			expect(viaHelper.vectors).toEqual(viaMirror.vectors)
+			expect(viaHelper.faces).toEqual(viaMirror.faces)
+		}
+	})
+
+	it('reflects around an offset plane and stays printable', () => {
+		const cube = box({ center: v3(3, 0, 0) })
+		const mirrored = cube.mirror(v3(1, 0, 0), v3(1, 0, 0))
+		// x' = 2*1 - x, so center 3 -> -1
+		for (const v of mirrored.vectors) expect(v[0]).toBeGreaterThanOrEqual(-2)
+		expect(mirrored.bbox().max[0]).toBeCloseTo(0, 9)
+		expect(mirrored.bbox().min[0]).toBeCloseTo(-2, 9)
+		expect(mirrored.analyze().printability).toBe('printable')
+	})
+
+	it('normalizes a non-unit normal', () => {
+		const cube = box({})
+		expect(cube.mirror(v3(5, 0, 0)).vectors).toEqual(cube.mirrorX().vectors)
+	})
+
+	it('mirroring twice is the identity within tolerance', () => {
+		const cube = box({ center: v3(1, 2, 3) })
+		const twice = cube.mirror(v3(1, 2, 3)).mirror(v3(1, 2, 3))
+		expect(twice.vectors.length).toBe(cube.vectors.length)
+		cube.vectors.forEach((v, i) => {
+			expect(twice.vectors[i][0]).toBeCloseTo(v[0], 9)
+			expect(twice.vectors[i][1]).toBeCloseTo(v[1], 9)
+			expect(twice.vectors[i][2]).toBeCloseTo(v[2], 9)
+		})
+		expect(twice.faces).toEqual(cube.faces)
+	})
+
+	it('rejects zero and non-finite normals', () => {
+		const cube = box({})
+		expect(() => cube.mirror(v3(0, 0, 0))).toThrowError(/mirror normal/i)
+		expect(() => cube.mirror(v3(Number.NaN, 0, 0))).toThrowError(/mirror normal/i)
+		expect(() => cube.mirror(v3(1, Number.POSITIVE_INFINITY, 0))).toThrowError(/mirror normal/i)
 	})
 })
 

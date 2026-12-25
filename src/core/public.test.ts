@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { isComputed } from './computed/base'
 import { contour as contourExpr } from './expression/linear'
 import { linearExtrude, union } from './index'
-import { circle, square } from './public'
+import { box, circle, square } from './public'
 import { v2, v3 } from './types/builders'
 import { AContour } from './types/contour'
 import { AMesh, MeshBase } from './types/mesh'
@@ -24,6 +24,27 @@ describe('public computed geometry surface', () => {
 		expect(isComputed(combined)).toBe(true)
 		expect(await left.compute()).toBeInstanceOf(MeshBase)
 		expect(await combined.translate(v3(1, 0, 0)).compute()).toBeInstanceOf(AMesh)
+	})
+
+	it('resolves a computed mirrored mesh through the Mesh facade', async () => {
+		const mirrored = box({ center: v3(2, 0, 0) }).mirrorX()
+
+		expect(isComputed(mirrored)).toBe(true)
+		const resolved = await mirrored.compute()
+		expect(resolved).toBeInstanceOf(AMesh)
+		expect([...resolved.vectors].every((v) => v[0] <= 0)).toBe(true)
+		expect(resolved.bbox().max[0]).toBeLessThan(0)
+		expect(resolved.analyze().printability).toBe('printable')
+	})
+
+	it('resolves a computed mirrored contour through the Contour facade', async () => {
+		const mirrored = square({ size: 2 }).translate(v2(3, 0)).mirror(v2(0, 1))
+
+		expect(isComputed(mirrored)).toBe(true)
+		const resolved = await mirrored.compute()
+		expect(resolved).toBeInstanceOf(AContour)
+		const xs = resolved.flatPolygons.flatMap((p) => [...p.array].map((v) => v.x))
+		expect(xs.every((x) => x < 0)).toBe(true)
 	})
 
 	it('accepts computed geometry in contour expressions', async () => {

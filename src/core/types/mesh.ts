@@ -144,6 +144,42 @@ export abstract class AMesh {
 		return this.transform(rotationMatrix)
 	}
 
+	/**
+	 * Reflect across the plane through `origin` (default origin) with the
+	 * given `normal`, reversing face winding so closed solids stay
+	 * outward-facing. Mirroring preserves input winding consistency; it
+	 * does not repair an inconsistently wound mesh.
+	 */
+	mirror(normal: Vector3, origin: Vector3 = new Vector3(0, 0, 0)): Mesh {
+		if (![...normal].every(Number.isFinite))
+			throw new Error('Mirror normal must have finite components')
+		if (![...origin].every(Number.isFinite))
+			throw new Error('Mirror origin must have finite components')
+		const scale = Math.max(Math.abs(normal[0]), Math.abs(normal[1]), Math.abs(normal[2]))
+		if (scale === 0) throw new Error('Mirror normal must be a non-zero vector')
+		const scaled = [normal[0] / scale, normal[1] / scale, normal[2] / scale]
+		const length = Math.hypot(...scaled)
+		const [nx, ny, nz] = scaled.map((c) => c / length)
+		const vectors = this.vectors.map((v) => {
+			const d = (v[0] - origin[0]) * nx + (v[1] - origin[1]) * ny + (v[2] - origin[2]) * nz
+			return new Vector3(v[0] - 2 * d * nx, v[1] - 2 * d * ny, v[2] - 2 * d * nz)
+		})
+		const faces = this.faces.map((face) => [face[0], face[2], face[1]] as [number, number, number])
+		return new Mesh(faces, vectors)
+	}
+
+	mirrorX(): Mesh {
+		return this.mirror(new Vector3(1, 0, 0))
+	}
+
+	mirrorY(): Mesh {
+		return this.mirror(new Vector3(0, 1, 0))
+	}
+
+	mirrorZ(): Mesh {
+		return this.mirror(new Vector3(0, 0, 1))
+	}
+
 	union(...others: AMesh[]): MaybePromise<AMesh> {
 		return union3(this, ...others)
 	}
@@ -386,6 +422,10 @@ markComputedMethod(AMesh.prototype, 'rotateX')
 markComputedMethod(AMesh.prototype, 'rotateY')
 markComputedMethod(AMesh.prototype, 'rotateZ')
 markComputedMethod(AMesh.prototype, 'rotate')
+markComputedMethod(AMesh.prototype, 'mirror')
+markComputedMethod(AMesh.prototype, 'mirrorX')
+markComputedMethod(AMesh.prototype, 'mirrorY')
+markComputedMethod(AMesh.prototype, 'mirrorZ')
 markComputedMethod(AMesh.prototype, 'union')
 markComputedMethod(AMesh.prototype, 'subtract')
 markComputedMethod(AMesh.prototype, 'subtractFrom')

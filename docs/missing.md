@@ -46,7 +46,7 @@ No operation to make a solid mesh hollow with a specified wall thickness (`shell
 
 | Operation | Description | Priority |
 |---|---|---|
-| **Mirror** | Mirror meshes across an arbitrary plane | High · 📋 planned (order 1, [`01-add-mirror`](../openspec/changes/01-add-mirror/proposal.md)) |
+| **Mirror** | Mirror meshes across an arbitrary plane (`AMesh.mirror`/`mirrorX`/`mirrorY`/`mirrorZ`) and contours across an arbitrary line (`AContour.mirror`), with winding restored | High · ✅ implemented ([`01-add-mirror`](../openspec/changes/01-add-mirror/proposal.md)) |
 | **Array / Pattern** | Linear, circular, or grid pattern duplication | High · 📋 planned (order 3, [`03-add-array-pattern`](../openspec/changes/03-add-array-pattern/proposal.md)) |
 | **Projection** | 3D mesh → 2D contour projection onto a plane | Medium |
 | **Section / Slice** | Cut mesh with a plane → cross-section contour | Medium · 📋 planned (order 9, [`09-add-mesh-section`](../openspec/changes/09-add-mesh-section/proposal.md)) |
@@ -111,6 +111,8 @@ STL, OBJ, DXF, SVG, AMF and X3D are wired through [`jscadGen`](../src/io/jscadGe
 
 - Cache partial computation results so unchanged parts of a sculpt can be reused when parameters change.
 - Profile representative sculpts after launch and optimize the measured bottlenecks in geometry computation and preview.
+- Profile the preview data path for large meshes: the worker packs geometry into typed arrays in [`pack.ts`](../src/client/lib/pack.ts), the UI converts those arrays back into `Vector3` and face objects, and [`Viewer.vue`](../src/client/components/Viewer.vue) builds GPU buffers from them again. If conversion or transfer is significant, keep typed arrays through the preview path and avoid unnecessary copies; retain object-based mesh access where analysis, repair, and export need it.
+- After array/pattern is implemented, benchmark repeated mesh unions separately from preview rendering. Consider GPU geometry computation only if representative large, interactive workloads remain limited by parallelizable work after CPU/WASM and data-path improvements.
 
 ### WASM Integration Issues
 
@@ -221,7 +223,7 @@ E2E covers console errors ([`console-errors.spec.ts`](../e2e/console-errors.spec
 | # | Feature | Reason |
 |---|---|---|
 | 2 | Add shell/hollow | Needed for 3D printing, lightweight parts |
-| 3 | Add mirror | Symmetry is universal in CAD — 📋 planned (order 1) |
+| 3 | Add mirror | Symmetry is universal in CAD — ✅ implemented (order 1) |
 | 4 | Add array/pattern | Duplication is a basic workflow — 📋 planned (order 3) |
 | 5 | Add text-to-contour | Essential for labels, logos, text parts |
 | 6 | Add Bezier/spline curves | Needed for organic shapes — 📋 planned (order 2) |

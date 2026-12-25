@@ -204,6 +204,95 @@ describe('Polygon constructors', () => {
 	})
 })
 
+describe('Contour mirroring', () => {
+	const signedArea = (polygon: Polygon) => {
+		let area = 0
+		for (let i = 0; i < polygon.length; i++) {
+			const a = polygon[i]
+			const b = polygon[(i + 1) % polygon.length]
+			area += a.x * b.y - b.x * a.y
+		}
+		return area / 2
+	}
+
+	it('mirrors a square across the Y axis, negating x and keeping CCW winding', async () => {
+		const contour = square({ size: 2 })
+		const mirrored = contour.mirror(v2(0, 1))
+
+		expect(mirrored).toBeInstanceOf(Contour)
+		const polygon = mirrored[0].polygon as Polygon
+		expect(signedArea(polygon)).toBeGreaterThan(0)
+		expect(signedArea(polygon)).toBeCloseTo(signedArea(contour[0].polygon as Polygon), 9)
+		const xs = mirrored.flatPolygons.flatMap((p) => [...p.array].map((v) => v.x))
+		expect(xs.every((x) => x >= -1 && x <= 1)).toBe(true)
+		expect(polygon.array.map((v) => [v.x, v.y])).toEqual(
+			expect.arrayContaining([
+				[1, 1],
+				[-1, 1],
+				[-1, -1],
+				[1, -1],
+			])
+		)
+		expect(await mirrored.triangulate()).toHaveLength(2)
+	})
+
+	it('reflects around an offset line', () => {
+		const contour = Contour.from([v2(0, 0), v2(2, 0), v2(2, 2), v2(0, 2)])
+		const mirrored = contour.mirror(v2(0, 1), v2(2, 0))
+		const coords = (mirrored[0].polygon as Polygon).array.map((v) => [v.x, v.y])
+		// x' = 2*2 - x for every vertex
+		expect(coords).toEqual(
+			expect.arrayContaining([
+				[4, 0],
+				[2, 0],
+				[2, 2],
+				[4, 2],
+			])
+		)
+		expect(signedArea(mirrored[0].polygon as Polygon)).toBeGreaterThan(0)
+	})
+
+	it('mirrors a shape with a hole, keeping the hole inside and triangle count', async () => {
+		const polygon = new Polygon(v2(0, 0), v2(3, 0), v2(3, 3), v2(0, 3))
+		const hole = new Polygon(v2(1, 1), v2(1, 2), v2(2, 2), v2(2, 1)) // CW
+		expect(signedArea(hole)).toBeLessThan(0)
+		const contour = new Contour(new Shape(polygon, [hole]))
+
+		const mirrored = contour.mirror(v2(0, 1))
+		const outer = mirrored[0].polygon as Polygon
+		const mirroredHole = mirrored[0].holes[0] as Polygon
+		expect(signedArea(outer)).toBeGreaterThan(0)
+		expect(signedArea(mirroredHole)).toBeLessThan(0)
+		for (const v of mirroredHole.array) {
+			expect(v.x).toBeGreaterThanOrEqual(-3)
+			expect(v.x).toBeLessThanOrEqual(0)
+			expect(v.y).toBeGreaterThanOrEqual(0)
+			expect(v.y).toBeLessThanOrEqual(3)
+		}
+		const sourceTriangles = await contour.triangulate()
+		const mirroredTriangles = await mirrored.triangulate()
+		expect(mirroredTriangles).toHaveLength(sourceTriangles.length)
+	})
+
+	it('does not mutate the source contour', () => {
+		const polygon = new Polygon(v2(0, 0), v2(3, 0), v2(3, 3), v2(0, 3))
+		const hole = new Polygon(v2(1, 1), v2(1, 2), v2(2, 2), v2(2, 1))
+		const contour = new Contour(new Shape(polygon, [hole]))
+		const before = contour.flatPolygons.map((p) => p.array.map((v) => [v.x, v.y]))
+
+		contour.mirror(v2(0, 1))
+
+		expect(contour.flatPolygons.map((p) => p.array.map((v) => [v.x, v.y]))).toEqual(before)
+	})
+
+	it('rejects zero and non-finite axes', () => {
+		const contour = square({ size: 2 })
+		expect(() => contour.mirror(v2(0, 0))).toThrowError(/mirror axis/i)
+		expect(() => contour.mirror(v2(Number.NaN, 1))).toThrowError(/mirror axis/i)
+		expect(() => contour.mirror(v2(1, Number.NEGATIVE_INFINITY))).toThrowError(/mirror axis/i)
+	})
+})
+
 describe('Contour transformations', () => {
 	it('maps vertices of a contour with holes while preserving shape structure', () => {
 		const polygon = new Polygon(v2(0, 0), v2(3, 0), v2(3, 3), v2(0, 3))
