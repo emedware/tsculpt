@@ -304,12 +304,11 @@ without a second, unregistered DI instance failing with
 `npm run test:cli-packaged` (pack → install into a scratch project →
 compile a subtraction sculpt and a primitive through the packaged bin).
 
-Known backend limitation: ts-csg boolean output can contain degenerate rim
-triangles and, for through-cuts such as a box minus a through-cylinder,
-open cap seams (unmatched boundary edges) even though bounding box and
-volume are correct. Watertightness of that output is tracked separately
-(`fix-csg-intersection`); the packaged-CLI regression records those
-backend metrics without treating them as CLI failures.
+The packaged-CLI regression also enforces ts-csg output topology for the
+through-cut fixture (box minus a through-cylinder): zero degenerate
+triangles and no unmatched boundary edges on the exported STL
+(`ensure-watertight-csg-subtraction`). General mesh repair is not yet
+implemented, so validate other exported meshes before printing.
 
 **Temporary evaluation module:** to evaluate a sculpt, `compile` transpiles
 it to a temporary `.mjs` module placed beside the source file (so relative
@@ -544,9 +543,11 @@ self-intersecting geometry (e.g. folded-over triangles sharing no edges).
 
 ## Known geometry limitation
 
-Some ts-csg subtractions, including a box with a cylindrical through-hole,
-can export a mesh with open or inconsistently oriented edges. Validate the
-mesh before printing. See the [subtraction proposal](https://github.com/emedware/tsculpt/tree/main/openspec/changes/ensure-watertight-csg-subtraction).
+The reference through-hole subtraction — a box with a centered cylindrical
+hole — now exports a closed, consistently oriented mesh; the packaged CLI
+regression enforces zero degenerate triangles and no unmatched edges on that
+STL (`ensure-watertight-csg-subtraction`). General mesh repair is not yet
+implemented, so validate exported meshes before printing.
 
 ## License
 

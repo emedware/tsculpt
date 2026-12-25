@@ -6,9 +6,9 @@ Implemented operations are described in [solid booleans](../openspec/specs/solid
 
 ## Geometry follow-up
 
-The current geometry follow-up is [watertight through-hole subtraction](../openspec/changes/ensure-watertight-csg-subtraction/proposal.md). The coplanar box intersection regression now passes.
+Watertight through-hole subtraction is done (`ensure-watertight-csg-subtraction`): the box-minus-cylinder reference model is closed and consistently oriented, enforced by a native fixture and the packaged CLI regression. The coplanar box intersection regression also passes.
 
-Recheck subtraction with a disconnected cutter, such as a plate minus the union of four cylinders. The original inventory reported incorrect results for this case. See the [CSG testing plan](../plans/ts-csg-testing.md) and [WASM design](../plans/ts-csg-wasm.md).
+Remaining geometry follow-up: subtraction with a **disconnected cutter**, such as a plate minus the union of four cylinders. The original inventory reported incorrect results for this case, and the native `subtract_four_cylinders_from_plate` test still finds boundary edges in the decomposed-difference path (asserted only as a bounded regression count, not yet closed). See the [CSG testing plan](../plans/ts-csg-testing.md) and [WASM design](../plans/ts-csg-wasm.md).
 
 ## Potential modeling additions
 

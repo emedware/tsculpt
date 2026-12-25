@@ -159,9 +159,13 @@ impl Polygon {
 
 // ── Array ↔ Polygon conversion ──
 
-/// Split unmatched edges at boundary vertices left by independent face clipping.
+/// Split unmatched edges at vertices left by independent face clipping.
 /// Only original boundary edges need subdivision: the diagonals introduced
-/// inside each triangle already have a partner in that triangle.
+/// inside each triangle already have a partner in that triangle. The lying
+/// vertex need not touch any boundary edge itself — on a clipped cap it is
+/// typically an interior fan vertex that happens to lie on a neighbouring
+/// fragment's diagonal — so every vertex is a candidate, restricted by the
+/// x-range window below.
 fn stitch_t_junctions(vertices: &[V3], faces: Vec<Tri>) -> Vec<Tri> {
     let edge_key = |a: u32, b: u32| (a.min(b), a.max(b));
     let mut counts = HashMap::new();
@@ -172,14 +176,10 @@ fn stitch_t_junctions(vertices: &[V3], faces: Vec<Tri>) -> Vec<Tri> {
                 .or_insert(0usize) += 1;
         }
     }
-    let mut candidates: Vec<u32> = counts
-        .iter()
-        .filter(|(_, count)| **count == 1)
-        .flat_map(|(&(a, b), _)| [a, b])
-        .collect();
-    if candidates.is_empty() {
+    if counts.values().all(|&count| count != 1) {
         return faces;
     }
+    let mut candidates: Vec<u32> = (0..vertices.len() as u32).collect();
     candidates.sort_unstable();
     candidates.dedup();
     let x = |id: u32| vertices[id as usize][0];
@@ -236,47 +236,154 @@ fn stitch_t_junctions(vertices: &[V3], faces: Vec<Tri>) -> Vec<Tri> {
             result[index] = [prev, b, opposite];
         }
     }
-    result.retain(|f| {
-        let [a, b, c] = f.map(|id| vertices[id as usize]);
-        let normal = v3_cross(&v3_sub(&b, &a), &v3_sub(&c, &a));
-        v3_dot(&normal, &normal).sqrt() >= EPSILON * 10.0
-    });
+    // No area filtering here: slivers created by subdivision are collapsed
+    // by the caller (merge their near-duplicate pair), and only the caller's
+    // final filter drops triangles still degenerate after collapsing.
     result
 }
 
 pub fn polygons_to_arrays(polygons: &[Polygon]) -> (Vec<V3>, Vec<Tri>) {
     let inv_eps = 1.0 / EPSILON;
-    let mut vertex_map: HashMap<(i64, i64, i64), u32> = HashMap::new();
+    // Neighbor-aware weld: coincident seam vertices produced by independent
+    // clipping passes differ by a few 1e-6 (accumulated lerp rounding), so a
+    // single rounding cell splits them into distinct ids whenever the pair
+    // straddles a cell boundary — leaving unmatched edges along every seam.
+    // Search the 27 neighbouring cells for a kept vertex within EPSILON and
+    // merge (first occurrence wins, as in the hull deduplication); distinct
+    // features farther than EPSILON apart are never merged.
+    let mut grid: HashMap<(i64, i64, i64), Vec<u32>> = HashMap::new();
     let mut vertices: Vec<V3> = Vec::new();
     let mut faces: Vec<Tri> = Vec::new();
     let mut get_index = |v: &V3| -> u32 {
-        let key = (
+        let cell = (
             (v[0] * inv_eps).round() as i64,
             (v[1] * inv_eps).round() as i64,
             (v[2] * inv_eps).round() as i64,
         );
-        if let Some(&idx) = vertex_map.get(&key) {
-            idx
-        } else {
-            let idx = vertices.len() as u32;
-            vertex_map.insert(key, idx);
-            vertices.push(*v);
-            idx
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                for dz in -1..=1 {
+                    if let Some(ids) = grid.get(&(cell.0 + dx, cell.1 + dy, cell.2 + dz)) {
+                        for &idx in ids {
+                            let d = v3_sub(v, &vertices[idx as usize]);
+                            if v3_dot(&d, &d) <= EPSILON * EPSILON {
+                                return idx;
+                            }
+                        }
+                    }
+                }
+            }
         }
+        let idx = vertices.len() as u32;
+        grid.entry(cell).or_default().push(idx);
+        vertices.push(*v);
+        idx
     };
     for poly in polygons {
         let a = get_index(&poly.vertices[0]);
         let b = get_index(&poly.vertices[1]);
         let c = get_index(&poly.vertices[2]);
-        let ab = v3_sub(&poly.vertices[1], &poly.vertices[0]);
-        let ac = v3_sub(&poly.vertices[2], &poly.vertices[0]);
-        let cross = v3_cross(&ab, &ac);
-        let area2 = (cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2]).sqrt();
-        if a != b && b != c && a != c && area2 >= EPSILON * 10.0 {
+        if a != b && b != c && a != c {
             faces.push([a, b, c]);
         }
     }
     let faces = stitch_t_junctions(&vertices, faces);
+    // Collapse sliver pairs: triangles that still fail the area filter carry
+    // a near-duplicate vertex pair (the same rim intersection computed along
+    // different clipping paths, drifting by up to ~1e-2). Dropping such a
+    // triangle leaves its edges unmatched; instead merge the pair, retarget
+    // every incident face and drop faces that become degenerate. Only the
+    // SHORTEST eligible pair per sliver is merged per round — merging every
+    // short edge of a narrow triangle would collapse three distinct vertices
+    // and erase real features. Rounds repeat (bounded) so chains of slivers
+    // still converge, and each round re-stitches and re-checks area, so
+    // slivers created by a stitch pass are collapsed or filtered too instead
+    // of being returned directly. Only pairs inside a failing triangle are
+    // merged, so genuine small features are untouched.
+    const SLIVER_AREA: f32 = EPSILON * 10.0;
+    const SLIVER_PAIR_MAX: f32 = 1e-2;
+    const MAX_SLIVER_ROUNDS: usize = 8;
+    fn tri_area2(vertices: &[V3], f: &Tri) -> f32 {
+        let a = &vertices[f[0] as usize];
+        let b = &vertices[f[1] as usize];
+        let c = &vertices[f[2] as usize];
+        let n = v3_cross(&v3_sub(b, a), &v3_sub(c, a));
+        v3_dot(&n, &n).sqrt()
+    }
+    fn find(parent: &mut [u32], mut x: u32) -> u32 {
+        while parent[x as usize] != x {
+            let p = parent[x as usize];
+            parent[x as usize] = parent[p as usize];
+            x = p;
+        }
+        x
+    }
+    let mut vertices = vertices;
+    let mut faces = faces;
+    for _round in 0..MAX_SLIVER_ROUNDS {
+        // One shortest eligible pair per sliver triangle.
+        let mut pairs: Vec<(f32, u32, u32)> = Vec::new();
+        for f in &faces {
+            if tri_area2(&vertices, f) < SLIVER_AREA {
+                let mut best: Option<(f32, u32, u32)> = None;
+                for i in 0..3 {
+                    let (a, b) = (f[i], f[(i + 1) % 3]);
+                    let d = v3_sub(&vertices[b as usize], &vertices[a as usize]);
+                    let len = v3_dot(&d, &d).sqrt();
+                    if len <= SLIVER_PAIR_MAX && best.is_none_or(|(bl, _, _)| len < bl) {
+                        best = Some((len, a, b));
+                    }
+                }
+                if let Some(pair) = best {
+                    pairs.push(pair);
+                }
+            }
+        }
+        if pairs.is_empty() {
+            break;
+        }
+        pairs.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap_or(std::cmp::Ordering::Equal));
+        let mut parent: Vec<u32> = (0..vertices.len() as u32).collect();
+        for &(_, a, b) in &pairs {
+            let (ra, rb) = (find(&mut parent, a), find(&mut parent, b));
+            if ra != rb {
+                parent[rb as usize] = ra;
+            }
+        }
+        let mut remap: HashMap<u32, u32> = HashMap::new();
+        let mut out_vertices: Vec<V3> = Vec::with_capacity(vertices.len());
+        let mut canon: Vec<u32> = Vec::with_capacity(vertices.len());
+        for (i, v) in vertices.iter().enumerate() {
+            let root = find(&mut parent, i as u32);
+            let slot = *remap.entry(root).or_insert_with(|| {
+                out_vertices.push(*v);
+                (out_vertices.len() - 1) as u32
+            });
+            canon.push(slot);
+        }
+        let mut out_faces: Vec<Tri> = Vec::with_capacity(faces.len());
+        for f in &faces {
+            let t = [
+                canon[f[0] as usize],
+                canon[f[1] as usize],
+                canon[f[2] as usize],
+            ];
+            if t[0] == t[1] || t[1] == t[2] || t[0] == t[2] {
+                continue;
+            }
+            if tri_area2(&out_vertices, &t) >= SLIVER_AREA {
+                out_faces.push(t);
+            }
+        }
+        vertices = out_vertices;
+        faces = stitch_t_junctions(&vertices, out_faces);
+    }
+    // Final area filter: covers slivers without an eligible pair and any
+    // triangle a stitch pass left below threshold after the last round.
+    let faces: Vec<Tri> = faces
+        .into_iter()
+        .filter(|f| tri_area2(&vertices, f) >= SLIVER_AREA)
+        .collect();
     (vertices, faces)
 }
 
@@ -1554,6 +1661,279 @@ mod tests {
         // Degenerate faces may increase with more segments — just report, don't assert
     }
 
+    // ── ensure-watertight-csg-subtraction fixture ──
+    // Exact packaged-CLI reference model: centered box radius 10
+    // (20×20×20) minus centered cylinder radius 3, height 30.
+    // Segments mirror the TS default: grain 0.5 ⇒ ceil(2π·3/0.5)=38.
+    // Cylinder faces mirror TS `cylinder()` exactly: same triangle set,
+    // winding and emission order (bottom cap fan, top cap fan, then side
+    // quads [b1,b2,t1] / [b2,t2,t1]) — polygon order matters because BSP
+    // splitting depends on it. Box uses cube_faces(), which equals the TS
+    // box list modulo a cyclic rotation of the back-face triangles
+    // (identical winding and diagonal).
+
+    fn reference_box() -> (Vec<V3>, Vec<Tri>) {
+        let h = 10.0f32;
+        let verts = vec![
+            [-h, -h, -h],
+            [h, -h, -h],
+            [h, h, -h],
+            [-h, h, -h],
+            [-h, -h, h],
+            [h, -h, h],
+            [h, h, h],
+            [-h, h, h],
+        ];
+        (verts, cube_faces())
+    }
+
+    fn reference_cylinder_ts(segs: u32) -> (Vec<V3>, Vec<Tri>) {
+        let r = 3.0f32;
+        let half_h = 15.0f32;
+        let mut v = Vec::new();
+        for i in 0..segs {
+            let a = 2.0 * std::f32::consts::PI * i as f32 / segs as f32;
+            v.push([r * a.cos(), r * a.sin(), -half_h]);
+        }
+        for i in 0..segs {
+            let a = 2.0 * std::f32::consts::PI * i as f32 / segs as f32;
+            v.push([r * a.cos(), r * a.sin(), half_h]);
+        }
+        v.push([0.0, 0.0, -half_h]);
+        v.push([0.0, 0.0, half_h]);
+        let bc = segs * 2;
+        let tc = bc + 1;
+        let mut f = Vec::new();
+        // TS emission order: bottom fan, top fan, then side quads.
+        for i in 0..segs {
+            let j = (i + 1) % segs;
+            f.push([bc, j, i]);
+        }
+        for i in 0..segs {
+            let j = (i + 1) % segs;
+            f.push([tc, segs + i, segs + j]);
+        }
+        for i in 0..segs {
+            let j = (i + 1) % segs;
+            f.push([i, j, segs + i]);
+            f.push([j, segs + j, segs + i]);
+        }
+        (v, f)
+    }
+
+    /// Edge/topology + degenerate diagnostics mirroring the STL checker:
+    /// every undirected edge must have exactly 2 incident faces traversed
+    /// in opposite directions.
+    fn topology_report(verts: &[V3], faces: &[Tri]) -> (usize, usize) {
+        let mut degenerate = 0usize;
+        for f in faces {
+            let a = &verts[f[0] as usize];
+            let b = &verts[f[1] as usize];
+            let c = &verts[f[2] as usize];
+            let cross = v3_cross(&v3_sub(b, a), &v3_sub(c, a));
+            if v3_dot(&cross, &cross) < 1e-12 {
+                degenerate += 1;
+            }
+        }
+        let mut edges: HashMap<(u32, u32), (u32, i32)> = HashMap::new();
+        for f in faces {
+            for i in 0..3 {
+                let a = f[i];
+                let b = f[(i + 1) % 3];
+                let e = edges.entry((a.min(b), a.max(b))).or_insert((0, 0));
+                e.0 += 1;
+                e.1 += if a < b { 1 } else { -1 };
+            }
+        }
+        let (mut bad, mut boundary, mut same_dir, mut over) = (0usize, 0usize, 0usize, 0usize);
+        let mut shown = 0usize;
+        for (&(a, b), &(count, balance)) in edges.iter() {
+            if count != 2 || balance != 0 {
+                bad += 1;
+                if count == 1 {
+                    boundary += 1;
+                } else if count == 2 {
+                    same_dir += 1;
+                } else {
+                    over += 1;
+                }
+                if shown < 25 {
+                    shown += 1;
+                    eprintln!(
+                        "    bad edge count={} balance={} ({:.4},{:.4},{:.4})-({:.4},{:.4},{:.4})",
+                        count,
+                        balance,
+                        verts[a as usize][0],
+                        verts[a as usize][1],
+                        verts[a as usize][2],
+                        verts[b as usize][0],
+                        verts[b as usize][1],
+                        verts[b as usize][2],
+                    );
+                }
+            }
+        }
+        eprintln!(
+            "  topology: {} faces, {} verts, {} undirected edges, degenerate={}, badEdges={} (boundary1={}, sameDir2={}, 3plus={})",
+            faces.len(), verts.len(), edges.len(), degenerate, bad, boundary, same_dir, over
+        );
+        (degenerate, bad)
+    }
+    /// False when any triangle covers the bore axis (x=y=0) at a z inside
+    /// the box — i.e. a cap was left inside the hole.
+    fn bore_is_open(verts: &[V3], faces: &[Tri]) -> bool {
+        for f in faces {
+            let a = verts[f[0] as usize];
+            let b = verts[f[1] as usize];
+            let c = verts[f[2] as usize];
+            let den = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
+            if den.abs() < 1e-12 {
+                continue;
+            }
+            let wa = ((b[1] - c[1]) * -c[0] + (c[0] - b[0]) * -c[1]) / den;
+            let wb = ((c[1] - a[1]) * -c[0] + (a[0] - c[0]) * -c[1]) / den;
+            let wc = 1.0 - wa - wb;
+            if wa >= -1e-9 && wb >= -1e-9 && wc >= -1e-9 {
+                let z = wa * a[2] + wb * b[2] + wc * c[2];
+                if z.abs() <= 10.0 + 1e-6 {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    #[test]
+    fn subtract_centered_cylinder_through_box_watertight() {
+        let (bv, bf) = reference_box();
+        let (cv, cf) = reference_cylinder_ts(38);
+        eprintln!(
+            "fixture inputs: box {}v/{}f, cylinder {}v/{}f",
+            bv.len(),
+            bf.len(),
+            cv.len(),
+            cf.len()
+        );
+        let (rv, rf) = csg_difference(&bv, &bf, &cv, &cf);
+        let vol = signed_volume(&rv, &rf);
+        let analytic = 8000.0f32 - std::f32::consts::PI * 9.0 * 20.0;
+        eprintln!(
+            "through-hole: {}v/{}f volume={} analytic={} bore_open={}",
+            rv.len(),
+            rf.len(),
+            vol,
+            analytic,
+            bore_is_open(&rv, &rf)
+        );
+        let (degenerate, bad_edges) = topology_report(&rv, &rf);
+        assert_eq!(degenerate, 0, "degenerate triangles in through-hole result");
+        assert_eq!(bad_edges, 0, "bad edges in through-hole result");
+        assert!(
+            (vol - analytic).abs() < analytic * 0.02,
+            "volume {vol} within 2% of analytic {analytic}"
+        );
+        assert!(bore_is_open(&rv, &rf), "through bore must remain open");
+    }
+    /// P1 regression: a genuine narrow wall (1e-2 thick — at SLIVER_PAIR_MAX,
+    /// with triangles well above the area filter) must survive subtraction
+    /// intact: only the shortest pair per *sliver* may merge, never every
+    /// short edge of a narrow triangle. Box 20³ minus a centered box hole
+    /// leaves a 1e-2-thick frame wall on each side. (Thinner walls, ≤8e-3,
+    /// currently fail on coplanar clipper classification noise unrelated to
+    /// sliver collapsing — degenerate=0 throughout the probe — so 1e-2 is
+    /// the narrowest clean width.)
+    #[test]
+    fn subtract_narrow_wall_preserved() {
+        let (bv, bf) = reference_box();
+        // Cutter: 19.98 × 19.98 × 30 box — walls 1e-2 thick at x/y = ±10.
+        let h = 9.99f32;
+        let cv = vec![
+            [-h, -h, -15.0],
+            [h, -h, -15.0],
+            [h, h, -15.0],
+            [-h, h, -15.0],
+            [-h, -h, 15.0],
+            [h, -h, 15.0],
+            [h, h, 15.0],
+            [-h, h, 15.0],
+        ];
+        let cf = cube_faces();
+        let (rv, rf) = csg_difference(&bv, &bf, &cv, &cf);
+        let vol = signed_volume(&rv, &rf);
+        let analytic = 8000.0f32 - 19.98f32 * 19.98 * 20.0;
+        eprintln!(
+            "narrow-wall: {}v/{}f volume={} analytic={}",
+            rv.len(),
+            rf.len(),
+            vol,
+            analytic
+        );
+        let (degenerate, bad_edges) = topology_report(&rv, &rf);
+        assert_eq!(degenerate, 0, "degenerate triangles in narrow-wall result");
+        assert_eq!(bad_edges, 0, "bad edges in narrow-wall result");
+        assert!(
+            (vol - analytic).abs() < analytic * 0.05,
+            "volume {vol} within 5% of analytic {analytic} (wall erased?)"
+        );
+        // The wall faces at x=±9.99 / y=±9.99 must still exist.
+        let mut wall_faces = 0usize;
+        for f in &rf {
+            let a = rv[f[0] as usize];
+            let b = rv[f[1] as usize];
+            let c = rv[f[2] as usize];
+            let n = v3_cross(&v3_sub(&b, &a), &v3_sub(&c, &a));
+            let len = v3_dot(&n, &n).sqrt();
+            if len > 0.0 {
+                let n = [n[0] / len, n[1] / len, n[2] / len];
+                if (n[0].abs() - 1.0).abs() < 1e-3
+                    && (a[0] - 9.99).abs() < 1e-4
+                    && (b[0] - 9.99).abs() < 1e-4
+                {
+                    wall_faces += 1;
+                }
+            }
+        }
+        assert!(
+            wall_faces > 0,
+            "inner wall faces at x=9.99 erased ({} found)",
+            wall_faces
+        );
+        assert_closed_manifold(&rv, &rf);
+    }
+
+    /// P2 regression: a vertex lying EPSILON-off a long edge makes the first
+    /// stitch pass create a below-threshold child triangle; the round loop
+    /// must collapse/filter it instead of returning it directly. Two box
+    /// caps share edge (0,0,10)-(10,0,10); vertex (5, 5e-6, 10) lies on the
+    /// segment within EPSILON, splitting it into a 5e-6-offset sliver child.
+    #[test]
+    fn polygons_to_arrays_filters_second_stitch_slivers() {
+        let polys = vec![
+            Polygon::new([0.0, 0.0, 10.0], [10.0, 0.0, 10.0], [10.0, 10.0, 10.0]),
+            Polygon::new([0.0, 0.0, 10.0], [10.0, 10.0, 10.0], [0.0, 10.0, 10.0]),
+            Polygon::new([0.0, 0.0, 10.0], [5.0, 5e-6, 10.0], [10.0, 0.0, 10.0]),
+        ];
+        let (verts, faces) = polygons_to_arrays(&polys);
+        eprintln!("second-stitch: {}v/{}f", verts.len(), faces.len());
+        for f in &faces {
+            let a = &verts[f[0] as usize];
+            let b = &verts[f[1] as usize];
+            let c = &verts[f[2] as usize];
+            let n = v3_cross(&v3_sub(b, a), &v3_sub(c, a));
+            let area2 = v3_dot(&n, &n).sqrt();
+            assert!(
+                area2 >= EPSILON * 10.0,
+                "below-threshold triangle survived final stitch: area2={area2} face={f:?}"
+            );
+        }
+        // The two cap triangles are the well-formed geometry and must remain.
+        assert!(
+            faces.len() >= 2,
+            "cap triangles lost: {} faces",
+            faces.len()
+        );
+    }
+
     // ── Convex hull geometric checks ──
 
     fn f64_sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
@@ -2428,6 +2808,21 @@ mod tests {
         eprintln!(
             "  edges: boundary(1-face)={}, manifold(2-face)={}, non-manifold(3+-face)={}",
             edges_1, edges_2, edges_3plus
+        );
+        // Tracked follow-up (docs/missing.md): this disconnected-cutter case
+        // still leaves boundary edges in the decomposed-difference path.
+        // Counts are nondeterministic per process (HashMap iteration order
+        // in component decomposition — observed boundary 9–27, non-manifold
+        // 0–3, face counts 8k–17k on identical input), so both are bounded
+        // by loose regression ceilings rather than asserted exact; tighten
+        // to 0 when the decomposed path is made watertight and deterministic.
+        assert!(
+            edges_1 <= 64,
+            "plate-minus-4-hard boundary edges regressed: {edges_1} (ceiling 64)"
+        );
+        assert!(
+            edges_3plus <= 16,
+            "plate-minus-4-holes non-manifold edges regressed: {edges_3plus} (ceiling 16)"
         );
         for ((v1, v2), c) in &non_manifold_examples {
             let a = &rv[*v1 as usize];

@@ -27,5 +27,7 @@ The system SHALL satisfy the following observable behavior for supported inputs.
 
 #### Scenario: Backend output quality metrics are tracked separately
 
-- **WHEN** the subtraction regression's STL is inspected for degenerate triangles and unmatched (boundary) edges
-- **THEN** those metrics are recorded as ts-csg backend quality data, not treated as CLI-registration failures, until the ts-csg cap-seam defect tracked by fix-csg-intersection is fixed
+- **WHEN** the packaged CLI exports the subtraction fixture using ts-csg
+- **THEN** the STL has no degenerate triangles
+- **AND** every undirected edge has exactly two incident faces with opposite traversal after matching coincident STL vertices
+- **AND** topology is asserted as its own check, separately from the CLI registration assertions

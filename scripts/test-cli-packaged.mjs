@@ -11,13 +11,14 @@
 // openspec/changes/fix-cli-algorithm-registration/specs/cli-geometry-compilation/spec.md):
 // exit 0, no "No registration done/pending" DI error, valid nonempty binary
 // STL, expected bounding box, and analytic volume within tolerance.
-// Degenerate-triangle and boundary-edge counts are ts-csg backend quality
-// metrics: they are printed for tracking (fix-csg-intersection follow-up)
-// but do not fail this regression, because backend watertightness is not a
-// CLI registration property. They are attributed to ts-csg only after the
-// subtraction's combined stdout/stderr shows `[CsgResultMesh]` execution
-// evidence and no JSCAD fallback markers — otherwise a fallback-produced
-// STL could pass the geometry checks while being mislabeled as ts-csg.
+// Since ensure-watertight-csg-subtraction, the subtraction STL must also be
+// topologically closed: zero degenerate triangles and every undirected edge
+// incident to exactly two faces with opposite traversal. The topology
+// assertions are their own checks against the STL metrics, kept separate
+// from the CLI registration assertions above; together with the backend
+// attribution (which runs before the STL is measured), they ensure the
+// closed-topology requirement is attributed to ts-csg and not to a JSCAD
+// fallback-produced STL.
 //
 // Also covers fix-cli-temp-files: compiling `sub dir #1/model.sculpt.ts`
 // through the packaged bin proves `pathToFileURL` escaping (spaces and `#`
@@ -183,6 +184,10 @@ try {
 		Math.abs(stl.volume - expectedVolume) < expectedVolume * 0.02,
 		`volume ~${expectedVolume.toFixed(1)}, got ${stl.volume.toFixed(1)}`
 	)
+	// ensure-watertight-csg-subtraction: closed, consistently oriented topology
+	// on the exported STL (coincident STL vertices matched exactly by checkStl).
+	assert.equal(stl.degenerate, 0, `subtraction STL: degenerate triangles, got ${stl.degenerate}`)
+	assert.equal(stl.badEdges, 0, `subtraction STL: bad edges (count!=2 or same-direction), got ${stl.badEdges}`)
 
 	// Primitive-only regression guard: no boolean, no DI boolean path needed.
 	write('primitive.sculpt.ts', "import { box } from 'tsculpt'\nexport default () => box({ radius: 5 })\n")
@@ -222,10 +227,9 @@ try {
 	assert.deepEqual(escLeftovers, [], `escaped-path: no temp leftovers, got ${escLeftovers.join(', ')}`)
 	assert.ok(existsSync(join(escDir, 'out.stl')), 'escaped-path: output exists')
 
-	// ts-csg backend quality metrics (tracked, not asserted — see header).
+	// ts-csg backend quality metrics (asserted above — see header).
 	console.log(
-		`ts-csg metrics for subtraction STL: degenerate=${stl.degenerate}, badEdges=${stl.badEdges} ` +
-			'(fix-csg-intersection follow-up; not a CLI registration failure)'
+		`ts-csg metrics for subtraction STL: degenerate=${stl.degenerate}, badEdges=${stl.badEdges}`
 	)
 	console.log(
 		`Packaged CLI compiled subtraction (${stl.triangles} triangles, volume ${stl.volume.toFixed(1)}) from ${archive}`

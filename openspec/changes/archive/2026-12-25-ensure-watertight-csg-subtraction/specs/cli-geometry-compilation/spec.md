@@ -21,5 +21,5 @@ The system SHALL satisfy the following observable behavior for supported inputs.
 
 - **WHEN** the packaged CLI exports the subtraction fixture using ts-csg
 - **THEN** the STL has no degenerate triangles
-- **AND** topology is verified independently of the CLI registration checks
 - **AND** every undirected edge has exactly two incident faces with opposite traversal after matching coincident STL vertices
+- **AND** topology is asserted as its own check, separately from the CLI registration assertions

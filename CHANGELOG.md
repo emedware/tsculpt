@@ -6,4 +6,4 @@
 - Preview sculpt files in the local dev viewer and export meshes with the CLI.
 - Start a project with `tsculpt init` and install the eight bundled agent skills with `tsculpt skills install`.
 - Includes the WASM backends and supports Node.js 22.12 or later.
-- Known limitation: ts-csg subtraction can leave open seams. Check exported meshes before printing.
+- The box-minus-cylinder through-hole subtraction exports a closed, consistently oriented mesh (enforced by the packaged CLI regression). General mesh repair is not yet implemented; check exported meshes before printing.
