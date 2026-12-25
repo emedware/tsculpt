@@ -4,6 +4,23 @@ This inventory records candidate improvements. Check current code and active Ope
 
 Implemented operations are described in [solid booleans](../openspec/specs/solid-booleans/spec.md) and [contour offset](../openspec/specs/contour-offset/spec.md).
 
+## 📌 Planned quick-wins (active OpenSpec changes)
+
+The following quick-win items are planned as active OpenSpec changes, listed in the order they should be operated (not by their backlog order). They are proposed but not implemented yet; see `openspec/changes/`.
+
+| Order | Change | Backlog item | Capability | Scope note |
+|---|---|---|---|---|
+| 1 | [`01-add-mirror`](../openspec/changes/01-add-mirror/proposal.md) | Mirror (3D + 2D) | `mirror` | Reflection with winding restoration |
+| 2 | [`02-add-bezier-spline-curves`](../openspec/changes/02-add-bezier-spline-curves/proposal.md) | Bezier / Spline curves | `parametric-curves` | Cubic Bezier, Catmull-Rom, cubic B-spline; NURBS excluded |
+| 3 | [`03-add-array-pattern`](../openspec/changes/03-add-array-pattern/proposal.md) | Array / Pattern | `geometry-patterns` | Linear, grid, circular; mesh merge mode without booleans |
+| 4 | [`04-add-polygon-smoothing`](../openspec/changes/04-add-polygon-smoothing/proposal.md) | Polygon smoothing | `polygon-smoothing` | Chaikin corner cutting |
+| 5 | [`05-add-polygon-simplification`](../openspec/changes/05-add-polygon-simplification/proposal.md) | Polygon simplification | `polygon-simplification` | Douglas–Peucker on closed rings, minimum 3 vertices |
+| 6 | [`06-add-mesh-normals`](../openspec/changes/06-add-mesh-normals/proposal.md) | Normal computation | `mesh-normals` | Face normals and area-weighted vertex normals |
+| 7 | [`07-add-mesh-smoothing`](../openspec/changes/07-add-mesh-smoothing/proposal.md) | Mesh smoothing | `mesh-smoothing` | Laplacian only; Taubin out of scope |
+| 8 | [`08-add-polygon-fillet-chamfer`](../openspec/changes/08-add-polygon-fillet-chamfer/proposal.md) | Polygon fillet/chamfer | `polygon-fillet-chamfer` | 2D only; 3D fillet/chamfer remains unplanned |
+| 9 | [`09-add-mesh-section`](../openspec/changes/09-add-mesh-section/proposal.md) | Section / Slice | `mesh-section` | Closed loops in a deterministic 2D plane frame; open chains dropped |
+| 10 | [`10-add-control-parameters`](../openspec/changes/10-add-control-parameters/proposal.md) | Missing control parameters | `control-parameters` | `maxEdgeLength` only; `tolerance`/`angleTolerance`/`minEdgeLength` deferred |
+
 ## Geometry follow-up
 
 Watertight through-hole subtraction is done (`ensure-watertight-csg-subtraction`): the box-minus-cylinder reference model is closed and consistently oriented, enforced by a native fixture and the packaged CLI regression. The coplanar box intersection regression also passes.
@@ -15,6 +32,9 @@ Remaining geometry follow-up: subtraction with a **disconnected cutter**, such a
 ### No Fillet / Chamfer
 
 No edge/vertex rounding or beveling exists for either 2D contours or 3D meshes. This is the most-requested CAD operation.
+
+- **2D polygon fillet/chamfer** is planned in [`08-add-polygon-fillet-chamfer`](../openspec/changes/08-add-polygon-fillet-chamfer/proposal.md) (operation order 8).
+- **3D edge/vertex fillet/chamfer** remains unplanned.
 
 ### No Shell / Hollow
 
@@ -28,10 +48,10 @@ No operation to make a solid mesh hollow with a specified wall thickness (`shell
 
 | Operation | Description | Priority |
 |---|---|---|
-| **Mirror** | Mirror meshes across an arbitrary plane | High |
-| **Array / Pattern** | Linear, circular, or grid pattern duplication | High |
+| **Mirror** | Mirror meshes across an arbitrary plane | High · 📋 planned (order 1, [`01-add-mirror`](../openspec/changes/01-add-mirror/proposal.md)) |
+| **Array / Pattern** | Linear, circular, or grid pattern duplication | High · 📋 planned (order 3, [`03-add-array-pattern`](../openspec/changes/03-add-array-pattern/proposal.md)) |
 | **Projection** | 3D mesh → 2D contour projection onto a plane | Medium |
-| **Section / Slice** | Cut mesh with a plane → cross-section contour | Medium |
+| **Section / Slice** | Cut mesh with a plane → cross-section contour | Medium · 📋 planned (order 9, [`09-add-mesh-section`](../openspec/changes/09-add-mesh-section/proposal.md)) |
 | **Thicken** | Convert a surface/thin mesh into a solid with thickness | Medium |
 | **Bend / Twist (non-linear)** | Non-linear deformations beyond the linear-extrude twist | Low |
 
@@ -39,11 +59,11 @@ No operation to make a solid mesh hollow with a specified wall thickness (`shell
 
 | Operation | Description | Priority |
 |---|---|---|
-| **Bezier / Spline curves** | Parametric curves (cubic Bezier, B-spline, NURBS) → contour | High |
+| **Bezier / Spline curves** | Parametric curves (cubic Bezier, B-spline, NURBS) → contour | High · 📋 planned (order 2, [`02-add-bezier-spline-curves`](../openspec/changes/02-add-bezier-spline-curves/proposal.md); NURBS excluded) |
 | **Text-to-contour** | Vectorize text strings into 2D contours | High |
-| **Polygon fillet/chamfer** | Per-vertex rounding on polygons | Medium |
-| **Polygon simplification** | Douglas-Peucker or similar vertex reduction | Medium |
-| **Polygon smoothing** | Chaikin subdivision for curve smoothing | Medium |
+| **Polygon fillet/chamfer** | Per-vertex rounding on polygons | Medium · 📋 planned (order 8, [`08-add-polygon-fillet-chamfer`](../openspec/changes/08-add-polygon-fillet-chamfer/proposal.md); 2D only) |
+| **Polygon simplification** | Douglas-Peucker or similar vertex reduction | Medium · 📋 planned (order 5, [`05-add-polygon-simplification`](../openspec/changes/05-add-polygon-simplification/proposal.md)) |
+| **Polygon smoothing** | Chaikin subdivision for curve smoothing | Medium · 📋 planned (order 4, [`04-add-polygon-smoothing`](../openspec/changes/04-add-polygon-smoothing/proposal.md)) |
 | **Contour from image** | Bitmap tracing → vector contour | Low |
 
 ### Mesh Operations
@@ -57,8 +77,8 @@ Advanced repair follow-up includes safely handling non-planar boundary loops and
 | **Mesh decimation** | Polygon reduction for LOD generation | Medium |
 | **Mesh repair** | Hole-filling (triangulate simple planar boundary loops by projecting onto their plane and earcut-triangulating; no new vertices), adjacency-based orientation consistency (re-winds locally reversed triangles, flips components with negative signed volume), degenerate face removal — `AMesh.repair()` with one-click Repair button on Viewer badge + undoable toast. Ambiguous, self-intersecting, or non-planar boundary loops are left open and reported in `RepairReport.issues` with `reoriented`/`issues` counts; faces with invalid indices or non-finite vertices are dropped and reported instead of throwing, zero-area is judged scale-independently (small valid triangles survive), non-orientable components are returned unchanged while non-manifold edges are reported separately, and `fillHoles` no longer appends centroid vertices, so caps reuse the existing ring vertices | ✅ Mostly done |
 | **Non-manifold resolution** | Resolve edges shared by >2 faces, split non-manifold vertices — not yet implemented | Medium |
-| **Mesh smoothing** | Laplacian or Taubin smoothing | Medium |
-| **Normal computation** | Compute per-face or per-vertex normals | Medium |
+| **Mesh smoothing** | Laplacian or Taubin smoothing | Medium · 📋 planned (order 7, [`07-add-mesh-smoothing`](../openspec/changes/07-add-mesh-smoothing/proposal.md); Laplacian only, Taubin out of scope) |
+| **Normal computation** | Compute per-face or per-vertex normals | Medium · 📋 planned (order 6, [`06-add-mesh-normals`](../openspec/changes/06-add-mesh-normals/proposal.md)) |
 | **Edge split / weld** | Mesh topology editing | Low |
 | **Boolean cleanup** | Degenerate face removal after boolean ops | Low |
 
@@ -201,10 +221,10 @@ The UI components at [`src/client/components/Parameter.vue`](../src/client/compo
 ### Missing Control Parameters
 
 Only `grain` is available as a global generation parameter ([`src/core/globals.ts`](../src/core/globals.ts)). Missing user-facing controls:
-- `tolerance` — chordal deviation for curve approximation
-- `angleTolerance` — maximum angle between adjacent faces
-- `maxEdgeLength` — cap on edge length in tessellation
-- `minEdgeLength` — prevent degenerate edges
+- `tolerance` — chordal deviation for curve approximation (deferred: `grain` currently covers chordal approximation; a separate control needs a design decision)
+- `angleTolerance` — maximum angle between adjacent faces (deferred: needs tessellation algorithm support)
+- `maxEdgeLength` — cap on edge length in tessellation — 📋 planned in [`10-add-control-parameters`](../openspec/changes/10-add-control-parameters/proposal.md) (operation order 10)
+- `minEdgeLength` — prevent degenerate edges (deferred: needs tessellation algorithm support)
 
 ### Computed System
 
@@ -241,10 +261,10 @@ Review integration coverage for boolean, contour, mesh, I/O and algorithm behavi
 | # | Feature | Reason |
 |---|---|---|
 | 2 | Add shell/hollow | Needed for 3D printing, lightweight parts |
-| 3 | Add mirror | Symmetry is universal in CAD |
-| 4 | Add array/pattern | Duplication is a basic workflow |
+| 3 | Add mirror | Symmetry is universal in CAD — 📋 planned (order 1) |
+| 4 | Add array/pattern | Duplication is a basic workflow — 📋 planned (order 3) |
 | 5 | Add text-to-contour | Essential for labels, logos, text parts |
-| 6 | Add Bezier/spline curves | Needed for organic shapes |
+| 6 | Add Bezier/spline curves | Needed for organic shapes — 📋 planned (order 2) |
 
 ### Tier 3: Nice-to-Have (enhances polish)
 
@@ -252,7 +272,7 @@ Review integration coverage for boolean, contour, mesh, I/O and algorithm behavi
 |---|---|
 | 7 | Subdivision surfaces |
 | 8 | Mesh decimation |
-| 9 | Normal computation |
+| 9 | Normal computation — 📋 planned (order 6) |
 | 10 | Undo/redo |
 | 11 | Constraint system |
 | 12 | Measurement tools |
@@ -260,3 +280,5 @@ Review integration coverage for boolean, contour, mesh, I/O and algorithm behavi
 | 14 | Non-manifold resolution (edges shared by >2 faces) |
 | 15 | Additional export formats (STEP, 3MF, GLTF) |
 | 16 | Test coverage for booleans, contours, and mesh operations |
+
+Planned quick-wins outside the ranking above: polygon smoothing (order 4), polygon simplification (order 5), mesh smoothing (order 7), 2D polygon fillet/chamfer (order 8), section/slice (order 9), and control parameters (order 10). See the planned quick-wins table at the top of this document.
