@@ -18,6 +18,13 @@ jobs:
           targets: wasm32-unknown-unknown
       - run: cargo install wasm-pack --locked
       - run: npm ci
+      # The WASM glue/d.ts under public/ts-*-wasm are gitignored build artifacts;
+      # src/algorithms imports them, so build them before any check or test.
+      - name: Build WASM artifacts
+        run: |
+          npm run build:wasm
+          npm run build:wasm:math
+          npm run build:wasm:csg
       - run: npm run check:type
       - run: npm test
       - run: cargo test --workspace --locked
