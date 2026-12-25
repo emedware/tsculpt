@@ -6,11 +6,11 @@ Implemented operations are described in [solid booleans](../openspec/specs/solid
 
 ## Geometry follow-up
 
-The Rust regression test `intersect_coplanar_partial_overlap` reports an incomplete intersection for partially overlapping boxes. See the [intersection fix](../openspec/changes/fix-csg-intersection/proposal.md).
+The current geometry follow-up is [watertight through-hole subtraction](../openspec/changes/ensure-watertight-csg-subtraction/proposal.md). The coplanar box intersection regression now passes.
 
 Recheck subtraction with a disconnected cutter, such as a plate minus the union of four cylinders. The original inventory reported incorrect results for this case. See the [CSG testing plan](../plans/ts-csg-testing.md) and [WASM design](../plans/ts-csg-wasm.md).
 
-## Critical gaps
+## Potential modeling additions
 
 ### No Fillet / Chamfer
 
@@ -47,6 +47,8 @@ No operation to make a solid mesh hollow with a specified wall thickness (`shell
 | **Contour from image** | Bitmap tracing → vector contour | Low |
 
 ### Mesh Operations
+
+Advanced repair follow-up includes safely handling non-planar boundary loops and resolving non-manifold topology. The table below describes the current repair capabilities and remaining gaps.
 
 | Operation | Description | Priority |
 |---|---|---|
@@ -104,6 +106,11 @@ No new IO wiring is needed. The formats already work through the [`jscadGen`](..
 ---
 
 ## 🟡 Algorithm Robustness & Performance
+
+### Caching and optimization
+
+- Cache partial computation results so unchanged parts of a sculpt can be reused when parameters change.
+- Profile representative sculpts after launch and optimize the measured bottlenecks in geometry computation and preview.
 
 ### WASM Integration Issues
 
@@ -174,6 +181,10 @@ No model organization:
 - No groups / components
 - No transform hierarchy
 - No naming of objects
+
+### Viewer Toolbar
+
+- Rework the right-hand Properties toolbar. Show the current slider value while dragging, and evolve the Statistics section into a Status section with watertightness, printability, manifold checks and repair actions.
 
 ### Parameter Editor
 

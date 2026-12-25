@@ -14,6 +14,8 @@
 A TypeScript-based 3D mesh generation library with CLI support for compiling sculpt files and a development server for interactive mesh editing with HMR model preview.
 
 ## Installation
+Requires Node.js 22.12 or later. TSculpt supports TypeScript projects using
+`moduleResolution: "bundler"` or `"NodeNext"`.
 
 ```bash
 npm install tsculpt
@@ -539,6 +541,12 @@ self-intersecting geometry (e.g. folded-over triangles sharing no edges).
 - `rotateExtrude(contour)` - Rotational extrusion
 - `sweep(pathFn)` - Build a path for `extrude`
 - `loft(polygon1, polygon2)` - Build a varying contour for `extrude`
+
+## Known geometry limitation
+
+Some ts-csg subtractions, including a box with a cylindrical through-hole,
+can export a mesh with open or inconsistently oriented edges. Validate the
+mesh before printing. See the [subtraction proposal](https://github.com/emedware/tsculpt/tree/main/openspec/changes/ensure-watertight-csg-subtraction).
 
 ## License
 

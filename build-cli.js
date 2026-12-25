@@ -1,5 +1,4 @@
 import { buildSync } from 'esbuild'
-import { execSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -17,23 +16,19 @@ console.log('Building CLI with esbuild...')
 
 try {
 	console.log('Building package entry...')
-	execSync(
-		'npx esbuild src/index.ts --bundle --platform=neutral --target=es2022 --format=esm --outfile=dist/index.js --packages=external',
-		{
-			stdio: 'inherit',
-			cwd: __dirname,
-		}
-	)
-
-	// Bundled `tsculpt/core` entry: the tsc output under dist/core relies on
-	// Vite aliases and extensionless imports, which Node cannot resolve.
-	execSync(
-		'npx esbuild src/core/index.ts --bundle --platform=neutral --target=es2022 --format=esm --outfile=dist/core/index.bundle.js --packages=external',
-		{
-			stdio: 'inherit',
-			cwd: __dirname,
-		}
-	)
+	// Split out the shared implementation so both public entries use the same
+	// classes and backend registry while retaining their own exports.
+	buildSync({
+		absWorkingDir: __dirname,
+		entryPoints: { index: 'src/index.ts', 'core/index.bundle': 'src/core/index.ts' },
+		outdir: distDir,
+		bundle: true,
+		splitting: true,
+		platform: 'neutral',
+		target: 'es2022',
+		format: 'esm',
+		packages: 'external',
+	})
 
 	// Build CJS bundle for better compatibility with commander.js
 	buildSync({
@@ -41,16 +36,27 @@ try {
 		entryPoints: ['src/cli/index.ts'],
 		bundle: true,
 		platform: 'node',
-		target: 'node20',
+		target: 'node22',
 		format: 'cjs',
 		outfile: 'dist/cli/index.bundle.cjs',
 		// CommonJS exposes the bundle path through __filename.
 		define: { 'import.meta.url': 'tsculptBundleUrl' },
 		banner: { js: "const tsculptBundleUrl = require('node:url').pathToFileURL(__filename).href;" },
 		external: [
-			'@jscad/*', 'typescript', 'vite', '@vitejs/plugin-vue', 'unplugin-vue-components',
-			'@primevue/auto-import-resolver', 'three', 'primevue', 'vue', 'vue-router',
-			'clipper2-wasm', 'earcut', 'flat-diamond', 'ts-morph',
+			'@jscad/*',
+			'typescript',
+			'vite',
+			'@vitejs/plugin-vue',
+			'unplugin-vue-components',
+			'@primevue/auto-import-resolver',
+			'three',
+			'primevue',
+			'vue',
+			'vue-router',
+			'clipper2-wasm',
+			'earcut',
+			'flat-diamond',
+			'ts-morph',
 		],
 	})
 

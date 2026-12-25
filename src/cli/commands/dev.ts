@@ -36,7 +36,7 @@ export const devCommand = new Command('dev')
 				defaultExport: options.export,
 			})
 
-			const { createServer, optimizeDeps } = await import('vite')
+			const { createServer } = await import('vite')
 			const vue = await import('@vitejs/plugin-vue')
 			const Components = await import('unplugin-vue-components/vite')
 			const { PrimeVueResolver } = await import('@primevue/auto-import-resolver')
@@ -187,18 +187,6 @@ export const devCommand = new Command('dev')
 						'@vue/reactivity',
 						'@vue/shared',
 					],
-					esbuildOptions: {
-						plugins: [
-							{
-								name: 'handle-vite-worker-imports',
-								setup(build) {
-									build.onResolve({ filter: /\?worker$/ }, () => ({
-										external: true,
-									}))
-								},
-							},
-						],
-					},
 				},
 				// Place the Vite cache outside the installed tsculpt package
 				// (and outside a nested sculpt dir like `src/`) so it survives
@@ -206,9 +194,6 @@ export const devCommand = new Command('dev')
 				cacheDir: resolve(process.cwd(), 'node_modules', '.vite-tsculpt'),
 			})
 
-			// SFCs inside node_modules receive Vite dependency version queries.
-			// Prime the cache before the first page can import Vue under two hashes.
-			if (!sourceRoot) await optimizeDeps(server.config)
 			await server.listen()
 			server.printUrls()
 			console.log(`  Serving sculpt files from: ${resolvedSculptDir}\n`)

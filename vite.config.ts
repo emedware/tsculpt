@@ -1,10 +1,9 @@
-/// <reference types="vitest" />
 import { resolve } from 'node:path'
 import { URL, fileURLToPath } from 'node:url'
 import { PrimeVueResolver } from '@primevue/auto-import-resolver'
 import vue from '@vitejs/plugin-vue'
 import Components from 'unplugin-vue-components/vite'
-import { defineConfig } from 'vite'
+import { defineConfig } from 'vitest/config'
 import { RUNTIME_ALGORITHMS, TEST_ALGORITHMS } from './src/core/ts/algorithmPolicy'
 import dependencyInject from './src/vite/di'
 import meshPlugin from './src/vite/mesh'
@@ -49,6 +48,12 @@ export default defineConfig({
 	],
 	worker: {
 		format: 'es',
+		plugins: () => [
+			sculptModulesPlugin(sculptDir),
+			paramMetadataInjector(),
+			meshPlugin(),
+			dependencyInject([...RUNTIME_ALGORITHMS]),
+		],
 	},
 	resolve: {
 		alias: {

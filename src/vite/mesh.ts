@@ -20,7 +20,12 @@ export default function meshPlugin(): Plugin {
 			try {
 				// Read the file
 				const fileBuffer = readFileSync(id)
-				const meshData = handler.read(fileBuffer)
+				const meshData = handler.read(
+					fileBuffer.buffer.slice(
+						fileBuffer.byteOffset,
+						fileBuffer.byteOffset + fileBuffer.byteLength
+					)
+				)
 
 				// Generate TypeScript source
 				const generatedSource = generateMeshSource(meshData)
@@ -62,7 +67,12 @@ export default function meshPlugin(): Plugin {
 
 				try {
 					const fileBuffer = readFileSync(filePath)
-					const meshData = handler.read(fileBuffer)
+					const meshData = handler.read(
+						fileBuffer.buffer.slice(
+							fileBuffer.byteOffset,
+							fileBuffer.byteOffset + fileBuffer.byteLength
+						)
+					)
 					return generateMeshSource(meshData)
 				} catch (error) {
 					console.warn(`Failed to load mesh file ${filePath}:`, error)

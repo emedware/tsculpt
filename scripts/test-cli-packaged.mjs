@@ -121,6 +121,22 @@ try {
 	write('package.json', '{"private":true,"type":"module"}')
 	run('npm', ['install', '--no-audit', '--no-fund', '--prefer-offline', './' + archive])
 
+	write(
+		'package-exports.ts',
+		"import { box } from 'tsculpt'\nimport { box as coreBox } from 'tsculpt/core'\nexport const models = [box({ radius: 5 }), coreBox({ radius: 5 })]\n"
+	)
+	for (const [module, resolution] of [['NodeNext', 'NodeNext'], ['ESNext', 'bundler']]) {
+		run(process.execPath, [
+			'node_modules/typescript/bin/tsc', '--noEmit', '--strict',
+			'--target', 'ES2022', '--module', module, '--moduleResolution', resolution,
+			'package-exports.ts',
+		])
+	}
+	run(process.execPath, [
+		'--input-type=module', '-e',
+		"import assert from 'node:assert/strict'; import { Mesh, generation } from 'tsculpt'; import * as core from 'tsculpt/core'; assert.equal(Mesh, core.Mesh); assert.equal(generation, core.generation)",
+	])
+
 	// Subtraction through the packaged CLI: box r=10 (20^3 = 8000) minus a
 	// through-cylinder r=3 (pi * 3^2 * 20 of material removed).
 	write(

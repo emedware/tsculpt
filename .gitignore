@@ -39,3 +39,6 @@ example/.tsculpt-packs
 example/node_modules
 example/output
 example/package-lock.json
+
+/playwright-report/
+/coverage/
