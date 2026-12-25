@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { createComputation } from './base'
+import { generation, withGlobals } from '../globals'
+import { createComputation, invalidateComputations } from './base'
 import { computed } from './decorators'
 import { computedClass, lift } from './factories'
 import { computedRegistry } from './registry'
@@ -85,6 +86,49 @@ describe('computed runtime', () => {
 		expect(await plusOne.compute()).toBe(3)
 		expect(sourceCalls).toBe(2)
 		expect(derivedCalls).toBe(2)
+	})
+
+	it('invalidates a computation together with its dependencies', async () => {
+		let sourceCalls = 0
+		let derivedCalls = 0
+
+		const source = computedRegistry.wrap(
+			createComputation(() => {
+				sourceCalls += 1
+				return 2
+			})
+		)
+		const plusOne = lift((value: number) => {
+			derivedCalls += 1
+			return value + 1
+		})(source)
+
+		expect(await plusOne.compute()).toBe(3)
+		expect(sourceCalls).toBe(1)
+		expect(derivedCalls).toBe(1)
+
+		// Invalidating only the derived node would leave the source cached;
+		// subtree invalidation clears both so the next compute re-reads it.
+		invalidateComputations(plusOne)
+		expect(await plusOne.compute()).toBe(3)
+		expect(sourceCalls).toBe(2)
+		expect(derivedCalls).toBe(2)
+	})
+
+	it('recomputes cached global-dependent computations after invalidating their subtree', async () => {
+		const previousGrain = generation.grain
+		try {
+			const readGrain = lift(() => generation.grain)()
+			expect(await withGlobals(() => readGrain.compute(), { grain: 0.5 })).toBe(0.5)
+
+			// Without invalidation the cached value survives a globals change.
+			expect(await withGlobals(() => readGrain.compute(), { grain: 0.25 })).toBe(0.5)
+
+			invalidateComputations(readGrain)
+			expect(await withGlobals(() => readGrain.compute(), { grain: 0.25 })).toBe(0.25)
+		} finally {
+			generation.grain = previousGrain
+		}
 	})
 
 	it('supports lifted functions that return base objects', async () => {

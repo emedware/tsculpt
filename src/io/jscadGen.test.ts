@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { type MeshData, type Vector3Data, getHandler } from './index'
+import { type MeshData, type Vector3Data, getHandler, getSupportedExtensions } from './index'
 import jscadGen, { normalizeChunks } from './jscadGen'
 
 type Tri = [Vector3Data, Vector3Data, Vector3Data]
@@ -237,11 +237,45 @@ describe('OBJ export', () => {
 	})
 })
 
-describe('other registered 3D serializers (smoke)', () => {
+describe('other registered 3D serializers', () => {
 	it.each(['amf', 'x3d'])('exports a cube via %s without throwing', (ext) => {
 		const h = getHandler(ext)!
 		expect(h).toBeTruthy()
 		const out = h.write(box([1, 1, 1], [0, 0, 0]))
 		expect(typeof out === 'string' ? out.length : out.byteLength).toBeGreaterThan(0)
+	})
+
+	it('AMF export writes every triangle with unit-cube coordinates', () => {
+		const out = getHandler('amf')!.write(box([1, 1, 1], [0, 0, 0])) as string
+		expect(out).toContain('<amf')
+		expect(out.match(/<vertex>/g) ?? []).toHaveLength(36) // 12 triangles × 3 corners
+		expect(out.match(/<triangle>/g) ?? []).toHaveLength(12)
+		const coords = [...out.matchAll(/<(x|y|z)>([^<]+)<\/\1>/g)].map((m) => Number(m[2]))
+		expect(coords).toHaveLength(36 * 3)
+		expect(new Set(coords)).toEqual(new Set([0, 1]))
+	})
+
+	it('X3D export writes an indexed triangle set covering the unit cube', () => {
+		const out = getHandler('x3d')!.write(box([1, 1, 1], [0, 0, 0])) as string
+		expect(out).toContain('<X3D')
+		expect(out).toContain('<IndexedTriangleSet')
+		const index =
+			out
+				.match(/index="([^"]*)"/)?.[1]
+				.split(' ')
+				.map(Number) ?? []
+		expect(index).toHaveLength(36) // 12 triangles × 3 indices
+		const points =
+			out
+				.match(/point="([^"]*)"/)?.[1]
+				.split(' ')
+				.map(Number) ?? []
+		expect(points).toHaveLength(24) // 8 vertices × xyz
+		expect(new Set(points)).toEqual(new Set([0, 1]))
+		expect(new Set(index)).toEqual(new Set([0, 1, 2, 3, 4, 5, 6, 7]))
+	})
+
+	it('registers exactly the six JSCAD format handlers', () => {
+		expect(getSupportedExtensions().sort()).toEqual(['amf', 'dxf', 'obj', 'stl', 'svg', 'x3d'])
 	})
 })

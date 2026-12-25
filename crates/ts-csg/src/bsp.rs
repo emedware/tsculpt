@@ -3633,4 +3633,143 @@ mod tests {
         }
         vol
     }
+
+    // ── Deterministic fuzz regressions ──
+    //
+    // Random boxes and random triangle soups through union, intersection and
+    // difference. A fixed-seed xorshift keeps every case reproducible; the
+    // assertions cover the invariants downstream consumers rely on: finite
+    // coordinates, in-range and distinct face indices, and a bounded face
+    // count (no runaway splitting).
+
+    struct FuzzRng(u32);
+
+    impl FuzzRng {
+        fn next_u32(&mut self) -> u32 {
+            let mut x = self.0;
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            self.0 = x;
+            x
+        }
+
+        /// Uniform float in `[lo, hi)`.
+        fn range(&mut self, lo: f32, hi: f32) -> f32 {
+            let unit = (self.next_u32() >> 8) as f32 / (1u32 << 24) as f32;
+            lo + (hi - lo) * unit
+        }
+    }
+
+    fn assert_well_formed(vertices: &[V3], faces: &[Tri], label: &str) {
+        let vertex_count = vertices.len() as u32;
+        for (i, v) in vertices.iter().enumerate() {
+            for &c in v {
+                assert!(
+                    c.is_finite(),
+                    "{label}: vertex {i} has non-finite coordinate {c}"
+                );
+            }
+        }
+        for (i, f) in faces.iter().enumerate() {
+            for &idx in f {
+                assert!(
+                    idx < vertex_count,
+                    "{label}: face {i} index {idx} >= {vertex_count}"
+                );
+            }
+            assert!(
+                f[0] != f[1] && f[1] != f[2] && f[0] != f[2],
+                "{label}: face {i} repeats a vertex: {f:?}"
+            );
+        }
+    }
+
+    fn random_box(rng: &mut FuzzRng) -> (Vec<V3>, Vec<Tri>) {
+        let cx = rng.range(-2.0, 2.0);
+        let cy = rng.range(-2.0, 2.0);
+        let cz = rng.range(-2.0, 2.0);
+        let hx = rng.range(0.3, 1.5);
+        let hy = rng.range(0.3, 1.5);
+        let hz = rng.range(0.3, 1.5);
+        box_mesh_for_tests([cx - hx, cy - hy, cz - hz], [cx + hx, cy + hy, cz + hz])
+    }
+
+    fn random_soup(rng: &mut FuzzRng, triangles: usize) -> (Vec<V3>, Vec<Tri>) {
+        let mut vertices = Vec::with_capacity(triangles * 3);
+        let mut faces = Vec::with_capacity(triangles);
+        for i in 0..triangles {
+            loop {
+                let base = [
+                    rng.range(-2.0, 2.0),
+                    rng.range(-2.0, 2.0),
+                    rng.range(-2.0, 2.0),
+                ];
+                let e1 = [
+                    rng.range(-1.0, 1.0),
+                    rng.range(-1.0, 1.0),
+                    rng.range(-1.0, 1.0),
+                ];
+                let e2 = [
+                    rng.range(-1.0, 1.0),
+                    rng.range(-1.0, 1.0),
+                    rng.range(-1.0, 1.0),
+                ];
+                let n = v3_cross(&e1, &e2);
+                // Require a non-degenerate triangle so the fixture is not
+                // itself a zero-area face.
+                if v3_dot(&n, &n) > 1e-4 {
+                    let a = base;
+                    let b = [base[0] + e1[0], base[1] + e1[1], base[2] + e1[2]];
+                    let c = [base[0] + e2[0], base[1] + e2[1], base[2] + e2[2]];
+                    vertices.extend_from_slice(&[a, b, c]);
+                    faces.push([i as u32 * 3, i as u32 * 3 + 1, i as u32 * 3 + 2]);
+                    break;
+                }
+            }
+        }
+        (vertices, faces)
+    }
+
+    #[test]
+    fn fuzz_random_boxes_booleans_are_well_formed() {
+        let mut rng = FuzzRng(0x9e37_79b9);
+        for case in 0..32 {
+            let (va, fa) = random_box(&mut rng);
+            let (vb, fb) = random_box(&mut rng);
+            for (name, (rv, rf)) in [
+                ("union", csg_union(&va, &fa, &vb, &fb)),
+                ("intersection", csg_intersection(&va, &fa, &vb, &fb)),
+                ("difference", csg_difference(&va, &fa, &vb, &fb)),
+            ] {
+                assert_well_formed(&rv, &rf, &format!("box {name} case {case}"));
+                assert!(
+                    rf.len() <= 4096,
+                    "box {name} case {case}: {} faces exceeds the bound",
+                    rf.len()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn fuzz_random_triangle_soups_are_well_formed() {
+        let mut rng = FuzzRng(0x1234_5678);
+        for case in 0..32 {
+            let (va, fa) = random_soup(&mut rng, 4 + (case % 4));
+            let (vb, fb) = random_soup(&mut rng, 4 + ((case + 1) % 4));
+            for (name, (rv, rf)) in [
+                ("union", csg_union(&va, &fa, &vb, &fb)),
+                ("intersection", csg_intersection(&va, &fa, &vb, &fb)),
+                ("difference", csg_difference(&va, &fa, &vb, &fb)),
+            ] {
+                assert_well_formed(&rv, &rf, &format!("soup {name} case {case}"));
+                assert!(
+                    rf.len() <= 8192,
+                    "soup {name} case {case}: {} faces exceeds the bound",
+                    rf.len()
+                );
+            }
+        }
+    }
 }

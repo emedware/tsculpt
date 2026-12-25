@@ -2,7 +2,7 @@
 
 This inventory records candidate improvements. Check current code and active OpenSpec changes before scheduling an item.
 
-Implemented operations are described in [solid booleans](../openspec/specs/solid-booleans/spec.md) and [contour offset](../openspec/specs/contour-offset/spec.md).
+Implemented operations and behaviors are described in the [specs](../openspec/specs): [solid booleans](../openspec/specs/solid-booleans/spec.md), [solid intersection](../openspec/specs/solid-intersection/spec.md), [contour offset](../openspec/specs/contour-offset/spec.md), [convex hull](../openspec/specs/convex-hull/spec.md), [mesh validation](../openspec/specs/mesh-validation/spec.md), [mesh repair](../openspec/specs/mesh-repair/spec.md), [mesh export](../openspec/specs/mesh-export/spec.md), [computed runtime](../openspec/specs/computed-runtime/spec.md) and [parameter controls](../openspec/specs/parameter-controls/spec.md).
 
 ## 📌 Planned quick-wins (active OpenSpec changes)
 
@@ -22,8 +22,6 @@ The following quick-win items are planned as active OpenSpec changes, listed in 
 | 10 | [`10-add-control-parameters`](../openspec/changes/10-add-control-parameters/proposal.md) | Missing control parameters | `control-parameters` | `maxEdgeLength` only; `tolerance`/`angleTolerance`/`minEdgeLength` deferred |
 
 ## Geometry follow-up
-
-Watertight through-hole subtraction is done (`ensure-watertight-csg-subtraction`): the box-minus-cylinder reference model is closed and consistently oriented, enforced by a native fixture and the packaged CLI regression. The coplanar box intersection regression also passes.
 
 Remaining geometry follow-up: subtraction with a **disconnected cutter**, such as a plate minus the union of four cylinders. The original inventory reported incorrect results for this case, and the native `subtract_four_cylinders_from_plate` test still finds boundary edges in the decomposed-difference path (asserted only as a bounded regression count, not yet closed). See the [CSG testing plan](../plans/ts-csg-testing.md) and [WASM design](../plans/ts-csg-wasm.md).
 
@@ -68,45 +66,27 @@ No operation to make a solid mesh hollow with a specified wall thickness (`shell
 
 ### Mesh Operations
 
-Advanced repair follow-up includes safely handling non-planar boundary loops and resolving non-manifold topology. The table below describes the current repair capabilities and remaining gaps.
+Mesh validation/analysis, mesh repair and post-boolean degenerate-face cleanup are implemented (see [mesh validation](../openspec/specs/mesh-validation/spec.md), [mesh repair](../openspec/specs/mesh-repair/spec.md) and [solid booleans](../openspec/specs/solid-booleans/spec.md)). Remaining repair follow-up: non-planar boundary loops and non-manifold topology.
 
 | Operation | Description | Priority |
 |---|---|---|
-| **Mesh validation / analysis** | Watertight/manifold check, printability assessment, volume/surface area — exposed via `AMesh.analyze()` and wired into the UI (Statistics panel + Viewer badge + pre-export dialog) | ✅ Done |
 | **Subdivision surface** | Catmull-Clark, Loop, or √3 subdivision | Medium |
 | **Mesh decimation** | Polygon reduction for LOD generation | Medium |
-| **Mesh repair** | Hole-filling (triangulate simple planar boundary loops by projecting onto their plane and earcut-triangulating; no new vertices), adjacency-based orientation consistency (re-winds locally reversed triangles, flips components with negative signed volume), degenerate face removal — `AMesh.repair()` with one-click Repair button on Viewer badge + undoable toast. Ambiguous, self-intersecting, or non-planar boundary loops are left open and reported in `RepairReport.issues` with `reoriented`/`issues` counts; faces with invalid indices or non-finite vertices are dropped and reported instead of throwing, zero-area is judged scale-independently (small valid triangles survive), non-orientable components are returned unchanged while non-manifold edges are reported separately, and `fillHoles` no longer appends centroid vertices, so caps reuse the existing ring vertices | ✅ Mostly done |
+| **Non-planar hole filling** | Fill boundary loops that are not planar or unambiguous — repair currently leaves them open and reports them | Low |
 | **Non-manifold resolution** | Resolve edges shared by >2 faces, split non-manifold vertices — not yet implemented | Medium |
 | **Mesh smoothing** | Laplacian or Taubin smoothing | Medium · 📋 planned (order 7, [`07-add-mesh-smoothing`](../openspec/changes/07-add-mesh-smoothing/proposal.md); Laplacian only, Taubin out of scope) |
 | **Normal computation** | Compute per-face or per-vertex normals | Medium · 📋 planned (order 6, [`06-add-mesh-normals`](../openspec/changes/06-add-mesh-normals/proposal.md)) |
 | **Edge split / weld** | Mesh topology editing | Low |
-| **Boolean cleanup** | Degenerate face removal after boolean ops | Low |
 
 **Files:**
-- [`src/core/geometry-utils.ts`](../src/core/geometry-utils.ts) — `analyzeGeometry()`, `GeometryStats`, `Printability`, `repairMesh()`, `repairNormals()`, `removeDegenerateFaces()`, `fillHoles()`, `RepairReport`
+- [`src/core/geometry-utils.ts`](../src/core/geometry-utils.ts) — `analyzeGeometry()`, `repairMesh()`, `removeDegenerateFaces()`, `fillHoles()`, `RepairReport`
 - [`src/core/types/mesh.ts`](../src/core/types/mesh.ts) — `AMesh.analyze()` and `AMesh.repair()` methods
-- [`src/client/components/Parameters.vue`](../src/client/components/Parameters.vue) — Statistics panel with mesh health
-- [`src/client/components/Viewer.vue`](../src/client/components/Viewer.vue) — Mesh-health badge + Repair button
-- [`src/client/components/EntryViewer.vue`](../src/client/components/EntryViewer.vue) — Export menu + repair orchestration with undo toast
 
 ---
 
 ## 🟠 Import / Export Gaps
 
-### Libraries Installed and Wired
-
-All 6 JSCAD format libraries are connected in [`src/io/index.ts`](../src/io/index.ts) via the generic [`jscadGen`](../src/io/jscadGen.ts) adapter:
-
-| Format | npm Package | Status |
-|---|---|---|
-| STL | `@jscad/stl-deserializer`, `@jscad/stl-serializer` | ✅ Wired ([`src/io/index.ts`](../src/io/index.ts)) |
-| OBJ | `@jscad/obj-deserializer`, `@jscad/obj-serializer` | ✅ Wired ([`src/io/index.ts`](../src/io/index.ts)) |
-| DXF | `@jscad/dxf-deserializer`, `@jscad/dxf-serializer` | ✅ Wired ([`src/io/index.ts`](../src/io/index.ts)) |
-| SVG | `@jscad/svg-deserializer`, `@jscad/svg-serializer` | ✅ Wired ([`src/io/index.ts`](../src/io/index.ts)) |
-| AMF | `@jscad/amf-deserializer`, `@jscad/amf-serializer` | ✅ Wired ([`src/io/index.ts`](../src/io/index.ts)) |
-| X3D | `@jscad/x3d-deserializer`, `@jscad/x3d-serializer` | ✅ Wired ([`src/io/index.ts`](../src/io/index.ts)) |
-
-No new IO wiring is needed. The formats already work through the [`jscadGen`](../src/io/jscadGen.ts) adapter pattern, which handles the JSCAD geometry ↔ MeshData conversion.
+STL, OBJ, DXF, SVG, AMF and X3D are wired through [`jscadGen`](../src/io/jscadGen.ts) ([`src/io/index.ts`](../src/io/index.ts)). The viewer exports STL, OBJ, AMF and X3D for 3D meshes ([`EntryViewer.vue`](../src/client/components/EntryViewer.vue)); the CLI accepts all six formats.
 
 ### Formats Not Available
 
@@ -173,11 +153,7 @@ No operation history stack. All mutations are immediate with no rollback.
 
 ### Measurement
 
-No built-in measurement tools:
-- Distance between points/edges/faces
-- Angle between edges/faces
-- Surface area / volume
-- Bounding box querying (partially present in [`mesh.ts`](../src/core/types/mesh.ts) as `bbox()` but not exposed as a tool)
+No built-in measurement tools for distances or angles between points/edges/faces. Mesh statistics are available through `AMesh.analyze()` and shown in the Status panel (bounding-box dimensions, surface area, volume); `AMesh.bbox()` queries the bounding box programmatically.
 
 ### Snapping
 
@@ -202,17 +178,12 @@ No model organization:
 - No transform hierarchy
 - No naming of objects
 
-### Viewer Toolbar
-
-- Rework the right-hand Properties toolbar. Show the current slider value while dragging, and evolve the Statistics section into a Status section with watertightness, printability, manifold checks and repair actions.
-
 ### Parameter Editor
 
-The UI components at [`src/client/components/Parameter.vue`](../src/client/components/Parameter.vue) and [`src/client/components/Parameters.vue`](../src/client/components/Parameters.vue) exist but appear basic. Missing:
+The UI components at [`src/client/components/Parameter.vue`](../src/client/components/Parameter.vue) and [`src/client/components/Parameters.vue`](../src/client/components/Parameters.vue) support parameter grouping (`@group` metadata) and live slider values. Missing:
 - Parameter expression support (e.g., `width = height * 2`)
 - Parameter dependencies and cascade updates
 - User-defined parameters
-- Parameter groups / categories
 
 ---
 
@@ -226,25 +197,14 @@ Only `grain` is available as a global generation parameter ([`src/core/globals.t
 - `maxEdgeLength` — cap on edge length in tessellation — 📋 planned in [`10-add-control-parameters`](../openspec/changes/10-add-control-parameters/proposal.md) (operation order 10)
 - `minEdgeLength` — prevent degenerate edges (deferred: needs tessellation algorithm support)
 
-### Computed System
-
-Audit remaining public APIs for migration from `PromiseChain` to the [computed architecture](builders.md).
-
 ---
 
-## 🧪 Test Coverage Holes
+## 🧪 Test Coverage Gaps
 
-| Area | Test File | Coverage |
-|---|---|---|
-| 2D shapes | [`src/core/geometry.test.ts`](../src/core/geometry.test.ts) | ✅ Partial (circle, square, grain) |
-| 3D geometries | [`src/core/geometry.test.ts`](../src/core/geometry.test.ts) | ✅ Partial (cylinder, torus, box) |
-| Extrusion | [`src/core/types/extrusion.test.ts`](../src/core/types/extrusion.test.ts) | ✅ Partial |
-| Loft | [`src/core/types/extrusion/loft.test.ts`](../src/core/types/extrusion/loft.test.ts) | ✅ Exists |
-| Expression system | [`src/core/expression/expression.test.ts`](../src/core/expression/expression.test.ts), [`expression/linear.test.ts`](../src/core/expression/linear.test.ts) | ✅ Good |
-| Computed system | [`src/core/computed/runtime.test.ts`](../src/core/computed/runtime.test.ts), [`decorators.test.ts`](../src/core/computed/decorators.test.ts) | ✅ Good |
-| E2E | [Console errors](../e2e/console-errors.spec.ts) | Basic smoke checks |
-
-Review integration coverage for boolean, contour, mesh, I/O and algorithm behavior. Include the Rust CSG tests and [I/O tests](../src/io/jscadGen.test.ts) in the assessment.
+E2E covers console errors ([`console-errors.spec.ts`](../e2e/console-errors.spec.ts)), parameter slider commits ([`parameter-slider.spec.ts`](../e2e/parameter-slider.spec.ts)) and constant-export parameter re-rendering ([`computed-exports.spec.ts`](../e2e/computed-exports.spec.ts)). Remaining gaps:
+- 2D shape and 3D geometry coverage in [`src/core/geometry.test.ts`](../src/core/geometry.test.ts) is partial (circle, square, grain; cylinder, torus, box).
+- No Vue component tests; UI behaviour is covered through Playwright e2e only.
+- Broader e2e workflows (viewer interaction, import/export menus, undo/redo) are not covered.
 
 ---
 
@@ -254,7 +214,7 @@ Review integration coverage for boolean, contour, mesh, I/O and algorithm behavi
 
 | # | Feature | Reason |
 |---|---|---|
-| 1 | Add fillet/chamfer | Most-requested CAD operation |
+| 1 | Add 3D fillet/chamfer (2D polygon fillet/chamfer is planned, order 8) | Most-requested CAD operation |
 
 ### Tier 2: Should-Have (significantly improves capability)
 
@@ -279,6 +239,5 @@ Review integration coverage for boolean, contour, mesh, I/O and algorithm behavi
 | 13 | Snapping |
 | 14 | Non-manifold resolution (edges shared by >2 faces) |
 | 15 | Additional export formats (STEP, 3MF, GLTF) |
-| 16 | Test coverage for booleans, contours, and mesh operations |
 
 Planned quick-wins outside the ranking above: polygon smoothing (order 4), polygon simplification (order 5), mesh smoothing (order 7), 2D polygon fillet/chamfer (order 8), section/slice (order 9), and control parameters (order 10). See the planned quick-wins table at the top of this document.

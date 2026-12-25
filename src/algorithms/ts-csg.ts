@@ -1,3 +1,4 @@
+import { isDegenerateTriangle } from '@tsculpt/geometry-utils'
 import { Algorithms } from '@tsculpt/ts/di'
 import { type AMesh, IntermediateMesh, type MeshSpecification, Vector3 } from '@tsculpt/types'
 import jscad from './jscad'
@@ -249,6 +250,54 @@ class CsgResultMesh extends IntermediateMesh {
 }
 
 /**
+ * Drop degenerate (zero-area) faces from a CSG result before it becomes a
+ * mesh. Uses the same scale-independent collinearity test as mesh repair
+ * (`removeDegenerateFaces`) so boolean output and repair agree on what is
+ * degenerate; faces with invalid or repeated indices are dropped too.
+ */
+function withoutDegenerateFaces(vertices: Float32Array, faces: Uint32Array): Uint32Array {
+	const vertexCount = Math.floor(vertices.length / 3)
+	const faceCount = Math.floor(faces.length / 3)
+	let degenerate = 0
+	const kept: number[] = []
+	for (let i = 0; i < faceCount; i++) {
+		const a = faces[i * 3]
+		const b = faces[i * 3 + 1]
+		const c = faces[i * 3 + 2]
+		if (a >= vertexCount || b >= vertexCount || c >= vertexCount || a === b || b === c || a === c) {
+			degenerate++
+			continue
+		}
+		if (
+			isDegenerateTriangle(
+				vertices[a * 3],
+				vertices[a * 3 + 1],
+				vertices[a * 3 + 2],
+				vertices[b * 3],
+				vertices[b * 3 + 1],
+				vertices[b * 3 + 2],
+				vertices[c * 3],
+				vertices[c * 3 + 1],
+				vertices[c * 3 + 2]
+			)
+		) {
+			degenerate++
+			continue
+		}
+		kept.push(a, b, c)
+	}
+	if (degenerate > 0 && (globalThis as any).__TSCULPT_CSG_DEBUG) {
+		console.debug(`[ts-csg] dropped ${degenerate} degenerate face(s) from boolean result`)
+	}
+	return degenerate === 0 ? faces : new Uint32Array(kept)
+}
+
+/** Wrap raw CSG arrays in a result mesh, cleaning degenerate faces once. */
+function toResultMesh(vertices: Float32Array, faces: Uint32Array): CsgResultMesh {
+	return new CsgResultMesh(vertices, withoutDegenerateFaces(vertices, faces))
+}
+
+/**
  * Convert AMesh to flat arrays for WASM
  */
 function ameshToArrays(mesh: AMesh): {
@@ -325,7 +374,7 @@ async function booleanReduce(
 		result = op(result.vertices, result.faces, next.vertices, next.faces)
 	}
 
-	return new CsgResultMesh(result.vertices, result.faces)
+	return toResultMesh(result.vertices, result.faces)
 }
 
 // ── DI algorithm implementations ──
@@ -375,7 +424,7 @@ async function subtract3(mesh1: AMesh, mesh2: AMesh): Promise<AMesh> {
 		)
 	}
 
-	return new CsgResultMesh(result.vertices, result.faces)
+	return toResultMesh(result.vertices, result.faces)
 }
 
 async function hull3(mesh1: AMesh, ...meshes: AMesh[]): Promise<AMesh> {
@@ -395,7 +444,7 @@ async function hull3(mesh1: AMesh, ...meshes: AMesh[]): Promise<AMesh> {
 		offset += v.length
 	}
 	const result = mod.csg_hull(allVertices, new Uint32Array(0))
-	return new CsgResultMesh(result.vertices, result.faces)
+	return toResultMesh(result.vertices, result.faces)
 }
 
 // Pre-initialize on module load (non-blocking). Initialization is cached, so

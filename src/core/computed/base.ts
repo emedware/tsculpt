@@ -74,6 +74,32 @@ export function collectComputations(inputs: readonly unknown[]): readonly Comput
 	return uniqueComputations(dependencies)
 }
 
+function dependenciesOf(computation: Computation<unknown>): readonly Computation<unknown>[] {
+	const dependencies = Reflect.get(computation, 'dependencies')
+	return Array.isArray(dependencies) ? (dependencies as readonly Computation<unknown>[]) : []
+}
+
+/**
+ * Invalidate a computation and every computation it depends on.
+ *
+ * Invalidating a node clears its own cache and notifies dependents, but leaves
+ * its inputs cached. That is right when a node's own inputs changed, yet wrong
+ * when an external value the whole chain reads implicitly (such as the
+ * `generation` globals) changed: cached leaves would keep returning values
+ * computed from the previous input. Walking the dependency edges clears the
+ * whole chain so the next compute re-reads the new external input.
+ */
+export function invalidateComputations(root: Computation<unknown>): void {
+	const seen = new Set<Computation<unknown>>()
+	const visit = (node: Computation<unknown>) => {
+		if (seen.has(node)) return
+		seen.add(node)
+		for (const dependency of dependenciesOf(node)) visit(dependency)
+	}
+	visit(root)
+	for (const node of seen) node.invalidate()
+}
+
 function createComputedProxy<T>(
 	target: ComputedValue<T>,
 	options: ComputedProxyOptions
@@ -209,6 +235,11 @@ export class RuntimeComputation<T> extends AbstractComputation<T> {
 	public get dependencySubscriptions(): readonly (() => void)[] {
 		return this.#dependencySubscriptions
 	}
+
+	/** The computations this node was created from (used for subtree invalidation). */
+	public get dependencies(): readonly Computation<unknown>[] {
+		return this.#dependencies
+	}
 }
 
 export function createComputation<T>(
@@ -250,6 +281,11 @@ export class ComputedValue<T> extends AbstractComputed<T> {
 
 	public onInvalidate(listener: InvalidationListener): () => void {
 		return this.computation.onInvalidate(listener)
+	}
+
+	/** The computations this value was computed from (empty when unknown). */
+	public get dependencies(): readonly Computation<unknown>[] {
+		return dependenciesOf(this.computation)
 	}
 }
 

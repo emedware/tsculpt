@@ -11,6 +11,7 @@ const state = vi.hoisted(() => ({
 	sentinel: { id: 'jscad-result' },
 	unionCalls: 0,
 	hullCalls: [] as { vertices: number[]; faces: unknown }[],
+	overrideResult: null as { vertices: Float32Array; faces: Uint32Array } | null,
 }))
 
 function fakeCsgResult() {
@@ -23,7 +24,7 @@ function fakeCsgResult() {
 function wasmFactory() {
 	const op = () => {
 		if (state.computeThrows) throw new Error('geometry exploded')
-		return fakeCsgResult()
+		return state.overrideResult ?? fakeCsgResult()
 	}
 	const unionOp = () => {
 		state.unionCalls++
@@ -89,6 +90,7 @@ describe('ts-csg fallback to JSCAD (fix-algorithm-fallback)', () => {
 		state.jscadCalls.length = 0
 		state.unionCalls = 0
 		state.hullCalls.length = 0
+		state.overrideResult = null
 	})
 
 	it('executes booleans via JSCAD when WASM initialization fails, warning once', async () => {
@@ -228,5 +230,29 @@ describe('ts-csg fallback to JSCAD (fix-algorithm-fallback)', () => {
 			String(msg).includes('falling back to JSCAD')
 		)
 		expect(fallbackWarnings).toHaveLength(0)
+	})
+
+	it('drops degenerate faces from boolean results before building the mesh', async () => {
+		state.initMode = 'ok'
+		// Face [0,1,2] is a valid triangle; face [0,1,3] is collinear
+		// (vertices 0,1,3 lie on the X axis) and must not reach the result.
+		state.overrideResult = {
+			vertices: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0, 0]),
+			faces: new Uint32Array([0, 1, 2, 0, 1, 3]),
+		}
+		const tsCsg = await loadTsCsg()
+		await settle()
+		const debug = vi.spyOn(console, 'debug').mockImplementation(() => {})
+		try {
+			const result = await tsCsg.union3!(mesh, mesh)
+			expect(result.faces).toEqual([[0, 1, 2]])
+			// Raw faces are cleaned once, so chained operations and exports
+			// never see the degenerate face either.
+			expect(Array.from((result as unknown as { rawFaces: Uint32Array }).rawFaces)).toEqual([
+				0, 1, 2,
+			])
+		} finally {
+			debug.mockRestore()
+		}
 	})
 })

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
 	analyzeGeometry,
 	fillHoles,
+	isDegenerateTriangle,
 	repairMesh,
 	repairNormals,
 	repairReportText,
@@ -483,5 +484,26 @@ describe('mesh repair (improve-mesh-repair)', () => {
 		).toBe(
 			'normals flipped, 2 faces re-oriented, 1 degenerate faces removed, 1 holes filled, 1 issue(s) skipped'
 		)
+	})
+})
+
+describe('isDegenerateTriangle (shared by repair and boolean cleanup)', () => {
+	it('flags collinear and repeated-vertex triangles', () => {
+		// Collinear points on the X axis: zero area.
+		expect(isDegenerateTriangle(0, 0, 0, 1, 0, 0, 2, 0, 0)).toBe(true)
+		// Two identical vertices: zero area.
+		expect(isDegenerateTriangle(0, 0, 0, 1, 0, 0, 1, 0, 0)).toBe(true)
+	})
+
+	it('keeps a valid triangle, even a very small one', () => {
+		expect(isDegenerateTriangle(0, 0, 0, 1, 0, 0, 0, 1, 0)).toBe(false)
+		// Scale-independent: a 1e-6-scale right triangle is still valid.
+		const s = 1e-6
+		expect(isDegenerateTriangle(0, 0, 0, s, 0, 0, 0, s, 0)).toBe(false)
+	})
+
+	it('treats non-finite coordinates as degenerate', () => {
+		expect(isDegenerateTriangle(Number.NaN, 0, 0, 1, 0, 0, 0, 1, 0)).toBe(true)
+		expect(isDegenerateTriangle(0, 0, 0, Number.POSITIVE_INFINITY, 0, 0, 0, 1, 0)).toBe(true)
 	})
 })

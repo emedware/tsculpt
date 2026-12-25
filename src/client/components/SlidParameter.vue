@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 interface Props {
 	modelValue: number
@@ -28,20 +28,63 @@ const emit = defineEmits<{
 
 // Local state for slider dragging
 const sliderValue = ref(props.valueToSlider(props.modelValue))
+// True while the slider is being interacted with, so the input shows the live
+// value instead of the last committed one.
+const isSliding = ref(false)
+// True while a pointer is pressed on the control. A drag changes the value
+// repeatedly and commits on `slideend`; track clicks and keyboard changes have
+// no `slideend`, so they commit on the `change` itself.
+let pointerDown = false
+const onPointerDown = () => {
+	pointerDown = true
+}
+const onPointerUp = () => {
+	pointerDown = false
+}
+onMounted(() => {
+	window.addEventListener('pointerup', onPointerUp)
+	window.addEventListener('pointercancel', onPointerUp)
+	window.addEventListener('blur', onPointerUp)
+})
+onBeforeUnmount(() => {
+	window.removeEventListener('pointerup', onPointerUp)
+	window.removeEventListener('pointercancel', onPointerUp)
+	window.removeEventListener('blur', onPointerUp)
+})
 
 // Update local slider state when prop changes
 watch(
 	() => props.modelValue,
 	(newVal) => {
 		sliderValue.value = props.valueToSlider(newVal)
+		isSliding.value = false
 	},
 	{ immediate: true }
 )
 
 const value = computed({
-	get: () => props.modelValue,
+	get: () => (isSliding.value ? props.sliderToValue(sliderValue.value) : props.modelValue),
 	set: (val) => emit('update:modelValue', val),
 })
+
+function commit() {
+	value.value = props.sliderToValue(sliderValue.value)
+}
+
+// Slider `change` fires for every user-driven change (drag, track click,
+// keyboard). Drags wait for `slideend`; the other interactions have no
+// `slideend`, so commit them immediately.
+function onSlide() {
+	isSliding.value = true
+	if (!pointerDown) commit()
+}
+
+// Drag end: commit and clear the sliding state once the parent round-trips
+// the new value.
+function onSlideEnd() {
+	pointerDown = false
+	commit()
+}
 
 // Computed min/max for the input in value space
 const inputMin = computed(() => props.sliderToValue(props.min))
@@ -49,13 +92,14 @@ const inputMax = computed(() => props.sliderToValue(props.max))
 </script>
 
 <template>
-	<div class="input-group">
+	<div class="input-group" @pointerdown="onPointerDown">
 		<Slider
 			v-model="sliderValue"
 			:min="min"
 			:max="max"
 			:step="step"
-			@slideend="value = sliderToValue(sliderValue)"
+			@change="onSlide"
+			@slideend="onSlideEnd"
 			class="slider"
 		/>
 		<InputNumber

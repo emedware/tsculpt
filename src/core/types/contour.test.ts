@@ -183,3 +183,39 @@ describe('Shape', () => {
 		expect(surface.every((triangle) => triangle.every((v) => v instanceof Vector2))).toBe(true)
 	})
 })
+
+describe('Polygon constructors', () => {
+	it('creates a polygon from coordinate pairs', () => {
+		const polygon = Polygon.fromCoords([0, 0], [2, 0], [2, 1], [0, 1])
+
+		expect(polygon).toBeInstanceOf(Polygon)
+		expect(polygon.length).toBe(4)
+		expect(polygon[0]).toEqual(v2(0, 0))
+		expect(polygon[1]).toEqual(v2(2, 0))
+		expect(polygon[2]).toEqual(v2(2, 1))
+	})
+
+	it('creates a polygon from a flat coordinate array', () => {
+		const polygon = Polygon.fromFlat([0, 0, 2, 0, 2, 1, 0, 1])
+
+		expect(polygon).toBeInstanceOf(Polygon)
+		expect(polygon.length).toBe(4)
+		expect(polygon[3]).toEqual(v2(0, 1))
+	})
+})
+
+describe('Contour transformations', () => {
+	it('maps vertices of a contour with holes while preserving shape structure', () => {
+		const polygon = new Polygon(v2(0, 0), v2(3, 0), v2(3, 3), v2(0, 3))
+		const hole = new Polygon(v2(1, 1), v2(2, 1), v2(2, 2), v2(1, 2))
+		const contour = new Contour(new Shape(polygon, [hole]))
+
+		const transformed = contour.mapVertex((v) => v2(v.x + 1, v.y - 1))
+
+		expect(transformed).toBeInstanceOf(Contour)
+		expect(transformed.length).toBe(1)
+		expect(transformed[0].holes.length).toBe(1)
+		expect(transformed[0].polygon[0]).toEqual(v2(1, -1))
+		expect(transformed[0].holes[0][0]).toEqual(v2(2, 0))
+	})
+})

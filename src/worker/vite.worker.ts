@@ -2,9 +2,10 @@ import { modules } from 'virtual:sculpt-modules'
 import type { SourceFiles } from '@client/lib/source'
 import { type Module, parameterizedExports } from '@meta'
 import { AMesh, GenerationParameters, ParametersConfig } from '@tsculpt'
+import { invalidateComputations } from '@tsculpt/computed'
 import { withGlobals } from '@tsculpt/globals'
 import { registerRuntimeAlgorithms } from '@tsculpt/ts/algorithmOrder'
-import { MaybeComputable, resolveComputable } from '@tsculpt/ts/async'
+import { MaybeComputable, isComputation, resolveComputable } from '@tsculpt/ts/async'
 import { algorithmModules } from '../algorithms/registry'
 import { MeshPack, packMesh } from '../client/lib/pack'
 import { SCULPT_SUFFIXES, isSculptFileName, stripSculptSuffix } from '../sculptFile'
@@ -68,6 +69,14 @@ type RenderableEntry =
 	| ((parameters: GenerationParameters) => MaybeComputable<AMesh>)
 	| MaybeComputable<AMesh>
 
+/**
+ * Parameters of the last render per module entry. A module-level constant
+ * export is a lazy computed shared across renders; its cached nodes must be
+ * invalidated when parameters change so the next compute re-reads the
+ * `generation` globals (grain, ...) that the nodes captured implicitly.
+ */
+const lastRenderParameters = new Map<string, string>()
+
 /*export function module(path: string) {
 	const module = modules[path] as () => Promise<Module>
 	if (!module) throw new Error(`Module ${path} not found`)
@@ -118,6 +127,15 @@ expose<SourceFiles>({
 		entry ??= 'default'
 		if (!module[entry]) throw new Error(`Entry ${entry} not found in module ${path}`)
 		const generate = module[entry] as RenderableEntry
+		const renderKey = `${path}#${entry}`
+		const parametersKey = JSON.stringify(parameters, Object.keys(parameters).sort())
+		if (lastRenderParameters.get(renderKey) !== parametersKey) {
+			lastRenderParameters.set(renderKey, parametersKey)
+			// Function exports create fresh computations from the parameters
+			// argument; constant exports reuse cached ones, so their dependency
+			// chain must be invalidated to observe changed globals.
+			if (isComputation(generate)) invalidateComputations(generate)
+		}
 		const mesh = await withGlobals(() => {
 			const generated = typeof generate === 'function' ? generate(parameters) : generate
 			return resolveComputable(generated)

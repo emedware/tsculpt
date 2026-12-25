@@ -42,3 +42,31 @@ The runtime SHALL propagate thrown errors and promise rejections and allow retry
 
 - **WHEN** a computer rejects on its first call and succeeds on its second
 - **THEN** the first compute rejects with the original error and the next compute resolves successfully
+
+### Requirement: Dependency-tree invalidation
+
+`invalidateComputations(root)` SHALL invalidate the root and every computation reachable through its dependencies, so a cached computation that read an implicit external input such as `generation` globals recomputes from the new input. Dependents SHALL still be notified through normal invalidation.
+
+#### Scenario: Implicit external input
+
+- **WHEN** a cached computation reads `generation.grain`, the globals change, and its dependency tree is invalidated
+- **THEN** the next compute returns the new grain instead of the cached value
+
+#### Scenario: Shared dependency
+
+- **WHEN** a derived computation is invalidated together with its dependencies
+- **THEN** both the dependency and the derived computation run again on the next compute
+
+### Requirement: Parameter-driven invalidation
+
+When generation parameters changed since the previous render, the renderer SHALL invalidate a reused module-level computed export and its dependency chain before resolving it; function exports SHALL receive the parameters argument and create fresh computations.
+
+#### Scenario: Constant export observes changed grain
+
+- **WHEN** a sculpt module exports a module-level computed mesh derived from `circle` and the render `grain` changes
+- **THEN** the re-rendered mesh reflects the new grain
+
+#### Scenario: Function export observes parameters
+
+- **WHEN** a sculpt module exports a function taking a parameter and the parameter value changes
+- **THEN** re-rendering calls the function with the new value and reflects it

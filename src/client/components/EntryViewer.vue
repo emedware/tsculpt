@@ -113,7 +113,7 @@ function revertRepair() {
 
 // --- Export functionality ---
 
-const exportFormats = ['stl', 'obj'] as const
+const exportFormats = ['stl', 'obj', 'amf', 'x3d'] as const
 type ExportFormat = (typeof exportFormats)[number]
 
 const showExportDialog = ref(false)

@@ -20,6 +20,17 @@ Exporting a valid nonempty triangular mesh to OBJ SHALL produce valid text conta
 - **WHEN** a cube is exported as OBJ
 - **THEN** an OBJ reader can reconstruct the cube from the complete text without serialization artifacts or invalid face references
 
+### Requirement: Valid AMF and X3D serialization
+Exporting a valid nonempty triangular mesh to AMF or X3D SHALL produce complete text containing that mesh's triangles and vertices.
+
+#### Scenario: AMF contents
+- **WHEN** a cube is exported as AMF
+- **THEN** the text is an AMF document with twelve triangles and their unit-cube coordinates
+
+#### Scenario: X3D contents
+- **WHEN** a cube is exported as X3D
+- **THEN** the text contains an indexed triangle set covering twelve triangles over the eight cube vertices
+
 ### Requirement: Preserve mesh geometry
 STL and OBJ export SHALL preserve all nondegenerate source triangles, dimensions, and outward orientation within format precision, using the source mesh's coordinates and winding unchanged (no Y/Z swap and no winding reversal). Indexed and explicit-triangle representations of the same mesh SHALL export equivalent geometry.
 
@@ -42,9 +53,16 @@ The export handler SHALL return complete file contents as a single binary buffer
 - **WHEN** serialization produces multiple text chunks
 - **THEN** the returned text contains all chunks in order without inserted commas
 
+### Requirement: Viewer export formats
+The viewer export menu SHALL offer STL, OBJ, AMF and X3D for 3D meshes.
+
+#### Scenario: Export menu options
+- **WHEN** a mesh is displayed in the viewer
+- **THEN** the Export menu offers STL, OBJ, AMF and X3D
+
 ### Requirement: Download the current mesh
-Confirming STL or OBJ export in the browser SHALL download the currently viewed mesh with the selected extension and complete file contents.
+Confirming STL, OBJ, AMF or X3D export in the browser SHALL download the currently viewed mesh with the selected extension and complete file contents.
 
 #### Scenario: Export from viewer
-- **WHEN** a user confirms STL or OBJ export for a rendered mesh
+- **WHEN** a user confirms STL, OBJ, AMF or X3D export for a rendered mesh
 - **THEN** the download has the selected extension, parses successfully, and represents that mesh without an unhandled serialization rejection

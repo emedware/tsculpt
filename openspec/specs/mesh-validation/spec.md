@@ -28,3 +28,17 @@ Mesh analysis SHALL check face indices, vertex coordinates, triangle area, and l
 #### Scenario: Non-manifold edge
 - **WHEN** more than two faces share an edge
 - **THEN** analysis counts that edge as non-manifold and excludes it from the local winding conflict count
+
+### Requirement: Status panel reporting
+
+The viewer's Status panel SHALL report the analyzed mesh's vertices, faces, watertight and manifold flags, printability classification, bounding-box dimensions, surface area, volume and issue counts, and SHALL offer repair and revert actions when the mesh is not printable.
+
+#### Scenario: Dimensions from analysis
+
+- **WHEN** a 2×2×2 cube is displayed
+- **THEN** the Status panel shows dimensions 2.00 × 2.00 × 2.00 together with its surface area and volume
+
+#### Scenario: Non-printable mesh
+
+- **WHEN** a mesh with holes is displayed
+- **THEN** the Status panel reports it as not watertight and offers repair

@@ -124,6 +124,7 @@ const statistics = computed(() => {
 	// Run geometry analysis for mesh health
 	const stats = viewed.analyze()
 	const fmt = (n: number) => (n < 0.01 && n > -0.01 ? '~0' : n.toFixed(2))
+	const [sizeX, sizeY, sizeZ] = stats.boundingBox.size
 
 	entries.push(
 		{
@@ -141,6 +142,7 @@ const statistics = computed(() => {
 			value: printabilityLabels[stats.printability] ?? stats.printability,
 			cssClass: printabilityClasses[stats.printability] ?? '',
 		},
+		{ field: 'dimensions', value: `${fmt(sizeX)} \u00d7 ${fmt(sizeY)} \u00d7 ${fmt(sizeZ)}` },
 		{ field: 'surface area', value: fmt(stats.surfaceArea) },
 		{ field: 'volume', value: fmt(stats.volume) }
 	)

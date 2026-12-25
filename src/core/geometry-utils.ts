@@ -813,6 +813,40 @@ export function repairReportText(report: RepairReport): string {
 }
 
 /**
+ * Scale-independent collinearity test shared by degenerate-face removal and
+ * boolean cleanup: a triangle is degenerate when its (doubled) area is zero
+ * or negligible next to the squared lengths of its own edges, so valid small
+ * triangles survive. Non-finite coordinates (including NaN) are reported as
+ * degenerate.
+ */
+export function isDegenerateTriangle(
+	ax: number,
+	ay: number,
+	az: number,
+	bx: number,
+	by: number,
+	bz: number,
+	cx: number,
+	cy: number,
+	cz: number
+): boolean {
+	const e1x = bx - ax
+	const e1y = by - ay
+	const e1z = bz - az
+	const e2x = cx - ax
+	const e2y = cy - ay
+	const e2z = cz - az
+	const nx = e1y * e2z - e1z * e2y
+	const ny = e1z * e2x - e1x * e2z
+	const nz = e1x * e2y - e1y * e2x
+	const doubleAreaSquared = nx * nx + ny * ny + nz * nz
+	const e1Squared = e1x * e1x + e1y * e1y + e1z * e1z
+	const e2Squared = e2x * e2x + e2y * e2y + e2z * e2z
+	// Scale-relative collinearity: |e1 x e2|^2 negligible vs |e1|^2|e2|^2.
+	return !(doubleAreaSquared > 0 && doubleAreaSquared > e1Squared * e2Squared * 1e-24)
+}
+
+/**
  * Remove zero-area (collinear) faces. Zero-area is judged scale-
  * independently — a face is degenerate only when its (doubled) area is
  * negligible next to the squared lengths of its own edges — mirroring
@@ -843,20 +877,7 @@ export function removeDegenerateFaces(
 			invalid++
 			continue
 		}
-		const e1x = v2[0] - v1[0]
-		const e1y = v2[1] - v1[1]
-		const e1z = v2[2] - v1[2]
-		const e2x = v3[0] - v1[0]
-		const e2y = v3[1] - v1[1]
-		const e2z = v3[2] - v1[2]
-		const cx = e1y * e2z - e1z * e2y
-		const cy = e1z * e2x - e1x * e2z
-		const cz = e1x * e2y - e1y * e2x
-		const doubleAreaSquared = cx * cx + cy * cy + cz * cz
-		const e1Squared = e1x * e1x + e1y * e1y + e1z * e1z
-		const e2Squared = e2x * e2x + e2y * e2y + e2z * e2z
-		// Scale-relative collinearity: |e1 x e2|^2 negligible vs |e1|^2|e2|^2.
-		if (doubleAreaSquared > 0 && doubleAreaSquared > e1Squared * e2Squared * 1e-24) {
+		if (!isDegenerateTriangle(v1[0], v1[1], v1[2], v2[0], v2[1], v2[2], v3[0], v3[1], v3[2])) {
 			result.push(face)
 		}
 	}

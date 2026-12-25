@@ -39,3 +39,12 @@ Combine solid meshes through the computed geometry API. This baseline describes 
 - **WHEN** a centered cylinder of radius 3 and height 30 is subtracted from a centered 20×20×20 box using ts-csg
 - **THEN** the resulting mesh has a through-hole and no degenerate triangles
 - **AND** every undirected edge has exactly two incident faces with opposite traversal
+
+### Requirement: Degenerate-face cleanup
+
+The ts-csg adapter SHALL omit zero-area faces and faces with invalid or repeated indices from union, intersection, subtraction and hull results, using the same scale-independent collinearity test as mesh repair.
+
+#### Scenario: Degenerate backend face
+
+- **WHEN** a boolean backend returns a valid triangle alongside a zero-area triangle
+- **THEN** the resulting mesh keeps the valid face and exposes no zero-area, invalid-index or repeated-index faces
