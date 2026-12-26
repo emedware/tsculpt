@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import hangerHub from '../../example/coat-rack.sculpt'
 import jscad from '../algorithms/jscad'
 import tsCsg from '../algorithms/ts-csg'
 import { box, cylinder } from '../core/geometries'
@@ -73,6 +74,62 @@ function expectBoxExtents(mesh: AMesh, x: [number, number]) {
 	expect(bnd.maxZ).toBeCloseTo(1, 3)
 	expect(mesh.faces.length).toBeGreaterThan(0)
 	expect(mesh.vectors.length).toBeGreaterThan(0)
+}
+
+/** Socket frame from the coat-rack example: local (x, y, h) to world. */
+function socketPoint(
+	azimuth: number,
+	tilt: number,
+	down: boolean,
+	r: number,
+	z: number,
+	x: number,
+	y: number,
+	h: number
+) {
+	const c = Math.cos(tilt)
+	const s = Math.sin(tilt)
+	const u = Math.cos(azimuth)
+	const v = Math.sin(azimuth)
+	const radial = r + x * c + h * s
+	return {
+		x: radial * u - y * v,
+		y: radial * v + y * u,
+		z: (down ? -1 : 1) * (z - x * s + h * c),
+	}
+}
+
+interface SocketFrame {
+	azimuth: number
+	tilt: number
+	down: boolean
+	r: number
+	z: number
+}
+
+/** All seven socket frames (top, upper x3, lower x3) for the hub parameters. */
+function hubSocketFrames(depth: number, footDegrees: number) {
+	const footTilt = (footDegrees * Math.PI) / 180
+	const footReach = 13 + 580 * Math.sin(footTilt)
+	const hangerTilt = Math.asin((footReach / 2 - 9 - 22) / (580 + depth))
+	const topR = 22 + depth * Math.sin(hangerTilt)
+	const topZ = 7 + depth * Math.cos(hangerTilt)
+	const bottomR = 13 + depth * Math.sin(footTilt)
+	const bottomZ = 7 + depth * Math.cos(footTilt)
+	const peak = topZ + (topR - 13) * Math.tan(hangerTilt)
+	const step = Math.PI / 6
+	const frames: SocketFrame[] = [{ azimuth: 0, tilt: 0, down: false, r: 0, z: peak }]
+	for (let i = 0; i < 3; i++)
+		frames.push({ azimuth: (4 * i + 2) * step, tilt: hangerTilt, down: false, r: topR, z: topZ })
+	for (let i = 0; i < 3; i++)
+		frames.push({ azimuth: 4 * i * step, tilt: footTilt, down: true, r: bottomR, z: bottomZ })
+	return { frames, footTilt, bottomR, bottomZ }
+}
+
+function minVertexDistance(mesh: AMesh, p: { x: number; y: number; z: number }) {
+	let best = Number.POSITIVE_INFINITY
+	for (const v of mesh.vectors) best = Math.min(best, Math.hypot(v.x - p.x, v.y - p.y, v.z - p.z))
+	return best
 }
 
 describe('real ts-csg WASM booleans (fake op3.tester must not serve)', () => {
@@ -170,6 +227,122 @@ describe('real ts-csg WASM booleans (fake op3.tester must not serve)', () => {
 		} finally {
 			warn.mockRestore()
 			log.mockRestore()
+		}
+	})
+
+	// fix-solid-cut-closure: the coat-rack hub is built pointed and flattened
+	// by subtracting one oversized box whose top face is the sole plane.
+	// The result must be closed (no open edges), lie on/above the cut plane,
+	// and keep its socket geometry, at defaults and parameter extremes.
+	it.each([
+		['default', {}],
+		['min angle/depth', { 'Foot angle from vertical': 25, 'Socket depth': 20 }],
+		['max angle/depth', { 'Foot angle from vertical': 35, 'Socket depth': 30 }],
+	])('hub box truncation is closed (%s)', async (_label, params) => {
+		const depth = (params as Record<string, number>)['Socket depth'] ?? 25
+		const footDegrees = (params as Record<string, number>)['Foot angle from vertical'] ?? 32
+		const tilt = (footDegrees * Math.PI) / 180
+		const flatZ = 7 + depth * Math.cos(tilt) + 13 * Math.sin(tilt)
+		const produced = hangerHub(params as Parameters<typeof hangerHub>[0])
+		const mesh = (await (produced as unknown as { compute(): Promise<AMesh> }).compute()) as AMesh
+		expectClosedHull(mesh)
+		expect(signedVolume(mesh)).toBeGreaterThan(0)
+		const bnd = bounds(mesh)
+		// Sole plane: nothing below it, and the cut faces lie exactly on it.
+		expect(bnd.minZ).toBeCloseTo(-flatZ, 3)
+		// Socket mouths (rim ring) and blind stops (floor centres) preserved:
+		// every socket frame must still have its rim vertices and stop centre.
+		const { frames } = hubSocketFrames(depth, footDegrees)
+		for (const f of frames) {
+			const stop = socketPoint(f.azimuth, f.tilt, f.down, f.r, f.z, 0, 0, -depth)
+			expect(minVertexDistance(mesh, stop), `blind stop ${JSON.stringify(stop)}`).toBeLessThan(0.02)
+			for (const [x, y] of [
+				[11, 0],
+				[0, 11],
+			] as const) {
+				const rim = socketPoint(f.azimuth, f.tilt, f.down, f.r, f.z, x, y, 0)
+				expect(minVertexDistance(mesh, rim), `mouth rim ${JSON.stringify(rim)}`).toBeLessThan(0.02)
+			}
+		}
+		// Cap footprint: the sole triangle from the manual construction —
+		// ridge points where the apex-to-rim edges cross the sole plane.
+		// Cap faces must lie inside it (socket openings the plane crosses
+		// remove some area), cover most of it, and include its corners.
+		const { bottomR, bottomZ } = hubSocketFrames(depth, footDegrees)
+		const step = Math.PI / 6
+		const apexZ = -bottomZ - bottomR * Math.tan(tilt)
+		const ridge = [0, 1, 2].map((i) => {
+			const rimIdx = (4 * i + 2) % 12
+			const yv = 44 * Math.cos((((rimIdx + 2) % 4) - 2) * step)
+			const rim = {
+				x: 44 * Math.cos(rimIdx * step),
+				y: 44 * Math.sin(rimIdx * step),
+				z: -bottomZ - (bottomR - yv) * Math.tan(tilt),
+			}
+			const t = (-flatZ - apexZ) / (rim.z - apexZ)
+			return { x: rim.x * t, y: rim.y * t, z: -flatZ }
+		})
+		for (const rp of ridge)
+			expect(minVertexDistance(mesh, rp), `sole corner ${JSON.stringify(rp)}`).toBeLessThan(0.05)
+		const triArea =
+			Math.abs(
+				(ridge[1].x - ridge[0].x) * (ridge[2].y - ridge[0].y) -
+					(ridge[2].x - ridge[0].x) * (ridge[1].y - ridge[0].y)
+			) / 2
+		let capArea = 0
+		for (const f of mesh.faces) {
+			const [a, b, c] = f.map((i) => mesh.vectors[i])
+			if (
+				Math.abs(a.z + flatZ) < 1e-3 &&
+				Math.abs(b.z + flatZ) < 1e-3 &&
+				Math.abs(c.z + flatZ) < 1e-3
+			) {
+				const ab = [b.x - a.x, b.y - a.y]
+				const ac = [c.x - a.x, c.y - a.y]
+				capArea += Math.abs(ab[0] * ac[1] - ab[1] * ac[0]) / 2
+				// Every cap vertex lies inside the sole triangle.
+				for (const p of [a, b, c]) {
+					const [r0, r1, r2] = ridge
+					const denom = (r1.y - r2.y) * (r0.x - r2.x) + (r2.x - r1.x) * (r0.y - r2.y)
+					const w0 = ((r1.y - r2.y) * (p.x - r2.x) + (r2.x - r1.x) * (p.y - r2.y)) / denom
+					const w1 = ((r2.y - r0.y) * (p.x - r2.x) + (r0.x - r2.x) * (p.y - r2.y)) / denom
+					const w2 = 1 - w0 - w1
+					expect(Math.min(w0, w1, w2)).toBeGreaterThanOrEqual(-1e-3)
+				}
+			}
+		}
+		// Socket cavities crossing the plane remove part of the triangle,
+		// but the cap must cover most of the sole footprint.
+		expect(capArea).toBeLessThan(triArea)
+		expect(capArea).toBeGreaterThan(triArea * 0.5)
+		// Footprint preserved: the hub's 44 mm outer radius survives the cut.
+		expect(Math.max(Math.abs(bnd.minX), Math.abs(bnd.maxX))).toBeCloseTo(44, 3)
+	})
+
+	it('hub with showRods preview transform is closed', async () => {
+		const produced = hangerHub({ 'Show rods': true } as Parameters<typeof hangerHub>[0])
+		const mesh = (await (produced as unknown as { compute(): Promise<AMesh> }).compute()) as AMesh
+		expectClosedHull(mesh)
+		const volume = signedVolume(mesh)
+		expect(volume).toBeGreaterThan(0)
+		// Rods keep their full extent: lower rod ends reach far below the
+		// hub (the pre-fix subtraction truncated them to ~8 mm stubs,
+		// leaving minY at -35 instead of about -504).
+		const bnd = bounds(mesh)
+		expect(bnd.minY).toBeLessThan(-480)
+		expect(volume).toBeGreaterThan(1_250_000)
+		const { frames } = hubSocketFrames(25, 32)
+		const rotZ = Math.PI / 10
+		for (const f of frames) {
+			const end = socketPoint(f.azimuth, f.tilt, f.down, f.r, f.z, 0, 0, 580 - 25)
+			const x1 = end.x * Math.cos(rotZ) - end.y * Math.sin(rotZ)
+			const y1 = end.x * Math.sin(rotZ) + end.y * Math.cos(rotZ)
+			// rotateX(-PI/2): (x, y, z) -> (x, z, -y)
+			const transformed = { x: x1, y: end.z, z: -y1 }
+			expect(
+				minVertexDistance(mesh, transformed),
+				`rod end ${JSON.stringify(transformed)}`
+			).toBeLessThan(0.1)
 		}
 	})
 

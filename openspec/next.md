@@ -1,4 +1,3 @@
-1. fix-solid-cut-closure
 2. fix-boolean-closure-regressions
 3. fix-packaged-cli-mesh-repair
 4. add-geometry-benchmarks

@@ -8,7 +8,7 @@ Modeling additions should help human authors and coding agents express design in
 
 | Gap | Status |
 |---|---|
-| A box subtraction that flattens the coat-rack hub produced 60 open edges in the default export. | [Planned](../openspec/changes/fix-solid-cut-closure/proposal.md) |
+| A box subtraction that flattens the coat-rack hub produced 60 open edges in the default export. | Fixed: single-plane truncations derive the cap from the retained surface's boundary; the hub example now uses the verified box cut. Intersection and disconnected cutters remain open below. [fix-solid-cut-closure](../openspec/changes/fix-solid-cut-closure/proposal.md) |
 | The four-cylinder disconnected cutter leaves open edges in the plate. Intersecting the coat-rack hub with a box also leaves open edges. | [Planned](../openspec/changes/fix-boolean-closure-regressions/proposal.md) |
 | Planar mesh repair can fail in the bundled CLI when invoking Earcut. | [Planned](../openspec/changes/fix-packaged-cli-mesh-repair/proposal.md) |
 | Triangulation robustness for complex concave polygons, nested holes, self-intersections, and nearly degenerate triangles. | Unplanned |
