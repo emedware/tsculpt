@@ -193,11 +193,14 @@ The UI components at [`src/client/components/Parameter.vue`](../src/client/compo
 
 ### Missing Control Parameters
 
-Only `grain` is available as a global generation parameter ([`src/core/globals.ts`](../src/core/globals.ts)). Missing user-facing controls:
-- `tolerance` — chordal deviation for curve approximation (deferred: `grain` currently covers chordal approximation; a separate control needs a design decision)
-- `angleTolerance` — maximum angle between adjacent faces (deferred: needs tessellation algorithm support)
-- `maxEdgeLength` — cap on edge length in tessellation — 📋 planned in [`10-add-control-parameters`](../openspec/changes/10-add-control-parameters/proposal.md) (operation order 10)
-- `minEdgeLength` — prevent degenerate edges (deferred: needs tessellation algorithm support)
+Available global generation parameters ([`src/core/globals.ts`](../src/core/globals.ts)):
+- `grain` — the chordal tolerance control (smallest straight-line approximation for curves)
+- `maxEdgeLength` — cap on edge length in tessellation — ✅ implemented (order 10, [`10-add-control-parameters`](../openspec/changes/10-add-control-parameters/proposal.md)): global `generation.maxEdgeLength` (default 0 = disabled; non-positive/non-finite treated as disabled) bounds adaptive `extrude()` sampling when `sampling.maxSegmentLength` is not provided, refining uniform samples (including closed/curved paths) so consecutive sampled path origins stay within the cap; otherwise the legacy `grain` sample count is preserved; exposed in the parameters panel via `globalsConfig` (`Decimal`, args `[0, 100]`)
+
+Remaining deferred controls:
+- `tolerance` — chordal deviation for curve approximation (deferred: `grain` already covers chordal approximation; a separate overlapping control needs a design decision)
+- `angleTolerance` — maximum angle between adjacent faces (deferred: needs new tessellation algorithm support)
+- `minEdgeLength` — prevent degenerate edges (deferred: needs new tessellation algorithm support)
 
 ---
 

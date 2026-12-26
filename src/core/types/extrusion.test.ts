@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { withGlobals } from '../globals'
 import { lerp } from '../math'
 import { circle, square } from '../shapes'
 import { v2, v3 } from './builders'
@@ -94,6 +95,126 @@ describe('Extrusion Orientation', () => {
 
 		expect(mesh.vectors.length).toBeGreaterThan(0)
 		expect(mesh.faces.length).toBeGreaterThan(0)
+	})
+
+	it('uses positive generation.maxEdgeLength as adaptive cap (path length 1, cap 0.25 => at least 4 segments)', async () => {
+		const mesh = await withGlobals(
+			() =>
+				extrude({
+					path: linearPath,
+					contour: squareContour,
+					sampling: { type: 'adaptive' },
+					caps: false,
+				}),
+			{ grain: 0.5, maxEdgeLength: 0.25 }
+		)
+		// square has 4 vertices per ring; >=4 segments needs >=5 samples => at least 20 vectors
+		expect(mesh.vectors.length).toBe(20)
+	})
+
+	it('enforces maxEdgeLength along a curved path', async () => {
+		const quarterCirclePath: PathFn = (t) => {
+			const angle = (t * Math.PI) / 2
+			return {
+				o: v3(Math.cos(angle) * 0.5, Math.sin(angle) * 0.5, 0),
+				x: v3(1, 0, 0),
+				y: v3(0, 1, 0),
+			}
+		}
+		const mesh = await withGlobals(
+			() =>
+				extrude({
+					path: quarterCirclePath,
+					contour: squareContour,
+					sampling: { type: 'adaptive' },
+					caps: false,
+				}),
+			{ grain: 0.5, maxEdgeLength: 0.25 }
+		)
+		// Endpoint distance only needs 4 samples, but its chords exceed 0.25;
+		// refinement yields 5 samples * 4 vertices.
+		expect(mesh.vectors.length).toBe(20)
+	})
+
+	it('handles closed paths with positive maxEdgeLength when endpoints coincide', async () => {
+		const circlePath: PathFn = (t) => {
+			const angle = t * 2 * Math.PI
+			return {
+				o: v3(Math.cos(angle) * 0.5, Math.sin(angle) * 0.5, 0),
+				x: v3(1, 0, 0),
+				y: v3(0, 1, 0),
+			}
+		}
+		const mesh = await withGlobals(
+			() =>
+				extrude({
+					path: circlePath,
+					contour: squareContour,
+					sampling: { type: 'adaptive' },
+					caps: false,
+				}),
+			{ grain: 0.5, maxEdgeLength: 0.5 }
+		)
+		// 7 segments around the 0.5-radius circle; the coincident closing ring dedupes.
+		expect(mesh.vectors.length).toBe(28)
+	})
+
+	it('explicit sampling.maxSegmentLength takes precedence over generation.maxEdgeLength', async () => {
+		const mesh = await withGlobals(
+			() =>
+				extrude({
+					path: linearPath,
+					contour: squareContour,
+					sampling: { type: 'adaptive', maxSegmentLength: 0.1 },
+					caps: false,
+				}),
+			{ grain: 0.5, maxEdgeLength: 0.25 }
+		)
+		// Legacy explicit maxSegmentLength count: ceil(1/0.1)=10 samples * 4 vertices
+		expect(mesh.vectors.length).toBe(40)
+	})
+
+	it('disabled maxEdgeLength (0 or invalid) preserves legacy grain behavior', async () => {
+		for (const maxEdgeLength of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+			const mesh = await withGlobals(
+				() =>
+					extrude({
+						path: linearPath,
+						contour: squareContour,
+						sampling: { type: 'adaptive' },
+						caps: false,
+					}),
+				{ grain: 0.5, maxEdgeLength }
+			)
+			// Legacy grain count: ceil(1/grain 0.5)=2 samples * 4 vertices
+			expect(mesh.vectors.length).toBe(8)
+		}
+	})
+
+	it('preserves legacy two-ring output for default grain-only adaptive sampling', async () => {
+		const mesh = await extrude({
+			path: linearPath,
+			contour: squareContour,
+			sampling: { type: 'adaptive' },
+			caps: false,
+		})
+		// Path length 1 with default grain 0.5 previously produced 2 rings (8 vectors).
+		expect(mesh.vectors.length).toBe(8)
+	})
+
+	it('uses default grain for partial withGlobals overrides that only set maxEdgeLength', async () => {
+		const mesh = await withGlobals(
+			() =>
+				extrude({
+					path: linearPath,
+					contour: squareContour,
+					sampling: { type: 'adaptive' },
+					caps: false,
+				}),
+			{ maxEdgeLength: 0 }
+		)
+		// default grain 0.5 => legacy ceil(1/0.5)=2 samples * 4 vertices
+		expect(mesh.vectors.length).toBe(8)
 	})
 
 	it('should handle custom range', async () => {

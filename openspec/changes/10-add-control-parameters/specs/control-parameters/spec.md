@@ -8,7 +8,7 @@ Expose global generation controls beyond grain, starting with a maximum edge len
 
 ### Requirement: Global maximum edge length
 
-`GenerationParameters` SHALL include `maxEdgeLength` with default 0 (disabled) exposed through the generation parameter configuration; positive finite values SHALL bound adaptive extrusion sampling and non-positive or non-finite values SHALL be treated as disabled.
+`GenerationParameters` SHALL include `maxEdgeLength` with default 0 (disabled) exposed through the generation parameter configuration; positive finite values SHALL bound consecutive sampled path origins in adaptive extrusion sampling (including curved and closed paths) and non-positive or non-finite values SHALL be treated as disabled.
 
 #### Scenario: Default configuration
 
@@ -27,22 +27,27 @@ Expose global generation controls beyond grain, starting with a maximum edge len
 
 ### Requirement: Adaptive extrusion sampling cap
 
-When extrusion sampling is adaptive and `maxSegmentLength` is omitted, `extrude()` SHALL use `generation.maxEdgeLength` when positive and otherwise `generation.grain`; an explicit `sampling.maxSegmentLength` SHALL take precedence.
+When extrusion sampling is adaptive, `extrude()` SHALL resolve the segment length from an explicit `sampling.maxSegmentLength`, then positive `generation.maxEdgeLength`, then `generation.grain`. When `maxEdgeLength` is the active control, the uniform sample count SHALL be chosen and refined so consecutive sampled path origins are no farther apart than `maxEdgeLength`, including for curved, unevenly parameterized and closed paths. When `maxSegmentLength` or `grain` is the active control, the legacy sample count SHALL be preserved.
 
 #### Scenario: Global cap drives sample count
 
 - **WHEN** an extrusion uses adaptive sampling without `maxSegmentLength` and `maxEdgeLength` is 0.25 for a path of length 1
 - **THEN** the path is sampled into at least 4 segments
 
+#### Scenario: Curved or closed path respects cap
+
+- **WHEN** an extrusion uses adaptive sampling with a positive `maxEdgeLength` on a curved or closed path
+- **THEN** consecutive sampled path origins are no farther apart than `maxEdgeLength`
+
 #### Scenario: Explicit sampling override
 
 - **WHEN** `sampling.maxSegmentLength` is provided alongside a different global `maxEdgeLength`
-- **THEN** the explicit `maxSegmentLength` determines the sample count
+- **THEN** the explicit `maxSegmentLength` determines the sample count using the legacy calculation
 
 #### Scenario: Disabled control preserves grain behavior
 
 - **WHEN** `maxEdgeLength` is 0
-- **THEN** adaptive sampling uses `generation.grain` as before and existing extrusion tests pass unchanged
+- **THEN** adaptive sampling uses `generation.grain` as before, a straight path of length 1 with `grain: 0.5` produces the legacy two-ring sample count, and existing extrusion tests pass unchanged
 
 ### Requirement: Parameter configuration visibility
 

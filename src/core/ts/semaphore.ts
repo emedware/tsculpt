@@ -17,9 +17,13 @@ export class Semaphore {
 	}
 
 	release() {
-		this.count++
-		if (this.queue.length > 0) {
-			this.queue.shift()?.()
+		const next = this.queue.shift()
+		if (next) {
+			// Hand the permit directly to the queued caller; another caller must
+			// not be able to acquire it in between.
+			next()
+		} else {
+			this.count++
 		}
 	}
 	execute<T>(fn: () => MaybePromise<T>): Promise<T> {

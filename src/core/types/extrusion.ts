@@ -29,7 +29,7 @@ export type ContourFn = (t: number) => ContourBase
  */
 export type SamplingMode =
 	| { type: 'count'; samples: number }
-	| { type: 'adaptive'; maxSegmentLength?: number } // defaults to generation.grain
+	| { type: 'adaptive'; maxSegmentLength?: number } // defaults to positive generation.maxEdgeLength, then generation.grain
 /**
  * Generic parametric extrusion specification.
  *
@@ -50,6 +50,64 @@ export interface ExtrusionSpec {
 	caps?: boolean // default: true
 }
 
+/**
+ * Returns the first positive finite number among the given values.
+ */
+function positiveFinite(value: unknown): number | undefined {
+	return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined
+}
+
+/**
+ * Chooses a uniform sample count for a path so consecutive sampled path origins
+ * stay within maxEdgeLength. Probes the path when the endpoints coincide
+ * (closed paths) and refines the count when curvature or uneven parameterization
+ * makes uniform sampling exceed the cap.
+ */
+function sampleCountForMaxEdgeLength(
+	path: PathFn,
+	range: { start: number; end: number },
+	maxEdgeLength: number
+): number {
+	const start = path(range.start).o
+	const end = path(range.end).o
+	const endpointDistance = end.sub(start).size
+	let segments = Math.ceil(endpointDistance / maxEdgeLength)
+	if (endpointDistance < maxEdgeLength || !Number.isFinite(segments) || segments < 1) {
+		// Coincident or near-coincident endpoints (for example a closed path)
+		// hide the path length from the endpoint distance: probe the path to
+		// estimate its length before choosing the segment count.
+		const probeCount = 32
+		let length = 0
+		let previous = start
+		for (let i = 1; i <= probeCount; i++) {
+			const point = path(lerp(range.start, range.end, i / probeCount)).o
+			length += point.sub(previous).size
+			previous = point
+		}
+		segments = Math.ceil(length / maxEdgeLength)
+	}
+	let samples = Math.max(2, segments + 1)
+	const maxSamples = 1_000_000
+	for (let attempt = 0; attempt < 16 && samples <= maxSamples; attempt++) {
+		let maxChord = 0
+		let previous = start
+		for (let i = 1; i < samples; i++) {
+			const point = path(lerp(range.start, range.end, i / (samples - 1))).o
+			const chord = point.sub(previous).size
+			if (chord > maxChord) maxChord = chord
+			previous = point
+		}
+		if (maxChord <= maxEdgeLength) break
+		const next = Math.ceil(((samples - 1) * maxChord) / maxEdgeLength) + 1
+		if (next > maxSamples) {
+			samples = maxSamples
+			break
+		}
+		samples = next
+	}
+	return samples
+}
+
 export async function extrude(spec: ExtrusionSpec): Promise<MeshBase> {
 	const {
 		path,
@@ -60,13 +118,23 @@ export async function extrude(spec: ExtrusionSpec): Promise<MeshBase> {
 	} = spec
 
 	// Determine number of path samples
-	const pathSamples =
-		sampling.type === 'count'
-			? sampling.samples
-			: Math.ceil(
-					path(range.end).o.sub(path(range.start).o).size /
-						(sampling.maxSegmentLength || generation.grain)
-				)
+	let pathSamples: number
+	if (sampling.type === 'count') {
+		pathSamples = sampling.samples
+	} else {
+		const endpointDistance = path(range.end).o.sub(path(range.start).o).size
+		const explicitMaxSegmentLength = positiveFinite(sampling.maxSegmentLength)
+		const globalMaxEdgeLength = positiveFinite(generation.maxEdgeLength)
+		if (explicitMaxSegmentLength !== undefined) {
+			// Preserve the legacy sampling count for an explicit maxSegmentLength.
+			pathSamples = Math.ceil(endpointDistance / explicitMaxSegmentLength)
+		} else if (globalMaxEdgeLength !== undefined) {
+			pathSamples = sampleCountForMaxEdgeLength(path, range, globalMaxEdgeLength)
+		} else {
+			// Preserve the legacy grain-only sampling count.
+			pathSamples = Math.ceil(endpointDistance / generation.grain)
+		}
+	}
 	if (pathSamples < 2) {
 		throw new Error('Path must have at least 2 samples')
 	}

@@ -35,7 +35,7 @@ describe('async helpers', () => {
 
 		const grain = await withGlobals(() => resolveComputable(computation), { grain: 0.125 })
 		expect(grain).toBe(0.125)
-		expect(generation.grain).toBe(0.125)
+		expect(generation.grain).toBe(previousGrain)
 		generation.grain = previousGrain
 	})
 })
