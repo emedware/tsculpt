@@ -32,7 +32,7 @@ Round polygon and contour corners with Chaikin corner cutting while keeping clos
 
 ### Requirement: Contour smoothing
 
-`AContour.smooth(iterations)` SHALL smooth every shape's outer polygon and every hole, preserving shape count, hole count and winding (outer CCW, holes CW) so triangulation remains valid.
+`AContour.smooth(iterations)` SHALL smooth every shape's outer polygon and every hole, preserving shape count, hole count and winding (outer CCW, holes CW) so triangulation remains valid. If a shape's smoothed rings would move a hole outside its smoothed outer polygon, that shape SHALL keep copies of its source rings so hole containment is preserved.
 
 #### Scenario: Smooth a square contour
 
@@ -43,6 +43,11 @@ Round polygon and contour corners with Chaikin corner cutting while keeping clos
 
 - **WHEN** an annulus contour (outer polygon plus hole) is smoothed
 - **THEN** both rings are smoothed, the hole remains inside the outer polygon and triangulation succeeds
+
+#### Scenario: Smoothing that would break hole containment
+
+- **WHEN** a 10×10 square contour with a hole at its `(0.1, 0.1)` corner is smoothed once (the corner cut would expose the hole)
+- **THEN** the result has one shape with copies of the source outer and hole rings, the hole stays inside the outer polygon and triangulation succeeds
 
 ### Requirement: Invalid iteration counts
 

@@ -395,6 +395,23 @@ describe('mesh mirroring', () => {
 		expect(twice.faces).toEqual(cube.faces)
 	})
 
+	it('keeps the face after an oblique reflection that requantizes two vertices together', () => {
+		// Both vertices are exact epsilon-grid points; reflecting across normal
+		// (2, 3, 4) lands them in the same epsilon cell. Building the result
+		// through the welding `Mesh` constructor merged them and dropped the
+		// triangle as degenerate.
+		const eps = 1e-6
+		const triangle = new Mesh(
+			[[0, 1, 2]],
+			[v3(-2 * eps, eps, -2 * eps), v3(-2 * eps, 2 * eps, -2 * eps), v3(1, 0, 0)]
+		)
+		const mirrored = triangle.mirror(v3(2, 3, 4))
+
+		expect(mirrored.vectors).toHaveLength(3)
+		expect(mirrored.faces).toHaveLength(1)
+		expect(mirrored.faces[0]).toEqual([0, 2, 1])
+	})
+
 	it('rejects zero and non-finite normals', () => {
 		const cube = box({})
 		expect(() => cube.mirror(v3(0, 0, 0))).toThrowError(/mirror normal/i)
@@ -503,6 +520,18 @@ describe('mesh array patterns', () => {
 		const cube = box({})
 		const merged = cube.gridArray([2, 2, 1], [5, 5, 0], { mode: 'merge' }) as AMesh
 		expect(merged.faces.length).toBe(4 * cube.faces.length)
+	})
+
+	it("mode 'merge' keeps copies' vertex indices separate when copies touch", () => {
+		const triangle = new Mesh([[0, 1, 2]], [v3(0, 0, 0), v3(1, 0, 0), v3(0, 1, 0)])
+		// The copy at +x shares the vertex (1, 0, 0) with the source.
+		const merged = triangle.linearArray(2, v3(1, 0, 0), { mode: 'merge' }) as AMesh
+
+		expect(merged.faces).toEqual([
+			[0, 1, 2],
+			[3, 4, 5],
+		])
+		expect(merged.vectors).toHaveLength(6)
 	})
 
 	it('rejects invalid counts and non-finite steps', () => {

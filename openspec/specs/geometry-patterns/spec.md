@@ -60,7 +60,7 @@ Provide linear, grid and circular duplication for meshes and contours so repeate
 
 ### Requirement: Mesh combine modes
 
-Mesh patterns SHALL combine copies with boolean union by default and SHALL support `mode: 'merge'` to concatenate all copies into one mesh without boolean operations, with valid vertex indices and face count equal to `count × sourceFaceCount` for non-overlapping copies.
+Mesh patterns SHALL combine copies with boolean union by default and SHALL support `mode: 'merge'` to concatenate all copies into one mesh without boolean operations, with valid vertex indices and face count equal to `count × sourceFaceCount` for non-overlapping copies. Each copy SHALL keep its own vertex indices (no cross-copy vertex welding), so vertex count equals `count × sourceVertexCount` even when copies touch.
 
 #### Scenario: Union mode merges touching copies
 
@@ -71,6 +71,11 @@ Mesh patterns SHALL combine copies with boolean union by default and SHALL suppo
 
 - **WHEN** three disjoint boxes are arrayed with `mode: 'merge'`
 - **THEN** the result has three times the source face count and no boolean backend is invoked
+
+#### Scenario: Merge mode keeps touching copies' indices separate
+
+- **WHEN** two copies of a one-triangle mesh that touch at a single vertex are merged
+- **THEN** the result has six vertices and two faces, the second face indexing vertices 3–5
 
 ### Requirement: Contour patterns
 

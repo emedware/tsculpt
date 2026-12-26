@@ -5,7 +5,13 @@ import { Contour } from './types/contour'
 export type CurvePoint = Vector2 | { x: number; y: number } | readonly [number, number]
 
 export type CurveOptions = {
-	/** Total number of sampled segments. Defaults to a grain-based estimate. */
+	/**
+	 * Total number of sampled segments. Defaults to a grain-based estimate.
+	 * `catmullRom` interpolates every control point, so it requires at least
+	 * one segment per span and rejects smaller explicit counts; `bezier` and
+	 * `bspline` accept any positive integer and sample the whole curve with
+	 * exactly that many segments.
+	 */
 	segments?: number
 	/** Form a closed loop (supported by catmullRom and bspline). */
 	closed?: boolean
@@ -63,9 +69,13 @@ function defaultSegments(pts: Pt[], closed: boolean, fn: string): number {
 	return Math.max(2, Math.ceil(polygonLength(pts, closed) / grain))
 }
 
-/** Distribute `total` segment steps as evenly as possible across `spans` spans (>=1 each when total>=spans). */
+/**
+ * Distribute `total` segment steps as evenly as possible across `spans`
+ * spans, at least one per span. Callers guarantee `total >= spans` (e.g.
+ * `catmullRom` rejects smaller explicit counts instead of silently raising
+ * them, which would exceed the requested segment total).
+ */
 function distribute(total: number, spans: number): number[] {
-	if (total < spans) return Array.from({ length: spans }, () => 1)
 	const base = Math.floor(total / spans)
 	const remainder = total - base * spans
 	return Array.from({ length: spans }, (_, i) => base + (i < remainder ? 1 : 0))
@@ -180,13 +190,20 @@ export function catmullRom(points: readonly CurvePoint[], options: CurveOptions 
 	if (!closed && pts.length < 2)
 		throw new Error(`catmullRom requires at least 2 points, received ${pts.length}`)
 	checkConsecutiveDuplicates(pts, fn, closed)
-	const total = validateSegments(options.segments, fn) ?? defaultSegments(pts, closed, fn)
+	const spans = closed ? pts.length : pts.length - 1
+	const requested = validateSegments(options.segments, fn)
+	// Catmull-Rom passes through every control point, so each span must be
+	// sampled at least once. Reject a smaller explicit count rather than
+	// silently raising it (which would exceed the requested total).
+	if (requested !== undefined && requested < spans)
+		throw new Error(
+			`${fn}: segments must be at least ${spans} (one per span) for ${pts.length} control points, received ${requested}`
+		)
+	const total = requested ?? Math.max(spans, defaultSegments(pts, closed, fn))
 
 	let ext: Pt[]
-	let spans: number
 	if (closed) {
 		ext = pts
-		spans = pts.length
 	} else {
 		// Reflected phantom endpoints avoid zero-length knot intervals of naive duplication.
 		const firstPhantom = { x: 2 * pts[0].x - pts[1].x, y: 2 * pts[0].y - pts[1].y }
@@ -194,7 +211,6 @@ export function catmullRom(points: readonly CurvePoint[], options: CurveOptions 
 		const prev = pts[pts.length - 2]
 		const lastPhantom = { x: 2 * last.x - prev.x, y: 2 * last.y - prev.y }
 		ext = [firstPhantom, ...pts, lastPhantom]
-		spans = pts.length - 1
 	}
 	const steps = distribute(total, spans)
 	const get = (i: number): Pt => {
@@ -280,15 +296,21 @@ export function bspline(points: readonly CurvePoint[], options: CurveOptions = {
 		throw new Error(`bspline requires at least 3 points in closed mode, received ${pts.length}`)
 	if (!closed && pts.length < 4)
 		throw new Error(`bspline requires at least 4 points in open mode, received ${pts.length}`)
-	const total = validateSegments(options.segments, fn) ?? defaultSegments(pts, closed, fn)
+	const requested = validateSegments(options.segments, fn)
 
+	// Sampling runs over the whole parameter domain in `total` equal steps,
+	// independent of the knot-span count: the curve is defined over the
+	// entire domain, so any positive `segments` count is honoured exactly
+	// (no span has to be visited at an interior knot).
 	if (closed) {
 		checkConsecutiveDuplicates(pts, fn, true)
 		const spans = pts.length
-		const steps = distribute(total, spans)
+		const total = requested ?? Math.max(spans, defaultSegments(pts, true, fn))
 		const sampled: Pt[] = []
-		for (let s = 0; s < spans; s++) {
-			for (let j = 0; j < steps[s]; j++) sampled.push(periodicBsplineAt(pts, s, j / steps[s]))
+		for (let i = 0; i < total; i++) {
+			const u = (i * spans) / total
+			const span = Math.floor(u)
+			sampled.push(periodicBsplineAt(pts, span, u - span))
 		}
 		return toContour(dedupeConsecutive(sampled, true))
 	}
@@ -296,15 +318,19 @@ export function bspline(points: readonly CurvePoint[], options: CurveOptions = {
 	const knots = clampedKnots(pts.length)
 	const spans = pts.length - 3
 	const domainMax = spans // last knot value
-	const steps = distribute(total, spans)
+	const total = requested ?? Math.max(spans, defaultSegments(pts, false, fn))
 	const sampled: Pt[] = []
-	for (let s = 0; s < spans; s++) {
-		for (let j = 0; j < steps[s]; j++) {
-			const u = s + j / steps[s]
-			const p = j === 0 && s === 0 ? { ...pts[0] } : deBoor(pts, knots, 3, Math.min(u, domainMax))
-			sampled.push(p)
+	for (let i = 0; i <= total; i++) {
+		if (i === 0) {
+			sampled.push({ ...pts[0] })
+			continue
 		}
+		if (i === total) {
+			sampled.push({ ...pts[pts.length - 1] })
+			continue
+		}
+		const u = Math.min((i * domainMax) / total, domainMax)
+		sampled.push(deBoor(pts, knots, 3, u))
 	}
-	sampled.push({ ...pts[pts.length - 1] })
 	return toContour(dedupeConsecutive(sampled, false))
 }

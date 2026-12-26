@@ -8,7 +8,7 @@ Reflect 2D contours and 3D meshes across a plane or line while keeping the resul
 
 ### Requirement: Mesh mirroring
 
-`AMesh.mirror(normal, origin?)` SHALL reflect every vertex across the plane through `origin` (default origin) with the given `normal`, preserve distances, and restore face winding so mirrored closed solids stay outward-facing.
+`AMesh.mirror(normal, origin?)` SHALL reflect every vertex across the plane through `origin` (default origin) with the given `normal`, preserve distances and vertex/face counts, and restore face winding so mirrored closed solids stay outward-facing.
 
 #### Scenario: Mirror a solid across a coordinate plane
 
@@ -29,6 +29,11 @@ Reflect 2D contours and 3D meshes across a plane or line while keeping the resul
 
 - **WHEN** a closed solid is mirrored
 - **THEN** face winding is reversed relative to the reflection and `analyze()` reports consistent orientation and positive signed volume
+
+#### Scenario: Oblique reflection keeps every face
+
+- **WHEN** a triangle whose vertices lie on the epsilon grid is mirrored across an oblique plane that maps two reflected vertices into the same epsilon cell
+- **THEN** the mirrored mesh still has three vertices and its single face
 
 ### Requirement: Axis-aligned mesh mirrors
 

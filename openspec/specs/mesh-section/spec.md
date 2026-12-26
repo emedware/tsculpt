@@ -41,7 +41,7 @@ Closed loops contained within another loop SHALL become holes of the enclosing s
 
 ### Requirement: Degenerate and open input
 
-A zero-length or non-finite plane normal SHALL throw; coplanar faces SHALL NOT emit degenerate segments; open chains from non-watertight meshes SHALL be omitted without throwing; the result SHALL contain no NaN vertices and every loop SHALL have at least 3 vertices.
+A zero-length or non-finite plane normal SHALL throw; coplanar faces SHALL NOT emit degenerate segments; open chains from non-watertight meshes SHALL be omitted without throwing; the result SHALL contain no NaN vertices and every loop SHALL have at least 3 vertices. Sectioning SHALL terminate for any finite plane origin, including origins far from the mesh.
 
 #### Scenario: Open mesh
 
@@ -52,6 +52,11 @@ A zero-length or non-finite plane normal SHALL throw; coplanar faces SHALL NOT e
 
 - **WHEN** `section(v3(0, 0, 0))` is called
 - **THEN** a descriptive error is thrown
+
+#### Scenario: Far finite origin
+
+- **WHEN** a triangle crossing the section plane is sectioned with a finite origin far from the mesh (for example `x = 1e20`)
+- **THEN** the call terminates and every returned vertex is finite
 
 #### Scenario: Plane coincident with a face
 

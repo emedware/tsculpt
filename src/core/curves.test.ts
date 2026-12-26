@@ -80,6 +80,15 @@ describe('catmullRom', () => {
 			expect(p.some((v) => Math.abs(v.x - q.x) < 1e-9 && Math.abs(v.y - q.y) < 1e-9)).toBe(true)
 		}
 	})
+	it('requires at least one segment per span for explicit counts', () => {
+		// 4 control points: 3 open spans, 4 closed spans.
+		expect(() => catmullRomBase(pts, { segments: 2 })).toThrow(/at least 3/)
+		expect(() => catmullRomBase(pts, { closed: true, segments: 3 })).toThrow(/at least 4/)
+		// The minimum itself is honored exactly: segments = vertices - 1 open.
+		expect(polygonOf(catmullRomBase(pts, { segments: 3 })).length).toBe(4)
+		expect(polygonOf(catmullRomBase(pts, { closed: true, segments: 4 })).length).toBe(4)
+	})
+
 	it('throws on too few / duplicate / non-finite / bad segments', () => {
 		expect(() => catmullRomBase([v2(0, 0)])).toThrow(/at least 2/)
 		expect(() => catmullRomBase(pts.slice(0, 2), { closed: true })).toThrow(/at least 3/)
@@ -110,6 +119,19 @@ describe('bspline', () => {
 			expect(v.y).toBeCloseTo(v.x, 9)
 		}
 	})
+	it('honours explicit segment counts below the span count', () => {
+		// 5 control points give 2 open spans, yet `segments` must be exact:
+		// an open curve with `segments: 1` is a single segment (2 vertices).
+		const one = polygonOf(bsplineBase(pts, { segments: 1 }))
+		expect(one.length).toBe(2)
+		closeToPt(one[0], 0, 0)
+		closeToPt(one[1], 4, 0)
+		expect(polygonOf(bsplineBase(pts, { segments: 2 })).length).toBe(3)
+		expect(polygonOf(bsplineBase(pts, { segments: 3 })).length).toBe(4)
+		// Closed curves have `segments` vertices (one per segment).
+		expect(polygonOf(bsplineBase(pts, { closed: true, segments: 2 })).length).toBe(2)
+	})
+
 	it('throws on too few points / bad segments / non-finite', () => {
 		expect(() => bsplineBase(pts.slice(0, 3))).toThrow(/at least 4/)
 		expect(() => bsplineBase(pts.slice(0, 2), { closed: true })).toThrow(/at least 3/)

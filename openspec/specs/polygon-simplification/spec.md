@@ -46,12 +46,17 @@ Simplification SHALL treat the polygon as a closed ring, keeping a deterministic
 
 ### Requirement: Contour simplification
 
-`AContour.simplify(tolerance)` SHALL simplify every shape's outer polygon and holes, preserving shape count, hole count and winding so triangulation and boolean operations remain valid.
+`AContour.simplify(tolerance)` SHALL simplify every shape's outer polygon and holes, preserving shape count, hole count and winding so triangulation and boolean operations remain valid. If simplification would move a hole outside its simplified outer polygon (for example, it removed a shallow protrusion holding the hole), that shape SHALL keep copies of its source rings.
 
 #### Scenario: Simplify an annulus
 
 - **WHEN** an annulus contour is simplified with a tolerance below the wall thickness
 - **THEN** outer and hole rings are simplified, the hole remains inside and triangulation succeeds
+
+#### Scenario: Simplification that would break hole containment
+
+- **WHEN** a shallow protrusion holding a hole is simplified away
+- **THEN** the shape keeps copies of its source rings, the hole stays inside the outer polygon and triangulation succeeds
 
 ### Requirement: Computed simplification access
 

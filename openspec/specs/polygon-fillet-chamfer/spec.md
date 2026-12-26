@@ -61,7 +61,7 @@ Round or bevel polygon and contour corners with tangent arcs or straight cuts wh
 
 ### Requirement: Contour fillet and chamfer
 
-`AContour.fillet(...)` and `AContour.chamfer(...)` SHALL apply to every shape's outer polygon and holes, preserving shape count, hole count and winding so triangulation remains valid.
+`AContour.fillet(...)` and `AContour.chamfer(...)` SHALL apply to every shape's outer polygon and holes, preserving shape count, hole count and winding so triangulation remains valid. If a shape's treated rings would move a hole outside its treated outer polygon, that shape SHALL keep copies of its source rings.
 
 #### Scenario: Fillet a contour
 
@@ -72,6 +72,11 @@ Round or bevel polygon and contour corners with tangent arcs or straight cuts wh
 
 - **WHEN** an annulus contour is chamfered
 - **THEN** outer and hole rings are chamfered, the hole remains inside and triangulation succeeds
+
+#### Scenario: Corner treatment that would break hole containment
+
+- **WHEN** a 10×10 square contour with a hole at its `(0.1, 0.1)` corner is chamfered with distance 2 or filleted with radius 2
+- **THEN** the shape keeps copies of its source rings, the hole stays inside the outer polygon and triangulation succeeds
 
 ### Requirement: Computed corner treatment access
 

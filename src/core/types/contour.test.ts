@@ -440,6 +440,27 @@ describe('Contour smoothing', () => {
 		expect((await smoothed.triangulate()).length).toBeGreaterThan(0)
 	})
 
+	it('keeps the source rings when smoothing would cut through the wall around a hole', async () => {
+		// 10×10 square with a hole tucked into the (0.1, 0.1) corner: one
+		// Chaikin pass cuts that corner away, so the hole would escape.
+		const outer = new Polygon(v2(0, 0), v2(10, 0), v2(10, 10), v2(0, 10))
+		const hole = new Polygon(v2(0.1, 0.1), v2(0.1, 0.3), v2(0.3, 0.3), v2(0.3, 0.1)) // CW
+		expect(signedArea(hole)).toBeLessThan(0)
+		const contour = new Contour(new Shape(outer, [hole]))
+
+		const smoothed = contour.smooth(1)
+		expect(smoothed.length).toBe(1)
+		expect(smoothed[0].holes).toHaveLength(1)
+		const smoothedOuter = smoothed[0].polygon as Polygon
+		const smoothedHole = smoothed[0].holes[0] as Polygon
+		// The transformed rings would leave the hole outside the outer ring,
+		// so the shape falls back to copies of its original rings.
+		expect(smoothedOuter.length).toBe(4)
+		expect(smoothedHole.length).toBe(4)
+		for (const v of smoothedHole.array) expect(isStrictlyInside(v, smoothedOuter)).toBe(true)
+		expect((await smoothed.triangulate()).length).toBeGreaterThan(0)
+	})
+
 	it('does not mutate the source contour', () => {
 		const contour = square({ size: 2 })
 		const before = contour.flatPolygons.map((p) => p.array.map((v) => [v.x, v.y]))
@@ -610,6 +631,34 @@ describe('Contour simplification', () => {
 		expect(signedArea(outerS)).toBeGreaterThan(0)
 		expect(signedArea(holeS)).toBeLessThan(0)
 		for (const v of holeS.array) expect(isStrictlyInside(v, outerS)).toBe(true)
+		expect((await simplified.triangulate()).length).toBeGreaterThan(0)
+	})
+
+	it('keeps the source rings when simplification would remove the protrusion around a hole', async () => {
+		// Shallow 0.2-high bump on the top edge holds a small hole; a
+		// tolerance of 0.5 removes the bump apex, leaving the hole outside.
+		const outer = new Polygon(
+			v2(0, 0),
+			v2(10, 0),
+			v2(10, 10),
+			v2(6, 10),
+			v2(5, 10.2),
+			v2(4, 10),
+			v2(0, 10)
+		)
+		const hole = new Polygon(v2(4.95, 10.05), v2(4.95, 10.15), v2(5.05, 10.15), v2(5.05, 10.05)) // CW
+		expect(signedArea(hole)).toBeLessThan(0)
+		const contour = new Contour(new Shape(outer, [hole]))
+
+		const simplified = contour.simplify(0.5)
+		expect(simplified.length).toBe(1)
+		expect(simplified[0].holes).toHaveLength(1)
+		const simplifiedOuter = simplified[0].polygon as Polygon
+		const simplifiedHole = simplified[0].holes[0] as Polygon
+		// The bump vertex would be dropped, so the shape keeps its source rings.
+		expect(simplifiedOuter.length).toBe(7)
+		expect(simplifiedHole.length).toBe(4)
+		for (const v of simplifiedHole.array) expect(isStrictlyInside(v, simplifiedOuter)).toBe(true)
 		expect((await simplified.triangulate()).length).toBeGreaterThan(0)
 	})
 
@@ -917,6 +966,28 @@ describe('Contour fillet and chamfer', () => {
 		expect(signedArea(hole)).toBeLessThan(0)
 		for (const v of hole.array) expect(isStrictlyInside(v, outer)).toBe(true)
 		expect((await filleted.triangulate()).length).toBeGreaterThan(0)
+	})
+
+	it('keeps source rings when fillet or chamfer would expose a corner hole wall', async () => {
+		// 10×10 square with a hole at (0.1, 0.1)–(0.3, 0.3): a chamfer of 2 or
+		// a fillet of radius 2 cuts that corner away and would leave the hole
+		// outside the outer ring.
+		const outer = new Polygon(v2(0, 0), v2(10, 0), v2(10, 10), v2(0, 10))
+		const hole = new Polygon(v2(0.1, 0.1), v2(0.1, 0.3), v2(0.3, 0.3), v2(0.3, 0.1)) // CW
+		expect(signedArea(hole)).toBeLessThan(0)
+		const contour = new Contour(new Shape(outer, [hole]))
+
+		for (const treated of [contour.chamfer(2), contour.fillet(2, 2)]) {
+			expect(treated.length).toBe(1)
+			expect(treated[0].holes).toHaveLength(1)
+			const treatedOuter = treated[0].polygon as Polygon
+			const treatedHole = treated[0].holes[0] as Polygon
+			// Fallback keeps copies of the source rings.
+			expect(treatedOuter.length).toBe(4)
+			expect(treatedHole.length).toBe(4)
+			for (const v of treatedHole.array) expect(isStrictlyInside(v, treatedOuter)).toBe(true)
+			expect((await treated.triangulate()).length).toBeGreaterThan(0)
+		}
 	})
 
 	it('does not mutate the source contour and rejects invalid values', () => {

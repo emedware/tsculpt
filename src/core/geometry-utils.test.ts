@@ -192,6 +192,26 @@ describe('mesh validation (fix-mesh-validation)', () => {
 		expect(stats.printability).toBe('degenerate')
 		expect(stats.issues.join('\n')).toMatch(/zero-area \(degenerate\) faces: 1/)
 	})
+
+	it('reads mesh.vectors and mesh.faces once per analyze', () => {
+		let vectorReads = 0
+		let faceReads = 0
+		const vectors = cubeVectors.map((v) => v3(v.x, v.y, v.z))
+		const mesh = {
+			get faces() {
+				faceReads++
+				return cubeFaces
+			},
+			get vectors() {
+				vectorReads++
+				return vectors
+			},
+		} as unknown as AMesh
+		const stats = analyzeGeometry(mesh)
+		expect(stats.printability).toBe('printable')
+		expect(vectorReads).toBe(1)
+		expect(faceReads).toBe(1)
+	})
 })
 
 // --- Mesh repair (improve-mesh-repair) -------------------------------------
@@ -637,6 +657,30 @@ describe('mesh normals (06-add-mesh-normals)', () => {
 		expect([...face[13]]).toEqual([0, 0, 0])
 		// Faces incident to the NaN vertex (vertex 0) contribute nothing.
 		expect([...face[0]]).toEqual([0, 0, 0])
+	})
+
+	it('reads mesh.vectors and mesh.faces once per normal computation', () => {
+		let vectorReads = 0
+		let faceReads = 0
+		const vectors = cubeVectors.map((v) => v3(v.x, v.y, v.z))
+		const mesh = {
+			get faces() {
+				faceReads++
+				return cubeFaces
+			},
+			get vectors() {
+				vectorReads++
+				return vectors
+			},
+		} as unknown as AMesh
+		expect(faceNormals(mesh)).toHaveLength(cubeFaces.length)
+		expect(vectorReads).toBe(1)
+		expect(faceReads).toBe(1)
+		vectorReads = 0
+		faceReads = 0
+		expect(vertexNormals(mesh)).toHaveLength(vectors.length)
+		expect(vectorReads).toBe(1)
+		expect(faceReads).toBe(1)
 	})
 })
 

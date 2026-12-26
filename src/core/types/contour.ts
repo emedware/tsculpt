@@ -48,6 +48,59 @@ function pointSegmentDistance(p: Vector2, a: Vector2, b: Vector2): number {
 	return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy))
 }
 
+// Strict even-odd point-in-polygon test; a point on the boundary counts as
+// outside. Synchronous and backend-independent so containment validation in
+// the synchronous ring operations does not depend on the active backend.
+function pointStrictlyInsidePolygon(point: Vector2, polygon: APolygon): boolean {
+	let inside = false
+	for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+		const a = polygon[i]
+		const b = polygon[j]
+		const cross = (point.x - b.x) * (a.y - b.y) - (point.y - b.y) * (a.x - b.x)
+		const onSegment =
+			cross === 0 &&
+			point.x >= Math.min(a.x, b.x) &&
+			point.x <= Math.max(a.x, b.x) &&
+			point.y >= Math.min(a.y, b.y) &&
+			point.y <= Math.max(a.y, b.y)
+		if (onSegment) return false
+		if (
+			a.y > point.y !== b.y > point.y &&
+			point.x < ((b.x - a.x) * (point.y - a.y)) / (b.y - a.y) + a.x
+		)
+			inside = !inside
+	}
+	return inside
+}
+
+// Every vertex and edge midpoint of `hole` must lie strictly inside `outer`.
+// The midpoints catch a hole edge crossing outside a non-convex outer ring
+// even when both of its endpoints are inside.
+function holeInsidePolygon(hole: APolygon, outer: APolygon): boolean {
+	if (outer.length < 3) return false
+	for (let i = 0; i < hole.length; i++) {
+		const a = hole[i]
+		const b = hole[(i + 1) % hole.length]
+		if (!pointStrictlyInsidePolygon(a, outer)) return false
+		if (!pointStrictlyInsidePolygon(new Vector2((a.x + b.x) / 2, (a.y + b.y) / 2), outer))
+			return false
+	}
+	return true
+}
+
+// Apply `transformRing` to each ring of `shape`, accepting the result only
+// when every transformed hole still lies inside the transformed outer
+// polygon. If the operation would break containment (e.g. corner cutting or
+// chamfering cut away the wall a hole sits in), the shape is returned as a
+// copy of its source rings instead, preserving counts, winding and valid
+// triangulation.
+function transformShapeRings(shape: AShape, transformRing: (ring: APolygon) => Polygon): Shape {
+	const polygon = transformRing(shape.polygon)
+	const holes = shape.holes.map(transformRing)
+	if (holes.every((hole) => holeInsidePolygon(hole, polygon))) return new Shape(polygon, holes)
+	return shape.mapVertex((v) => new Vector2(v.x, v.y))
+}
+
 // Iterative Douglas-Peucker on an open chain (indices are positions in
 // `points`); marks kept positions in `keep`. Endpoints are always kept.
 function douglasPeuckerChain(points: Vector2[], tolerance: number, keep: Set<number>) {
@@ -580,77 +633,61 @@ export abstract class AContour extends ArraySim<Shape>() {
 
 	/**
 	 * Smooths every shape's outer polygon and holes with Chaikin corner
-	 * cutting (see `APolygon.smooth`), preserving shape/hole counts and
-	 * winding. The source contour is never mutated. Aggressive smoothing
-	 * of thin-walled shapes can break hole containment; keep iterations
-	 * modest relative to wall thickness.
+	 * cutting (see `APolygon.smooth`), preserving shape/hole counts,
+	 * winding and hole containment. The source contour is never mutated.
+	 * A shape whose smoothed hole would leave its smoothed outer polygon
+	 * (e.g. smoothing cut away a thin wall) keeps copies of its source
+	 * rings instead, so the result stays valid for triangulation.
 	 */
 	smooth(iterations: number): Contour {
 		assertSmoothIterations(iterations)
 		return new Contour(
-			...this.map(
-				(shape) =>
-					new Shape(
-						shape.polygon.smooth(iterations),
-						shape.holes.map((h) => h.smooth(iterations))
-					)
-			)
+			...this.map((shape) => transformShapeRings(shape, (ring) => ring.smooth(iterations)))
 		)
 	}
 
 	/**
 	 * Simplifies every shape's outer polygon and holes with Douglas-Peucker
-	 * (see `APolygon.simplify`), preserving shape/hole counts and winding.
-	 * The source contour is never mutated. Tolerances larger than a wall
-	 * thickness can break hole containment; keep tolerance below it.
+	 * (see `APolygon.simplify`), preserving shape/hole counts, winding and
+	 * hole containment. The source contour is never mutated. A shape whose
+	 * simplified hole would leave its simplified outer polygon (e.g. a
+	 * shallow protrusion holding the hole was removed) keeps copies of its
+	 * source rings instead, so the result stays valid for triangulation.
 	 */
 	simplify(tolerance: number): Contour {
 		assertSimplifyTolerance(tolerance)
 		return new Contour(
-			...this.map(
-				(shape) =>
-					new Shape(
-						shape.polygon.simplify(tolerance),
-						shape.holes.map((h) => h.simplify(tolerance))
-					)
-			)
+			...this.map((shape) => transformShapeRings(shape, (ring) => ring.simplify(tolerance)))
 		)
 	}
 
 	/**
 	 * Fillets every shape's outer polygon and holes (see
-	 * `APolygon.fillet`), preserving shape/hole counts and winding. The
-	 * source contour is never mutated.
+	 * `APolygon.fillet`), preserving shape/hole counts, winding and hole
+	 * containment. The source contour is never mutated. A shape whose
+	 * filleted hole would leave its filleted outer polygon keeps copies of
+	 * its source rings instead, so the result stays valid for triangulation.
 	 */
 	fillet(radius: number, segments?: number | { segments?: number }): Contour {
 		assertCornerAmount(radius, 'fillet radius')
 		assertFilletSegments(segments)
 		return new Contour(
-			...this.map(
-				(shape) =>
-					new Shape(
-						shape.polygon.fillet(radius, segments),
-						shape.holes.map((h) => h.fillet(radius, segments))
-					)
-			)
+			...this.map((shape) => transformShapeRings(shape, (ring) => ring.fillet(radius, segments)))
 		)
 	}
 
 	/**
 	 * Chamfers every shape's outer polygon and holes (see
-	 * `APolygon.chamfer`), preserving shape/hole counts and winding. The
-	 * source contour is never mutated.
+	 * `APolygon.chamfer`), preserving shape/hole counts, winding and hole
+	 * containment. The source contour is never mutated. A shape whose
+	 * chamfered hole would leave its chamfered outer polygon keeps copies
+	 * of its source rings instead, so the result stays valid for
+	 * triangulation.
 	 */
 	chamfer(distance: number): Contour {
 		assertCornerAmount(distance, 'chamfer distance')
 		return new Contour(
-			...this.map(
-				(shape) =>
-					new Shape(
-						shape.polygon.chamfer(distance),
-						shape.holes.map((h) => h.chamfer(distance))
-					)
-			)
+			...this.map((shape) => transformShapeRings(shape, (ring) => ring.chamfer(distance)))
 		)
 	}
 

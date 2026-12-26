@@ -86,14 +86,19 @@ export interface GeometryStats {
  * Calculate comprehensive geometry statistics
  */
 export function analyzeGeometry(mesh: AMesh): GeometryStats {
+	// Capture both arrays once: a `TypedMesh` getter materializes the whole
+	// vertex/face array on every access, so re-reading inside the face loop
+	// would scale as faces × vertices.
+	const faces = mesh.faces
+	const vectors = mesh.vectors
 	// Basic counts
-	const vertexCount = mesh.vectors.length
-	const faceCount = mesh.faces.length
+	const vertexCount = vectors.length
+	const faceCount = faces.length
 
 	// Bounding box
 	const bbox = new Box3()
 	let nonFiniteVertices = 0
-	for (const v of mesh.vectors) {
+	for (const v of vectors) {
 		if (![v[0], v[1], v[2]].every(Number.isFinite)) {
 			nonFiniteVertices++
 			continue
@@ -110,19 +115,19 @@ export function analyzeGeometry(mesh: AMesh): GeometryStats {
 	// excluded below instead of being silently skipped (previously only a
 	// `>= vc` check, which let negative/non-integer indices and non-finite
 	// coordinates through).
-	const vc = mesh.vectors.length
+	const vc = vectors.length
 	let invalidIndices = 0
 	let degenerateFaces = 0
 	const validFaces: (readonly number[])[] = []
 	let surfaceArea = 0
 	let volume = 0
-	for (const face of mesh.faces) {
+	for (const face of faces) {
 		const [a, b, c] = face
 		if (![a, b, c].every((i) => Number.isInteger(i) && i >= 0 && i < vc)) {
 			invalidIndices++
 			continue
 		}
-		const [v1, v2, v3] = [mesh.vectors[a], mesh.vectors[b], mesh.vectors[c]]
+		const [v1, v2, v3] = [vectors[a], vectors[b], vectors[c]]
 		if (
 			![v1, v2, v3].every(
 				(v) => Number.isFinite(v[0]) && Number.isFinite(v[1]) && Number.isFinite(v[2])
@@ -333,8 +338,11 @@ function normalizedNormal(cross: readonly [number, number, number]): Vector3 {
  * producing NaN.
  */
 export function faceNormals(mesh: AMesh): Vector3[] {
-	return mesh.faces.map((face) => {
-		const cross = faceCross(face, mesh.vectors)
+	// Capture once: a `TypedMesh` getter rebuilds its vertex array per access.
+	const faces = mesh.faces
+	const vectors = mesh.vectors
+	return faces.map((face) => {
+		const cross = faceCross(face, vectors)
 		return cross ? normalizedNormal(cross) : new Vector3(0, 0, 0)
 	})
 }
@@ -349,9 +357,12 @@ export function faceNormals(mesh: AMesh): Vector3[] {
  * splitting is out of scope.
  */
 export function vertexNormals(mesh: AMesh): Vector3[] {
-	const accumulated: [number, number, number][] = mesh.vectors.map(() => [0, 0, 0])
-	for (const face of mesh.faces) {
-		const cross = faceCross(face, mesh.vectors)
+	// Capture once: a `TypedMesh` getter rebuilds its vertex array per access.
+	const faces = mesh.faces
+	const vectors = mesh.vectors
+	const accumulated: [number, number, number][] = vectors.map(() => [0, 0, 0])
+	for (const face of faces) {
+		const cross = faceCross(face, vectors)
 		if (!cross) continue
 		for (const index of face) {
 			const sum = accumulated[index]
@@ -666,6 +677,11 @@ export function sectionMesh(
 		return [dx * u[0] + dy * u[1] + dz * u[2], dx * v[0] + dy * v[1] + dz * v[2]]
 	}
 
+	// Capture both arrays once: a `TypedMesh` getter rebuilds its vertex
+	// array on every access, which would make sectioning scale as
+	// faces × vertices.
+	const faces = mesh.faces
+	const vectors = mesh.vectors
 	// Scale-relative tolerances from the finite-vertex bounding-box diagonal.
 	let minX = Number.POSITIVE_INFINITY
 	let minY = Number.POSITIVE_INFINITY
@@ -673,7 +689,7 @@ export function sectionMesh(
 	let maxX = Number.NEGATIVE_INFINITY
 	let maxY = Number.NEGATIVE_INFINITY
 	let maxZ = Number.NEGATIVE_INFINITY
-	for (const p of mesh.vectors) {
+	for (const p of vectors) {
 		if (!Number.isFinite(p[0]) || !Number.isFinite(p[1]) || !Number.isFinite(p[2])) continue
 		minX = Math.min(minX, p[0])
 		minY = Math.min(minY, p[1])
@@ -690,17 +706,39 @@ export function sectionMesh(
 
 	// Welded 2D endpoints, indexed through a tolerance grid (neighbouring
 	// cells are searched so points near a cell boundary still merge).
+	//
+	// Cell indices are computed in coordinates local to the first welded
+	// point, and the neighbour scan iterates a fixed offset list. A distant
+	// plane origin (e.g. x = 1e20) otherwise yields a cell index beyond the
+	// exact-integer range, where `cx + 1 === cx` and the scan never ends.
 	const nodes: [number, number][] = []
 	const grid = new Map<string, number[]>()
+	let localOriginX = 0
+	let localOriginY = 0
+	let hasLocalOrigin = false
+	const neighbourOffsets: readonly [number, number][] = [
+		[-1, -1],
+		[-1, 0],
+		[-1, 1],
+		[0, -1],
+		[0, 0],
+		[0, 1],
+		[1, -1],
+		[1, 0],
+		[1, 1],
+	]
 	const weld = (point: [number, number]): number => {
-		const cx = Math.floor(point[0] / weldTol)
-		const cy = Math.floor(point[1] / weldTol)
-		for (let gx = cx - 1; gx <= cx + 1; gx++) {
-			for (let gy = cy - 1; gy <= cy + 1; gy++) {
-				for (const id of grid.get(`${gx}:${gy}`) ?? []) {
-					const existing = nodes[id]
-					if (Math.hypot(existing[0] - point[0], existing[1] - point[1]) <= weldTol) return id
-				}
+		if (!hasLocalOrigin) {
+			localOriginX = point[0]
+			localOriginY = point[1]
+			hasLocalOrigin = true
+		}
+		const cx = Math.floor((point[0] - localOriginX) / weldTol)
+		const cy = Math.floor((point[1] - localOriginY) / weldTol)
+		for (const [ox, oy] of neighbourOffsets) {
+			for (const id of grid.get(`${cx + ox}:${cy + oy}`) ?? []) {
+				const existing = nodes[id]
+				if (Math.hypot(existing[0] - point[0], existing[1] - point[1]) <= weldTol) return id
 			}
 		}
 		const id = nodes.length
@@ -725,10 +763,10 @@ export function sectionMesh(
 		}
 	}
 
-	for (const face of mesh.faces) {
+	for (const face of faces) {
 		const indices = [face[0], face[1], face[2]]
-		if (!indices.every((i) => Number.isInteger(i) && i >= 0 && i < mesh.vectors.length)) continue
-		const verts = indices.map((i) => mesh.vectors[i])
+		if (!indices.every((i) => Number.isInteger(i) && i >= 0 && i < vectors.length)) continue
+		const verts = indices.map((i) => vectors[i])
 		if (
 			!verts.every(
 				(p) => p && Number.isFinite(p[0]) && Number.isFinite(p[1]) && Number.isFinite(p[2])

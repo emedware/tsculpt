@@ -69,7 +69,10 @@ function mergeMeshCopies(copies: AMesh[]): Mesh {
 		for (const face of copy.faces)
 			faces.push([face[0] + offset, face[1] + offset, face[2] + offset])
 	}
-	return new Mesh(faces, vectors)
+	// Preserve the concatenated indices exactly: the `Mesh` constructor's
+	// epsilon welding would merge vertices that different copies happen to
+	// share (e.g. copies touching at one vertex) and renumber their faces.
+	return Mesh.preservingTopology(faces, vectors)
 }
 
 export abstract class AMesh {
@@ -78,7 +81,8 @@ export abstract class AMesh {
 
 	@cached
 	get verticed() {
-		return this.faces.map((face) => face.map((i) => this.vectors[i]) as [Vector3, Vector3, Vector3])
+		const vectors = this.vectors
+		return this.faces.map((face) => face.map((i) => vectors[i]) as [Vector3, Vector3, Vector3])
 	}
 
 	map(fct: (v: Vector3) => Vector3): Mesh {
@@ -223,7 +227,10 @@ export abstract class AMesh {
 			return new Vector3(v[0] - 2 * d * nx, v[1] - 2 * d * ny, v[2] - 2 * d * nz)
 		})
 		const faces = this.faces.map((face) => [face[0], face[2], face[1]] as [number, number, number])
-		return new Mesh(faces, vectors)
+		// Preserve the reflected coordinates and face indices exactly: the
+		// `Mesh` constructor's epsilon quantization can merge two reflected
+		// vertices into one and then drop the triangle as degenerate.
+		return Mesh.preservingTopology(faces, vectors)
 	}
 
 	mirrorX(): Mesh {
@@ -573,8 +580,12 @@ class MatrixedMesh extends IntermediateMesh {
 
 	protected toMesh(): Mesh {
 		// Apply matrix transformation to all vertices
+		const sourceFaces = this.sourceMesh.faces
 		const transformedVectors = this.sourceMesh.vectors.map((v) => this.applyMatrix(v))
-		return new Mesh(this.sourceMesh.faces, transformedVectors)
+		// Preserve the source topology through the transform: epsilon welding
+		// would quantize transformed vertices and could merge distinct ones,
+		// breaking the 1:1 face indices array copies rely on.
+		return Mesh.preservingTopology(sourceFaces, transformedVectors)
 	}
 
 	private applyMatrix(v: Vector3): Vector3 {

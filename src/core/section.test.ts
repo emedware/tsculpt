@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { sectionMesh } from './geometry-utils'
 import { v3 } from './types'
 import type { APolygon, Surface } from './types/contour'
-import { Mesh } from './types/mesh'
+import { type AMesh, Mesh } from './types/mesh'
 
 // Closed cube (side 2, centred at origin), faces wound CCW from outside.
 const cubeVectors = [
@@ -224,5 +224,34 @@ describe('mesh section', () => {
 			expect(polygon.length).toBeGreaterThanOrEqual(3)
 			for (const p of polygon) expect(Number.isFinite(p.x) && Number.isFinite(p.y)).toBe(true)
 		}
+	})
+
+	it('terminates and stays finite with a far finite plane origin', () => {
+		// An origin 1e20 away pushed the weld grid index beyond the
+		// exact-integer range, where `cx + 1 === cx` looped forever.
+		const triangle = new Mesh([[0, 1, 2]], [v3(0, 0, -1), v3(1, 0, 1), v3(0, 1, 1)])
+		const result = triangle.section(v3(0, 0, 1), v3(1e20, 0, 0))
+		for (const polygon of allPolygons(result)) {
+			for (const p of polygon) expect(Number.isFinite(p.x) && Number.isFinite(p.y)).toBe(true)
+		}
+	})
+
+	it('reads mesh.vectors and mesh.faces once per section', () => {
+		let vectorReads = 0
+		let faceReads = 0
+		const mesh = {
+			get faces() {
+				faceReads++
+				return cubeFaces
+			},
+			get vectors() {
+				vectorReads++
+				return cubeVectors
+			},
+		} as unknown as AMesh
+		const result = sectionMesh(mesh, v3(0, 0, 1))
+		expect(result.length).toBe(1)
+		expect(vectorReads).toBe(1)
+		expect(faceReads).toBe(1)
 	})
 })

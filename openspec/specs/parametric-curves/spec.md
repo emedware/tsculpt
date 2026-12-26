@@ -65,12 +65,22 @@ Let users build smooth 2D contours from parametric curves (cubic Bezier, Catmull
 
 ### Requirement: Sampling and input validation
 
-Curve constructors SHALL accept `segments` to override grain-based sampling and SHALL reject too few points or non-finite coordinates with descriptive errors; `segments` SHALL be a positive integer.
+Curve constructors SHALL accept `segments` to override grain-based sampling and SHALL reject too few points or non-finite coordinates with descriptive errors; `segments` SHALL be a positive integer. Sampling SHALL use exactly the requested number of segments: `catmullRom` (which interpolates every control point) SHALL reject an explicit count below one segment per span, while `bspline` SHALL sample the full parameter domain for any positive count.
 
 #### Scenario: Segments override grain
 
 - **WHEN** `segments: 12` is supplied on a spline
 - **THEN** the total number of sampled segments matches 12
+
+#### Scenario: Catmull-Rom rejects fewer segments than spans
+
+- **WHEN** `catmullRom` is called with four points (three open spans) and `segments: 2`
+- **THEN** a descriptive error naming the minimum segment count is thrown
+
+#### Scenario: B-spline segments below the span count
+
+- **WHEN** `bspline` is called with five points and `segments: 1`
+- **THEN** the sampled polygon is a single segment (two vertices: the two control-point endpoints)
 
 #### Scenario: Too few points
 
