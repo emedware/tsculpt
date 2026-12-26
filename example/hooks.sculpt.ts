@@ -19,6 +19,8 @@ export function sideHooks({
 
 function hookFitting(count: number, reach: number, tilt: number, depth?: number) {
 	const n = 720
+	// Place the two side arms symmetrically around the outward rod lean (+X).
+	const firstArmAngle = count === 2 ? -Math.PI / 3 : 0
 	const base = 17
 	const bottom = -16
 	const top = depth === undefined ? 16 : depth - 9
@@ -36,7 +38,7 @@ function hookFitting(count: number, reach: number, tilt: number, depth?: number)
 		const a = (i * 2 * Math.PI) / n
 		let radius = base
 		for (let hook = 0; hook < count; hook++) {
-			const local = a - (hook * 2 * Math.PI) / 3
+			const local = a - firstArmAngle - (hook * 2 * Math.PI) / 3
 			const c = Math.cos(local),
 				s = Math.sin(local)
 			if (c <= 0) continue
