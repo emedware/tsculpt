@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { FakeContour, getOperationCount, resetOperationCount } from '../../algorithms/op2.tester'
+import { generation } from '../globals'
 import { circle, square } from '../shapes'
 import { v2 } from './builders'
 import { Vector2 } from './bunches'
@@ -619,6 +620,313 @@ describe('Contour simplification', () => {
 		expect(contour.flatPolygons.map((p) => p.array.map((v) => [v.x, v.y]))).toEqual(before)
 		expect(() => contour.simplify(-0.1)).toThrowError(/tolerance/)
 		expect(() => contour.simplify(Number.NaN)).toThrowError(/tolerance/)
+	})
+})
+
+describe('Polygon chamfer', () => {
+	const signedArea = (polygon: Polygon) => {
+		let area = 0
+		for (let i = 0; i < polygon.length; i++) {
+			const a = polygon[i]
+			const b = polygon[(i + 1) % polygon.length]
+			area += a.x * b.y - b.x * a.y
+		}
+		return area / 2
+	}
+	const squarePolygon = () => new Polygon(v2(0, 0), v2(2, 0), v2(2, 2), v2(0, 2))
+
+	it('chamfers a square into 8 vertices with smaller area and unchanged winding', () => {
+		const polygon = squarePolygon()
+		const chamfered = polygon.chamfer(0.2)
+		expect(chamfered).toBeInstanceOf(Polygon)
+		expect(chamfered.length).toBe(8)
+		expect(signedArea(chamfered)).toBeGreaterThan(0)
+		expect(signedArea(chamfered)).toBeLessThan(signedArea(polygon))
+		expect([...chamfered.array].map((v) => [v.x, v.y])).toEqual([
+			[0, 0.2],
+			[0.2, 0],
+			[1.8, 0],
+			[2, 0.2],
+			[2, 1.8],
+			[1.8, 2],
+			[0.2, 2],
+			[0, 1.8],
+		])
+	})
+
+	it('clamps distance to half the shorter adjacent edge', () => {
+		const polygon = squarePolygon()
+		const chamfered = polygon.chamfer(10)
+		// Every corner clamps to the edge midpoints: the diamond through them.
+		expect(chamfered.length).toBe(4)
+		expect(signedArea(chamfered)).toBeGreaterThan(0)
+		expect(signedArea(chamfered)).toBeLessThan(signedArea(polygon))
+		for (let i = 0; i < chamfered.length; i++) {
+			const a = chamfered[i]
+			const b = chamfered[(i + 1) % chamfered.length]
+			expect(Math.hypot(b.x - a.x, b.y - a.y)).toBeGreaterThan(0)
+			expect(a.x).toBeGreaterThanOrEqual(0)
+			expect(a.x).toBeLessThanOrEqual(2)
+			expect(a.y).toBeGreaterThanOrEqual(0)
+			expect(a.y).toBeLessThanOrEqual(2)
+		}
+	})
+
+	it('zero distance returns a copy with the same vertices', () => {
+		const polygon = squarePolygon()
+		const chamfered = polygon.chamfer(0)
+		expect(chamfered).not.toBe(polygon)
+		expect(chamfered.array.map((v) => [v.x, v.y])).toEqual(polygon.array.map((v) => [v.x, v.y]))
+		expect(chamfered.array[0]).not.toBe(polygon.array[0])
+	})
+
+	it('does not mutate the source polygon', () => {
+		const polygon = squarePolygon()
+		const before = polygon.array.map((v) => [v.x, v.y])
+		const first = polygon.array[0]
+		polygon.chamfer(0.5)
+		expect(polygon.array.map((v) => [v.x, v.y])).toEqual(before)
+		expect(polygon.array[0]).toBe(first)
+	})
+
+	it('rejects negative, NaN and infinite distances', () => {
+		const polygon = squarePolygon()
+		expect(() => polygon.chamfer(-0.1)).toThrowError(/chamfer distance/)
+		expect(() => polygon.chamfer(Number.NaN)).toThrowError(/chamfer distance/)
+		expect(() => polygon.chamfer(Number.POSITIVE_INFINITY)).toThrowError(/chamfer distance/)
+	})
+})
+
+describe('Polygon fillet', () => {
+	const signedArea = (polygon: Polygon) => {
+		let area = 0
+		for (let i = 0; i < polygon.length; i++) {
+			const a = polygon[i]
+			const b = polygon[(i + 1) % polygon.length]
+			area += a.x * b.y - b.x * a.y
+		}
+		return area / 2
+	}
+	const squarePolygon = () => new Polygon(v2(0, 0), v2(2, 0), v2(2, 2), v2(0, 2))
+
+	it('fillets a square with a 4-segment arc per corner, staying inside it', () => {
+		const polygon = squarePolygon()
+		const filleted = polygon.fillet(0.2, 4)
+		expect(filleted).toBeInstanceOf(Polygon)
+		// 4 corners x (4 segments + 1 endpoint) points
+		expect(filleted.length).toBe(20)
+		expect(signedArea(filleted)).toBeGreaterThan(0)
+		expect(signedArea(filleted)).toBeLessThan(signedArea(polygon))
+		for (const v of filleted.array) {
+			expect(v.x).toBeGreaterThanOrEqual(0)
+			expect(v.x).toBeLessThanOrEqual(2)
+			expect(v.y).toBeGreaterThanOrEqual(0)
+			expect(v.y).toBeLessThanOrEqual(2)
+		}
+		// Arc endpoints lie on the edges at the tangent distance.
+		const near = (x: number, y: number) =>
+			filleted.array.some((v) => Math.abs(v.x - x) < 1e-9 && Math.abs(v.y - y) < 1e-9)
+		expect(near(0, 0.2)).toBe(true)
+		expect(near(0.2, 0)).toBe(true)
+	})
+
+	it('accepts segments as an options object', () => {
+		expect(squarePolygon().fillet(0.2, { segments: 2 }).length).toBe(12)
+	})
+
+	it('grain-controlled sampling: smaller grain yields more arc vertices', () => {
+		const polygon = squarePolygon()
+		const originalGrain = generation.grain
+		try {
+			generation.grain = 10
+			const coarse = polygon.fillet(0.5)
+			generation.grain = 0.1
+			const fine = polygon.fillet(0.5)
+			expect(fine.length).toBeGreaterThan(coarse.length)
+		} finally {
+			generation.grain = originalGrain
+		}
+	})
+
+	it('clamps large radii to half the shorter adjacent edge', () => {
+		const polygon = squarePolygon()
+		const filleted = polygon.fillet(10, 4)
+		expect(signedArea(filleted)).toBeGreaterThan(0)
+		expect(signedArea(filleted)).toBeLessThan(signedArea(polygon))
+		for (const v of filleted.array) {
+			expect(v.x).toBeGreaterThanOrEqual(0)
+			expect(v.x).toBeLessThanOrEqual(2)
+			expect(v.y).toBeGreaterThanOrEqual(0)
+			expect(v.y).toBeLessThanOrEqual(2)
+		}
+		for (let i = 0; i < filleted.length; i++) {
+			const a = filleted[i]
+			const b = filleted[(i + 1) % filleted.length]
+			expect(a.x === b.x && a.y === b.y).toBe(false)
+		}
+	})
+
+	it('zero radius returns a copy with the same vertices', () => {
+		const polygon = squarePolygon()
+		const filleted = polygon.fillet(0, 4)
+		expect(filleted).not.toBe(polygon)
+		expect(filleted.array.map((v) => [v.x, v.y])).toEqual(polygon.array.map((v) => [v.x, v.y]))
+		expect(filleted.array[0]).not.toBe(polygon.array[0])
+	})
+
+	it('fillets the reflex (concave) corner of an L-shape, in both windings', () => {
+		// CCW L-shape; the reflex vertex (1, 1) has its notch toward +x/+y.
+		const ccw = [
+			[0, 0],
+			[2, 0],
+			[2, 1],
+			[1, 1],
+			[1, 2],
+			[0, 2],
+		] as [number, number][]
+		for (const coords of [ccw, [...ccw].reverse()]) {
+			const polygon = Polygon.fromCoords(...coords)
+			const filleted = polygon.fillet(0.2, 2)
+			// Every vertex — including the reflex one — becomes a 2-segment arc.
+			expect(filleted.length).toBe(18)
+			expect(Math.sign(signedArea(filleted))).toBe(Math.sign(signedArea(polygon)))
+			const near = (x: number, y: number) =>
+				filleted.array.some((v) => Math.abs(v.x - x) < 1e-9 && Math.abs(v.y - y) < 1e-9)
+			// The sharp reflex vertex itself is gone...
+			expect(near(1, 1)).toBe(false)
+			// ...replaced by tangent points on its two edges, 0.2 from it...
+			expect(near(1.2, 1)).toBe(true)
+			expect(near(1, 1.2)).toBe(true)
+			// ...and a mid-arc point inside the notch (centre (1.2, 1.2),
+			// radius 0.2, at 225°), i.e. material added NE of the old corner.
+			const mid = 1.2 - 0.2 / Math.SQRT2
+			expect(near(mid, mid)).toBe(true)
+		}
+	})
+
+	it('keeps collinear mid-edge vertices unchanged', () => {
+		const polygon = new Polygon(
+			v2(0, 0),
+			v2(1, 0),
+			v2(2, 0),
+			v2(2, 1),
+			v2(2, 2),
+			v2(1, 2),
+			v2(0, 2),
+			v2(0, 1)
+		)
+		const filleted = polygon.fillet(0.2, 1)
+		// 4 corners x 2 arc points + 4 kept collinear vertices
+		expect(filleted.length).toBe(12)
+		expect(filleted.array.map((v) => [v.x, v.y])).toContainEqual([1, 0])
+	})
+
+	it('does not mutate the source polygon', () => {
+		const polygon = squarePolygon()
+		const before = polygon.array.map((v) => [v.x, v.y])
+		const first = polygon.array[0]
+		polygon.fillet(0.5, 3)
+		expect(polygon.array.map((v) => [v.x, v.y])).toEqual(before)
+		expect(polygon.array[0]).toBe(first)
+	})
+
+	it('rejects invalid radii and segment counts', () => {
+		const polygon = squarePolygon()
+		expect(() => polygon.fillet(-0.1)).toThrowError(/fillet radius/)
+		expect(() => polygon.fillet(Number.NaN)).toThrowError(/fillet radius/)
+		expect(() => polygon.fillet(Number.POSITIVE_INFINITY)).toThrowError(/fillet radius/)
+		expect(() => polygon.fillet(0.2, 0)).toThrowError(/segments/)
+		expect(() => polygon.fillet(0.2, -2)).toThrowError(/segments/)
+		expect(() => polygon.fillet(0.2, 1.5)).toThrowError(/segments/)
+		expect(() => polygon.fillet(0.2, Number.NaN)).toThrowError(/segments/)
+	})
+})
+
+describe('Contour fillet and chamfer', () => {
+	const signedArea = (polygon: Polygon) => {
+		let area = 0
+		for (let i = 0; i < polygon.length; i++) {
+			const a = polygon[i]
+			const b = polygon[(i + 1) % polygon.length]
+			area += a.x * b.y - b.x * a.y
+		}
+		return area / 2
+	}
+	const isStrictlyInside = (point: { x: number; y: number }, polygon: Polygon) => {
+		let inside = false
+		for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+			const a = polygon[i]
+			const b = polygon[j]
+			const cross = (point.x - b.x) * (a.y - b.y) - (point.y - b.y) * (a.x - b.x)
+			const onSegment =
+				cross === 0 &&
+				point.x >= Math.min(a.x, b.x) &&
+				point.x <= Math.max(a.x, b.x) &&
+				point.y >= Math.min(a.y, b.y) &&
+				point.y <= Math.max(a.y, b.y)
+			if (onSegment) return false
+			if (
+				a.y > point.y !== b.y > point.y &&
+				point.x < ((b.x - a.x) * (point.y - a.y)) / (b.y - a.y) + a.x
+			) {
+				inside = !inside
+			}
+		}
+		return inside
+	}
+	const annulus = () => {
+		const outer = new Polygon(v2(0, 0), v2(4, 0), v2(4, 4), v2(0, 4))
+		const hole = new Polygon(v2(1, 1), v2(1, 3), v2(3, 3), v2(3, 1)) // CW
+		expect(signedArea(hole)).toBeLessThan(0)
+		return new Contour(new Shape(outer, [hole]))
+	}
+
+	it('fillets a square contour and triangulation succeeds', async () => {
+		const contour = square({ size: 2 })
+		const filleted = contour.fillet(0.2, 4)
+		expect(filleted).toBeInstanceOf(Contour)
+		expect(filleted.length).toBe(1)
+		expect(filleted[0].polygon.length).toBe(20)
+		expect(filleted[0].holes).toHaveLength(0)
+		expect(signedArea(filleted[0].polygon as Polygon)).toBeGreaterThan(0)
+		expect((await filleted.triangulate()).length).toBeGreaterThan(0)
+	})
+
+	it('chamfers an annulus: outer and hole chamfered, hole inside, triangulation succeeds', async () => {
+		const contour = annulus()
+		const chamfered = contour.chamfer(0.2)
+		expect(chamfered.length).toBe(1)
+		expect(chamfered[0].holes).toHaveLength(1)
+		const outer = chamfered[0].polygon as Polygon
+		const hole = chamfered[0].holes[0] as Polygon
+		expect(outer.length).toBe(8)
+		expect(hole.length).toBe(8)
+		expect(signedArea(outer)).toBeGreaterThan(0)
+		expect(signedArea(hole)).toBeLessThan(0)
+		for (const v of hole.array) expect(isStrictlyInside(v, outer)).toBe(true)
+		expect((await chamfered.triangulate()).length).toBeGreaterThan(0)
+	})
+
+	it('fillets an annulus: hole inside, winding preserved, triangulation succeeds', async () => {
+		const filleted = annulus().fillet(0.2, 2)
+		const outer = filleted[0].polygon as Polygon
+		const hole = filleted[0].holes[0] as Polygon
+		expect(outer.length).toBe(12)
+		expect(hole.length).toBe(12)
+		expect(signedArea(outer)).toBeGreaterThan(0)
+		expect(signedArea(hole)).toBeLessThan(0)
+		for (const v of hole.array) expect(isStrictlyInside(v, outer)).toBe(true)
+		expect((await filleted.triangulate()).length).toBeGreaterThan(0)
+	})
+
+	it('does not mutate the source contour and rejects invalid values', () => {
+		const contour = annulus()
+		const before = contour.flatPolygons.map((p) => p.array.map((v) => [v.x, v.y]))
+		contour.fillet(0.2, 2)
+		contour.chamfer(0.2)
+		expect(contour.flatPolygons.map((p) => p.array.map((v) => [v.x, v.y]))).toEqual(before)
+		expect(() => contour.fillet(-0.1)).toThrowError(/fillet radius/)
+		expect(() => contour.chamfer(Number.NaN)).toThrowError(/chamfer distance/)
 	})
 })
 

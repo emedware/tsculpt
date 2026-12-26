@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { AContour, AShape } from '../types/contour'
+import { AContour, APolygon, AShape } from '../types/contour'
 import { AMesh } from '../types/mesh'
 import { getComputedMethodOptions } from './decorators'
 
@@ -17,10 +17,21 @@ describe('computed decorator metadata', () => {
 		expect(contourOptions.get('hull')).toEqual({})
 		expect(contourOptions.get('subtract')).toEqual({})
 		expect(contourOptions.get('subtractFrom')).toEqual({})
+		expect(contourOptions.get('fillet')).toEqual({})
+		expect(contourOptions.get('chamfer')).toEqual({})
 		expect(contourOptions.get('triangulate')).toEqual({ returns: 'value' })
 
 		expect(shapeOptions.get('mapVertex')).toEqual({})
 		expect(shapeOptions.get('triangulate')).toEqual({ returns: 'value' })
+	})
+
+	it('should expose the polygon methods that feed the computed facade', () => {
+		const polygonOptions = getComputedMethodOptions(APolygon.prototype)
+
+		expect(polygonOptions.get('smooth')).toEqual({})
+		expect(polygonOptions.get('simplify')).toEqual({})
+		expect(polygonOptions.get('fillet')).toEqual({})
+		expect(polygonOptions.get('chamfer')).toEqual({})
 	})
 
 	it('should expose the mesh methods that feed the computed facade', () => {

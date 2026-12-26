@@ -1,4 +1,5 @@
 import { markComputedMethod } from '../computed/decorators'
+import { generation } from '../globals'
 import { MaybePromise, maybeAwait } from '../ts/async'
 import { assert } from '../ts/debug'
 import { cache, cached } from '../ts/decorators'
@@ -70,6 +71,22 @@ function douglasPeuckerChain(points: Vector2[], tolerance: number, keep: Set<num
 			stack.push([lo, maxIndex], [maxIndex, hi])
 		}
 	}
+}
+
+function assertCornerAmount(value: number, label: string): number {
+	if (!Number.isFinite(value) || value < 0)
+		throw new Error(`${label} must be a finite non-negative number (got ${value})`)
+	return value
+}
+
+function assertFilletSegments(
+	segments: number | { segments?: number } | undefined
+): number | undefined {
+	const value = segments !== null && typeof segments === 'object' ? segments.segments : segments
+	if (value === undefined) return undefined
+	if (!Number.isInteger(value) || value < 1)
+		throw new Error(`fillet segments must be a positive integer (got ${value})`)
+	return value
 }
 
 function assertSmoothIterations(iterations: number): number {
@@ -228,6 +245,195 @@ export abstract class APolygon extends ArraySim<Vector2>() {
 			current = next
 		}
 		return new Polygon(...current)
+	}
+
+	/**
+	 * Chamfers every corner: replaces each vertex `V` (previous `P`, next
+	 * `N`) with the two points at a uniform `distance` along its adjacent
+	 * edges, clamped to half the shorter adjacent edge so neighbouring
+	 * chamfers never overlap. Winding and traversal order are preserved,
+	 * straight (collinear) and zero-length-edge vertices are kept as-is,
+	 * and `distance = 0` returns an unchanged copy. Negative, NaN or
+	 * infinite distances throw. The source polygon is never mutated.
+	 */
+	chamfer(distance: number): Polygon {
+		assertCornerAmount(distance, 'chamfer distance')
+		const copy = () => this.array.map((v) => new Vector2(v.x, v.y))
+		const points = copy()
+		const n = points.length
+		if (distance === 0 || n < 3) return new Polygon(...points)
+
+		const result: Vector2[] = []
+		const push = (v: Vector2) => {
+			const last = result[result.length - 1]
+			if (!last || last.x !== v.x || last.y !== v.y) result.push(v)
+		}
+		for (let i = 0; i < n; i++) {
+			const v = points[i]
+			const p = points[(i - 1 + n) % n]
+			const next = points[(i + 1) % n]
+			const inX = v.x - p.x
+			const inY = v.y - p.y
+			const outX = next.x - v.x
+			const outY = next.y - v.y
+			const inLen = Math.hypot(inX, inY)
+			const outLen = Math.hypot(outX, outY)
+			if (inLen === 0 || outLen === 0) {
+				push(new Vector2(v.x, v.y))
+				continue
+			}
+			const uInX = inX / inLen
+			const uInY = inY / inLen
+			const uOutX = outX / outLen
+			const uOutY = outY / outLen
+			const cross = uInX * uOutY - uInY * uOutX
+			// Straight (or spiked) vertex: keep unchanged rather than emitting
+			// degenerate replacement points.
+			if (Math.abs(cross) < 1e-12) {
+				push(new Vector2(v.x, v.y))
+				continue
+			}
+			const t = Math.min(distance, inLen / 2, outLen / 2)
+			push(new Vector2(v.x - uInX * t, v.y - uInY * t))
+			push(new Vector2(v.x + uOutX * t, v.y + uOutY * t))
+		}
+		// Drop a wrap-around duplicate (fully clamped neighbours meeting at
+		// an edge midpoint).
+		if (
+			result.length > 1 &&
+			result[0].x === result[result.length - 1].x &&
+			result[0].y === result[result.length - 1].y
+		)
+			result.pop()
+		return new Polygon(...result)
+	}
+
+	/**
+	 * Fillets every corner — convex and reflex (concave) alike — with a
+	 * tangent circular arc of the given `radius`, clamped by half the
+	 * shorter adjacent edge (via the tangent distance
+	 * `radius / tan(θ/2)`, where `θ` is the smaller angle between the two
+	 * edge directions at the vertex, so the effective arc radius shrinks
+	 * when clamping engages). The arc centre lies on that angle's bisector:
+	 * on the interior side for a convex corner (the arc cuts material away)
+	 * and on the exterior side for a reflex corner (the arc adds material
+	 * into the notch). Each arc is sampled with `segments` steps per corner
+	 * (a number or `{ segments }`), or, when omitted, with
+	 * `max(1, ceil(arcLength / generation.grain))` steps. Winding and
+	 * traversal order are preserved; collinear and degenerate vertices are
+	 * kept as-is, and `radius = 0` returns an unchanged copy.
+	 * Negative/NaN/infinite radii and non-positive-integer `segments`
+	 * throw. The source polygon is never mutated.
+	 */
+	fillet(radius: number, segments?: number | { segments?: number }): Polygon {
+		assertCornerAmount(radius, 'fillet radius')
+		const segmentCount = assertFilletSegments(segments)
+		const copy = () => this.array.map((v) => new Vector2(v.x, v.y))
+		const points = copy()
+		const n = points.length
+		if (radius === 0 || n < 3) return new Polygon(...points)
+		if (segmentCount === undefined) {
+			const grain = generation.grain
+			if (typeof grain !== 'number' || !Number.isFinite(grain) || grain <= 0)
+				throw new Error('fillet: generation.grain must be a positive finite number')
+		}
+
+		const result: Vector2[] = []
+		const push = (v: Vector2) => {
+			const last = result[result.length - 1]
+			if (!last || last.x !== v.x || last.y !== v.y) result.push(v)
+		}
+		for (let i = 0; i < n; i++) {
+			const v = points[i]
+			const p = points[(i - 1 + n) % n]
+			const next = points[(i + 1) % n]
+			const inX = v.x - p.x
+			const inY = v.y - p.y
+			const outX = next.x - v.x
+			const outY = next.y - v.y
+			const inLen = Math.hypot(inX, inY)
+			const outLen = Math.hypot(outX, outY)
+			if (inLen === 0 || outLen === 0) {
+				push(new Vector2(v.x, v.y))
+				continue
+			}
+			const uInX = inX / inLen
+			const uInY = inY / inLen
+			const uOutX = outX / outLen
+			const uOutY = outY / outLen
+			const cross = uInX * uOutY - uInY * uOutX
+			// Straight/spiked vertex: keep unchanged. Reflex (concave)
+			// vertices are filleted too — see the centre construction below.
+			if (Math.abs(cross) < 1e-12) {
+				push(new Vector2(v.x, v.y))
+				continue
+			}
+			// Smaller angle between the vectors toward prev and toward next.
+			// For a convex vertex this is the interior angle; for a reflex
+			// vertex it is the exterior angle of the notch. Either way the
+			// tangent distance / arc radius formulas below use this angle,
+			// and the bisector direction (toward prev + toward next) points
+			// into the interior for convex corners and into the notch for
+			// reflex corners — exactly where the arc centre belongs.
+			const toPrevX = -uInX
+			const toPrevY = -uInY
+			const dotToNeighbours = Math.min(1, Math.max(-1, toPrevX * uOutX + toPrevY * uOutY))
+			const theta = Math.acos(dotToNeighbours)
+			if (!(theta > 0) || !(theta < Math.PI)) {
+				push(new Vector2(v.x, v.y))
+				continue
+			}
+			const halfTheta = theta / 2
+			const tangent = Math.min(radius / Math.tan(halfTheta), inLen / 2, outLen / 2)
+			if (!(tangent > 0)) {
+				push(new Vector2(v.x, v.y))
+				continue
+			}
+			const arcRadius = tangent * Math.tan(halfTheta)
+			const t1 = new Vector2(v.x - uInX * tangent, v.y - uInY * tangent)
+			const t2 = new Vector2(v.x + uOutX * tangent, v.y + uOutY * tangent)
+			// Centre on the bisector of the smaller angle at V (interior side
+			// for convex corners, notch/exterior side for reflex corners),
+			// at arcRadius / sin(θ/2) from V. The tangent points subtend the
+			// minor arc (angle π − θ) at the centre, so the normalised delta
+			// sweep below traces the arc facing V in both cases.
+			let bisX = toPrevX + uOutX
+			let bisY = toPrevY + uOutY
+			const bisLen = Math.hypot(bisX, bisY)
+			if (bisLen === 0) {
+				push(new Vector2(v.x, v.y))
+				continue
+			}
+			bisX /= bisLen
+			bisY /= bisLen
+			const centreDist = arcRadius / Math.sin(halfTheta)
+			const cx = v.x + bisX * centreDist
+			const cy = v.y + bisY * centreDist
+			const startAngle = Math.atan2(t1.y - cy, t1.x - cx)
+			const endAngle = Math.atan2(t2.y - cy, t2.x - cx)
+			let delta = endAngle - startAngle
+			while (delta > Math.PI) delta -= 2 * Math.PI
+			while (delta <= -Math.PI) delta += 2 * Math.PI
+			const sweep = Math.abs(delta)
+			const steps = segmentCount ?? Math.max(1, Math.ceil((arcRadius * sweep) / generation.grain))
+			for (let s = 0; s <= steps; s++) {
+				// Emit the exact tangent points at arc ends (avoids trig drift
+				// putting endpoints a hair outside the edge segment).
+				if (s === 0) push(new Vector2(t1.x, t1.y))
+				else if (s === steps) push(new Vector2(t2.x, t2.y))
+				else {
+					const a = startAngle + (delta * s) / steps
+					push(new Vector2(cx + arcRadius * Math.cos(a), cy + arcRadius * Math.sin(a)))
+				}
+			}
+		}
+		if (
+			result.length > 1 &&
+			result[0].x === result[result.length - 1].x &&
+			result[0].y === result[result.length - 1].y
+		)
+			result.pop()
+		return new Polygon(...result)
 	}
 }
 
@@ -404,6 +610,43 @@ export abstract class AContour extends ArraySim<Shape>() {
 					new Shape(
 						shape.polygon.simplify(tolerance),
 						shape.holes.map((h) => h.simplify(tolerance))
+					)
+			)
+		)
+	}
+
+	/**
+	 * Fillets every shape's outer polygon and holes (see
+	 * `APolygon.fillet`), preserving shape/hole counts and winding. The
+	 * source contour is never mutated.
+	 */
+	fillet(radius: number, segments?: number | { segments?: number }): Contour {
+		assertCornerAmount(radius, 'fillet radius')
+		assertFilletSegments(segments)
+		return new Contour(
+			...this.map(
+				(shape) =>
+					new Shape(
+						shape.polygon.fillet(radius, segments),
+						shape.holes.map((h) => h.fillet(radius, segments))
+					)
+			)
+		)
+	}
+
+	/**
+	 * Chamfers every shape's outer polygon and holes (see
+	 * `APolygon.chamfer`), preserving shape/hole counts and winding. The
+	 * source contour is never mutated.
+	 */
+	chamfer(distance: number): Contour {
+		assertCornerAmount(distance, 'chamfer distance')
+		return new Contour(
+			...this.map(
+				(shape) =>
+					new Shape(
+						shape.polygon.chamfer(distance),
+						shape.holes.map((h) => h.chamfer(distance))
 					)
 			)
 		)
@@ -642,10 +885,14 @@ markComputedMethod(AShape.prototype, 'triangulate', { returns: 'value' })
 
 markComputedMethod(APolygon.prototype, 'smooth')
 markComputedMethod(APolygon.prototype, 'simplify')
+markComputedMethod(APolygon.prototype, 'fillet')
+markComputedMethod(APolygon.prototype, 'chamfer')
 
 markComputedMethod(AContour.prototype, 'mapVertex')
 markComputedMethod(AContour.prototype, 'smooth')
 markComputedMethod(AContour.prototype, 'simplify')
+markComputedMethod(AContour.prototype, 'fillet')
+markComputedMethod(AContour.prototype, 'chamfer')
 markComputedMethod(AContour.prototype, 'transform')
 markComputedMethod(AContour.prototype, 'translate')
 markComputedMethod(AContour.prototype, 'scale')

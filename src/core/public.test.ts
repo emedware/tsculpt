@@ -58,6 +58,28 @@ describe('public computed geometry surface', () => {
 		expect((await resolved.triangulate()).length).toBeGreaterThan(0)
 	})
 
+	it('resolves a computed filleted contour through the Contour facade', async () => {
+		const filleted = square({ size: 2 }).fillet(0.2, 4)
+
+		expect(isComputed(filleted)).toBe(true)
+		const resolved = await filleted.compute()
+		expect(resolved).toBeInstanceOf(AContour)
+		expect(resolved.length).toBe(1)
+		// 4 corners x (4 arc segments + 1 endpoint)
+		expect(resolved[0].polygon.length).toBe(20)
+		expect((await resolved.triangulate()).length).toBeGreaterThan(0)
+	})
+
+	it('resolves a computed chamfered contour through the Contour facade', async () => {
+		const chamfered = square({ size: 2 }).chamfer(0.2)
+
+		expect(isComputed(chamfered)).toBe(true)
+		const resolved = await chamfered.compute()
+		expect(resolved).toBeInstanceOf(AContour)
+		expect(resolved[0].polygon.length).toBe(8)
+		expect((await resolved.triangulate()).length).toBeGreaterThan(0)
+	})
+
 	it('resolves a computed simplified contour through the Contour facade', async () => {
 		const simplified = circle({ radius: 1, segments: 64 }).simplify(0.1)
 

@@ -1,5 +1,0 @@
-- [x] src/core/public.test.ts | low | Computed `smooth` test only asserts face count and `isComputed`; it does not verify the resolved computed mesh actually has smoothed (moved) vertex coordinates, so a broken facade returning the unsmoothed source would pass.
-- [x] src/core/geometry-utils.ts | low | `buildEdgeMap` includes degenerate self-edges (`a === b`) and repeated-index faces when classifying boundary edges, so malformed topology can misclassify boundary vertices instead of being reported.
-- [x] src/core/computed/decorators.test.ts | low | Computed decorator metadata test was not extended to assert `smooth` is registered on `AMesh.prototype`.
-- [x] src/core/geometry-utils.ts | low | Runtime validation of `boundary` rejects unknown values but has no test covering the throwing branch.
-- [x] src/core/types/mesh.ts | low | `Mesh.preservingTopology` builds a `VectorMap` with an empty private `mapped` index, so `set.size()` would report 0 and `set.index()` would renumber if any future internal path calls it on a smoothed mesh.

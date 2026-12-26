@@ -27,11 +27,11 @@ Remaining geometry follow-up: subtraction with a **disconnected cutter**, such a
 
 ## Potential modeling additions
 
-### No Fillet / Chamfer
+### No Fillet / Chamfer (3D)
 
-No edge/vertex rounding or beveling exists for either 2D contours or 3D meshes. This is the most-requested CAD operation.
+No edge/vertex rounding or beveling exists for 3D meshes. This is the most-requested CAD operation.
 
-- **2D polygon fillet/chamfer** is planned in [`08-add-polygon-fillet-chamfer`](../openspec/changes/08-add-polygon-fillet-chamfer/proposal.md) (operation order 8).
+- **2D polygon fillet/chamfer** is ✅ implemented (order 8, [`08-add-polygon-fillet-chamfer`](../openspec/changes/08-add-polygon-fillet-chamfer/proposal.md)): `APolygon.fillet(radius, segments?)` / `APolygon.chamfer(distance)` and `AContour.fillet(...)` / `AContour.chamfer(...)`, also available on the computed facades.
 - **3D edge/vertex fillet/chamfer** remains unplanned.
 
 ### No Shell / Hollow
@@ -59,7 +59,7 @@ No operation to make a solid mesh hollow with a specified wall thickness (`shell
 |---|---|---|
 | **Bezier / Spline curves** | Parametric curves (cubic Bezier, Catmull-Rom, cubic B-spline, NURBS) → contour | High · 🟡 partially implemented (order 2, [`02-add-bezier-spline-curves`](../openspec/changes/archive/2026-12-26-02-add-bezier-spline-curves/proposal.md); cubic Bezier, Catmull-Rom and cubic B-spline done, NURBS remains) |
 | **Text-to-contour** | Vectorize text strings into 2D contours | High |
-| **Polygon fillet/chamfer** | Per-vertex rounding on polygons | Medium · 📋 planned (order 8, [`08-add-polygon-fillet-chamfer`](../openspec/changes/08-add-polygon-fillet-chamfer/proposal.md); 2D only) |
+| **Polygon fillet/chamfer** | Per-vertex rounding on polygons (`APolygon.fillet`/`chamfer`, `AContour.fillet`/`chamfer`) | Medium · ✅ implemented (order 8, [`08-add-polygon-fillet-chamfer`](../openspec/changes/08-add-polygon-fillet-chamfer/proposal.md); 2D only — 3D fillet/chamfer remains) |
 | **Polygon simplification** | Douglas-Peucker vertex reduction for closed rings (`APolygon.simplify`/`AContour.simplify`, minimum 3 vertices) | Medium · ✅ implemented (order 5, [`05-add-polygon-simplification`](../openspec/changes/05-add-polygon-simplification/proposal.md)) |
 | **Polygon smoothing** | Chaikin subdivision for curve smoothing (`APolygon.smooth`/`AContour.smooth`) | Medium · ✅ implemented (order 4, [`04-add-polygon-smoothing`](../openspec/changes/04-add-polygon-smoothing/proposal.md)) |
 | **Contour from image** | Bitmap tracing → vector contour | Low |
@@ -216,7 +216,7 @@ E2E covers console errors ([`console-errors.spec.ts`](../e2e/console-errors.spec
 
 | # | Feature | Reason |
 |---|---|---|
-| 1 | Add 3D fillet/chamfer (2D polygon fillet/chamfer is planned, order 8) | Most-requested CAD operation |
+| 1 | Add 3D fillet/chamfer (2D polygon fillet/chamfer ✅ implemented, order 8) | Most-requested CAD operation |
 
 ### Tier 2: Should-Have (significantly improves capability)
 

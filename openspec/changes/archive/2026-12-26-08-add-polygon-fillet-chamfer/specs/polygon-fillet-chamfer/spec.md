@@ -39,6 +39,11 @@ Round or bevel polygon and contour corners with tangent arcs or straight cuts wh
 - **WHEN** a square is filleted with radius 0.2 and `segments: 4`
 - **THEN** each corner is replaced by a 4-segment arc, the result stays inside the original square and its area is smaller
 
+#### Scenario: Fillet a concave corner
+
+- **WHEN** an L-shaped (concave) polygon is filleted
+- **THEN** the reflex vertex is also replaced by a tangent circular arc (with its centre on the exterior/notch side of the corner, adding material into the notch), rather than being left sharp — in either winding
+
 #### Scenario: Grain-controlled arc sampling
 
 - **WHEN** no `segments` value is supplied and `generation.grain` is reduced
