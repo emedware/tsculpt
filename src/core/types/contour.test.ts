@@ -294,6 +294,165 @@ describe('Contour mirroring', () => {
 	})
 })
 
+describe('Polygon smoothing', () => {
+	const signedArea = (polygon: Polygon) => {
+		let area = 0
+		for (let i = 0; i < polygon.length; i++) {
+			const a = polygon[i]
+			const b = polygon[(i + 1) % polygon.length]
+			area += a.x * b.y - b.x * a.y
+		}
+		return area / 2
+	}
+	const squarePolygon = () => new Polygon(v2(0, 0), v2(2, 0), v2(2, 2), v2(0, 2))
+
+	it('one iteration replaces edges with quarter points (4 -> 8 vertices)', () => {
+		const smoothed = squarePolygon().smooth(1)
+		expect(smoothed).toBeInstanceOf(Polygon)
+		expect([...smoothed.array].map((v) => [v.x, v.y])).toEqual([
+			[0.5, 0],
+			[1.5, 0],
+			[2, 0.5],
+			[2, 1.5],
+			[1.5, 2],
+			[0.5, 2],
+			[0, 1.5],
+			[0, 0.5],
+		])
+	})
+
+	it('repeated iterations double the vertex count (4 -> 8 -> 16)', () => {
+		const polygon = squarePolygon()
+		expect(polygon.smooth(1).length).toBe(8)
+		expect(polygon.smooth(2).length).toBe(16)
+	})
+
+	it('keeps convex polygon vertices within the original bounds and preserves winding', () => {
+		const polygon = squarePolygon()
+		const smoothed = polygon.smooth(2)
+		expect(signedArea(smoothed)).toBeGreaterThan(0)
+		expect(Math.abs(signedArea(smoothed))).toBeLessThan(Math.abs(signedArea(polygon)))
+		for (const v of smoothed.array) {
+			expect(v.x).toBeGreaterThanOrEqual(0)
+			expect(v.x).toBeLessThanOrEqual(2)
+			expect(v.y).toBeGreaterThanOrEqual(0)
+			expect(v.y).toBeLessThanOrEqual(2)
+		}
+	})
+
+	it('zero iterations returns a copy with the same vertices', () => {
+		const polygon = squarePolygon()
+		const smoothed = polygon.smooth(0)
+		expect(smoothed).not.toBe(polygon)
+		expect([...smoothed.array].map((v) => [v.x, v.y])).toEqual(polygon.array.map((v) => [v.x, v.y]))
+		expect(smoothed.array[0]).not.toBe(polygon.array[0])
+	})
+
+	it('does not mutate the source polygon', () => {
+		const polygon = squarePolygon()
+		const before = polygon.array.map((v) => [v.x, v.y])
+		const first = polygon.array[0]
+		polygon.smooth(2)
+		expect(polygon.array.map((v) => [v.x, v.y])).toEqual(before)
+		expect(polygon.array[0]).toBe(first)
+	})
+
+	it('rejects negative and fractional iteration counts', () => {
+		const polygon = squarePolygon()
+		expect(() => polygon.smooth(-1)).toThrowError(/iterations must be a non-negative integer/)
+		expect(() => polygon.smooth(1.5)).toThrowError(/iterations must be a non-negative integer/)
+		expect(() => polygon.smooth(Number.NaN)).toThrowError(/iterations/)
+		expect(() => polygon.smooth(Number.POSITIVE_INFINITY)).toThrowError(/iterations/)
+	})
+})
+
+describe('Contour smoothing', () => {
+	const signedArea = (polygon: Polygon) => {
+		let area = 0
+		for (let i = 0; i < polygon.length; i++) {
+			const a = polygon[i]
+			const b = polygon[(i + 1) % polygon.length]
+			area += a.x * b.y - b.x * a.y
+		}
+		return area / 2
+	}
+
+	// Even-odd ray casting; points on an edge count as outside (strict containment).
+	const isStrictlyInside = (point: { x: number; y: number }, polygon: Polygon) => {
+		let inside = false
+		for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+			const a = polygon[i]
+			const b = polygon[j]
+			const cross = (point.x - b.x) * (a.y - b.y) - (point.y - b.y) * (a.x - b.x)
+			const onSegment =
+				cross === 0 &&
+				point.x >= Math.min(a.x, b.x) &&
+				point.x <= Math.max(a.x, b.x) &&
+				point.y >= Math.min(a.y, b.y) &&
+				point.y <= Math.max(a.y, b.y)
+			if (onSegment) return false
+			if (
+				a.y > point.y !== b.y > point.y &&
+				point.x < ((b.x - a.x) * (point.y - a.y)) / (b.y - a.y) + a.x
+			) {
+				inside = !inside
+			}
+		}
+		return inside
+	}
+
+	it('smooths a square contour and triangulation succeeds', async () => {
+		const contour = square({ size: 2 })
+		const smoothed = contour.smooth(1)
+		expect(smoothed).toBeInstanceOf(Contour)
+		expect(smoothed.length).toBe(1)
+		expect(smoothed[0].polygon.length).toBe(8)
+		expect(signedArea(smoothed[0].polygon as Polygon)).toBeGreaterThan(0)
+		expect(await smoothed.triangulate()).toHaveLength(6)
+	})
+
+	it('smooths an annulus: hole stays inside, winding preserved, triangulation succeeds', async () => {
+		const outer = new Polygon(v2(0, 0), v2(4, 0), v2(4, 4), v2(0, 4))
+		const hole = new Polygon(v2(1, 1), v2(1, 3), v2(3, 3), v2(3, 1)) // CW
+		expect(signedArea(hole)).toBeLessThan(0)
+		const contour = new Contour(new Shape(outer, [hole]))
+
+		const smoothed = contour.smooth(1)
+		expect(smoothed.length).toBe(1)
+		expect(smoothed[0].holes).toHaveLength(1)
+		const smoothedOuter = smoothed[0].polygon as Polygon
+		const smoothedHole = smoothed[0].holes[0] as Polygon
+		expect(smoothedOuter.length).toBe(8)
+		expect(smoothedHole.length).toBe(8)
+		expect(signedArea(smoothedOuter)).toBeGreaterThan(0)
+		expect(signedArea(smoothedHole)).toBeLessThan(0)
+		// Negative control: (0.2, 0.2) lies in the original outer bounding
+		// box [0, 4]² but outside the smoothed outer octagon (whose corner
+		// cut joins (0, 1) to (1, 0)), so the containment check must reject it.
+		expect(isStrictlyInside(v2(0.2, 0.2), smoothedOuter)).toBe(false)
+		expect(isStrictlyInside(v2(2, 2), smoothedOuter)).toBe(true)
+		// Every smoothed hole vertex lies strictly inside the smoothed outer
+		// polygon — not merely inside its bounding box.
+		for (const v of smoothedHole.array) {
+			expect(isStrictlyInside(v, smoothedOuter)).toBe(true)
+		}
+		expect((await smoothed.triangulate()).length).toBeGreaterThan(0)
+	})
+
+	it('does not mutate the source contour', () => {
+		const contour = square({ size: 2 })
+		const before = contour.flatPolygons.map((p) => p.array.map((v) => [v.x, v.y]))
+		contour.smooth(2)
+		expect(contour.flatPolygons.map((p) => p.array.map((v) => [v.x, v.y]))).toEqual(before)
+	})
+
+	it('rejects negative and fractional iteration counts', () => {
+		const contour = square({ size: 2 })
+		expect(() => contour.smooth(-1)).toThrowError(/iterations must be a non-negative integer/)
+		expect(() => contour.smooth(1.5)).toThrowError(/iterations must be a non-negative integer/)
+	})
+})
+
 describe('Contour array patterns', () => {
 	// Unit tests use the fake union2 backend, which records its inputs;
 	// areas/centers below are computed from the copies passed to it.

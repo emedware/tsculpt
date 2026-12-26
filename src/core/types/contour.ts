@@ -30,6 +30,12 @@ function assertContourPatternCount(count: number, label = 'count'): number {
 	return count
 }
 
+function assertSmoothIterations(iterations: number): number {
+	if (!Number.isFinite(iterations) || !Number.isInteger(iterations) || iterations < 0)
+		throw new Error(`iterations must be a non-negative integer (got ${iterations})`)
+	return iterations
+}
+
 function contourVectorComponents(
 	value: Vector2 | readonly [number, number] | { x?: number; y?: number },
 	label: string
@@ -89,6 +95,34 @@ export abstract class APolygon extends ArraySim<Vector2>() {
 	 */
 	mapVertex(fn: (vertex: Vector2) => Vector2): Polygon {
 		return new Polygon(...this.map(fn))
+	}
+
+	/**
+	 * Smooths the closed polygon with Chaikin corner cutting: each edge
+	 * `(p, q)` is replaced by its quarter points `0.75·p + 0.25·q` and
+	 * `0.25·p + 0.75·q`. Each iteration doubles the vertex count and
+	 * preserves winding. `iterations = 0` returns a copy. The source
+	 * polygon is never mutated. Note Chaikin cutting shrinks the shape
+	 * slightly (corners are cut inward); high iteration counts grow the
+	 * vertex count as `2^iterations × n`.
+	 */
+	smooth(iterations: number): Polygon {
+		assertSmoothIterations(iterations)
+		let current: Vector2[] = this.array.map((v) => new Vector2(v.x, v.y))
+		for (let n = 0; n < iterations; n++) {
+			if (current.length === 0) break
+			const next: Vector2[] = []
+			for (let i = 0; i < current.length; i++) {
+				const p = current[i]
+				const q = current[(i + 1) % current.length]
+				next.push(
+					new Vector2(0.75 * p.x + 0.25 * q.x, 0.75 * p.y + 0.25 * q.y),
+					new Vector2(0.25 * p.x + 0.75 * q.x, 0.25 * p.y + 0.75 * q.y)
+				)
+			}
+			current = next
+		}
+		return new Polygon(...current)
 	}
 }
 
@@ -229,6 +263,26 @@ export abstract class AContour extends ArraySim<Shape>() {
 	 */
 	mapVertex(fn: (vertex: Vector2) => Vector2): Contour {
 		return new Contour(...this.map((shape) => shape.mapVertex(fn)))
+	}
+
+	/**
+	 * Smooths every shape's outer polygon and holes with Chaikin corner
+	 * cutting (see `APolygon.smooth`), preserving shape/hole counts and
+	 * winding. The source contour is never mutated. Aggressive smoothing
+	 * of thin-walled shapes can break hole containment; keep iterations
+	 * modest relative to wall thickness.
+	 */
+	smooth(iterations: number): Contour {
+		assertSmoothIterations(iterations)
+		return new Contour(
+			...this.map(
+				(shape) =>
+					new Shape(
+						shape.polygon.smooth(iterations),
+						shape.holes.map((h) => h.smooth(iterations))
+					)
+			)
+		)
 	}
 
 	/**
@@ -462,7 +516,10 @@ export abstract class IntermediateContour extends AContour {
 markComputedMethod(AShape.prototype, 'mapVertex')
 markComputedMethod(AShape.prototype, 'triangulate', { returns: 'value' })
 
+markComputedMethod(APolygon.prototype, 'smooth')
+
 markComputedMethod(AContour.prototype, 'mapVertex')
+markComputedMethod(AContour.prototype, 'smooth')
 markComputedMethod(AContour.prototype, 'transform')
 markComputedMethod(AContour.prototype, 'translate')
 markComputedMethod(AContour.prototype, 'scale')

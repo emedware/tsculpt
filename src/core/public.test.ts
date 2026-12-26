@@ -47,6 +47,17 @@ describe('public computed geometry surface', () => {
 		expect(xs.every((x) => x < 0)).toBe(true)
 	})
 
+	it('resolves a computed smoothed contour through the Contour facade', async () => {
+		const smoothed = square({ size: 2 }).smooth(1)
+
+		expect(isComputed(smoothed)).toBe(true)
+		const resolved = await smoothed.compute()
+		expect(resolved).toBeInstanceOf(AContour)
+		expect(resolved.length).toBe(1)
+		expect(resolved[0].polygon.length).toBe(8)
+		expect((await resolved.triangulate()).length).toBeGreaterThan(0)
+	})
+
 	it('resolves a computed mesh linearArray through the Mesh facade', async () => {
 		const cube = box({})
 		const patterned = cube.linearArray(3, v3(5, 0, 0))
