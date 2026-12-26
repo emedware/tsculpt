@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+	type MeshSmoothBoundary,
 	analyzeGeometry,
 	faceNormals,
 	fillHoles,
@@ -7,10 +8,13 @@ import {
 	repairMesh,
 	repairNormals,
 	repairReportText,
+	smoothMesh,
 	vertexNormals,
 } from './geometry-utils'
+import { VectorMap } from './optimizations'
 import { type Vector3, v3 } from './types'
 import type { AMesh } from './types/mesh'
+import { Mesh } from './types/mesh'
 
 // Closed unit cube (side 2, centred at origin), faces wound CCW from outside.
 // Kept independent of `geometries.box()` so a fixture change cannot silently
@@ -343,6 +347,19 @@ describe('mesh repair (improve-mesh-repair)', () => {
 		expect(holesFilled).toBe(0)
 		expect(skipped.join('\n')).toMatch(/ambiguous/i)
 	})
+	it('reports malformed repeated-index faces instead of misclassifying hole boundaries', () => {
+		const malformed: [number, number, number] = [6, 6, 7]
+		const { faces, holesFilled, skipped } = fillHoles([...prismFaces, malformed], prismVectors)
+
+		// The malformed face must be ignored by boundary tracing (not break the
+		// top rim loop): the missing cap is still filled, and the malformed face
+		// is reported rather than surfacing as an ambiguous boundary.
+		expect(holesFilled).toBe(1)
+		expect(skipped.join('\n')).toMatch(/malformed/i)
+		expect(skipped.join('\n')).not.toMatch(/ambiguous/i)
+		expect(analyzeGeometry(meshWith(faces, prismVectors)).boundaryEdges).toBe(0)
+	})
+
 	it('still fills a simple triangular hole', () => {
 		// Closed prism (top cap added) with one bottom triangle removed.
 		const closed = [...prismFaces, [6, 7, 8], [6, 8, 9], [6, 9, 10], [6, 10, 11]] as [
@@ -620,5 +637,156 @@ describe('mesh normals (06-add-mesh-normals)', () => {
 		expect([...face[13]]).toEqual([0, 0, 0])
 		// Faces incident to the NaN vertex (vertex 0) contribute nothing.
 		expect([...face[0]]).toEqual([0, 0, 0])
+	})
+})
+
+describe('Laplacian mesh smoothing', () => {
+	// 3×3 subdivided planar patch (z = 0) with the centre vertex raised to z = 1.
+	// Vertex 4 is interior; every other vertex is on the open boundary.
+	const patchVectors = [
+		v3(0, 0, 0),
+		v3(1, 0, 0),
+		v3(2, 0, 0),
+		v3(0, 1, 0),
+		v3(1, 1, 1),
+		v3(2, 1, 0),
+		v3(0, 2, 0),
+		v3(1, 2, 0),
+		v3(2, 2, 0),
+	]
+	const patchFaces: [number, number, number][] = [
+		[0, 1, 4],
+		[0, 4, 3],
+		[1, 2, 5],
+		[1, 5, 4],
+		[3, 4, 7],
+		[3, 7, 6],
+		[4, 5, 8],
+		[4, 8, 7],
+	]
+
+	it('moves an interior vertex toward its neighbours and keeps the boundary fixed by default', () => {
+		const result = new Mesh(patchFaces, patchVectors).smooth()
+
+		// All neighbours of vertex 4 lie at z = 0, so the default factor 0.5 halves its height.
+		expect([...result.vectors[4]]).toEqual([1, 1, 0.5])
+		for (const i of [0, 1, 2, 3, 5, 6, 7, 8])
+			expect([...result.vectors[i]]).toEqual([...patchVectors[i]])
+	})
+
+	it('moves boundary vertices with boundary: "smooth"', () => {
+		const result = smoothMesh(new Mesh(patchFaces, patchVectors), { boundary: 'smooth' })
+
+		expect(result.vectors[4][2]).toBeLessThan(1)
+		// Edge-midpoint boundary vertices are neighbours of the raised centre.
+		expect(result.vectors[1][2]).toBeGreaterThan(0)
+		expect(result.faces).toHaveLength(patchFaces.length)
+	})
+
+	it('leaves coordinates unchanged for zero factor and zero iterations', () => {
+		const mesh = new Mesh(patchFaces, patchVectors)
+
+		for (const options of [{ factor: 0 }, { iterations: 0 }]) {
+			const result = mesh.smooth(options)
+			expect(result.vectors.map((v) => [...v])).toEqual(patchVectors.map((v) => [...v]))
+			expect(result.faces).toEqual(patchFaces)
+		}
+	})
+
+	it('preserves topology and never mutates the input mesh', () => {
+		const mesh = new Mesh(patchFaces, patchVectors)
+		const facesBefore = mesh.faces.map((f) => [...f])
+		const vectorsBefore = mesh.vectors.map((v) => [...v])
+
+		const result = mesh.smooth({ factor: 0.25, iterations: 3 })
+
+		expect(result.faces).toEqual(facesBefore)
+		expect(result.vectors).toHaveLength(patchVectors.length)
+		expect(mesh.faces.map((f) => [...f])).toEqual(facesBefore)
+		expect(mesh.vectors.map((v) => [...v])).toEqual(vectorsBefore)
+	})
+
+	it('preserves topology under aggressive multi-iteration smoothing (regression)', () => {
+		const cube = new Mesh(cubeFaces, cubeVectors)
+
+		// Many iterations collapse the cube far below the Mesh epsilon grid;
+		// via MeshBase's constructor this used to deduplicate vertices and
+		// filter faces (iterations: 30 → 4 vertices/8 faces, 35 → 0 faces).
+		for (const iterations of [30, 35]) {
+			const result = cube.smooth({ iterations })
+			expect(result.faces).toEqual(cubeFaces)
+			expect(result.vectors).toHaveLength(cubeVectors.length)
+		}
+		for (const options of [
+			{ factor: 1, iterations: 10 },
+			{ factor: 0.5, iterations: 100 },
+		]) {
+			const result = smoothMesh(cube, options)
+			expect(result.faces).toEqual(cubeFaces)
+			expect(result.vectors).toHaveLength(cubeVectors.length)
+		}
+		// Input untouched.
+		expect(cube.faces).toEqual(cubeFaces)
+		expect(cube.vectors.map((v) => [...v])).toEqual(cubeVectors.map((v) => [...v]))
+	})
+
+	it('shrinks a closed cube, keeps it watertight and preserves face count', () => {
+		const cube = new Mesh(cubeFaces, cubeVectors)
+		const result = cube.smooth({ iterations: 1 })
+
+		expect(result.faces).toHaveLength(cubeFaces.length)
+		expect(result.vectors).toHaveLength(cubeVectors.length)
+		for (const v of result.vectors) for (const c of v) expect(Math.abs(c)).toBeLessThan(1)
+		const stats = analyzeGeometry(result)
+		expect(stats.isWatertight).toBe(true)
+		expect(stats.volume).toBeGreaterThan(0)
+		expect(stats.volume).toBeLessThan(8)
+	})
+
+	it('keeps the face count of a closed cube with boundary: "smooth"', () => {
+		const result = smoothMesh(new Mesh(cubeFaces, cubeVectors), { boundary: 'smooth' })
+
+		expect(result.faces).toHaveLength(cubeFaces.length)
+		expect(analyzeGeometry(result).isWatertight).toBe(true)
+	})
+
+	it('ignores malformed repeated-index faces when classifying boundary vertices', () => {
+		for (const malformed of [
+			[0, 0, 1],
+			[0, 1, 1],
+			[0, 1, 0],
+		] as [number, number, number][]) {
+			const faces: [number, number, number][] = [...cubeFaces, malformed]
+			const result = smoothMesh(meshWith(faces))
+
+			// The malformed face must not create phantom boundary vertices
+			// (which would stay pinned with boundary: 'fixed'): every cube
+			// vertex still moves inward, while the face list is preserved.
+			for (const v of result.vectors)
+				for (const coordinate of v) expect(Math.abs(coordinate)).toBeLessThan(1)
+			expect(result.faces).toEqual(faces)
+		}
+	})
+
+	it('keeps the internal VectorMap index consistent with smoothed vectors', () => {
+		const result = new Mesh(cubeFaces, cubeVectors).smooth({ iterations: 1 })
+		const set = (result as unknown as { set: VectorMap<Vector3> }).set
+
+		expect(set.size()).toBe(result.vectors.length)
+		expect(set.index(result.vectors[0])).toBe(0)
+		expect(result.vectors).toHaveLength(cubeVectors.length)
+	})
+
+	it.each([
+		[{ factor: 1.5 }, /factor/],
+		[{ factor: -0.1 }, /factor/],
+		[{ factor: Number.NaN }, /factor/],
+		[{ factor: Number.POSITIVE_INFINITY }, /factor/],
+		[{ iterations: -1 }, /iterations/],
+		[{ iterations: 1.5 }, /iterations/],
+		[{ iterations: Number.NaN }, /iterations/],
+		[{ boundary: 'bogus' as MeshSmoothBoundary }, /boundary/],
+	])('throws a descriptive error for invalid options %o', (options, pattern) => {
+		expect(() => new Mesh(cubeFaces, cubeVectors).smooth(options)).toThrow(pattern as RegExp)
 	})
 })

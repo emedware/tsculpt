@@ -21,12 +21,12 @@
 - **Adjacency**: build vertex neighbour sets from face edges; count undirected edges to identify boundary edges (count 1) and boundary vertices.
 - **Step**: `p' = p + factor · (avg(neighbours) − p)`; vertices with no neighbours are unchanged. Repeat `iterations` times.
 - **Boundary**: `boundary: 'fixed'` (default) leaves boundary vertices untouched; `'smooth'` includes them using only their existing neighbours.
-- **Result**: `new MeshBase(faces, vectors)` with the same face array; document that vertices coinciding within the mesh epsilon may be merged (with `factor < 1` and non-degenerate inputs, vertex count is preserved).
+- **Result**: built via `MeshBase.preservingTopology(faces, vectors)` with the same face array, vertex count/order and exact coordinates — no epsilon quantization, deduplication or face filtering. (Returning `new MeshBase(faces, vectors)` would merge vertices that collapse within epsilon — even with `factor < 1` at high `iterations`, e.g. a cube at `iterations: 30`/`35` — violating unconditional topology preservation.)
 - **Validation**: `iterations` integer ≥ 0; `factor` finite in `[0, 1]`; descriptive `Error`s otherwise (matching shape-constructor validation style).
 - **Computed registration**: `markComputedMethod(AMesh.prototype, 'smooth')` (default `registry`).
 
 ## Risks / Trade-offs
 
 - Laplacian smoothing shrinks closed solids (every vertex is interior on a closed manifold). Mitigation: documented; `factor` and `iterations` control shrinkage; Taubin is a follow-up.
-- `factor: 1` can collapse vertices onto each other and trigger `VectorMap` deduplication, reducing vertex count. Mitigation: document; tests use `factor < 1` for count assertions.
+- `factor: 1` (or any factor at high `iterations`) can collapse vertices onto each other geometrically. Mitigation: the result is constructed without `VectorMap` deduplication/quantization, so vertex count, order and face indices are preserved unconditionally (collapsed faces are geometrically degenerate but remain present); regression-tested at `iterations: 30`/`35`.
 - Non-manifold meshes have ambiguous adjacency; smoothing still averages existing neighbours and does not repair topology.

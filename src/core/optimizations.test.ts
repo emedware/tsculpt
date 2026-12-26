@@ -1,5 +1,22 @@
 import { describe, expect, it } from 'vitest'
-import { dicotomic } from './optimizations'
+import { VectorMap, dicotomic } from './optimizations'
+import { Vector3 } from './types/bunches'
+
+describe('VectorMap', () => {
+	it('adopt registers existing vectors verbatim and keeps size/index in sync', () => {
+		const map = new VectorMap<Vector3>()
+		const vectors = [new Vector3(0.1, 0.2, 0.3), new Vector3(1, 2, 3)]
+		map.adopt(vectors)
+
+		expect(map.size()).toBe(2)
+		expect(map.vectors.map((v) => [...v])).toEqual([
+			[0.1, 0.2, 0.3],
+			[1, 2, 3],
+		])
+		expect(map.index(vectors[1])).toBe(1)
+		expect(map.vectors).toHaveLength(2)
+	})
+})
 
 describe('dicotomic (floor index)', () => {
 	it('exact matches in ascending array', () => {

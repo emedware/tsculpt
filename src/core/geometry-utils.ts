@@ -1,6 +1,6 @@
-import { AMesh, MeshBase, Vector3 } from './types'
 import earcut from 'earcut'
 import { Box3, Vector3 as ThreeVector3 } from 'three'
+import { AMesh, MeshBase, Vector3 } from './types'
 
 /**
  * Printability status of a mesh.
@@ -363,6 +363,123 @@ export function vertexNormals(mesh: AMesh): Vector3[] {
 }
 
 // ---------------------------------------------------------------------------
+// Laplacian mesh smoothing
+// ---------------------------------------------------------------------------
+
+export type MeshSmoothBoundary = 'fixed' | 'smooth'
+
+export interface MeshSmoothOptions {
+	/** Blend toward the neighbour average: finite number in `[0, 1]` (default `0.5`). */
+	factor?: number
+	/** Number of smoothing passes: non-negative integer (default `1`). */
+	iterations?: number
+	/**
+	 * Boundary vertices are incident to an edge shared by exactly one face.
+	 * `'fixed'` (default) leaves them untouched; `'smooth'` moves them using
+	 * their existing neighbours.
+	 */
+	boundary?: MeshSmoothBoundary
+}
+
+/**
+ * Laplacian smoothing: each iteration moves every (non-fixed) vertex toward
+ * the average of its edge-connected neighbours,
+ * `p' = p + factor · (avg(neighbours) − p)`, computed simultaneously from
+ * the previous iteration. Vertices with no neighbours are unchanged.
+ *
+ * Face topology is preserved unconditionally — the returned mesh has the
+ * same vertex count/order and the same face index list as the input, for
+ * any `factor`/`iterations`, even when smoothed vertices collapse onto
+ * each other (they become geometrically degenerate but stay distinct
+ * indices; the result is built without `MeshBase` epsilon deduplication).
+ * The input mesh is never mutated. On closed solids Laplacian smoothing
+ * shrinks the mesh — every vertex is interior — which
+ * `factor`/`iterations` control; volume-preserving
+ * Taubin smoothing is out of scope. Non-manifold input is smoothed over its
+ * existing neighbours without repairing topology; malformed faces with
+ * invalid or repeated vertex indices are ignored for adjacency/boundary
+ * detection and passed through unchanged.
+ */
+export function smoothMesh(mesh: AMesh, options: MeshSmoothOptions = {}): MeshBase {
+	const factor = options.factor ?? 0.5
+	const iterations = options.iterations ?? 1
+	const boundary = options.boundary ?? 'fixed'
+	if (!Number.isFinite(factor) || factor < 0 || factor > 1)
+		throw new Error(`smooth factor must be a finite number in [0, 1] (got ${factor})`)
+	if (!Number.isInteger(iterations) || iterations < 0)
+		throw new Error(`smooth iterations must be a non-negative integer (got ${iterations})`)
+	if (boundary !== 'fixed' && boundary !== 'smooth')
+		throw new Error(`smooth boundary must be 'fixed' or 'smooth' (got ${String(boundary)})`)
+
+	const faces = mesh.faces.map((f) => [...f] as Numbers3)
+	let positions: [number, number, number][] = mesh.vectors.map(
+		(v) => [v[0], v[1], v[2]] as [number, number, number]
+	)
+	if (iterations === 0 || factor === 0)
+		return MeshBase.preservingTopology(
+			faces,
+			positions.map((p) => new Vector3(p[0], p[1], p[2]))
+		)
+
+	// Vertex adjacency and boundary detection from edge-connected faces.
+	// Faces with invalid indices or repeated indices (malformed/degenerate)
+	// are ignored for adjacency and boundary detection (topology is still
+	// passed through unchanged to the result).
+	const neighbours: Set<number>[] = positions.map(() => new Set<number>())
+	const wellFormedFaces = faces.filter(
+		(face) =>
+			face.every((i) => Number.isInteger(i) && i >= 0 && i < positions.length) &&
+			face[0] !== face[1] &&
+			face[1] !== face[2] &&
+			face[0] !== face[2]
+	)
+	const edgeCounts = buildEdgeMap(wellFormedFaces)
+	const boundaryVertices = new Set<number>()
+	for (const [edge, count] of edgeCounts) {
+		if (count !== 1) continue
+		const [a, b] = edge.split('-').map(Number)
+		boundaryVertices.add(a)
+		boundaryVertices.add(b)
+	}
+	for (const face of wellFormedFaces) {
+		for (let i = 0; i < 3; i++) {
+			const a = face[i]
+			const b = face[(i + 1) % 3]
+			neighbours[a]?.add(b)
+			neighbours[b]?.add(a)
+		}
+	}
+
+	for (let iteration = 0; iteration < iterations; iteration++) {
+		const next = positions.map((p, i) => {
+			const neighboursOf = neighbours[i]
+			if (!neighboursOf || neighboursOf.size === 0) return p
+			if (boundary === 'fixed' && boundaryVertices.has(i)) return p
+			let ax = 0
+			let ay = 0
+			let az = 0
+			for (const n of neighboursOf) {
+				ax += positions[n][0]
+				ay += positions[n][1]
+				az += positions[n][2]
+			}
+			const count = neighboursOf.size
+			return [
+				p[0] + factor * (ax / count - p[0]),
+				p[1] + factor * (ay / count - p[1]),
+				p[2] + factor * (az / count - p[2]),
+			] as [number, number, number]
+		})
+		positions = next
+	}
+
+	return MeshBase.preservingTopology(
+		faces,
+		positions.map((p) => new Vector3(p[0], p[1], p[2]))
+	)
+}
+
+// ---------------------------------------------------------------------------
 // Mesh repair functions
 // ---------------------------------------------------------------------------
 
@@ -389,10 +506,19 @@ function edgeKey(a: number, b: number): string {
 	return `${Math.min(a, b)}-${Math.max(a, b)}`
 }
 
-/** Build undirected edge→count map from face index triples */
+/**
+ * Build undirected edge→count map from face index triples.
+ *
+ * Malformed faces with repeated vertex indices (including degenerate
+ * self-edges `a === b`) are ignored: they are zero-area degenerates that do
+ * not define real triangle edges, so counting their self-edges or repeated
+ * traversals would misclassify boundary edges/vertices.
+ */
 function buildEdgeMap(faces: readonly Numbers3[]): Map<string, number> {
 	const edgeMap = new Map<string, number>()
 	for (const face of faces) {
+		const [a, b, c] = face
+		if (a === b || b === c || a === c) continue
 		for (let i = 0; i < 3; i++) {
 			const edge = edgeKey(face[i], face[(i + 1) % 3])
 			edgeMap.set(edge, (edgeMap.get(edge) || 0) + 1)
@@ -418,17 +544,28 @@ interface BoundaryLoopResult {
 function buildBoundaryLoops(faces: readonly Numbers3[]): BoundaryLoopResult {
 	const edgeMap = buildEdgeMap(faces)
 	const boundaryEdges: [number, number][] = []
+	const issues: string[] = []
+	let malformedFaces = 0
 
 	for (const face of faces) {
+		const [a, b, c] = face
+		if (a === b || b === c || a === c) {
+			malformedFaces++
+			continue
+		}
 		for (let i = 0; i < 3; i++) {
-			const a = face[i]
-			const b = face[(i + 1) % 3]
-			if (edgeMap.get(edgeKey(a, b)) === 1) {
-				boundaryEdges.push([a, b])
+			const from = face[i]
+			const to = face[(i + 1) % 3]
+			if (edgeMap.get(edgeKey(from, to)) === 1) {
+				boundaryEdges.push([from, to])
 			}
 		}
 	}
-	if (boundaryEdges.length === 0) return { loops: [], issues: [] }
+	if (malformedFaces > 0)
+		issues.push(
+			`malformed faces ignored for hole tracing: ${malformedFaces} face(s) with repeated vertex indices`
+		)
+	if (boundaryEdges.length === 0) return { loops: [], issues }
 
 	const neighbors = new Map<number, number[]>()
 	for (const [a, b] of boundaryEdges) {
@@ -464,7 +601,6 @@ function buildBoundaryLoops(faces: readonly Numbers3[]): BoundaryLoopResult {
 	}
 
 	const loops: number[][] = []
-	const issues: string[] = []
 	const outgoing = new Map<number, number>()
 	for (const [a, b] of boundaryEdges) outgoing.set(a, b)
 

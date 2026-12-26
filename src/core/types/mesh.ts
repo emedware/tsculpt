@@ -1,10 +1,12 @@
 import { markComputedMethod } from '../computed/decorators'
 import {
 	type GeometryStats,
+	type MeshSmoothOptions,
 	type RepairReport,
 	analyzeGeometry,
 	faceNormals,
 	repairMesh,
+	smoothMesh,
 	vertexNormals,
 } from '../geometry-utils'
 import { VectorMap } from '../optimizations'
@@ -379,6 +381,17 @@ export abstract class AMesh {
 	vertexNormals(): Vector3[] {
 		return vertexNormals(this)
 	}
+
+	/**
+	 * Laplacian smoothing: move each vertex toward the average of its
+	 * edge-connected neighbours by `factor` per iteration. Boundary
+	 * vertices (incident to an edge shared by exactly one face) stay fixed
+	 * unless `boundary: 'smooth'` is given. Face topology is preserved and
+	 * this mesh is never mutated. See `smoothMesh` for details.
+	 */
+	smooth(options?: MeshSmoothOptions): Mesh {
+		return smoothMesh(this, options)
+	}
 }
 
 export type MeshSpecification =
@@ -434,6 +447,33 @@ export class Mesh extends AMesh {
 	}
 	get vectors() {
 		return this.set.vectors
+	}
+
+	/**
+	 * Build a `Mesh` holding exactly `faces`/`vectors` — same vertex count,
+	 * order, indices and coordinates, with no epsilon quantization,
+	 * deduplication or degenerate-face filtering. For operations (e.g.
+	 * Laplacian smoothing) whose contract is unconditional topology
+	 * preservation, where collapsed vertices must stay distinct indices.
+	 * @internal
+	 */
+	static preservingTopology(faces: readonly Numbers3[], vectors: readonly Vector3[]): Mesh {
+		const mesh = Object.create(Mesh.prototype) as Mesh
+		const set = new VectorMap<Vector3>()
+		set.adopt(vectors.map((v) => new Vector3(v[0], v[1], v[2])))
+		Object.defineProperty(mesh, 'set', {
+			value: set,
+			enumerable: true,
+			writable: true,
+			configurable: true,
+		})
+		Object.defineProperty(mesh, 'faces', {
+			value: faces.map((face) => [face[0], face[1], face[2]] as Numbers3),
+			enumerable: true,
+			writable: true,
+			configurable: true,
+		})
+		return mesh
 	}
 }
 
@@ -600,5 +640,6 @@ markComputedMethod(AMesh.prototype, 'analyze', { returns: 'value' })
 markComputedMethod(AMesh.prototype, 'repair')
 markComputedMethod(AMesh.prototype, 'faceNormals', { returns: 'value' })
 markComputedMethod(AMesh.prototype, 'vertexNormals', { returns: 'value' })
+markComputedMethod(AMesh.prototype, 'smooth')
 
 export { Mesh as MeshBase }

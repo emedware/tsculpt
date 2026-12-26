@@ -124,6 +124,25 @@ describe('public computed geometry surface', () => {
 		expect(vertices.map((n) => [...n])).toEqual(mesh.vertexNormals().map((n) => [...n]))
 	})
 
+	it('resolves a computed smoothed mesh through the Mesh facade', async () => {
+		const smoothed = box({}).smooth({ iterations: 1 })
+
+		expect(isComputed(smoothed)).toBe(true)
+		const resolved = await smoothed.compute()
+		const mesh = await box({}).compute()
+		expect(resolved).toBeInstanceOf(AMesh)
+		expect(resolved.faces).toHaveLength(mesh.faces.length)
+		expect(resolved.vectors).toHaveLength(mesh.vectors.length)
+		// The facade must resolve the smoothed coordinates, not the source:
+		// on the unit cube every vertex is interior and moves inward.
+		expect(resolved.vectors.map((v) => [...v])).not.toEqual(mesh.vectors.map((v) => [...v]))
+		for (const v of resolved.vectors)
+			for (const coordinate of v) expect(Math.abs(coordinate)).toBeLessThan(1)
+		// Vertex 0 is neighbour to vertices 1, 2, 3 and 4 whose average is
+		// (0, 0, −0.5): factor 0.5 moves (−1, −1, −1) halfway toward it.
+		expect([...resolved.vectors[0]]).toEqual([-0.5, -0.5, -0.75])
+	})
+
 	it('accepts computed geometry in contour expressions', async () => {
 		const resolved = await contourExpr`${square({ size: 1 })} | ${circle({ radius: 0.5 })}`
 

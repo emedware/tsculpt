@@ -40,11 +40,27 @@ export class VectorMap<V extends Vector> {
 		}
 		return this.mapped.get(k)!
 	}
+	/**
+	 * Register vectors that are already stored verbatim, without quantization
+	 * or deduplication, while keeping the lookup index in sync. Used for meshes
+	 * whose topology must be preserved exactly (e.g. Laplacian smoothing): the
+	 * stored vectors are left untouched, `size()` counts them all, and
+	 * `index()` resolves an existing vector instead of appending a renumbered
+	 * copy. Vectors sharing an epsilon key (collapsed geometry) map to the
+	 * first one.
+	 */
+	adopt(vectors: readonly V[]): void {
+		for (const vector of vectors) {
+			const k = this.key(vector)
+			if (!this.mapped.has(k)) this.mapped.set(k, this.vectors.length)
+			this.vectors.push(vector)
+		}
+	}
 	face(a: V, b: V, c: V): [number, number, number] {
 		return [this.index(a), this.index(b), this.index(c)]
 	}
 	size(): number {
-		return this.mapped.size
+		return this.vectors.length
 	}
 }
 
