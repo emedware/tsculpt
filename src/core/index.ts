@@ -56,4 +56,6 @@ export {
 	repairMesh,
 	repairReportText,
 	type RepairReport,
+	faceNormals,
+	vertexNormals,
 } from './geometry-utils'

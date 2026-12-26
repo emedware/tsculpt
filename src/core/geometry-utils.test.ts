@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
 	analyzeGeometry,
+	faceNormals,
 	fillHoles,
 	isDegenerateTriangle,
 	repairMesh,
 	repairNormals,
 	repairReportText,
+	vertexNormals,
 } from './geometry-utils'
 import { type Vector3, v3 } from './types'
 import type { AMesh } from './types/mesh'
@@ -505,5 +507,118 @@ describe('isDegenerateTriangle (shared by repair and boolean cleanup)', () => {
 	it('treats non-finite coordinates as degenerate', () => {
 		expect(isDegenerateTriangle(Number.NaN, 0, 0, 1, 0, 0, 0, 1, 0)).toBe(true)
 		expect(isDegenerateTriangle(0, 0, 0, Number.POSITIVE_INFINITY, 0, 0, 0, 1, 0)).toBe(true)
+	})
+})
+
+// --- Mesh normals (06-add-mesh-normals) -------------------------------------
+
+function expectFiniteUnitOrZero(normals: readonly Vector3[]) {
+	for (const n of normals) {
+		expect([...n].every(Number.isFinite)).toBe(true)
+		const length = Math.hypot(n[0], n[1], n[2])
+		expect(length === 0 || Math.abs(length - 1) < 1e-9).toBe(true)
+	}
+}
+
+describe('mesh normals (06-add-mesh-normals)', () => {
+	it('computes the six axis directions for a cube, aligned with face order', () => {
+		const normals = faceNormals(meshWith(cubeFaces))
+
+		expect(normals).toHaveLength(cubeFaces.length)
+		expectFiniteUnitOrZero(normals)
+		// Face order: bottom triangles first, then top, +x, −x, +y, −y.
+		expect([...normals[0]]).toEqual([0, 0, -1])
+		expect([...normals[2]]).toEqual([0, 0, 1])
+		expect([...normals[4]]).toEqual([1, 0, 0])
+		expect([...normals[6]]).toEqual([-1, 0, 0])
+		expect([...normals[8]]).toEqual([0, 1, 0])
+		expect([...normals[10]]).toEqual([0, -1, 0])
+		const directions = new Set(normals.map((n) => [...n].join(',')))
+		expect(directions).toEqual(new Set(['0,0,-1', '0,0,1', '1,0,0', '-1,0,0', '0,1,0', '0,-1,0']))
+	})
+
+	it('negates a face normal when its winding is reversed', () => {
+		const original = faceNormals(meshWith(cubeFaces))
+		const reversedFaces = cubeFaces.map((face, i) => (i === 0 ? reverseFace(face) : face))
+		const reversed = faceNormals(meshWith(reversedFaces))
+
+		expect([...reversed[0]]).toEqual(original[0].map((c) => (c === 0 ? 0 : -c)))
+		expect([...reversed[1]]).toEqual([...original[1]])
+	})
+
+	it('returns zero vectors for degenerate and invalid faces without throwing or NaN', () => {
+		const vectors = [...cubeVectors, v3(3, -1, -1)]
+		const faces: [number, number, number][] = [...cubeFaces, [0, 1, 8], [0, 1, 99], [0, 1, -1]]
+		const normals = faceNormals(meshWith(faces, vectors))
+
+		expect(normals).toHaveLength(faces.length)
+		expectFiniteUnitOrZero(normals)
+		expect([...normals[12]]).toEqual([0, 0, 0]) // collinear / zero-area
+		expect([...normals[13]]).toEqual([0, 0, 0]) // out-of-range index
+		expect([...normals[14]]).toEqual([0, 0, 0]) // negative index
+	})
+
+	it('computes cube corner vertex normals: unit, outward, diagonal where symmetric', () => {
+		const normals = vertexNormals(meshWith(cubeFaces))
+
+		expect(normals).toHaveLength(cubeVectors.length)
+		expectFiniteUnitOrZero(normals)
+		cubeVectors.forEach((v, i) => {
+			const n = normals[i]
+			// Outward: each component shares the sign of the corner coordinate.
+			expect(Math.sign(n[0])).toBe(Math.sign(v[0]))
+			expect(Math.sign(n[1])).toBe(Math.sign(v[1]))
+			expect(Math.sign(n[2])).toBe(Math.sign(v[2]))
+		})
+		// Vertex 6 is incident to two triangles of equal area on each of the
+		// three faces meeting there, so its area-weighted normal is the
+		// exact corner diagonal.
+		const inv = 1 / Math.sqrt(3)
+		expect([...normals[6]]).toEqual([
+			expect.closeTo(inv, 9),
+			expect.closeTo(inv, 9),
+			expect.closeTo(inv, 9),
+		])
+	})
+
+	it('gives every vertex of a flat plane the plane normal, and zero for an isolated vertex', () => {
+		const vectors = [v3(0, 0, 0), v3(1, 0, 0), v3(1, 1, 0), v3(0, 1, 0), v3(5, 5, 5)]
+		const faces: [number, number, number][] = [
+			[0, 1, 2],
+			[0, 2, 3],
+		]
+		const normals = vertexNormals(meshWith(faces, vectors))
+
+		expect(normals).toHaveLength(vectors.length)
+		for (const n of normals.slice(0, 4)) expect([...n]).toEqual([0, 0, 1])
+		expect([...normals[4]]).toEqual([0, 0, 0])
+	})
+
+	it('weights vertex normals by face area', () => {
+		// Vertex 0 is shared by a large +z triangle (legs 4×4) and a small
+		// +x triangle (legs 1×1); the +z area must dominate.
+		const vectors = [v3(0, 0, 0), v3(4, 0, 0), v3(0, 4, 0), v3(0, 1, 0), v3(0, 0, 1)]
+		const faces: [number, number, number][] = [
+			[0, 1, 2], // +z, cross magnitude 16
+			[0, 4, 3], // −x: (0,0,1)×(0,1,0) = (−1,0,0), magnitude 1
+		]
+		const [n] = vertexNormals(meshWith(faces, vectors))
+		expect(n[2]).toBeGreaterThan(Math.abs(n[0]))
+		expect(Math.abs(Math.hypot(...n) - 1)).toBeLessThan(1e-9)
+	})
+
+	it('produces no NaN for invalid indices or non-finite coordinates', () => {
+		const vectors = cubeVectors.map((v, i) => (i === 0 ? v3(Number.NaN, v.y, v.z) : v))
+		const faces: [number, number, number][] = [...cubeFaces, [0, 1, 99], [1, 2, 0.5]]
+
+		const vertex = vertexNormals(meshWith(faces, vectors))
+		const face = faceNormals(meshWith(faces, vectors))
+
+		expectFiniteUnitOrZero(vertex)
+		expectFiniteUnitOrZero(face)
+		expect([...face[12]]).toEqual([0, 0, 0])
+		expect([...face[13]]).toEqual([0, 0, 0])
+		// Faces incident to the NaN vertex (vertex 0) contribute nothing.
+		expect([...face[0]]).toEqual([0, 0, 0])
 	})
 })

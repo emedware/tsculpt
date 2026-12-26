@@ -266,6 +266,103 @@ export function analyzeGeometry(mesh: AMesh): GeometryStats {
 }
 
 // ---------------------------------------------------------------------------
+// Mesh normals (on-demand; not stored on the mesh)
+// ---------------------------------------------------------------------------
+
+/**
+ * Un-normalized cross product `(v1 − v0) × (v2 − v0)` for one face, whose
+ * magnitude is twice the face area and whose direction follows the winding.
+ * Returns `null` for faces that cannot yield a reliable normal: an invalid
+ * (non-integer / out-of-range) index, a missing or non-finite vertex, or a
+ * non-finite cross product (coordinate overflow).
+ */
+function faceCross(
+	face: readonly number[],
+	vectors: readonly Vector3[]
+): [number, number, number] | null {
+	const [a, b, c] = face
+	if (![a, b, c].every((i) => Number.isInteger(i) && i >= 0 && i < vectors.length)) return null
+	const v0 = vectors[a]
+	const v1 = vectors[b]
+	const v2 = vectors[c]
+	if (
+		![v0, v1, v2].every(
+			(v) => v && Number.isFinite(v[0]) && Number.isFinite(v[1]) && Number.isFinite(v[2])
+		)
+	)
+		return null
+	const e1x = v1[0] - v0[0]
+	const e1y = v1[1] - v0[1]
+	const e1z = v1[2] - v0[2]
+	const e2x = v2[0] - v0[0]
+	const e2y = v2[1] - v0[1]
+	const e2z = v2[2] - v0[2]
+	const cross: [number, number, number] = [
+		e1y * e2z - e1z * e2y,
+		e1z * e2x - e1x * e2z,
+		e1x * e2y - e1y * e2x,
+	]
+	return cross.every(Number.isFinite) ? cross : null
+}
+
+/**
+ * Normalize by first scaling out the largest component, so very small or
+ * very large (but finite) crosses still produce a unit vector instead of
+ * under-/overflowing. Zero or non-finite input yields the zero vector.
+ */
+function normalizedNormal(cross: readonly [number, number, number]): Vector3 {
+	const scale = Math.max(Math.abs(cross[0]), Math.abs(cross[1]), Math.abs(cross[2]))
+	if (!(scale > 0) || !Number.isFinite(scale)) return new Vector3(0, 0, 0)
+	const sx = cross[0] / scale
+	const sy = cross[1] / scale
+	const sz = cross[2] / scale
+	const length = Math.hypot(sx, sy, sz)
+	if (!(length > 0) || !Number.isFinite(length)) return new Vector3(0, 0, 0)
+	// `-0` → `0` so exact-equality consumers see plain zeros.
+	const nz = (v: number) => (v === 0 ? 0 : v)
+	return new Vector3(nz(sx / length), nz(sy / length), nz(sz / length))
+}
+
+/**
+ * One unit normal per face, aligned with face order and oriented by the
+ * winding (right-hand rule): `normalize((v1 − v0) × (v2 − v0))`. Degenerate
+ * (zero-area) faces, faces with invalid indices, and faces referencing
+ * non-finite coordinates yield the zero vector instead of throwing or
+ * producing NaN.
+ */
+export function faceNormals(mesh: AMesh): Vector3[] {
+	return mesh.faces.map((face) => {
+		const cross = faceCross(face, mesh.vectors)
+		return cross ? normalizedNormal(cross) : new Vector3(0, 0, 0)
+	})
+}
+
+/**
+ * One unit normal per vertex: the normalized area-weighted sum of the
+ * un-normalized crosses of incident faces (magnitude = 2×area, so larger
+ * faces weigh more without an extra area division), accumulated per face.
+ * Vertices with no incident valid faces, or whose incident crosses cancel
+ * to zero, yield the zero vector. Invalid/non-finite faces are skipped, so
+ * the result never contains NaN. Sharp edges are averaged across — crease
+ * splitting is out of scope.
+ */
+export function vertexNormals(mesh: AMesh): Vector3[] {
+	const accumulated: [number, number, number][] = mesh.vectors.map(() => [0, 0, 0])
+	for (const face of mesh.faces) {
+		const cross = faceCross(face, mesh.vectors)
+		if (!cross) continue
+		for (const index of face) {
+			const sum = accumulated[index]
+			if (!sum) continue
+			sum[0] += cross[0]
+			sum[1] += cross[1]
+			sum[2] += cross[2]
+		}
+	}
+	return accumulated.map((sum) => normalizedNormal(sum))
+}
+
+// ---------------------------------------------------------------------------
 // Mesh repair functions
 // ---------------------------------------------------------------------------
 

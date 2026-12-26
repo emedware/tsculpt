@@ -103,6 +103,27 @@ describe('public computed geometry surface', () => {
 		expect(resolved.inputs).toHaveLength(2)
 	})
 
+	it('resolves computed face and vertex normals as values', async () => {
+		const faceResult = box({}).faceNormals()
+		const vertexResult = box({}).vertexNormals()
+
+		expect(isComputed(faceResult)).toBe(true)
+		const faces = await faceResult.compute()
+		const vertices = await vertexResult.compute()
+
+		const mesh = await box({}).compute()
+		expect(faces).toHaveLength(mesh.faces.length)
+		expect(vertices).toHaveLength(mesh.vectors.length)
+		for (const n of [...faces, ...vertices]) {
+			expect([...n].every(Number.isFinite)).toBe(true)
+			const length = Math.hypot(n[0], n[1], n[2])
+			expect(length === 0 || Math.abs(length - 1) < 1e-9).toBe(true)
+		}
+		// Same values as the base mesh methods.
+		expect(faces.map((n) => [...n])).toEqual(mesh.faceNormals().map((n) => [...n]))
+		expect(vertices.map((n) => [...n])).toEqual(mesh.vertexNormals().map((n) => [...n]))
+	})
+
 	it('accepts computed geometry in contour expressions', async () => {
 		const resolved = await contourExpr`${square({ size: 1 })} | ${circle({ radius: 0.5 })}`
 

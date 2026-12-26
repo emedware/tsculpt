@@ -75,12 +75,12 @@ Mesh validation/analysis, mesh repair and post-boolean degenerate-face cleanup a
 | **Non-planar hole filling** | Fill boundary loops that are not planar or unambiguous — repair currently leaves them open and reports them | Low |
 | **Non-manifold resolution** | Resolve edges shared by >2 faces, split non-manifold vertices — not yet implemented | Medium |
 | **Mesh smoothing** | Laplacian or Taubin smoothing | Medium · 📋 planned (order 7, [`07-add-mesh-smoothing`](../openspec/changes/07-add-mesh-smoothing/proposal.md); Laplacian only, Taubin out of scope) |
-| **Normal computation** | Compute per-face or per-vertex normals | Medium · 📋 planned (order 6, [`06-add-mesh-normals`](../openspec/changes/06-add-mesh-normals/proposal.md)) |
+| **Normal computation** | Compute per-face or per-vertex normals (`AMesh.faceNormals`/`AMesh.vertexNormals`, computed on demand, area-weighted for vertices) | Medium · ✅ implemented (order 6, [`06-add-mesh-normals`](../openspec/changes/06-add-mesh-normals/proposal.md)) |
 | **Edge split / weld** | Mesh topology editing | Low |
 
 **Files:**
-- [`src/core/geometry-utils.ts`](../src/core/geometry-utils.ts) — `analyzeGeometry()`, `repairMesh()`, `removeDegenerateFaces()`, `fillHoles()`, `RepairReport`
-- [`src/core/types/mesh.ts`](../src/core/types/mesh.ts) — `AMesh.analyze()` and `AMesh.repair()` methods
+- [`src/core/geometry-utils.ts`](../src/core/geometry-utils.ts) — `analyzeGeometry()`, `faceNormals()`, `vertexNormals()`, `repairMesh()`, `removeDegenerateFaces()`, `fillHoles()`, `RepairReport`
+- [`src/core/types/mesh.ts`](../src/core/types/mesh.ts) — `AMesh.analyze()`, `AMesh.repair()`, `AMesh.faceNormals()` and `AMesh.vertexNormals()` methods
 
 ---
 
@@ -234,7 +234,7 @@ E2E covers console errors ([`console-errors.spec.ts`](../e2e/console-errors.spec
 |---|---|
 | 7 | Subdivision surfaces |
 | 8 | Mesh decimation |
-| 9 | Normal computation — 📋 planned (order 6) |
+| 9 | Normal computation — ✅ implemented (order 6) |
 | 10 | Undo/redo |
 | 11 | Constraint system |
 | 12 | Measurement tools |

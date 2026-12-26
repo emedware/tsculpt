@@ -3,7 +3,9 @@ import {
 	type GeometryStats,
 	type RepairReport,
 	analyzeGeometry,
+	faceNormals,
 	repairMesh,
+	vertexNormals,
 } from '../geometry-utils'
 import { VectorMap } from '../optimizations'
 import { MaybePromise } from '../ts/async'
@@ -358,6 +360,25 @@ export abstract class AMesh {
 	repair(): { repaired: AMesh; report: RepairReport } {
 		return repairMesh(this)
 	}
+
+	/**
+	 * One unit normal per face, aligned with face order and oriented by the
+	 * winding. Degenerate/invalid faces and non-finite coordinates yield
+	 * zero vectors (never NaN). Computed on demand, not stored — so
+	 * `analyze().hasNormals` stays false.
+	 */
+	faceNormals(): Vector3[] {
+		return faceNormals(this)
+	}
+
+	/**
+	 * One area-weighted unit normal per vertex (normalized sum of incident
+	 * un-normalized face crosses). Isolated vertices and zero net normals
+	 * yield the zero vector. Computed on demand, not stored.
+	 */
+	vertexNormals(): Vector3[] {
+		return vertexNormals(this)
+	}
 }
 
 export type MeshSpecification =
@@ -577,5 +598,7 @@ markComputedMethod(AMesh.prototype, 'gridArray')
 markComputedMethod(AMesh.prototype, 'circularArray')
 markComputedMethod(AMesh.prototype, 'analyze', { returns: 'value' })
 markComputedMethod(AMesh.prototype, 'repair')
+markComputedMethod(AMesh.prototype, 'faceNormals', { returns: 'value' })
+markComputedMethod(AMesh.prototype, 'vertexNormals', { returns: 'value' })
 
 export { Mesh as MeshBase }
