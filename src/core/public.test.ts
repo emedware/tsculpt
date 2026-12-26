@@ -58,6 +58,18 @@ describe('public computed geometry surface', () => {
 		expect((await resolved.triangulate()).length).toBeGreaterThan(0)
 	})
 
+	it('resolves a computed simplified contour through the Contour facade', async () => {
+		const simplified = circle({ radius: 1, segments: 64 }).simplify(0.1)
+
+		expect(isComputed(simplified)).toBe(true)
+		const resolved = await simplified.compute()
+		expect(resolved).toBeInstanceOf(AContour)
+		expect(resolved.length).toBe(1)
+		expect(resolved[0].polygon.length).toBeLessThan(64)
+		expect(resolved[0].polygon.length).toBeGreaterThanOrEqual(3)
+		expect((await resolved.triangulate()).length).toBeGreaterThan(0)
+	})
+
 	it('resolves a computed mesh linearArray through the Mesh facade', async () => {
 		const cube = box({})
 		const patterned = cube.linearArray(3, v3(5, 0, 0))

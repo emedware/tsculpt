@@ -30,6 +30,48 @@ function assertContourPatternCount(count: number, label = 'count'): number {
 	return count
 }
 
+function assertSimplifyTolerance(tolerance: number): number {
+	if (!Number.isFinite(tolerance) || tolerance < 0)
+		throw new Error(`tolerance must be a finite non-negative number (got ${tolerance})`)
+	return tolerance
+}
+
+// Distance from point p to segment a-b (perpendicular distance when the
+// projection falls inside the segment; endpoint distance otherwise).
+function pointSegmentDistance(p: Vector2, a: Vector2, b: Vector2): number {
+	const dx = b.x - a.x
+	const dy = b.y - a.y
+	const lenSq = dx * dx + dy * dy
+	if (lenSq === 0) return Math.hypot(p.x - a.x, p.y - a.y)
+	const t = Math.min(1, Math.max(0, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq))
+	return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy))
+}
+
+// Iterative Douglas-Peucker on an open chain (indices are positions in
+// `points`); marks kept positions in `keep`. Endpoints are always kept.
+function douglasPeuckerChain(points: Vector2[], tolerance: number, keep: Set<number>) {
+	const stack: [number, number][] = [[0, points.length - 1]]
+	while (stack.length > 0) {
+		const [lo, hi] = stack.pop()!
+		if (hi - lo < 2) continue
+		const a = points[lo]
+		const b = points[hi]
+		let maxDist = -1
+		let maxIndex = -1
+		for (let i = lo + 1; i < hi; i++) {
+			const d = pointSegmentDistance(points[i], a, b)
+			if (d > maxDist) {
+				maxDist = d
+				maxIndex = i
+			}
+		}
+		if (maxDist > tolerance && maxIndex >= 0) {
+			keep.add(maxIndex)
+			stack.push([lo, maxIndex], [maxIndex, hi])
+		}
+	}
+}
+
 function assertSmoothIterations(iterations: number): number {
 	if (!Number.isFinite(iterations) || !Number.isInteger(iterations) || iterations < 0)
 		throw new Error(`iterations must be a non-negative integer (got ${iterations})`)
@@ -106,6 +148,69 @@ export abstract class APolygon extends ArraySim<Vector2>() {
 	 * slightly (corners are cut inward); high iteration counts grow the
 	 * vertex count as `2^iterations × n`.
 	 */
+	/**
+	 * Simplifies the closed polygon with Douglas-Peucker: removes vertices
+	 * whose distance to the retained boundary is within `tolerance`,
+	 * keeping at least 3 vertices and a deterministic anchor (the first
+	 * vertex). `tolerance = 0` returns an unchanged copy. The source
+	 * polygon is never mutated. If simplification would reduce the ring
+	 * below 3 vertices, the original vertices are returned.
+	 */
+	simplify(tolerance: number): Polygon {
+		assertSimplifyTolerance(tolerance)
+		const copy = () => this.array.map((v) => new Vector2(v.x, v.y))
+		const points = copy()
+		const n = points.length
+		if (tolerance === 0 || n <= 3) return new Polygon(...points)
+
+		// Deterministic anchor: first vertex and the vertex farthest from it
+		// (first such vertex on ties) split the ring into two open chains.
+		const anchor = points[0]
+		let farthest = 0
+		let farthestDistSq = -1
+		for (let i = 1; i < n; i++) {
+			const dx = points[i].x - anchor.x
+			const dy = points[i].y - anchor.y
+			const dSq = dx * dx + dy * dy
+			if (dSq > farthestDistSq) {
+				farthestDistSq = dSq
+				farthest = i
+			}
+		}
+		if (farthest === 0) return new Polygon(...points)
+
+		const kept = new Set<number>([0, farthest])
+		const chain1 = points.slice(0, farthest + 1)
+		const keep1 = new Set<number>([0, chain1.length - 1])
+		douglasPeuckerChain(chain1, tolerance, keep1)
+		for (const i of keep1) kept.add(i)
+
+		const chain2Indices = [...Array(n - farthest).keys()].map((k) => farthest + k).concat(0)
+		const chain2 = chain2Indices.map((i) => points[i])
+		const keep2 = new Set<number>([0, chain2.length - 1])
+		douglasPeuckerChain(chain2, tolerance, keep2)
+		for (const pos of keep2) kept.add(chain2Indices[pos])
+
+		if (kept.size < 3) return new Polygon(...points)
+		const result: Vector2[] = []
+		for (let i = 0; i < n; i++) {
+			if (!kept.has(i)) continue
+			const v = points[i]
+			const prev = result[result.length - 1]
+			// Drop consecutive duplicates (also covers the wrap-around seam).
+			if (prev && prev.x === v.x && prev.y === v.y) continue
+			result.push(v)
+		}
+		if (
+			result.length > 1 &&
+			result[0].x === result[result.length - 1].x &&
+			result[0].y === result[result.length - 1].y
+		)
+			result.pop()
+		if (result.length < 3) return new Polygon(...points)
+		return new Polygon(...result)
+	}
+
 	smooth(iterations: number): Polygon {
 		assertSmoothIterations(iterations)
 		let current: Vector2[] = this.array.map((v) => new Vector2(v.x, v.y))
@@ -280,6 +385,25 @@ export abstract class AContour extends ArraySim<Shape>() {
 					new Shape(
 						shape.polygon.smooth(iterations),
 						shape.holes.map((h) => h.smooth(iterations))
+					)
+			)
+		)
+	}
+
+	/**
+	 * Simplifies every shape's outer polygon and holes with Douglas-Peucker
+	 * (see `APolygon.simplify`), preserving shape/hole counts and winding.
+	 * The source contour is never mutated. Tolerances larger than a wall
+	 * thickness can break hole containment; keep tolerance below it.
+	 */
+	simplify(tolerance: number): Contour {
+		assertSimplifyTolerance(tolerance)
+		return new Contour(
+			...this.map(
+				(shape) =>
+					new Shape(
+						shape.polygon.simplify(tolerance),
+						shape.holes.map((h) => h.simplify(tolerance))
 					)
 			)
 		)
@@ -517,9 +641,11 @@ markComputedMethod(AShape.prototype, 'mapVertex')
 markComputedMethod(AShape.prototype, 'triangulate', { returns: 'value' })
 
 markComputedMethod(APolygon.prototype, 'smooth')
+markComputedMethod(APolygon.prototype, 'simplify')
 
 markComputedMethod(AContour.prototype, 'mapVertex')
 markComputedMethod(AContour.prototype, 'smooth')
+markComputedMethod(AContour.prototype, 'simplify')
 markComputedMethod(AContour.prototype, 'transform')
 markComputedMethod(AContour.prototype, 'translate')
 markComputedMethod(AContour.prototype, 'scale')

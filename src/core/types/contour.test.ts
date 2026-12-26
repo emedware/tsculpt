@@ -453,6 +453,175 @@ describe('Contour smoothing', () => {
 	})
 })
 
+describe('Polygon simplification', () => {
+	const coords = (p: APolygonType) => p.array.map((v) => [v.x, v.y])
+	type APolygonType = Polygon
+	const circlePolygon = (segments = 64, radius = 5) =>
+		new Polygon(
+			...Array.from({ length: segments }, (_, i) => {
+				const a = (2 * Math.PI * i) / segments
+				return v2(radius * Math.cos(a), radius * Math.sin(a))
+			})
+		)
+	const pointSegmentDistance = (p: Vector2, a: Vector2, b: Vector2) => {
+		const dx = b.x - a.x
+		const dy = b.y - a.y
+		const lenSq = dx * dx + dy * dy
+		const t =
+			lenSq === 0 ? 0 : Math.min(1, Math.max(0, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq))
+		return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy))
+	}
+	const distanceToBoundary = (p: Vector2, polygon: Polygon) => {
+		let best = Number.POSITIVE_INFINITY
+		for (let i = 0; i < polygon.length; i++)
+			best = Math.min(best, pointSegmentDistance(p, polygon[i], polygon[(i + 1) % polygon.length]))
+		return best
+	}
+	const squareWithMidEdge = () =>
+		new Polygon(v2(0, 0), v2(1, 0), v2(2, 0), v2(2, 1), v2(2, 2), v2(1, 2), v2(0, 2), v2(0, 1))
+
+	it('removes mid-edge (collinear) vertices', () => {
+		const simplified = squareWithMidEdge().simplify(0.01)
+		expect(simplified).toBeInstanceOf(Polygon)
+		expect(simplified.length).toBe(4)
+		expect(coords(simplified)).toEqual([
+			[0, 0],
+			[2, 0],
+			[2, 2],
+			[0, 2],
+		])
+	})
+
+	it('circle: every original vertex lies within tolerance of the simplified boundary', () => {
+		const polygon = circlePolygon()
+		const simplified = polygon.simplify(0.1)
+		expect(simplified.length).toBeLessThan(polygon.length)
+		expect(simplified.length).toBeGreaterThanOrEqual(3)
+		for (const v of polygon.array) {
+			expect(distanceToBoundary(v, simplified)).toBeLessThanOrEqual(0.1 + 1e-9)
+		}
+	})
+
+	it('zero tolerance returns a copy with the same vertices', () => {
+		const polygon = squareWithMidEdge()
+		const simplified = polygon.simplify(0)
+		expect(simplified).not.toBe(polygon)
+		expect(coords(simplified)).toEqual(coords(polygon))
+		expect(simplified.array[0]).not.toBe(polygon.array[0])
+	})
+
+	it('large tolerance keeps at least 3 vertices with no duplicate consecutive vertices', () => {
+		const simplified = new Polygon(v2(0, 0), v2(2, 0), v2(2, 2), v2(0, 2)).simplify(10)
+		expect(simplified.length).toBeGreaterThanOrEqual(3)
+		for (let i = 0; i < simplified.length; i++) {
+			const a = simplified[i]
+			const b = simplified[(i + 1) % simplified.length]
+			expect(a.x === b.x && a.y === b.y).toBe(false)
+		}
+	})
+
+	it('does not mutate the source and is deterministic', () => {
+		const polygon = circlePolygon()
+		const before = coords(polygon)
+		const firstRef = polygon.array[0]
+		const a = polygon.simplify(0.1)
+		const b = polygon.simplify(0.1)
+		expect(coords(polygon)).toEqual(before)
+		expect(polygon.array[0]).toBe(firstRef)
+		expect(coords(a)).toEqual(coords(b))
+	})
+
+	it('rejects negative, NaN and infinite tolerances', () => {
+		const polygon = squareWithMidEdge()
+		expect(() => polygon.simplify(-1)).toThrowError(
+			/tolerance must be a finite non-negative number/
+		)
+		expect(() => polygon.simplify(Number.NaN)).toThrowError(/tolerance/)
+		expect(() => polygon.simplify(Number.POSITIVE_INFINITY)).toThrowError(/tolerance/)
+	})
+})
+
+describe('Contour simplification', () => {
+	const signedArea = (polygon: Polygon) => {
+		let area = 0
+		for (let i = 0; i < polygon.length; i++) {
+			const a = polygon[i]
+			const b = polygon[(i + 1) % polygon.length]
+			area += a.x * b.y - b.x * a.y
+		}
+		return area / 2
+	}
+	const isStrictlyInside = (point: { x: number; y: number }, polygon: Polygon) => {
+		let inside = false
+		for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+			const a = polygon[i]
+			const b = polygon[j]
+			const cross = (point.x - b.x) * (a.y - b.y) - (point.y - b.y) * (a.x - b.x)
+			const onSegment =
+				cross === 0 &&
+				point.x >= Math.min(a.x, b.x) &&
+				point.x <= Math.max(a.x, b.x) &&
+				point.y >= Math.min(a.y, b.y) &&
+				point.y <= Math.max(a.y, b.y)
+			if (onSegment) return false
+			if (
+				a.y > point.y !== b.y > point.y &&
+				point.x < ((b.x - a.x) * (point.y - a.y)) / (b.y - a.y) + a.x
+			)
+				inside = !inside
+		}
+		return inside
+	}
+
+	it('simplifies an annulus: outer and hole simplified, hole contained, triangulation succeeds', async () => {
+		const outer = new Polygon(
+			v2(0, 0),
+			v2(2, 0),
+			v2(4, 0),
+			v2(4, 2),
+			v2(4, 4),
+			v2(2, 4),
+			v2(0, 4),
+			v2(0, 2)
+		)
+		// CW hole with mid-edge vertices
+		const hole = new Polygon(
+			v2(1, 1),
+			v2(1, 2),
+			v2(1, 3),
+			v2(2, 3),
+			v2(3, 3),
+			v2(3, 2),
+			v2(3, 1),
+			v2(2, 1)
+		)
+		expect(signedArea(hole)).toBeLessThan(0)
+		const contour = new Contour(new Shape(outer, [hole]))
+
+		const simplified = contour.simplify(0.1)
+		expect(simplified).toBeInstanceOf(Contour)
+		expect(simplified.length).toBe(1)
+		expect(simplified[0].holes).toHaveLength(1)
+		const outerS = simplified[0].polygon as Polygon
+		const holeS = simplified[0].holes[0] as Polygon
+		expect(outerS.length).toBe(4)
+		expect(holeS.length).toBe(4)
+		expect(signedArea(outerS)).toBeGreaterThan(0)
+		expect(signedArea(holeS)).toBeLessThan(0)
+		for (const v of holeS.array) expect(isStrictlyInside(v, outerS)).toBe(true)
+		expect((await simplified.triangulate()).length).toBeGreaterThan(0)
+	})
+
+	it('does not mutate the source contour and rejects invalid tolerance', () => {
+		const contour = square({ size: 2 })
+		const before = contour.flatPolygons.map((p) => p.array.map((v) => [v.x, v.y]))
+		contour.simplify(0.1)
+		expect(contour.flatPolygons.map((p) => p.array.map((v) => [v.x, v.y]))).toEqual(before)
+		expect(() => contour.simplify(-0.1)).toThrowError(/tolerance/)
+		expect(() => contour.simplify(Number.NaN)).toThrowError(/tolerance/)
+	})
+})
+
 describe('Contour array patterns', () => {
 	// Unit tests use the fake union2 backend, which records its inputs;
 	// areas/centers below are computed from the copies passed to it.
