@@ -46,7 +46,11 @@ function expectHullContains(hull: AMesh, sources: AMesh[]) {
 		const [a, b, c] = [f[0], f[1], f[2]].map((i) => hull.vectors[i])
 		const ab = [b.x - a.x, b.y - a.y, b.z - a.z]
 		const ac = [c.x - a.x, c.y - a.y, c.z - a.z]
-		const n = [ab[1] * ac[2] - ab[2] * ac[1], ab[2] * ac[0] - ab[0] * ac[2], ab[0] * ac[1] - ab[1] * ac[0]]
+		const n = [
+			ab[1] * ac[2] - ab[2] * ac[1],
+			ab[2] * ac[0] - ab[0] * ac[2],
+			ab[0] * ac[1] - ab[1] * ac[0],
+		]
 		const len = Math.hypot(...n)
 		expect(len).toBeGreaterThan(0)
 		const u = n.map((v) => v / len)
@@ -146,7 +150,7 @@ describe('real ts-csg WASM booleans (fake op3.tester must not serve)', () => {
 			// Record representative size/runtime to catch pathological behavior
 			// (task 3.2); the assertion guards against runaway blowups only.
 			console.info(
-				`[fix-convex-hull] cylinder hull: ${inputVertices} source vertices, ${result.faces.length} faces, ${elapsedMs.toFixed(1)}ms`,
+				`[fix-convex-hull] cylinder hull: ${inputVertices} source vertices, ${result.faces.length} faces, ${elapsedMs.toFixed(1)}ms`
 			)
 			expect(elapsedMs).toBeLessThan(5000)
 			expect(result.constructor.name).toBe('CsgResultMesh')

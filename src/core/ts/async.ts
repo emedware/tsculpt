@@ -1,9 +1,9 @@
-import { zip } from './arrays'
 import {
 	isComputation as isRuntimeComputation,
 	resolveComputable as resolveRuntimeComputable,
 } from '../computed/base'
 import type { Computation } from '../computed/types'
+import { zip } from './arrays'
 
 export type MaybePromise<T> = T | Promise<T>
 export type PromiseChain<T> = MaybePromise<T>

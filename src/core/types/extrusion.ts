@@ -1,5 +1,5 @@
-import { lerp } from '../math'
 import { generation } from '../globals'
+import { lerp } from '../math'
 import { VectorMap } from '../optimizations'
 import { assert } from '../ts/debug'
 import di from '../ts/di'

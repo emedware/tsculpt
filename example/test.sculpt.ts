@@ -31,10 +31,10 @@ export default function hangerHub({
 		r: number,
 		z: number
 	) {
-		const c = Math.cos(tilt),
-			s = Math.sin(tilt)
-		const u = Math.cos(azimuth),
-			v = Math.sin(azimuth)
+		const c = Math.cos(tilt)
+		const s = Math.sin(tilt)
+		const u = Math.cos(azimuth)
+		const v = Math.sin(azimuth)
 		function point(x: number, y: number, h: number) {
 			const radial = r + x * c + h * s
 			return v3(radial * u - y * v, radial * v + y * u, (down ? -1 : 1) * (z - x * s + h * c))
@@ -95,8 +95,8 @@ export default function hangerHub({
 	const corners = [0, 4, 8].map((i) => polar(2 * crown, i * step, peak))
 	socket(corners, 0, 0, false, 0, peak)
 
-	const upper: Vector3[] = [],
-		lower: Vector3[] = []
+	const upper: Vector3[] = []
+	const lower: Vector3[] = []
 	for (let i = 0; i < 12; i++) {
 		const x = outerRadius * Math.cos(((i % 4) - 2) * step)
 		const y = outerRadius * Math.cos((((i + 2) % 4) - 2) * step)
@@ -132,8 +132,8 @@ export function foot({
 } = {}) {
 	const n = 96
 	const tilt = (footDegrees * Math.PI) / 180
-	const c = Math.cos(tilt),
-		s = Math.sin(tilt)
+	const c = Math.cos(tilt)
+	const s = Math.sin(tilt)
 	const faces: [Vector3, Vector3, Vector3][] = []
 	const level = (r: number, z: number) =>
 		Array.from({ length: n }, (_, i) => {
@@ -145,8 +145,8 @@ export function foot({
 	const socketRing = (r: number, h: number) =>
 		Array.from({ length: n }, (_, i) => {
 			const a = (i * 2 * Math.PI) / n
-			const x = r * Math.cos(a),
-				y = r * Math.sin(a)
+			const x = r * Math.cos(a)
+			const y = r * Math.sin(a)
 			return v3(h * s + x * c, y, stopHeight + h * c - x * s)
 		})
 	// Quarter-circle fillets round both edges of the 50 mm pad.
@@ -169,8 +169,8 @@ export function foot({
 		const j = (i + 1) % n
 		faces.push([sole, profile[0][j], profile[0][i]])
 		for (let k = 1; k < profile.length; k++) {
-			const a = profile[k - 1],
-				b = profile[k]
+			const a = profile[k - 1]
+			const b = profile[k]
 			faces.push([a[i], a[j], b[i]], [a[j], b[j], b[i]])
 		}
 		const end = profile[profile.length - 1]

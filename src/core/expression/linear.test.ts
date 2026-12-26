@@ -1,5 +1,5 @@
-import { epsilon } from '../math'
 import { describe, expect, it } from 'vitest'
+import { epsilon } from '../math'
 import { v3 } from '../types/builders'
 import { v2 } from '../types/builders'
 import { Vector3 } from '../types/bunches'

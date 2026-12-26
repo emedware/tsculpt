@@ -1,5 +1,5 @@
-import { eq } from '../../math'
 import { describe, expect, it } from 'vitest'
+import { eq } from '../../math'
 import { v2 } from '../builders'
 import { BrowseablePolygon } from './loft'
 

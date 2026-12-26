@@ -93,38 +93,34 @@ async function ensureInitialized(): Promise<CsgModule | null> {
 }
 
 async function initialize(): Promise<CsgModule> {
-	try {
-		const wasmModule = (await import(
-			'../../public/ts-csg-wasm/ts_csg.js'
-		)) as unknown as CsgWasmModule
-		const initFn = wasmModule.default as CsgFactoryFunction
-		if (typeof process !== 'undefined' && process.versions?.node) {
-			// wasm-pack web glue resolves the .wasm via new URL(..., import.meta.url)
-			// + fetch(), both unavailable/empty in the CJS CLI bundle and under
-			// Node generally. Pass the bytes directly.
-			await initFn({
-				module_or_path: (await readWasmBytes('../../public/ts-csg-wasm/ts_csg_bg.wasm')) as never,
-			} as never)
-		} else {
-			// wasm-pack web glue defaults to `new URL('ts_csg_bg.wasm', import.meta.url)`.
-			await initFn({} as never)
-		}
-
-		module = {
-			csg_union: wasmModule.csg_union,
-			csg_intersect: wasmModule.csg_intersect,
-			csg_subtract: wasmModule.csg_subtract,
-			csg_hull: wasmModule.csg_hull,
-			debug_csg_union: wasmModule.debug_csg_union,
-			debug_csg_subtract: wasmModule.debug_csg_subtract,
-		}
-
-		return module
-	} catch (error) {
-		// Initialization/loading only (compute errors surface later, in the ops).
-		// `ensureInitialized` converts this into the latched JSCAD fallback.
-		throw error
+	// Initialization/loading only (compute errors surface later, in the ops).
+	// `ensureInitialized` converts this into the latched JSCAD fallback.
+	const wasmModule = (await import(
+		'../../public/ts-csg-wasm/ts_csg.js'
+	)) as unknown as CsgWasmModule
+	const initFn = wasmModule.default as CsgFactoryFunction
+	if (typeof process !== 'undefined' && process.versions?.node) {
+		// wasm-pack web glue resolves the .wasm via new URL(..., import.meta.url)
+		// + fetch(), both unavailable/empty in the CJS CLI bundle and under
+		// Node generally. Pass the bytes directly.
+		await initFn({
+			module_or_path: (await readWasmBytes('../../public/ts-csg-wasm/ts_csg_bg.wasm')) as never,
+		} as never)
+	} else {
+		// wasm-pack web glue defaults to `new URL('ts_csg_bg.wasm', import.meta.url)`.
+		await initFn({} as never)
 	}
+
+	module = {
+		csg_union: wasmModule.csg_union,
+		csg_intersect: wasmModule.csg_intersect,
+		csg_subtract: wasmModule.csg_subtract,
+		csg_hull: wasmModule.csg_hull,
+		debug_csg_union: wasmModule.debug_csg_union,
+		debug_csg_subtract: wasmModule.debug_csg_subtract,
+	}
+
+	return module
 }
 
 /**

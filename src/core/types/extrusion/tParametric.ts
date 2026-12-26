@@ -1,5 +1,5 @@
-import { cached } from '../../ts/decorators'
 import Diamond from 'flat-diamond'
+import { cached } from '../../ts/decorators'
 
 export abstract class TParametric<T> extends Diamond() {
 	abstract towards(t: number): T

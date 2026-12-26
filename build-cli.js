@@ -1,7 +1,7 @@
-import { buildSync } from 'esbuild'
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { buildSync } from 'esbuild'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 

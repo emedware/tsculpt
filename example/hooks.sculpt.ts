@@ -32,15 +32,15 @@ function hookFitting(count: number, reach: number, tilt: number, depth?: number)
 			return v3(z * Math.tan(tilt) + (9 * Math.cos(a)) / Math.cos(tilt), 9 * Math.sin(a), z)
 		})
 	const lower = mouth(bottom)
-	const outerLower: Vector3[] = [],
-		outerUpper: Vector3[] = []
+	const outerLower: Vector3[] = []
+	const outerUpper: Vector3[] = []
 	for (let i = 0; i < n; i++) {
 		const a = (i * 2 * Math.PI) / n
 		let radius = base
 		for (let hook = 0; hook < count; hook++) {
 			const local = a - firstArmAngle - (hook * 2 * Math.PI) / 3
-			const c = Math.cos(local),
-				s = Math.sin(local)
+			const c = Math.cos(local)
+			const s = Math.sin(local)
 			if (c <= 0) continue
 			const end = reach - 6
 			const discriminant = 36 - end * end * s * s
@@ -68,9 +68,9 @@ function hookFitting(count: number, reach: number, tilt: number, depth?: number)
 	if (depth !== undefined) profile.push(upper)
 	for (let k = 1; k < profile.length; k++)
 		for (let i = 0; i < n; i++) {
-			const j = (i + 1) % n,
-				a = profile[k - 1],
-				b = profile[k]
+			const j = (i + 1) % n
+			const a = profile[k - 1]
+			const b = profile[k]
 			faces.push([a[i], a[j], b[i]], [a[j], b[j], b[i]])
 		}
 	if (depth === undefined) {

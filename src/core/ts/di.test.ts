@@ -132,7 +132,9 @@ describe('register() duplicate initialization', () => {
 	it('throws when no registration has happened', async () => {
 		vi.resetModules()
 		const mod = await import('./di')
-		expect(() => (mod.default() as unknown as { union3: () => unknown }).union3()).toThrow(mod.DIError)
+		expect(() => (mod.default() as unknown as { union3: () => unknown }).union3()).toThrow(
+			mod.DIError
+		)
 	})
 
 	it('the shared registrar tolerates a preceding register() and stays idempotent', async () => {
@@ -175,7 +177,9 @@ describe('register() duplicate initialization', () => {
 		})
 		// A forwarder issued while registration is pending must reject with
 		// the failure, not hang or report 'No registration done/pending'.
-		await expect((mod.default() as unknown as { union3: () => unknown }).union3()).rejects.toThrow('wasm init failed')
+		await expect((mod.default() as unknown as { union3: () => unknown }).union3()).rejects.toThrow(
+			'wasm init failed'
+		)
 		// And the registry must be usable again afterwards.
 		mod.register({ union3: () => 'wasm' as never })
 		expect((mod.default() as unknown as { union3: () => unknown }).union3()).toBe('wasm')
@@ -198,14 +202,18 @@ describe('register() duplicate initialization', () => {
 		mod.register(pending as never)
 		expect(() => mod.register({ union3: () => 'second' as never })).not.toThrow()
 		resolvePending({ union3: () => 'first' as never })
-		await expect((mod.default() as unknown as { union3: () => unknown }).union3()).resolves.toBe('first')
+		await expect((mod.default() as unknown as { union3: () => unknown }).union3()).resolves.toBe(
+			'first'
+		)
 	})
 
 	it('an async resolved invalid service resets registration and can be retried', async () => {
 		const mod = await freshDI()
 		mod.register(Promise.resolve(null as never))
 		// A forwarder issued while registration is pending sees the validation error.
-		await expect((mod.default() as unknown as { union3: () => unknown }).union3()).rejects.toThrow(mod.DIError)
+		await expect((mod.default() as unknown as { union3: () => unknown }).union3()).rejects.toThrow(
+			mod.DIError
+		)
 		mod.register({ union3: () => 'corrected' as never })
 		expect((mod.default() as unknown as { union3: () => unknown }).union3()).toBe('corrected')
 	})

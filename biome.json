@@ -8,6 +8,9 @@
 			"crates/*/pkg/**/*",
 			"$types.d.ts",
 			"components.d.ts",
+			"coverage/**/*",
+			"playwright-report/**/*",
+			"test-results/**/*",
 			".svelte-kit/**/*",
 			"node_modules/**/*",
 			"paraglide/**/*"
