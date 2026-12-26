@@ -1,0 +1,16 @@
+1. fix-solid-cut-closure
+2. fix-boolean-closure-regressions
+3. fix-packaged-cli-mesh-repair
+4. add-geometry-benchmarks
+5. optimize-preview-mesh-pipeline
+6. cache-preview-computations-across-parameters
+7. evaluate-geometry-backend-optimizations
+8. add-tessellation-controls
+9. extend-maximum-edge-length-sampling
+10. add-solid-fillet-chamfer
+11. add-shell-hollow
+12. add-solid-loft
+13. add-text-to-contour
+14. add-mesh-projection-and-thickening
+15. extend-mesh-repair-topology
+16. add-mesh-subdivision-and-decimation
