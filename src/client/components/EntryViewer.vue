@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import Await from '@client/components/Await.vue'
+import { asError } from '@client/components/Await.vue'
+import ErrorView from '@client/components/ErrorView.vue'
+import Spinner from '@client/components/Spinner.vue'
 import Viewer from '@client/components/Viewer.vue'
 import { useMenuItems } from '@client/lib/menu'
 import { meshToMeshData } from '@client/lib/mesh-export'
@@ -15,7 +17,7 @@ import type {
 	RepairReport,
 } from '@tsculpt'
 import { defaultGlobals } from '@tsculpt/globals'
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { getHandler } from '../../io/index'
 import { render } from '../lib/source'
 
@@ -60,7 +62,9 @@ function toggleParameters() {
 }
 
 // --- Repair functionality ---
-const repairedMesh = ref<AMesh | null>(null)
+// Meshes are immutable class instances: shallowRef keeps their class type
+// intact (ref would wrap them in Vue's UnwrapRef mapped type).
+const repairedMesh = shallowRef<AMesh | null>(null)
 const repairReport = ref<RepairReport | null>(null)
 const repairFailed = ref(false)
 const showRepairToast = ref(false)
@@ -68,6 +72,49 @@ let repairToastTimeout: ReturnType<typeof setTimeout> | null = null
 
 /** The mesh currently being viewed — repaired if available, otherwise original */
 const viewedMesh = computed(() => repairedMesh.value ?? rendered.value)
+
+/**
+ * Keep the last successfully rendered mesh so the Viewer stays mounted while a
+ * new one renders. Remounting the Viewer would reset the camera to its home
+ * position on every parameter change.
+ */
+const displayedMesh = shallowRef<AMesh | null>(null)
+const renderError = ref<Error | null>(null)
+const isRendering = ref(true)
+let renderVersion = 0
+let resetCameraOnNextMesh = false
+
+watch(
+	() => [props.module, props.entry],
+	() => {
+		resetCameraOnNextMesh = true
+	}
+)
+
+watch(
+	viewedMesh,
+	async (source) => {
+		const version = ++renderVersion
+		isRendering.value = true
+		renderError.value = null
+		try {
+			const mesh = await source
+			if (version !== renderVersion) return
+			displayedMesh.value = mesh
+			if (resetCameraOnNextMesh) {
+				resetCameraOnNextMesh = false
+				await nextTick()
+				viewerRef.value?.resetCamera()
+			}
+		} catch (error) {
+			if (version !== renderVersion) return
+			renderError.value = asError(error)
+		} finally {
+			if (version === renderVersion) isRendering.value = false
+		}
+	},
+	{ immediate: true }
+)
 
 function hideRepairToastLater() {
 	if (repairToastTimeout) clearTimeout(repairToastTimeout)
@@ -119,7 +166,7 @@ type ExportFormat = (typeof exportFormats)[number]
 const showExportDialog = ref(false)
 const exportFormat = ref<ExportFormat>('stl')
 const exportWarning = ref('')
-const currentMesh = ref<AMesh | null>(null)
+const currentMesh = shallowRef<AMesh | null>(null)
 const currentStats = ref<GeometryStats | null>(null)
 
 const printabilitySummary: Record<Printability, string> = {
@@ -210,7 +257,7 @@ if (extraMenuItems) {
 							command: goHome,
 						},
 						{
-							label: 'Show Axes',
+							label: 'Show Reference Grid',
 							icon: displaySettings.showAxes ? 'pi pi-fw pi-check' : undefined,
 							command: toggleAxes,
 						},
@@ -250,31 +297,36 @@ if (extraMenuItems) {
 <template>
 	<Splitter class="full-size" stateStorage="none">
 		<SplitterPanel :size="100">
-			<Await :await="viewedMesh">
-				<template #default="{ result: mesh }">
-					<Viewer
-						:viewed="mesh"
-						:display-mode="displaySettings.mode"
-						:show-axes="displaySettings.showAxes"
-						ref="viewerRef"
-
-					/>
-				</template>
-				<template #loading>
-					<Spinner icon="cog" :size="10" />
-				</template>
-			</Await>
+			<div class="viewer-panel">
+				<Viewer
+					v-if="displayedMesh"
+					v-show="!renderError"
+					:viewed="displayedMesh"
+					:display-mode="displaySettings.mode"
+					:show-axes="displaySettings.showAxes"
+					ref="viewerRef"
+				/>
+				<ErrorView v-if="renderError" :error="renderError" />
+				<Spinner
+					v-if="isRendering && !renderError"
+					class="viewer-loading"
+					icon="cog"
+					:size="displayedMesh ? 3 : 10"
+				/>
+			</div>
 		</SplitterPanel>
 		<SplitterPanel v-if="displaySettings.showParameters" :size="20" :style="{ minWidth: '300px' }">
-			<Parameters
-				:viewed="viewedMesh"
-				v-model:parameters="parameters"
-				:parameters-config="parametersConfig"
-				:is-repaired="repairedMesh !== null"
-				:repair-report="repairReport"
-				@repair="handleRepair"
-				@revert="revertRepair"
-			/>
+			<div class="parameters-panel">
+				<Parameters
+					:viewed="displayedMesh ?? viewedMesh"
+					v-model:parameters="parameters"
+					:parameters-config="parametersConfig"
+					:is-repaired="repairedMesh !== null"
+					:repair-report="repairReport"
+					@repair="handleRepair"
+					@revert="revertRepair"
+				/>
+			</div>
 		</SplitterPanel>
 	</Splitter>
 
@@ -332,6 +384,22 @@ if (extraMenuItems) {
 	width: 100%
 .pi-spin
 	font-size: 16rem
+
+.viewer-panel
+	position: relative
+	width: 100%
+	height: 100%
+	overflow: hidden
+
+.viewer-loading
+	position: absolute
+	inset: 0
+	pointer-events: none
+
+.parameters-panel
+	height: 100%
+	overflow-y: auto
+	overflow-x: hidden
 
 .export-stats
 	margin-bottom: 1rem

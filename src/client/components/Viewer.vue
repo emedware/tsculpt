@@ -46,7 +46,7 @@ let renderer: THREE.WebGLRenderer
 let controls: OrbitControls
 let mesh: THREE.Mesh | null = null
 let edges: THREE.LineSegments | null = null
-let axes: THREE.Group | null = null
+let referenceGrid: THREE.Group | null = null
 let isInitialized = false
 let hasSeenRealMesh = false
 let lastViewedMesh: AMesh | null = null
@@ -61,8 +61,13 @@ function renderScene() {
 // Watch for theme changes
 watch(isDark, updateColors, { immediate: false })
 
-// Watch for axes visibility changes
-watch(() => props.showAxes, showAxes, { immediate: false })
+watch(
+	() => props.showAxes,
+	() => {
+		updateReferenceGrid()
+		renderScene()
+	}
+)
 
 function updateColors() {
 	if (!scene || !mesh || !edges) return
@@ -87,6 +92,7 @@ function updateColors() {
 		}
 	})
 
+	updateReferenceGrid()
 	renderScene()
 }
 
@@ -198,8 +204,10 @@ function init() {
 	// Initial mesh
 	updateGeometry()
 
-	// If no previous camera position, set initial view
-	if (!hasSeenRealMesh) {
+	// If this is the first real mesh, frame it and remember not to reframe on
+	// subsequent mesh updates.
+	if (mesh && !hasSeenRealMesh) {
+		hasSeenRealMesh = true
 		resetCamera()
 	}
 
@@ -227,85 +235,113 @@ function setupLights() {
 	scene.add(sideLight)
 }
 
-function createAxes() {
-	const group = new THREE.Group()
-	const size = 10
-	const divisions = 10
+function createGridLabel(text: string, size: number) {
+	const label = document.createElement('canvas')
+	label.width = 256
+	label.height = 64
+	const context = label.getContext('2d')!
+	context.font = '36px sans-serif'
+	context.textAlign = 'center'
+	context.textBaseline = 'middle'
+	context.fillStyle = isDark.value ? '#dedede' : '#383838'
+	context.fillText(text, label.width / 2, label.height / 2)
 
-	// Grid helpers
-	const gridHelperXZ = new THREE.GridHelper(size, divisions)
-	const gridHelperXY = new THREE.GridHelper(size, divisions)
-	const gridHelperYZ = new THREE.GridHelper(size, divisions)
-
-	gridHelperXY.rotation.x = Math.PI / 2
-	gridHelperYZ.rotation.z = Math.PI / 2
-
-	group.add(gridHelperXZ)
-	group.add(gridHelperXY)
-	group.add(gridHelperYZ)
-
-	// Axis labels
-	const canvas = document.createElement('canvas')
-	canvas.width = 64
-	canvas.height = 64
-	const ctx = canvas.getContext('2d')!
-	ctx.fillStyle = 'white'
-	ctx.font = '48px Arial'
-	ctx.textAlign = 'center'
-	ctx.textBaseline = 'middle'
-
-	const numbers = Array.from({ length: divisions + 1 }, (_, i) => {
-		const value = (i - divisions / 2) * (size / divisions)
-		if (value === 0) return null // Skip 0
-
-		ctx.clearRect(0, 0, 64, 64)
-		ctx.fillText(value.toString(), 32, 32)
-
-		const texture = new THREE.Texture(canvas)
-		texture.needsUpdate = true
-
-		const spriteMaterial = new THREE.SpriteMaterial({ map: texture })
-		return new THREE.Sprite(spriteMaterial)
-	}).filter(Boolean) as THREE.Sprite[]
-
-	// Position number sprites along axes
-	for (const [i, sprite] of numbers.entries()) {
-		const value = (i + 1 - numbers.length / 2) * (size / divisions)
-
-		// X axis
-		const spriteX = sprite.clone()
-		spriteX.position.set(value, 0, 0)
-		spriteX.scale.set(0.5, 0.5, 1)
-		group.add(spriteX)
-
-		// Y axis
-		const spriteY = sprite.clone()
-		spriteY.position.set(0, value, 0)
-		spriteY.scale.set(0.5, 0.5, 1)
-		group.add(spriteY)
-
-		// Z axis
-		const spriteZ = sprite.clone()
-		spriteZ.position.set(0, 0, value)
-		spriteZ.scale.set(0.5, 0.5, 1)
-		group.add(spriteZ)
-	}
-
-	return group
+	const map = new THREE.CanvasTexture(label)
+	map.colorSpace = THREE.SRGBColorSpace
+	const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map, depthWrite: false }))
+	sprite.scale.set(size * 4, size, 1)
+	return sprite
 }
 
-function showAxes(show: boolean) {
-	if (!scene) return
-
-	if (show && !axes) {
-		axes = createAxes()
-		scene.add(axes)
-	} else if (!show && axes) {
-		scene.remove(axes)
-		axes = null
+function disposeReferenceGrid() {
+	if (!referenceGrid) return
+	for (const object of referenceGrid.children) {
+		if (object instanceof THREE.LineSegments) {
+			object.geometry.dispose()
+			object.material.dispose()
+		} else if (object instanceof THREE.Sprite) {
+			object.material.map?.dispose()
+			object.material.dispose()
+		}
 	}
+	referenceGrid.removeFromParent()
+	referenceGrid = null
+}
 
-	renderScene()
+function updateReferenceGrid() {
+	disposeReferenceGrid()
+	if (!scene || !props.showAxes || !mesh || !props.viewed.faces?.length) return
+
+	mesh.geometry.computeBoundingBox()
+	const bounds = mesh.geometry.boundingBox!
+	const size = bounds.getSize(new THREE.Vector3())
+	const span = Math.max(size.x, size.y, size.z)
+	if (!Number.isFinite(span) || span <= 0) return
+
+	const targetStep = span / 12
+	const magnitude = 10 ** Math.floor(Math.log10(targetStep))
+	const step = ([1, 2, 5, 10].find((factor) => factor * magnitude >= targetStep) ?? 10) * magnitude
+	const axes = ['x', 'y', 'z'] as const
+	const ranges = axes.map((axis) => ({
+		min: Math.floor(bounds.min[axis] / step) - 1,
+		max: Math.ceil(bounds.max[axis] / step) + 1,
+	}))
+
+	referenceGrid = new THREE.Group()
+	const gridColor = isDark.value ? 0xbfc6d1 : 0x4b5563
+	for (const [normal, u, v] of [
+		[2, 0, 1],
+		[1, 0, 2],
+		[0, 1, 2],
+	]) {
+		const { min, max } = ranges[normal]
+		const plane = min <= 0 && max >= 0 ? 0 : min * step
+		const lines: number[] = []
+		const majorLines: number[] = []
+
+		for (const [axis, across] of [
+			[u, v],
+			[v, u],
+		]) {
+			const range = ranges[axis]
+			const acrossRange = ranges[across]
+			for (let tick = range.min; tick <= range.max; tick++) {
+				const position = tick * step
+				const start = new THREE.Vector3()
+					.setComponent(normal, plane)
+					.setComponent(axis, position)
+					.setComponent(across, acrossRange.min * step)
+				const end = start.clone().setComponent(across, acrossRange.max * step)
+				const major = tick % 5 === 0 || tick === range.min || tick === range.max
+				;(major ? majorLines : lines).push(...start.toArray(), ...end.toArray())
+
+				if (major) {
+					const label = createGridLabel(
+						`${axes[axis].toUpperCase()} ${Number(position.toPrecision(10))}`,
+						step * 0.4
+					)
+					label.position.copy(start).setComponent(across, (acrossRange.min - 0.45) * step)
+					referenceGrid.add(label)
+				}
+			}
+		}
+
+		for (const [vertices, opacity] of [
+			[lines, 0.24],
+			[majorLines, 0.48],
+		] as const) {
+			const geometry = new THREE.BufferGeometry()
+			geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3))
+			const material = new THREE.LineBasicMaterial({
+				color: gridColor,
+				opacity,
+				transparent: true,
+				depthWrite: false,
+			})
+			referenceGrid.add(new THREE.LineSegments(geometry, material))
+		}
+	}
+	scene.add(referenceGrid)
 }
 
 function updateGeometry() {
@@ -387,7 +423,7 @@ function updateGeometry() {
 
 		const indices = new Uint32Array(faceIndices)
 
-		if (isIdentityChange && mesh) {
+		if (isIdentityChange && mesh && mesh.geometry.attributes.position.count === vertexCount) {
 			// Reuse existing geometry - just update position attribute
 			const positionAttribute = mesh.geometry.attributes.position
 			for (let i = 0; i < vertexCount; i++) {
@@ -484,6 +520,7 @@ function updateGeometry() {
 
 	// Store reference for identity check
 	lastViewedMesh = props.viewed
+	updateReferenceGrid()
 
 	// Request a render
 	if (!isOrbiting) {
@@ -531,6 +568,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
 	window.removeEventListener('resize', handleResize)
+	disposeReferenceGrid()
 })
 
 // Watch for geometry changes - use identity check inside updateGeometry

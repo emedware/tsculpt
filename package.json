@@ -72,7 +72,7 @@
 		"build:wasm:math": "cd crates/ts-math && wasm-pack build --target web --out-dir ../../public/ts-math-wasm && rm -f ../../public/ts-math-wasm/.gitignore ../../public/ts-math-wasm/package.json",
 		"build:wasm:csg": "cd crates/ts-csg && wasm-pack build --target web --out-dir ../../public/ts-csg-wasm && rm -f ../../public/ts-csg-wasm/.gitignore ../../public/ts-csg-wasm/package.json",
 		"biome": "biome check --fix",
-		"check:type": "tsc -p tsconfig.json --noEmit --composite false --incremental false && tsc -p tsconfig.test.json --incremental false && tsc -p e2e/tsconfig.json --incremental false",
+		"check:type": "vue-tsc -p tsconfig.json --noEmit --composite false --incremental false && vue-tsc -p tsconfig.test.json --incremental false && tsc -p e2e/tsconfig.json --incremental false",
 		"prepack": "node scripts/prepack.mjs",
 		"preview": "vite preview",
 		"test": "vitest run",
@@ -136,7 +136,8 @@
 		"tsc-alias": "^1.9.12",
 		"tsx": "^4.7.1",
 		"vite-bundle-analyzer": "^1.2.0",
-		"vitest": "^5.1.2"
+		"vitest": "^5.1.2",
+		"vue-tsc": "^3.4.5"
 	},
 	"files": [
 		"bin/tsculpt.cjs",

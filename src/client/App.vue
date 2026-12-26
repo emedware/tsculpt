@@ -78,6 +78,7 @@ const menuItems = computed(() => [
 
 .router-view
 	flex: 1
+	min-height: 0
 
 .p-menubar-submenu
 	max-height: 70vh
