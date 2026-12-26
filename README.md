@@ -13,6 +13,16 @@
 
 A TypeScript-based 3D mesh generation library with CLI support for compiling sculpt files and a development server for interactive mesh editing with HMR model preview.
 
+## How tsculpt represents geometry
+
+tsculpt is **tessellation-first**: curves and curved primitives are sampled into vertices when they are constructed, and every later operation works on those vertices. It does not keep exact analytic curves or a B-rep kernel that is converted to a mesh only at export time.
+
+- `circle`, curves (`bezier`, `catmullRom`, `bspline`), curved 3D primitives, fillets and extrusion paths choose their vertex counts from `generation.grain` (default `0.5`, the chordal tolerance control), per-constructor `segments`, or `generation.maxEdgeLength`.
+- 2D booleans, offsets, triangulation, fillets and other contour operations consume the contour's polygon vertices; 3D booleans, extrusions, transforms, sections and repairs consume the mesh's triangles and vertices.
+- Precision is fixed **before** operations: results inherit operand approximation and cannot be re-tessellated without rebuilding from the source. Curved surfaces may undershoot nominal bounds; choose density for the smallest feature up front.
+- Every intermediate result is concrete vertex/mesh data, so computation nodes cache resolved geometry and reuse unchanged branches; the computed runtime re-evaluates branches whose inputs or parameters were invalidated.
+- Output serializes the tessellated geometry (STL, OBJ, AMF, X3D, SVG, DXF) with no B-rep/STEP/IGES/NURBS exchange. See the [geometry model](docs/geometry-model.md) for the full explanation and trade-offs.
+
 ## Installation
 Requires Node.js 22.12 or later. TSculpt supports TypeScript projects using
 `moduleResolution: "bundler"` or `"NodeNext"`.

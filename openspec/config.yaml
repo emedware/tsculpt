@@ -1,5 +1,8 @@
 schema: spec-driven
 
+context: |
+  Geometry is mesh-native: primitives and curves are tessellated into vertices before operations, and operations consume those vertices rather than exact analytic curves. Precision is controlled up front through `generation.grain`, per-constructor `segments` and `generation.maxEdgeLength`; there is no B-rep or exact-curve representation. See docs/geometry-model.md. Do not add analytic curve or B-rep retention without an explicit design change.
+
 # Project context (optional)
 # Add only constraints that should guide OpenSpec artifacts and workflows.
 # Include constraints an agent cannot infer by reading the code.

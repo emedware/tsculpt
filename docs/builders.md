@@ -13,3 +13,9 @@ The earlier `PromiseChain` design made asynchronous geometry calls easy to chain
 3. Call `compute()` at the point that needs concrete geometry, such as a renderer or exporter. When an external parameter changes, invalidate its source computation.
 
 See the [counter tests](../src/core/computed/runtime.test.ts) for a minimal example and the [contour methods](../src/core/types/contour.ts) for geometry examples.
+
+## Cached geometry and the geometry model
+
+The runtime caches each node's resolved result. Because [geometry is tessellated before operations](geometry-model.md), a cached node holds concrete vertex or mesh data rather than an analytic definition, so an unchanged branch can be reused without repeating its upstream sampling or boolean work.
+
+Caching scope is per computation node within a render. Changing a `generation` global such as `grain` invalidates a reused module-level export's dependency chain before the next render, and function exports run fresh with new parameter values. Content-addressed partial-result caching across parameter edits is not implemented yet; it is tracked in [missing.md](missing.md) and [`plans/TODO.md`](../plans/TODO.md).

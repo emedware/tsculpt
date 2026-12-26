@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Let users build smooth 2D contours from parametric curves (cubic Bezier, Catmull-Rom, cubic B-spline) with grain-controlled tessellation.
+Let users build smooth 2D contours from parametric curves (cubic Bezier, Catmull-Rom, cubic B-spline) with grain-controlled tessellation. Curves are sampled to polygon vertices at construction; subsequent contour and solid operations consume those vertices without re-evaluating the curve.
 
 ## Requirements
 
@@ -105,3 +105,17 @@ The public curve constructors SHALL be computed functions returning computed con
 
 - **WHEN** a curve constructor result is combined with `circle(...)` in a contour expression
 - **THEN** the expression resolves to a contour without error
+
+### Requirement: Curve sampling precedes contour operations
+
+Curve constructors SHALL sample to a fixed vertex list at construction. Contour expressions, contour operations and extrusions SHALL consume those polygon vertices and SHALL NOT re-evaluate or re-sample the curve definition.
+
+#### Scenario: Constructed curve is a vertex polygon
+
+- **WHEN** `bezier`, `catmullRom` or `bspline` returns a contour
+- **THEN** its polygon contains the sampled `Vector2` vertices and straight edges between consecutive vertices
+
+#### Scenario: Contour operations consume the sampled curve
+
+- **WHEN** a curve contour created with `segments: 8` is used in a contour expression or boolean
+- **THEN** the operation uses its sampled vertices and does not resample the curve

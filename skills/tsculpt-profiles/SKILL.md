@@ -11,6 +11,8 @@ For a turned part use profile X as radius and Y as axial position. Keep the prof
 
 For a curved path, `sweep(t => v3(...))` produces a path frame function. For changing sections, `loft(polygon1, polygon2)` produces a contour function. Feed these to `extrude({ path, contour, caps: true })` inside an async export. Use resolved PolygonBase inputs for loft, align vertex order and counts, and check the seam and cap normals. Inspect the installed declarations before mixing computed contours with base types.
 
+Contours and paths are sampled to vertices when constructed, and extrusions consume those vertices. Choose sampling density (`grain` or `segments`) before booleans or lofts; to refine a curved profile, lower `grain` (or pass `segments`) and recompile rather than expecting a later operation to resample it.
+
 ## Working example
 
 Save as `src/part.sculpt.ts` in the project and run `npx tsculpt compile src/part.sculpt.ts -f stl -o part.stl`. Use a fresh filename when needed.

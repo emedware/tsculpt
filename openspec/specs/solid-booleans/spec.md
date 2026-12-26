@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Combine solid meshes through the computed geometry API. This baseline describes operand handling and basic set operations. Intersection robustness is tracked separately.
+Combine solid meshes through the computed geometry API. Operands are already-tessellated triangle meshes; results inherit operand tessellation and no analytic curve is retained. This baseline describes operand handling and basic set operations. Intersection robustness is tracked separately.
 
 ## Requirements
 
@@ -48,3 +48,18 @@ The ts-csg adapter SHALL omit zero-area faces and faces with invalid or repeated
 
 - **WHEN** a boolean backend returns a valid triangle alongside a zero-area triangle
 - **THEN** the resulting mesh keeps the valid face and exposes no zero-area, invalid-index or repeated-index faces
+
+### Requirement: Booleans consume tessellated operands
+
+Boolean operands SHALL be treated as already-tessellated triangle meshes. Union, intersection, subtraction and hull SHALL consume the operands' existing vertices and faces, SHALL NOT resample or refine operand curves, and SHALL yield results that inherit operand tessellation with additional vertices only from boolean intersection and splitting.
+
+#### Scenario: Curved operand keeps its sampled boundary
+
+- **WHEN** a through-cylinder is subtracted from a box
+- **THEN** the curved wall of the result is bounded by the cylinder's sampled segments and boolean intersection vertices
+- **AND** the operation does not resample the cylinder at higher resolution
+
+#### Scenario: Result inherits operand approximation
+
+- **WHEN** a boolean is computed from low-density curved operands
+- **THEN** the result's curved boundaries follow those operands' straight segments and are not replaced by a smoother analytic boundary

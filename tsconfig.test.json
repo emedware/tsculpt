@@ -7,6 +7,7 @@
 		"declarationMap": false,
 		"rootDir": ".",
 		"outDir": "/tmp/tsculpt-test-out",
+		"tsBuildInfoFile": "/tmp/tsculpt-test.tsbuildinfo",
 		"types": ["node", "vitest/globals"]
 	},
 	"include": ["src/**/*", "vite.config.ts"],

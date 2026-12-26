@@ -2,7 +2,7 @@
 
 This inventory records candidate improvements. Check current code and active OpenSpec changes before scheduling an item.
 
-Implemented operations and behaviors are described in the [specs](../openspec/specs): [solid booleans](../openspec/specs/solid-booleans/spec.md), [solid intersection](../openspec/specs/solid-intersection/spec.md), [contour offset](../openspec/specs/contour-offset/spec.md), [convex hull](../openspec/specs/convex-hull/spec.md), [mesh validation](../openspec/specs/mesh-validation/spec.md), [mesh repair](../openspec/specs/mesh-repair/spec.md), [mesh export](../openspec/specs/mesh-export/spec.md), [computed runtime](../openspec/specs/computed-runtime/spec.md) and [parameter controls](../openspec/specs/parameter-controls/spec.md).
+Implemented operations and behaviors are described in the [specs](../openspec/specs): [solid booleans](../openspec/specs/solid-booleans/spec.md), [solid intersection](../openspec/specs/solid-intersection/spec.md), [contour offset](../openspec/specs/contour-offset/spec.md), [convex hull](../openspec/specs/convex-hull/spec.md), [mesh validation](../openspec/specs/mesh-validation/spec.md), [mesh repair](../openspec/specs/mesh-repair/spec.md), [mesh export](../openspec/specs/mesh-export/spec.md), [computed runtime](../openspec/specs/computed-runtime/spec.md) and [parameter controls](../openspec/specs/parameter-controls/spec.md). The [geometry model](geometry-model.md) explains how curves and primitives are sampled to vertices before operations.
 
 ## 📌 Planned quick-wins (active OpenSpec changes)
 
@@ -109,7 +109,7 @@ STL, OBJ, DXF, SVG, AMF and X3D are wired through [`jscadGen`](../src/io/jscadGe
 
 ### Caching and optimization
 
-- Cache partial computation results so unchanged parts of a sculpt can be reused when parameters change.
+- Cache partial computation results across parameter edits (for example content-addressed/hash-based reuse of unchanged sub-results between different parameter values). Per-node memoization within a render already exists in the computed runtime ([builders.md](builders.md), [computed-runtime](../openspec/specs/computed-runtime/spec.md)); cross-parameter partial-result caching remains the gap.
 - Profile representative sculpts after launch and optimize the measured bottlenecks in geometry computation and preview.
 - Profile the preview data path for large meshes: the worker packs geometry into typed arrays in [`pack.ts`](../src/client/lib/pack.ts), the UI converts those arrays back into `Vector3` and face objects, and [`Viewer.vue`](../src/client/components/Viewer.vue) builds GPU buffers from them again. If conversion or transfer is significant, keep typed arrays through the preview path and avoid unnecessary copies; retain object-based mesh access where analysis, repair, and export need it.
 - After array/pattern is implemented, benchmark repeated mesh unions separately from preview rendering. Consider GPU geometry computation only if representative large, interactive workloads remain limited by parallelizable work after CPU/WASM and data-path improvements.
@@ -196,6 +196,8 @@ The UI components at [`src/client/components/Parameter.vue`](../src/client/compo
 Available global generation parameters ([`src/core/globals.ts`](../src/core/globals.ts)):
 - `grain` — the chordal tolerance control (smallest straight-line approximation for curves)
 - `maxEdgeLength` — cap on edge length in tessellation — ✅ implemented (order 10, [`10-add-control-parameters`](../openspec/changes/10-add-control-parameters/proposal.md)): global `generation.maxEdgeLength` (default 0 = disabled; non-positive/non-finite treated as disabled) bounds adaptive `extrude()` sampling when `sampling.maxSegmentLength` is not provided, refining uniform samples (including closed/curved paths) so consecutive sampled path origins stay within the cap; otherwise the legacy `grain` sample count is preserved; exposed in the parameters panel via `globalsConfig` (`Decimal`, args `[0, 100]`)
+
+Curves and curved primitives are sampled to vertices when constructed, before operations (see the [geometry model](geometry-model.md)); `grain`, per-constructor `segments` and `maxEdgeLength` therefore control precision up front.
 
 Remaining deferred controls:
 - `tolerance` — chordal deviation for curve approximation (deferred: `grain` already covers chordal approximation; a separate overlapping control needs a design decision)

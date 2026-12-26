@@ -424,7 +424,7 @@ describe('mesh array patterns', () => {
 	it('linearArray places 3 copies and unions them (bounds -1..11, 3x volume)', async () => {
 		const cube = box({})
 		// Unit tests use the fake union3 backend, which records its inputs.
-		const result = (await cube.linearArray(3, v3(5, 0, 0))) as FakeMesh
+		const result = (await cube.linearArray(3, v3(5, 0, 0))) as unknown as FakeMesh
 		expect(result).toBeInstanceOf(FakeMesh)
 		expect(result.inputs).toHaveLength(3)
 		const boxes = result.inputs.map((m) => m.bbox())
@@ -448,7 +448,7 @@ describe('mesh array patterns', () => {
 
 	it('gridArray 2x2x1 produces 4 copies', async () => {
 		const cube = box({})
-		const result = (await cube.gridArray(v3(2, 2, 1), v3(5, 5, 0))) as FakeMesh
+		const result = (await cube.gridArray(v3(2, 2, 1), v3(5, 5, 0))) as unknown as FakeMesh
 		expect(result.inputs).toHaveLength(4)
 		const totalVolume = result.inputs.reduce((s, m) => s + m.analyze().volume, 0)
 		expect(totalVolume).toBeCloseTo(4 * cube.analyze().volume, 6)
@@ -461,7 +461,7 @@ describe('mesh array patterns', () => {
 
 	it('circularArray full turn places 4 copies at 90 degree increments', async () => {
 		const b = box({ center: v3(3, 0, 0), radius: v3(0.5, 0.5, 0.5) })
-		const result = (await b.circularArray(4)) as FakeMesh
+		const result = (await b.circularArray(4)) as unknown as FakeMesh
 		expect(result.inputs).toHaveLength(4)
 		const totalVolume = result.inputs.reduce((s, m) => s + m.analyze().volume, 0)
 		expect(totalVolume).toBeCloseTo(4 * b.analyze().volume, 6)

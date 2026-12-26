@@ -4,7 +4,7 @@ import { generation } from '../globals'
 import { circle, square } from '../shapes'
 import { v2 } from './builders'
 import { Vector2 } from './bunches'
-import { Contour, ContourBase, Polygon, PolygonBase, Shape, ShapeBase } from './contour'
+import { APolygon, Contour, ContourBase, Polygon, PolygonBase, Shape, ShapeBase } from './contour'
 
 describe('Contour', () => {
 	it('should expose base aliases for the computed migration', () => {
@@ -1016,8 +1016,8 @@ describe('Contour array patterns', () => {
 		return total
 	}
 	const inputCenters = (fake: FakeContour) =>
-		fake.inputs.flatMap((input) =>
-			input.flatPolygons.map((p) => {
+		fake.inputs.flatMap((input: ContourBase) =>
+			input.flatPolygons.map((p: APolygon) => {
 				const vs = [...p.array]
 				return [
 					vs.reduce((s, v) => s + v.x, 0) / vs.length,
@@ -1028,7 +1028,7 @@ describe('Contour array patterns', () => {
 
 	it('linearArray of two squares has twice the area', async () => {
 		const sq = square({ size: 1 })
-		const result = (await sq.linearArray(2, v2(2, 0))) as FakeContour
+		const result = (await sq.linearArray(2, v2(2, 0))) as unknown as FakeContour
 		expect(result).toBeInstanceOf(FakeContour)
 		expect(result.inputs).toHaveLength(2)
 		expect(await inputsArea(result)).toBeCloseTo(2, 6)
@@ -1043,7 +1043,7 @@ describe('Contour array patterns', () => {
 
 	it('gridArray 2x2 has four times the area', async () => {
 		const sq = square({ size: 1 })
-		const result = (await sq.gridArray(v2(2, 2), v2(3, 3))) as FakeContour
+		const result = (await sq.gridArray(v2(2, 2), v2(3, 3))) as unknown as FakeContour
 		expect(result.inputs).toHaveLength(4)
 		expect(await inputsArea(result)).toBeCloseTo(4, 6)
 	})
@@ -1055,14 +1055,14 @@ describe('Contour array patterns', () => {
 
 	it('circularArray full turn places 4 copies with 4x area', async () => {
 		const sq = square({ size: 1, center: v2(3, 0) })
-		const result = (await sq.circularArray(4)) as FakeContour
+		const result = (await sq.circularArray(4)) as unknown as FakeContour
 		expect(result.inputs).toHaveLength(4)
 		expect(await inputsArea(result)).toBeCloseTo(4, 6)
 	})
 
 	it('circularArray partial sweep places copies at 0, 45, 90 degrees', async () => {
 		const sq = square({ size: 1, center: v2(3, 0) })
-		const result = (await sq.circularArray(3, { angle: Math.PI / 2 })) as FakeContour
+		const result = (await sq.circularArray(3, { angle: Math.PI / 2 })) as unknown as FakeContour
 		expect(result.inputs).toHaveLength(3)
 		const centers = inputCenters(result)
 		expect(centers).toEqual(

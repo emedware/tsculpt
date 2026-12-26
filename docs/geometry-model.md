@@ -1,0 +1,43 @@
+# How tsculpt represents geometry
+
+tsculpt is a **tessellation-first** geometry library for 3D-printing and fabrication workflows. Curves and curved primitives are sampled into straight-line vertices when they are constructed, and every later operation works on those vertices. tsculpt does not keep exact analytic curves or a boundary-representation (B-rep) kernel that is converted to a mesh only at export time.
+
+A useful analogy is the difference between editing a raster image and editing a vector drawing: tsculpt's operations run on the tessellated ("raster") representation from the start, rather than on exact curves that are tessellated once at the end.
+
+## Representation
+
+- A `Contour` is a list of `Shape`s; each `Shape` has one outer `Polygon` ring and zero or more hole rings, and a polygon is a list of `Vector2` vertices ([`src/core/types/contour.ts`](../src/core/types/contour.ts)).
+- A `Mesh` is a list of indexed triangle faces over `Vector3` vertices ([`src/core/types/mesh.ts`](../src/core/types/mesh.ts)).
+- No public geometry value exposes or retains an analytic curve, spline, B-rep or exact surface object.
+
+## Where sampling happens
+
+Every curve and curved primitive chooses its vertex count at construction:
+
+- `circle`, `ellipse`, `annulus`, `sector`, `ringSector`, `roundedRectangle`, `capsule`, `slot`, `star`, and `fillet`/`chamfer` arcs: `generation.grain` or explicit `segments` ([`src/core/shapes.ts`](../src/core/shapes.ts), [`src/core/types/contour.ts`](../src/core/types/contour.ts)).
+- `bezier`, `catmullRom`, `bspline`: `options.segments` or a `generation.grain` based estimate ([`src/core/curves.ts`](../src/core/curves.ts)).
+- Curved 3D primitives (`sphere`, `cylinder`, `cone`, `torus`, `frustum`, ...): `generation.grain` or explicit `segments` ([`src/core/geometries.ts`](../src/core/geometries.ts)).
+- Extrusion path sampling: `sampling.maxSegmentLength`, positive `generation.maxEdgeLength`, or `generation.grain` ([`src/core/types/extrusion.ts`](../src/core/types/extrusion.ts)).
+
+`generation.grain` (default `0.5`) is the chordal tolerance control: constructors derive segment counts so that consecutive vertices are roughly this far apart, subject to per-shape minimums (for example eight segments for a circle). `generation.maxEdgeLength` (default `0`, disabled) caps adaptive extrusion path sample spacing, and a per-constructor `segments` option overrides the grain estimate for that call. Both globals are documented with the parameter definitions in [`src/core/globals.ts`](../src/core/globals.ts) and appear in the parameters panel.
+
+## What operations consume
+
+- **2D:** contour booleans (`union`, `intersect`, `subtract`), offset, triangulation, transforms, arrays, mirror, smoothing, simplification, fillet and chamfer read and write existing polygon vertices ([`src/core/types/contour.ts`](../src/core/types/contour.ts)). Backends such as clipper2 and earcut receive those vertices.
+- **3D:** booleans and hull (`ts-csg`), extrusion (`ts-extrude`), transforms, sectioning, smoothing, normals and repair read and write the mesh's existing vertices and triangle faces ([`src/core/types/mesh.ts`](../src/core/types/mesh.ts), [`src/core/geometry-utils.ts`](../src/core/geometry-utils.ts)).
+
+No operation re-evaluates the curve or primitive that produced an operand. Additional vertices in a boolean result come from intersection and splitting of the existing faces, not from re-sampling the source curve.
+
+## Consequences and trade-offs
+
+- **Precision is fixed before operations.** Set `generation.grain`, per-constructor `segments` and `generation.maxEdgeLength` for the smallest feature before chaining booleans or extrusions. Changing them after a contour or mesh exists does not change that value; reconstruct or recompile the model at the new density.
+- **Approximation is inherited and irreversible.** A boolean or extrusion result cannot be re-tessellated to a smoother curve without rebuilding its operands and the operation from source. Approximation error is not tracked per feature and may accumulate through chained operations.
+- **Curved bounds may undershoot nominal dimensions.** A sampled circle's polygon may be slightly smaller than its nominal diameter because finite straight segments replace the ideal arc. The [validation skill](../skills/tsculpt-validation/SKILL.md) describes the tolerance to allow when checking dimensions.
+- **Exports are mesh-native.** Supported formats (STL, OBJ, AMF, X3D, SVG, DXF) serialize the tessellated geometry; there is no exact-curve or B-rep exchange format such as STEP or IGES, and no NURBS support. Those gaps are tracked in the [modeling backlog](missing.md).
+- **The mesh-native choice fits 3D printing.** The default export is STL and validation focuses on watertightness, manifoldness, orientation and printability ([`openspec/specs/mesh-validation/spec.md`](../openspec/specs/mesh-validation/spec.md)); a triangle mesh is the native input for slicers.
+
+## Why this helps caching
+
+Because every intermediate result is concrete vertex or mesh data, a computation node can cache its resolved result and an unchanged branch can be reused without repeating its sampling or operations. The computed runtime memoizes each node's resolved result and invalidates dependents when inputs change ([`openspec/specs/computed-runtime/spec.md`](../openspec/specs/computed-runtime/spec.md), [`builders.md`](builders.md)).
+
+Current scope: per-node memoization within a render is implemented; changing `generation` globals (such as `grain`) invalidates the dependency chain of a reused module-level export before the next render ([`computed-runtime`](../openspec/specs/computed-runtime/spec.md)). Content-addressed partial-result caching across parameter edits (reusing unchanged sub-results between different parameter values) is **not** implemented yet; it remains a backlog item in [missing.md](missing.md) and [`plans/TODO.md`](../plans/TODO.md).
