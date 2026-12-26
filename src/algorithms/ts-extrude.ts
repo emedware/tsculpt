@@ -6,7 +6,7 @@ import { readWasmBytes } from './wasm'
 
 type TsExtrudeModule = typeof import('../../public/ts-extrude-wasm/ts_extrude.js')
 
-let module: TsExtrudeModule | null = null
+let initialization: Promise<TsExtrudeModule> | null = null
 
 /**
  * Extrusion result intermediate class
@@ -86,10 +86,18 @@ function contourToFlatArrays(
 	}
 }
 
+function takeResultArrays(result: ExtrusionResult) {
+	try {
+		return { vertices: result.vertices, faces: result.faces }
+	} finally {
+		result.free()
+	}
+}
+
 /**
  * Convert WASM result back to MeshBase
  */
-function wasmResultToMesh(result: ExtrusionResult): AMesh {
+function wasmResultToMesh(result: ReturnType<typeof takeResultArrays>): AMesh {
 	const vertices: Vector3[] = []
 	const faces: [number, number, number][] = []
 
@@ -128,27 +136,27 @@ function wasmResultToMesh(result: ExtrusionResult): AMesh {
 /**
  * Ensure the WASM module is initialized
  */
-async function ensureTsExtrudeInitialized(): Promise<TsExtrudeModule> {
-	if (module) return module
+async function initializeTsExtrude(): Promise<TsExtrudeModule> {
+	const wasmModule = await import('../../public/ts-extrude-wasm/ts_extrude.js')
+	if (typeof process !== 'undefined' && process.versions?.node) {
+		// See ts-csg.ts: pass wasm bytes under Node (no fetch/import.meta in bundle).
+		await wasmModule.default({
+			module_or_path: await readWasmBytes('../../public/ts-extrude-wasm/ts_extrude_bg.wasm'),
+		})
+	} else {
+		// wasm-pack web glue defaults to `new URL('ts_extrude_bg.wasm', import.meta.url)`.
+		await wasmModule.default()
+	}
+	return wasmModule
+}
 
-	try {
-		const wasmModule = await import('../../public/ts-extrude-wasm/ts_extrude.js')
-		if (typeof process !== 'undefined' && process.versions?.node) {
-			// See ts-csg.ts: pass wasm bytes under Node (no fetch/import.meta in bundle).
-			await wasmModule.default({
-				module_or_path: await readWasmBytes('../../public/ts-extrude-wasm/ts_extrude_bg.wasm'),
-			})
-		} else {
-			// wasm-pack web glue defaults to `new URL('ts_extrude_bg.wasm', import.meta.url)`.
-			await wasmModule.default()
-		}
-		// Keep the JS wrapper exports; raw WASM exports return pointers.
-		module = wasmModule
-	} catch (error) {
+function ensureTsExtrudeInitialized(): Promise<TsExtrudeModule> {
+	initialization ??= initializeTsExtrude().catch((error) => {
+		initialization = null
 		console.error('Failed to initialize TsExtrude WASM module:', error)
 		throw error
-	}
-	return module
+	})
+	return initialization
 }
 
 /**
@@ -189,7 +197,7 @@ export const extrudeWasm = async (
 		caps
 	)
 
-	return wasmResultToMesh(result)
+	return wasmResultToMesh(takeResultArrays(result))
 }
 
 /**
@@ -241,9 +249,13 @@ export const extrudeParallelWasm = async (
 		})
 	}
 
-	// Process segments in parallel
-	const results = await Promise.all(
-		segments.map((seg) =>
+	// Merge results
+	const allVertices: Vector3[] = []
+	const allFaces: [number, number, number][] = []
+	let vertexOffset = 0
+
+	for (const seg of segments) {
+		const result = takeResultArrays(
 			mod.extrude_segment_wasm(
 				new Float32Array(pathOrigins),
 				new Float32Array(pathXAxes),
@@ -258,14 +270,6 @@ export const extrudeParallelWasm = async (
 				seg.isLast
 			)
 		)
-	)
-
-	// Merge results
-	const allVertices: Vector3[] = []
-	const allFaces: [number, number, number][] = []
-	let vertexOffset = 0
-
-	for (const result of results) {
 		const segmentVertexCount = result.vertices.length / 3
 
 		// Add vertices
