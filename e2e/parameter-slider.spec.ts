@@ -7,7 +7,7 @@ import { type Page, expect, test } from '@playwright/test'
  * changes emit only `change` (no `slideend`). Those interactions must still
  * commit the value to the parent so the geometry re-renders.
  *
- * Fixture: `example/test.sculpt.ts`'s default `hangerHub` export takes a
+ * Fixture: `example/coat-rack.sculpt.ts`'s default `hangerHub` export takes a
  * `Socket depth` Decimal parameter; changing it changes the bounding-box
  * dimensions shown in the Status panel, which is observable in the UI.
  */
@@ -22,7 +22,7 @@ const socketDepthControl = (page: Page) => page.locator('.parameter', { hasText:
 
 test.describe('parameter slider commits', () => {
 	test.beforeEach(async ({ page }) => {
-		await page.goto('/module/test')
+		await page.goto('/module/coat-rack')
 		await page.waitForSelector('canvas', { timeout: 30_000 })
 		// Status content is rendered (v-show) but starts collapsed; expand it.
 		const table = page.locator('.statistics-table')
