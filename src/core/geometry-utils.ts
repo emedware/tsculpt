@@ -495,10 +495,33 @@ function polygonSignedArea2D(points: readonly (readonly [number, number])[]): nu
 	return twice / 2
 }
 
-function pointInPolygon2D(
+function pointSegmentDistance2D(
 	point: readonly [number, number],
-	polygon: readonly (readonly [number, number])[]
-): boolean {
+	a: readonly [number, number],
+	b: readonly [number, number]
+): number {
+	const dx = b[0] - a[0]
+	const dy = b[1] - a[1]
+	const lengthSq = dx * dx + dy * dy
+	if (lengthSq === 0) return Math.hypot(point[0] - a[0], point[1] - a[1])
+	const t = Math.min(1, Math.max(0, ((point[0] - a[0]) * dx + (point[1] - a[1]) * dy) / lengthSq))
+	return Math.hypot(point[0] - (a[0] + t * dx), point[1] - (a[1] + t * dy))
+}
+
+/**
+ * Locate `point` relative to a closed polygon: `'boundary'` when it lies
+ * within `tolerance` of any edge (checked first, so a vertex shared by two
+ * touching loops is never classified as inside), otherwise `'inside'` or
+ * `'outside'` by the even-odd ray cast.
+ */
+function locatePointInPolygon2D(
+	point: readonly [number, number],
+	polygon: readonly (readonly [number, number])[],
+	tolerance: number
+): 'inside' | 'outside' | 'boundary' {
+	for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+		if (pointSegmentDistance2D(point, polygon[j], polygon[i]) <= tolerance) return 'boundary'
+	}
 	let inside = false
 	for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
 		const [xi, yi] = polygon[i]
@@ -509,7 +532,39 @@ function pointInPolygon2D(
 		)
 			inside = !inside
 	}
-	return inside
+	return inside ? 'inside' : 'outside'
+}
+
+/**
+ * Whether `candidate` is nested inside `container` (so it will become a hole
+ * or an island). Tests every vertex and edge midpoint of `candidate` against
+ * `container` with a boundary-aware classifier: any sample strictly outside
+ * means the loops are disjoint, and at least one sample must be strictly
+ * inside (a loop lying wholly on the container's boundary is not nested).
+ * Testing every boundary sample avoids the single-shared-point
+ * misclassification where two loops touching at one point (e.g. two cubes
+ * sharing an edge, sectioned by a plane) were treated as one containing the
+ * other and collapsed into one shape with an equal-area hole.
+ */
+function loopInsideLoop2D(
+	candidate: readonly (readonly [number, number])[],
+	container: readonly (readonly [number, number])[],
+	tolerance: number
+): boolean {
+	let strictlyInside = false
+	const classify = (point: readonly [number, number]) => {
+		const location = locatePointInPolygon2D(point, container, tolerance)
+		if (location === 'outside') return false
+		if (location === 'inside') strictlyInside = true
+		return true
+	}
+	for (let i = 0; i < candidate.length; i++) {
+		const a = candidate[i]
+		const b = candidate[(i + 1) % candidate.length]
+		if (!classify(a)) return false
+		if (!classify([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2])) return false
+	}
+	return strictlyInside
 }
 
 /** Remove points lying on the straight segment between their neighbours. */
@@ -549,10 +604,12 @@ function removeCollinear2D(points: [number, number][], tolerance: number): [numb
  * (normalized) normal projected into the plane, `v = n × u`, and a 3D point
  * `p` maps to `((p − origin)·u, (p − origin)·v)`. Loops contained in another
  * loop become holes (outer CCW, holes CW); disjoint loops become separate
- * shapes. Coplanar faces emit no degenerate segments, and open chains from
- * non-watertight meshes are silently omitted, so the result may be an empty
- * contour. A zero or non-finite normal (or origin) throws. The result never
- * contains NaN vertices, and every loop has at least 3 vertices.
+ * shapes, and loops touching only at shared points are treated as separate
+ * shapes rather than holes. Coplanar faces emit no degenerate segments, and
+ * open chains from non-watertight meshes are silently omitted, so the result
+ * may be an empty contour. A zero or non-finite normal (or origin) throws.
+ * The result never contains NaN vertices, and every loop has at least 3
+ * vertices.
  */
 export function sectionMesh(
 	mesh: AMesh,
@@ -898,7 +955,7 @@ export function sectionMesh(
 	}
 	for (const loop of cleaned) {
 		loop.depth = cleaned.filter(
-			(other) => other !== loop && pointInPolygon2D(loop.points[0], other.points)
+			(other) => other !== loop && loopInsideLoop2D(loop.points, other.points, weldTol)
 		).length
 	}
 
@@ -918,7 +975,8 @@ export function sectionMesh(
 		if (loop.depth % 2 === 0) continue
 		const parent = outers
 			.filter(
-				(outer) => outer.depth === loop.depth - 1 && pointInPolygon2D(loop.points[0], outer.points)
+				(outer) =>
+					outer.depth === loop.depth - 1 && loopInsideLoop2D(loop.points, outer.points, weldTol)
 			)
 			.sort((a, b) => Math.abs(a.area) - Math.abs(b.area))[0]
 		if (!parent) {
@@ -937,7 +995,13 @@ export function sectionMesh(
 			sortKey: [minX2, minY2, Math.abs(outer.area), holes.length],
 		})
 	}
-	shapes.sort((a, b) => a.sortKey[0] - b.sortKey[0] || a.sortKey[1] - b.sortKey[1])
+	shapes.sort(
+		(a, b) =>
+			a.sortKey[0] - b.sortKey[0] ||
+			a.sortKey[1] - b.sortKey[1] ||
+			a.sortKey[2] - b.sortKey[2] ||
+			a.sortKey[3] - b.sortKey[3]
+	)
 	return new Contour(...shapes.map(({ shape }) => shape))
 }
 

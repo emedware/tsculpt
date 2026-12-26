@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { sectionMesh } from './geometry-utils'
 import { v3 } from './types'
-import type { APolygon } from './types/contour'
+import type { APolygon, Surface } from './types/contour'
 import { Mesh } from './types/mesh'
 
 // Closed cube (side 2, centred at origin), faces wound CCW from outside.
@@ -60,6 +60,13 @@ function signedArea(polygon: APolygon): number {
 
 function allPolygons(contour: { flatPolygons: APolygon[] }): APolygon[] {
 	return contour.flatPolygons
+}
+
+function triangulatedArea(triangles: Surface): number {
+	return triangles.reduce(
+		(sum, [a, b, c]) => sum + Math.abs((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)) / 2,
+		0
+	)
 }
 
 describe('mesh section', () => {
@@ -127,6 +134,25 @@ describe('mesh section', () => {
 		const surface = await shape.triangulate()
 		expect(surface.length).toBeGreaterThan(0)
 		expect(surface.every((triangle) => triangle.length === 3)).toBe(true)
+		expect(triangulatedArea(surface)).toBeCloseTo(3, 9) // outer area 4 − hole area 1
+	})
+
+	it('returns two shapes for two loops touching at a single point', () => {
+		// Cubes [-2,0]×[-2,0]×[-1,1] and [0,2]×[0,2]×[-1,1] share only the
+		// edge x=0, y=0 (z∈[-1,1]); sectioning at z=0 yields two rectangles
+		// touching at the single point (0,0).
+		const pair = combined(cube(1, v3(-1, -1, 0)), cube(1, v3(1, 1, 0)))
+
+		const result = pair.section(v3(0, 0, 1))
+
+		expect(result.length).toBe(2)
+		for (const shape of result) {
+			expect(shape.holes).toHaveLength(0)
+			expect(signedArea(shape.polygon)).toBeCloseTo(4, 9)
+			expect([...shape.polygon].some((p) => Math.abs(p.x) < 1e-9 && Math.abs(p.y) < 1e-9)).toBe(
+				true
+			)
+		}
 	})
 
 	it('returns separate shapes for two disjoint solids on one plane', () => {

@@ -400,7 +400,7 @@ export abstract class AMesh {
 	 * origin) with the given `normal`: closed intersection loops as a 2D
 	 * contour in a deterministic plane frame (see `sectionMesh`). Open
 	 * chains from non-watertight meshes are omitted; a zero or non-finite
-	 * normal throws.
+	 * normal, or a non-finite origin, throws.
 	 */
 	section(normal: Vector3, origin?: Vector3): AContour {
 		return sectionMesh(this, normal, origin)

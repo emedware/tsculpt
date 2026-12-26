@@ -518,7 +518,9 @@ export abstract class AShape {
 			.every((x) => x)
 	},
 	async 'Distinct holes'() {
-		return await distinctPolygons(this.holes)
+		// Holes may touch each other at a boundary point; only overlapping
+		// interiors are invalid.
+		return await distinctPolygons(this.holes, false)
 	},
 })
 export class Shape extends AShape {
@@ -824,7 +826,12 @@ export abstract class AContour extends ArraySim<Shape>() {
 // Concrete Contour implementation
 @assert.integrity({
 	'Distinct shapes': function () {
-		return distinctPolygons(this.map((s) => s.polygon))
+		// Shapes may touch at a boundary point (e.g. two touching solids
+		// sectioned by a plane); only overlapping interiors are invalid.
+		return distinctPolygons(
+			this.map((s) => s.polygon),
+			false
+		)
 	},
 })
 export class Contour extends AContour {

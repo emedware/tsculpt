@@ -1,4 +1,0 @@
-- [ ] src/core/geometry-utils.ts | med | Loop containment tests only `loop.points[0]` with a boundary-ambiguous point-in-polygon; two closed loops touching at a single point (e.g. two cubes touching along an edge sectioned by a plane) come out as one shape with a hole equal in area to the outer loop instead of two shapes.
-- [ ] src/core/types/mesh.ts | low | `section` JSDoc says only zero/non-finite normal throws, but `sectionMesh` also throws for non-finite origin.
-- [ ] src/core/section.test.ts | low | Hollow-solid triangulation test only asserts triangles are non-empty/3-indexed; it does not assert triangulated area equals outer minus hole area.
-- [ ] src/core/geometry-utils.ts | low | `sortKey` includes area and hole count but the shape sort comparator ignores them (unused data).
