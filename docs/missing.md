@@ -57,7 +57,7 @@ No operation to make a solid mesh hollow with a specified wall thickness (`shell
 
 | Operation | Description | Priority |
 |---|---|---|
-| **Bezier / Spline curves** | Parametric curves (cubic Bezier, B-spline, NURBS) → contour | High · 📋 planned (order 2, [`02-add-bezier-spline-curves`](../openspec/changes/02-add-bezier-spline-curves/proposal.md); NURBS excluded) |
+| **Bezier / Spline curves** | Parametric curves (cubic Bezier, Catmull-Rom, cubic B-spline, NURBS) → contour | High · 🟡 partially implemented (order 2, [`02-add-bezier-spline-curves`](../openspec/changes/archive/2026-12-26-02-add-bezier-spline-curves/proposal.md); cubic Bezier, Catmull-Rom and cubic B-spline done, NURBS remains) |
 | **Text-to-contour** | Vectorize text strings into 2D contours | High |
 | **Polygon fillet/chamfer** | Per-vertex rounding on polygons | Medium · 📋 planned (order 8, [`08-add-polygon-fillet-chamfer`](../openspec/changes/08-add-polygon-fillet-chamfer/proposal.md); 2D only) |
 | **Polygon simplification** | Douglas-Peucker or similar vertex reduction | Medium · 📋 planned (order 5, [`05-add-polygon-simplification`](../openspec/changes/05-add-polygon-simplification/proposal.md)) |
@@ -226,7 +226,7 @@ E2E covers console errors ([`console-errors.spec.ts`](../e2e/console-errors.spec
 | 3 | Add mirror | Symmetry is universal in CAD — ✅ implemented (order 1) |
 | 4 | Add array/pattern | Duplication is a basic workflow — 📋 planned (order 3) |
 | 5 | Add text-to-contour | Essential for labels, logos, text parts |
-| 6 | Add Bezier/spline curves | Needed for organic shapes — 📋 planned (order 2) |
+| 6 | Add Bezier/spline curves | Needed for organic shapes — 🟡 partially implemented (order 2; NURBS remains) |
 
 ### Tier 3: Nice-to-Have (enhances polish)
 

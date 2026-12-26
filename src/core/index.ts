@@ -30,7 +30,11 @@ export {
 	capsule,
 	slot,
 	star,
+	bezier,
+	catmullRom,
+	bspline,
 } from './public'
+export type { CurveOptions, CurvePoint } from './curves'
 export {
 	linearExtrude,
 	rotateExtrude,

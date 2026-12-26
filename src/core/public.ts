@@ -1,6 +1,11 @@
 import { lift } from './computed'
 export { Contour, Mesh } from './facades'
 import {
+	bezier as bezierBase,
+	bspline as bsplineBase,
+	catmullRom as catmullRomBase,
+} from './curves'
+import {
 	box as boxBase,
 	capsule3D as capsule3DBase,
 	cone as coneBase,
@@ -41,6 +46,9 @@ export const regularPolygon = lift(regularPolygonBase, { name: 'regularPolygon' 
 export const capsule = lift(capsuleBase, { name: 'capsule' })
 export const slot = lift(slotBase, { name: 'slot' })
 export const star = lift(starBase, { name: 'star' })
+export const bezier = lift(bezierBase, { name: 'bezier' })
+export const catmullRom = lift(catmullRomBase, { name: 'catmullRom' })
+export const bspline = lift(bsplineBase, { name: 'bspline' })
 
 export const box = lift(boxBase, { name: 'box' })
 export const sphere = lift(sphereBase, { name: 'sphere' })
