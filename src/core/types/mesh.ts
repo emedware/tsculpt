@@ -6,6 +6,7 @@ import {
 	analyzeGeometry,
 	faceNormals,
 	repairMesh,
+	sectionMesh,
 	smoothMesh,
 	vertexNormals,
 } from '../geometry-utils'
@@ -14,6 +15,7 @@ import { MaybePromise } from '../ts/async'
 import { cached } from '../ts/decorators'
 import di from '../ts/di'
 import { Matrix4, Vector, Vector3 } from './bunches'
+import type { AContour } from './contour'
 
 const { union3, subtract3, intersect3, hull3 } = di()
 type Numbers3 = readonly [number, number, number]
@@ -392,6 +394,17 @@ export abstract class AMesh {
 	smooth(options?: MeshSmoothOptions): Mesh {
 		return smoothMesh(this, options)
 	}
+
+	/**
+	 * Cross-section of this mesh with the plane through `origin` (default
+	 * origin) with the given `normal`: closed intersection loops as a 2D
+	 * contour in a deterministic plane frame (see `sectionMesh`). Open
+	 * chains from non-watertight meshes are omitted; a zero or non-finite
+	 * normal throws.
+	 */
+	section(normal: Vector3, origin?: Vector3): AContour {
+		return sectionMesh(this, normal, origin)
+	}
 }
 
 export type MeshSpecification =
@@ -641,5 +654,6 @@ markComputedMethod(AMesh.prototype, 'repair')
 markComputedMethod(AMesh.prototype, 'faceNormals', { returns: 'value' })
 markComputedMethod(AMesh.prototype, 'vertexNormals', { returns: 'value' })
 markComputedMethod(AMesh.prototype, 'smooth')
+markComputedMethod(AMesh.prototype, 'section')
 
 export { Mesh as MeshBase }

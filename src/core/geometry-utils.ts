@@ -1,6 +1,8 @@
 import earcut from 'earcut'
 import { Box3, Vector3 as ThreeVector3 } from 'three'
 import { AMesh, MeshBase, Vector3 } from './types'
+import { Vector2 } from './types/bunches'
+import { Contour, Polygon, Shape } from './types/contour'
 
 /**
  * Printability status of a mesh.
@@ -477,6 +479,466 @@ export function smoothMesh(mesh: AMesh, options: MeshSmoothOptions = {}): MeshBa
 		faces,
 		positions.map((p) => new Vector3(p[0], p[1], p[2]))
 	)
+}
+
+// ---------------------------------------------------------------------------
+// Mesh section (plane cross-section)
+// ---------------------------------------------------------------------------
+
+function polygonSignedArea2D(points: readonly (readonly [number, number])[]): number {
+	let twice = 0
+	for (let i = 0; i < points.length; i++) {
+		const [x1, y1] = points[i]
+		const [x2, y2] = points[(i + 1) % points.length]
+		twice += x1 * y2 - x2 * y1
+	}
+	return twice / 2
+}
+
+function pointInPolygon2D(
+	point: readonly [number, number],
+	polygon: readonly (readonly [number, number])[]
+): boolean {
+	let inside = false
+	for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+		const [xi, yi] = polygon[i]
+		const [xj, yj] = polygon[j]
+		if (
+			yi > point[1] !== yj > point[1] &&
+			point[0] < ((xj - xi) * (point[1] - yi)) / (yj - yi) + xi
+		)
+			inside = !inside
+	}
+	return inside
+}
+
+/** Remove points lying on the straight segment between their neighbours. */
+function removeCollinear2D(points: [number, number][], tolerance: number): [number, number][] {
+	let result = points
+	let changed = true
+	while (changed && result.length > 3) {
+		changed = false
+		const kept: [number, number][] = []
+		for (let i = 0; i < result.length; i++) {
+			const prev = result[(i - 1 + result.length) % result.length]
+			const cur = result[i]
+			const next = result[(i + 1) % result.length]
+			const ax = cur[0] - prev[0]
+			const ay = cur[1] - prev[1]
+			const bx = next[0] - cur[0]
+			const by = next[1] - cur[1]
+			const cross = ax * by - ay * bx
+			const dot = ax * bx + ay * by
+			const scale = Math.max(Math.hypot(ax, ay), Math.hypot(bx, by))
+			if (dot > 0 && Math.abs(cross) <= tolerance * scale) {
+				changed = true
+				continue
+			}
+			kept.push(cur)
+		}
+		if (kept.length >= 3) result = kept
+		else break
+	}
+	return result
+}
+
+/**
+ * Intersect a mesh with the plane through `origin` (default origin) with the
+ * given `normal`, returning the closed cross-section loops as a 2D `Contour`
+ * in a deterministic plane frame: `u` is the axis least parallel to the
+ * (normalized) normal projected into the plane, `v = n × u`, and a 3D point
+ * `p` maps to `((p − origin)·u, (p − origin)·v)`. Loops contained in another
+ * loop become holes (outer CCW, holes CW); disjoint loops become separate
+ * shapes. Coplanar faces emit no degenerate segments, and open chains from
+ * non-watertight meshes are silently omitted, so the result may be an empty
+ * contour. A zero or non-finite normal (or origin) throws. The result never
+ * contains NaN vertices, and every loop has at least 3 vertices.
+ */
+export function sectionMesh(
+	mesh: AMesh,
+	normal: Vector3,
+	origin: Vector3 = new Vector3(0, 0, 0)
+): Contour {
+	if (![...normal].every(Number.isFinite))
+		throw new Error('section normal must have finite components')
+	if (![...origin].every(Number.isFinite))
+		throw new Error('section origin must have finite components')
+	const normalScale = Math.max(Math.abs(normal[0]), Math.abs(normal[1]), Math.abs(normal[2]))
+	if (normalScale === 0) throw new Error('section normal must be a non-zero vector')
+	const scaledNormal = [normal[0] / normalScale, normal[1] / normalScale, normal[2] / normalScale]
+	const normalLength = Math.hypot(...scaledNormal)
+	const n: [number, number, number] = scaledNormal.map((c) => c / normalLength) as [
+		number,
+		number,
+		number,
+	]
+
+	// Deterministic 2D frame: reference axis least parallel to the normal
+	// (smallest |dot| with x/y/z, ties resolved x → y → z).
+	const axes: [number, number, number][] = [
+		[1, 0, 0],
+		[0, 1, 0],
+		[0, 0, 1],
+	]
+	let ref = axes[0]
+	let refDot = Math.abs(n[0])
+	for (let i = 1; i < 3; i++) {
+		const dot = Math.abs(n[i])
+		if (dot < refDot) {
+			refDot = dot
+			ref = axes[i]
+		}
+	}
+	const refAlongNormal = ref[0] * n[0] + ref[1] * n[1] + ref[2] * n[2]
+	const uRaw: [number, number, number] = [
+		ref[0] - refAlongNormal * n[0],
+		ref[1] - refAlongNormal * n[1],
+		ref[2] - refAlongNormal * n[2],
+	]
+	const uLength = Math.hypot(...uRaw)
+	const u: [number, number, number] = uRaw.map((c) => c / uLength) as [number, number, number]
+	const v: [number, number, number] = [
+		n[1] * u[2] - n[2] * u[1],
+		n[2] * u[0] - n[0] * u[2],
+		n[0] * u[1] - n[1] * u[0],
+	]
+	const to2D = (p: readonly number[]): [number, number] => {
+		const dx = p[0] - origin[0]
+		const dy = p[1] - origin[1]
+		const dz = p[2] - origin[2]
+		return [dx * u[0] + dy * u[1] + dz * u[2], dx * v[0] + dy * v[1] + dz * v[2]]
+	}
+
+	// Scale-relative tolerances from the finite-vertex bounding-box diagonal.
+	let minX = Number.POSITIVE_INFINITY
+	let minY = Number.POSITIVE_INFINITY
+	let minZ = Number.POSITIVE_INFINITY
+	let maxX = Number.NEGATIVE_INFINITY
+	let maxY = Number.NEGATIVE_INFINITY
+	let maxZ = Number.NEGATIVE_INFINITY
+	for (const p of mesh.vectors) {
+		if (!Number.isFinite(p[0]) || !Number.isFinite(p[1]) || !Number.isFinite(p[2])) continue
+		minX = Math.min(minX, p[0])
+		minY = Math.min(minY, p[1])
+		minZ = Math.min(minZ, p[2])
+		maxX = Math.max(maxX, p[0])
+		maxY = Math.max(maxY, p[1])
+		maxZ = Math.max(maxZ, p[2])
+	}
+	if (!Number.isFinite(minX)) return new Contour()
+	const diagonal = Math.hypot(maxX - minX, maxY - minY, maxZ - minZ)
+	if (!(diagonal > 0)) return new Contour()
+	const eps = diagonal * 1e-9
+	const weldTol = diagonal * 1e-7
+
+	// Welded 2D endpoints, indexed through a tolerance grid (neighbouring
+	// cells are searched so points near a cell boundary still merge).
+	const nodes: [number, number][] = []
+	const grid = new Map<string, number[]>()
+	const weld = (point: [number, number]): number => {
+		const cx = Math.floor(point[0] / weldTol)
+		const cy = Math.floor(point[1] / weldTol)
+		for (let gx = cx - 1; gx <= cx + 1; gx++) {
+			for (let gy = cy - 1; gy <= cy + 1; gy++) {
+				for (const id of grid.get(`${gx}:${gy}`) ?? []) {
+					const existing = nodes[id]
+					if (Math.hypot(existing[0] - point[0], existing[1] - point[1]) <= weldTol) return id
+				}
+			}
+		}
+		const id = nodes.length
+		nodes.push(point)
+		const key = `${cx}:${cy}`
+		const cell = grid.get(key)
+		if (cell) cell.push(id)
+		else grid.set(key, [id])
+		return id
+	}
+
+	const segmentKey = (a: number, b: number) => (a < b ? `${a}:${b}` : `${b}:${a}`)
+	const segments = new Map<string, [number, number]>()
+	// Winding-following direction per segment (see addSegment call site).
+	const directedSegments = new Map<string, [number, number]>()
+	const addSegment = (a: number, b: number, from: number, to: number) => {
+		if (a === b) return
+		const key = segmentKey(a, b)
+		if (!segments.has(key)) {
+			segments.set(key, a < b ? [a, b] : [b, a])
+			directedSegments.set(key, [from, to])
+		}
+	}
+
+	for (const face of mesh.faces) {
+		const indices = [face[0], face[1], face[2]]
+		if (!indices.every((i) => Number.isInteger(i) && i >= 0 && i < mesh.vectors.length)) continue
+		const verts = indices.map((i) => mesh.vectors[i])
+		if (
+			!verts.every(
+				(p) => p && Number.isFinite(p[0]) && Number.isFinite(p[1]) && Number.isFinite(p[2])
+			)
+		)
+			continue
+		const distances = verts.map((p) => {
+			const d = (p[0] - origin[0]) * n[0] + (p[1] - origin[1]) * n[1] + (p[2] - origin[2]) * n[2]
+			return Math.abs(d) <= eps ? 0 : d
+		})
+		const signs = distances.map((d) => (d > 0 ? 1 : d < 0 ? -1 : 0))
+		// Entirely on one side, or entirely coplanar: no segment. A single
+		// on-plane vertex touching from one side yields only one candidate
+		// point below and likewise emits nothing.
+		if (signs.every((s) => s >= 0) && !signs.some((s) => s > 0)) continue
+		if (signs.every((s) => s <= 0) && !signs.some((s) => s < 0)) continue
+		if (signs.every((s) => s > 0) || signs.every((s) => s < 0)) continue
+
+		const candidates: [number, number, number][] = []
+		for (let i = 0; i < 3; i++) {
+			if (distances[i] === 0) candidates.push([verts[i][0], verts[i][1], verts[i][2]])
+		}
+		for (let i = 0; i < 3; i++) {
+			const j = (i + 1) % 3
+			if (signs[i] * signs[j] < 0) {
+				const t = distances[i] / (distances[i] - distances[j])
+				candidates.push([
+					verts[i][0] + t * (verts[j][0] - verts[i][0]),
+					verts[i][1] + t * (verts[j][1] - verts[i][1]),
+					verts[i][2] + t * (verts[j][2] - verts[i][2]),
+				])
+			}
+		}
+		const ids: number[] = []
+		for (const candidate of candidates) {
+			const point2 = to2D(candidate)
+			if (!Number.isFinite(point2[0]) || !Number.isFinite(point2[1])) continue
+			const id = weld(point2)
+			if (!ids.includes(id)) ids.push(id)
+		}
+		if (ids.length >= 2) {
+			// Direction from triangle winding: the intersection line runs
+			// along n × m (m = triangle normal), so order the endpoints
+			// to follow that direction (consistent CCW for an outward-
+			// wound solid w.r.t. n, CW for a reversed/inner solid).
+			const e1: [number, number, number] = [
+				verts[1][0] - verts[0][0],
+				verts[1][1] - verts[0][1],
+				verts[1][2] - verts[0][2],
+			]
+			const e2: [number, number, number] = [
+				verts[2][0] - verts[0][0],
+				verts[2][1] - verts[0][1],
+				verts[2][2] - verts[0][2],
+			]
+			const m: [number, number, number] = [
+				e1[1] * e2[2] - e1[2] * e2[1],
+				e1[2] * e2[0] - e1[0] * e2[2],
+				e1[0] * e2[1] - e1[1] * e2[0],
+			]
+			const d: [number, number, number] = [
+				n[1] * m[2] - n[2] * m[1],
+				n[2] * m[0] - n[0] * m[2],
+				n[0] * m[1] - n[1] * m[0],
+			]
+			const d2: [number, number] = [
+				d[0] * u[0] + d[1] * u[1] + d[2] * u[2],
+				d[0] * v[0] + d[1] * v[1] + d[2] * v[2],
+			]
+			const nodeA = nodes[ids[0]]
+			const nodeB = nodes[ids[1]]
+			const along = (nodeB[0] - nodeA[0]) * d2[0] + (nodeB[1] - nodeA[1]) * d2[1]
+			if (along < 0) addSegment(ids[0], ids[1], ids[1], ids[0])
+			else addSegment(ids[0], ids[1], ids[0], ids[1])
+		}
+	}
+
+	// Chain segments into loops; open chains are dropped.
+	//
+	// Greedy first-neighbour chaining is unsafe at degree > 2 nodes: an open
+	// chain sharing a node with a closed loop can be followed off the loop and
+	// cause the loop to be discarded. Instead, first isolate open chains by
+	// iteratively pruning degree-1 endpoints (a dangling flap attached to a
+	// loop prunes away, restoring the loop node to degree 2), then extract
+	// each remaining simple cycle with a backtracking search that follows
+	// the winding-directed continuation first and backtracks out of dead
+	// branches without consuming their edges.
+	const adjacency = new Map<number, Set<number>>()
+	for (const [a, b] of segments.values()) {
+		const fromA = adjacency.get(a)
+		if (fromA) fromA.add(b)
+		else adjacency.set(a, new Set([b]))
+		const fromB = adjacency.get(b)
+		if (fromB) fromB.add(a)
+		else adjacency.set(b, new Set([a]))
+	}
+	// Leaf pruning: repeatedly remove degree-1 nodes and their incident
+	// segment. Chains ending in a degree-1 node are open; removing them can
+	// expose new degree-1 nodes further along the same chain.
+	const pruned = new Set<string>()
+	const pruneQueue: number[] = []
+	for (const [node, neighbours] of adjacency) {
+		if (neighbours.size <= 1) pruneQueue.push(node)
+	}
+	for (let qi = 0; qi < pruneQueue.length; qi++) {
+		const node = pruneQueue[qi]
+		const neighbours = adjacency.get(node)
+		if (!neighbours || neighbours.size !== 1) continue
+		const neighbour = [...neighbours][0]
+		pruned.add(segmentKey(node, neighbour))
+		adjacency.delete(node)
+		const neighbourSet = adjacency.get(neighbour)
+		if (neighbourSet) {
+			neighbourSet.delete(node)
+			if (neighbourSet.size === 1) pruneQueue.push(neighbour)
+			else if (neighbourSet.size === 0) adjacency.delete(neighbour)
+		}
+	}
+	const remainingSegments = [...segments.entries()]
+		.filter(([key]) => !pruned.has(key))
+		.map(([, segment]) => segment)
+
+	// Neighbours of `node` (in the pruned graph, excluding edges already
+	// used by an extracted loop), ordered by preference: the winding-
+	// directed continuation of the incoming segment first, then the
+	// straightest geometric continuation.
+	const orderedNeighbours = (node: number, prev: number, usedEdges: Set<string>): number[] => {
+		const incomingDirected = directedSegments.get(segmentKey(prev, node))
+		const prevPoint = nodes[prev]
+		const point = nodes[node]
+		const inX = point[0] - prevPoint[0]
+		const inY = point[1] - prevPoint[1]
+		const inLength = Math.hypot(inX, inY)
+		return [...(adjacency.get(node) ?? [])]
+			.filter((neighbour) => !usedEdges.has(segmentKey(node, neighbour)))
+			.map((neighbour) => {
+				const directed = directedSegments.get(segmentKey(node, neighbour))
+				const followsWinding =
+					incomingDirected?.[0] === prev &&
+					incomingDirected?.[1] === node &&
+					directed?.[0] === node &&
+					directed?.[1] === neighbour
+				const outPoint = nodes[neighbour]
+				const outX = outPoint[0] - point[0]
+				const outY = outPoint[1] - point[1]
+				const outLength = Math.hypot(outX, outY)
+				const straightness =
+					inLength > 0 && outLength > 0 ? (inX * outX + inY * outY) / (inLength * outLength) : 0
+				return { neighbour, score: (followsWinding ? 2 : 0) + straightness }
+			})
+			.sort((x, y) => y.score - x.score)
+			.map(({ neighbour }) => neighbour)
+	}
+
+	// Backtracking search (explicit stack, so long loops cannot overflow the
+	// call stack) for a simple cycle containing the directed start edge
+	// startA -> startB. Returns the cycle nodes in traversal order, or null.
+	const findCycle = (startA: number, startB: number, usedEdges: Set<string>): number[] | null => {
+		const path = [startA, startB]
+		const onPath = new Set(path)
+		interface Frame {
+			node: number
+			neighbours: number[]
+			index: number
+		}
+		const stack: Frame[] = [
+			{ node: startB, neighbours: orderedNeighbours(startB, startA, usedEdges), index: 0 },
+		]
+		while (stack.length > 0) {
+			const frame = stack[stack.length - 1]
+			if (frame.index >= frame.neighbours.length) {
+				stack.pop()
+				path.pop()
+				onPath.delete(frame.node)
+				continue
+			}
+			const neighbour = frame.neighbours[frame.index++]
+			if (neighbour === startA) {
+				if (path.length >= 3) return [...path]
+				continue
+			}
+			if (onPath.has(neighbour)) continue
+			path.push(neighbour)
+			onPath.add(neighbour)
+			stack.push({
+				node: neighbour,
+				neighbours: orderedNeighbours(neighbour, frame.node, usedEdges),
+				index: 0,
+			})
+		}
+		return null
+	}
+
+	const usedEdges = new Set<string>()
+	const loops: [number, number][][] = []
+	for (const [a, b] of remainingSegments) {
+		if (usedEdges.has(segmentKey(a, b))) continue
+		// Try the cycle in winding direction first, then reversed (meshes
+		// with inconsistently wound triangles still form undirected loops).
+		const cycle = findCycle(a, b, usedEdges) ?? findCycle(b, a, usedEdges)
+		if (!cycle || cycle.length < 3) continue
+		for (let i = 0; i < cycle.length; i++) {
+			usedEdges.add(segmentKey(cycle[i], cycle[(i + 1) % cycle.length]))
+		}
+		loops.push(cycle.map((id) => nodes[id]))
+	}
+
+	interface SectionLoop {
+		points: [number, number][]
+		area: number
+		depth: number
+	}
+	const cleaned: SectionLoop[] = []
+	for (const rawLoop of loops) {
+		const points = removeCollinear2D(
+			rawLoop.filter((p, i) => i === 0 || p[0] !== rawLoop[i - 1][0] || p[1] !== rawLoop[i - 1][1]),
+			weldTol
+		).filter((p, i, all) => !(i === all.length - 1 && p[0] === all[0][0] && p[1] === all[0][1]))
+		if (points.length < 3) continue
+		const area = polygonSignedArea2D(points)
+		if (!(Math.abs(area) > eps * eps)) continue
+		if (!points.every((p) => Number.isFinite(p[0]) && Number.isFinite(p[1]))) continue
+		cleaned.push({ points, area, depth: 0 })
+	}
+	for (const loop of cleaned) {
+		loop.depth = cleaned.filter(
+			(other) => other !== loop && pointInPolygon2D(loop.points[0], other.points)
+		).length
+	}
+
+	const toPolygon = (points: [number, number][], wantCcw: boolean): Polygon => {
+		const oriented = polygonSignedArea2D(points) > 0 === wantCcw ? points : [...points].reverse()
+		return new Polygon(...oriented.map(([x, y]) => new Vector2(x, y)))
+	}
+	const bboxMin = (points: readonly (readonly [number, number])[]): [number, number] => [
+		Math.min(...points.map((p) => p[0])),
+		Math.min(...points.map((p) => p[1])),
+	]
+
+	const outers = cleaned.filter((loop) => loop.depth % 2 === 0)
+	const shapes: { shape: Shape; sortKey: [number, number, number, number] }[] = []
+	const holesByOuter = new Map<SectionLoop, SectionLoop[]>()
+	for (const loop of cleaned) {
+		if (loop.depth % 2 === 0) continue
+		const parent = outers
+			.filter(
+				(outer) => outer.depth === loop.depth - 1 && pointInPolygon2D(loop.points[0], outer.points)
+			)
+			.sort((a, b) => Math.abs(a.area) - Math.abs(b.area))[0]
+		if (!parent) {
+			outers.push(loop)
+			continue
+		}
+		const holes = holesByOuter.get(parent)
+		if (holes) holes.push(loop)
+		else holesByOuter.set(parent, [loop])
+	}
+	for (const outer of outers) {
+		const holes = (holesByOuter.get(outer) ?? []).map((hole) => toPolygon(hole.points, false))
+		const [minX2, minY2] = bboxMin(outer.points)
+		shapes.push({
+			shape: new Shape(toPolygon(outer.points, true), holes),
+			sortKey: [minX2, minY2, Math.abs(outer.area), holes.length],
+		})
+	}
+	shapes.sort((a, b) => a.sortKey[0] - b.sortKey[0] || a.sortKey[1] - b.sortKey[1])
+	return new Contour(...shapes.map(({ shape }) => shape))
 }
 
 // ---------------------------------------------------------------------------

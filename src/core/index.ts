@@ -58,6 +58,7 @@ export {
 	type RepairReport,
 	faceNormals,
 	vertexNormals,
+	sectionMesh,
 	smoothMesh,
 	type MeshSmoothOptions,
 	type MeshSmoothBoundary,

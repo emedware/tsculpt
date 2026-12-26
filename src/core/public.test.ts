@@ -165,6 +165,29 @@ describe('public computed geometry surface', () => {
 		expect([...resolved.vectors[0]]).toEqual([-0.5, -0.5, -0.75])
 	})
 
+	it('resolves a computed mesh section to a rectangle contour', async () => {
+		const sectioned = box({}).section(v3(0, 0, 1))
+
+		expect(isComputed(sectioned)).toBe(true)
+		const resolved = (await sectioned.compute()) as unknown as AContour
+		expect(resolved).toBeInstanceOf(AContour)
+		expect(resolved.length).toBe(1)
+		expect(resolved[0].polygon.length).toBe(4)
+		let twice = 0
+		const polygon = resolved[0].polygon
+		for (let i = 0; i < polygon.length; i++) {
+			const a = polygon[i]
+			const b = polygon[(i + 1) % polygon.length]
+			twice += a.x * b.y - b.x * a.y
+		}
+		expect(twice / 2).toBeCloseTo(4, 9)
+		// Same contour as the base mesh method.
+		const mesh = await box({}).compute()
+		expect(resolved[0].polygon.map((p) => [p.x, p.y])).toEqual(
+			mesh.section(v3(0, 0, 1))[0].polygon.map((p) => [p.x, p.y])
+		)
+	})
+
 	it('accepts computed geometry in contour expressions', async () => {
 		const resolved = await contourExpr`${square({ size: 1 })} | ${circle({ radius: 0.5 })}`
 

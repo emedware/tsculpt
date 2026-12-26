@@ -49,7 +49,7 @@ No operation to make a solid mesh hollow with a specified wall thickness (`shell
 | **Mirror** | Mirror meshes across an arbitrary plane (`AMesh.mirror`/`mirrorX`/`mirrorY`/`mirrorZ`) and contours across an arbitrary line (`AContour.mirror`), with winding restored | High · ✅ implemented ([`01-add-mirror`](../openspec/changes/01-add-mirror/proposal.md)) |
 | **Array / Pattern** | Linear, circular, or grid pattern duplication (`AMesh`/`AContour` `linearArray`/`gridArray`/`circularArray`; mesh merge mode without booleans) | High · ✅ implemented (order 3, [`03-add-array-pattern`](../openspec/changes/03-add-array-pattern/proposal.md)) |
 | **Projection** | 3D mesh → 2D contour projection onto a plane | Medium |
-| **Section / Slice** | Cut mesh with a plane → cross-section contour | Medium · 📋 planned (order 9, [`09-add-mesh-section`](../openspec/changes/09-add-mesh-section/proposal.md)) |
+| **Section / Slice** | Cut mesh with a plane → cross-section contour (`AMesh.section(normal, origin?)`) | Medium · ✅ implemented (order 9, [`09-add-mesh-section`](../openspec/changes/09-add-mesh-section/proposal.md)) |
 | **Thicken** | Convert a surface/thin mesh into a solid with thickness | Medium |
 | **Bend / Twist (non-linear)** | Non-linear deformations beyond the linear-extrude twist | Low |
 
