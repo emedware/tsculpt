@@ -4,7 +4,10 @@ import { v2 } from '@tsculpt/types/builders'
 
 // Fake contour for testing purposes
 export class FakeContour extends ContourBase {
-	constructor(public readonly id: string) {
+	constructor(
+		public readonly id: string,
+		public readonly inputs: ContourBase[] = []
+	) {
 		super(new Shape(new Polygon(v2(0, 0), v2(1, 0), v2(0, 1))))
 	}
 }
@@ -14,13 +17,13 @@ let operationCount = 0
 function union2(...contours: ContourBase[]): ContourBase {
 	operationCount++
 	// Return a fake contour with operation info
-	return new FakeContour(`union_${operationCount}_${contours.length}_contours`)
+	return new FakeContour(`union_${operationCount}_${contours.length}_contours`, contours)
 }
 
 function intersect2(...contours: ContourBase[]): ContourBase {
 	operationCount++
 	// Return a fake contour with operation info
-	return new FakeContour(`intersect_${operationCount}_${contours.length}_contours`)
+	return new FakeContour(`intersect_${operationCount}_${contours.length}_contours`, contours)
 }
 
 function subtract2(_contour1: ContourBase, _contour2: ContourBase): ContourBase {
@@ -32,7 +35,7 @@ function subtract2(_contour1: ContourBase, _contour2: ContourBase): ContourBase 
 function hull2(...contours: ContourBase[]): ContourBase {
 	operationCount++
 	// Return a fake contour with operation info
-	return new FakeContour(`hull_${operationCount}_${contours.length}_contours`)
+	return new FakeContour(`hull_${operationCount}_${contours.length}_contours`, contours)
 }
 
 // Helper method to get operation count for testing

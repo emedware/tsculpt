@@ -47,6 +47,39 @@ describe('public computed geometry surface', () => {
 		expect(xs.every((x) => x < 0)).toBe(true)
 	})
 
+	it('resolves a computed mesh linearArray through the Mesh facade', async () => {
+		const cube = box({})
+		const patterned = cube.linearArray(3, v3(5, 0, 0))
+
+		expect(isComputed(patterned)).toBe(true)
+		// Unit tests use the fake union3 backend, which records its inputs.
+		const resolved = (await patterned.compute()) as unknown as {
+			inputs: AMesh[]
+		}
+		expect(resolved.inputs).toHaveLength(3)
+		const boxes = resolved.inputs.map((m) => m.bbox())
+		expect(Math.min(...boxes.map((b) => b.min[0]))).toBeCloseTo(-1, 6)
+		expect(Math.max(...boxes.map((b) => b.max[0]))).toBeCloseTo(11, 6)
+		const totalVolume = resolved.inputs.reduce((s, m) => s + m.analyze().volume, 0)
+		expect(totalVolume).toBeCloseTo(24, 6) // 3 copies of the unit box (volume 8)
+		// Merge mode through the facade resolves to the actual merged mesh.
+		const merged = (await cube
+			.linearArray(3, v3(5, 0, 0), { mode: 'merge' })
+			.compute()) as unknown as AMesh
+		expect(merged).toBeInstanceOf(AMesh)
+		expect(merged.bbox().max[0]).toBeCloseTo(11, 6)
+	})
+
+	it('resolves a computed contour linearArray through the Contour facade', async () => {
+		const patterned = square({ size: 1 }).linearArray(2, v2(2, 0))
+
+		expect(isComputed(patterned)).toBe(true)
+		const resolved = (await patterned.compute()) as unknown as {
+			inputs: AContour[]
+		}
+		expect(resolved.inputs).toHaveLength(2)
+	})
+
 	it('accepts computed geometry in contour expressions', async () => {
 		const resolved = await contourExpr`${square({ size: 1 })} | ${circle({ radius: 0.5 })}`
 

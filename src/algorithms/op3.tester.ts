@@ -4,7 +4,10 @@ import { v3 } from '@tsculpt/types/builders'
 
 // Fake mesh for testing purposes
 export class FakeMesh extends IntermediateMesh {
-	constructor(public readonly id: string) {
+	constructor(
+		public readonly id: string,
+		public readonly inputs: AMesh[] = []
+	) {
 		super()
 	}
 
@@ -21,25 +24,34 @@ let operationCount = 0
 function union3(...meshes: AMesh[]): AMesh {
 	operationCount++
 	// Return a fake mesh with operation info
-	return new FakeMesh(`union_${operationCount}_${meshes.length}_meshes`)
+	return new FakeMesh(`union_${operationCount}_${meshes.length}_meshes`, meshes)
 }
 
 function intersect3(...meshes: AMesh[]): AMesh {
 	operationCount++
 	// Return a fake mesh with operation info
-	return new FakeMesh(`intersect_${operationCount}_${meshes.length}_meshes`)
+	return new FakeMesh(`intersect_${operationCount}_${meshes.length}_meshes`, meshes)
 }
 
-function subtract3(_mesh1: AMesh, _mesh2: AMesh): AMesh {
+function subtract3(mesh1: AMesh, mesh2: AMesh): AMesh {
 	operationCount++
 	// Return a fake mesh with operation info
-	return new FakeMesh(`subtract_${operationCount}_mesh1_mesh2`)
+	return new FakeMesh(`subtract_${operationCount}_mesh1_mesh2`, [mesh1, mesh2])
 }
 
 function hull3(...meshes: AMesh[]): AMesh {
 	operationCount++
 	// Return a fake mesh with operation info
-	return new FakeMesh(`hull_${operationCount}_${meshes.length}_meshes`)
+	return new FakeMesh(`hull_${operationCount}_${meshes.length}_meshes`, meshes)
+}
+
+// Helper methods to observe boolean invocation in tests
+export function getOperationCount(): number {
+	return operationCount
+}
+
+export function resetOperationCount(): void {
+	operationCount = 0
 }
 
 export default {

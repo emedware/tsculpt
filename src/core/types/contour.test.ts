@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { FakeContour, getOperationCount, resetOperationCount } from '../../algorithms/op2.tester'
 import { circle, square } from '../shapes'
 import { v2 } from './builders'
 import { Vector2 } from './bunches'
@@ -290,6 +291,97 @@ describe('Contour mirroring', () => {
 		expect(() => contour.mirror(v2(0, 0))).toThrowError(/mirror axis/i)
 		expect(() => contour.mirror(v2(Number.NaN, 1))).toThrowError(/mirror axis/i)
 		expect(() => contour.mirror(v2(1, Number.NEGATIVE_INFINITY))).toThrowError(/mirror axis/i)
+	})
+})
+
+describe('Contour array patterns', () => {
+	// Unit tests use the fake union2 backend, which records its inputs;
+	// areas/centers below are computed from the copies passed to it.
+	const triangulatedArea = async (c: ContourBase) => {
+		const tris = await c.triangulate()
+		return tris.reduce((sum, [a, b, d]) => {
+			return sum + Math.abs((b.x - a.x) * (d.y - a.y) - (d.x - a.x) * (b.y - a.y)) / 2
+		}, 0)
+	}
+	const inputsArea = async (fake: FakeContour) => {
+		let total = 0
+		for (const input of fake.inputs) total += await triangulatedArea(input)
+		return total
+	}
+	const inputCenters = (fake: FakeContour) =>
+		fake.inputs.flatMap((input) =>
+			input.flatPolygons.map((p) => {
+				const vs = [...p.array]
+				return [
+					vs.reduce((s, v) => s + v.x, 0) / vs.length,
+					vs.reduce((s, v) => s + v.y, 0) / vs.length,
+				]
+			})
+		)
+
+	it('linearArray of two squares has twice the area', async () => {
+		const sq = square({ size: 1 })
+		const result = (await sq.linearArray(2, v2(2, 0))) as FakeContour
+		expect(result).toBeInstanceOf(FakeContour)
+		expect(result.inputs).toHaveLength(2)
+		expect(await inputsArea(result)).toBeCloseTo(2, 6)
+	})
+
+	it('linearArray with count 1 returns source unchanged', () => {
+		const sq = square({ size: 1 })
+		resetOperationCount()
+		expect(sq.linearArray(1, v2(2, 0))).toBe(sq)
+		expect(getOperationCount()).toBe(0)
+	})
+
+	it('gridArray 2x2 has four times the area', async () => {
+		const sq = square({ size: 1 })
+		const result = (await sq.gridArray(v2(2, 2), v2(3, 3))) as FakeContour
+		expect(result.inputs).toHaveLength(4)
+		expect(await inputsArea(result)).toBeCloseTo(4, 6)
+	})
+
+	it('gridArray 1x1 returns source unchanged', () => {
+		const sq = square({ size: 1 })
+		expect(sq.gridArray(v2(1, 1), v2(3, 3))).toBe(sq)
+	})
+
+	it('circularArray full turn places 4 copies with 4x area', async () => {
+		const sq = square({ size: 1, center: v2(3, 0) })
+		const result = (await sq.circularArray(4)) as FakeContour
+		expect(result.inputs).toHaveLength(4)
+		expect(await inputsArea(result)).toBeCloseTo(4, 6)
+	})
+
+	it('circularArray partial sweep places copies at 0, 45, 90 degrees', async () => {
+		const sq = square({ size: 1, center: v2(3, 0) })
+		const result = (await sq.circularArray(3, { angle: Math.PI / 2 })) as FakeContour
+		expect(result.inputs).toHaveLength(3)
+		const centers = inputCenters(result)
+		expect(centers).toEqual(
+			expect.arrayContaining([
+				[expect.closeTo(3, 6), expect.closeTo(0, 6)],
+				[expect.closeTo(3 * Math.SQRT1_2, 6), expect.closeTo(3 * Math.SQRT1_2, 6)],
+				[expect.closeTo(0, 6), expect.closeTo(3, 6)],
+			])
+		)
+	})
+
+	it('circularArray with count 1 returns source', () => {
+		const sq = square({ size: 1 })
+		expect(sq.circularArray(1)).toBe(sq)
+	})
+
+	it('rejects invalid counts and non-finite steps', () => {
+		const sq = square({ size: 1 })
+		expect(() => sq.linearArray(0, v2(2, 0))).toThrowError(/count/)
+		expect(() => sq.linearArray(-2, v2(2, 0))).toThrowError(/count/)
+		expect(() => sq.linearArray(2, v2(Number.NaN, 0))).toThrowError(/step/)
+		expect(() => sq.gridArray(v2(2, 0), v2(3, 3))).toThrowError(/counts/)
+		expect(() => sq.gridArray(v2(2, 2), v2(3, Number.POSITIVE_INFINITY))).toThrowError(/spacing/)
+		expect(() => sq.circularArray(0)).toThrowError(/count/)
+		expect(() => sq.circularArray(3, { angle: Number.NaN })).toThrowError(/angle/)
+		expect(() => sq.circularArray(3, { center: v2(Number.NaN, 0) })).toThrowError(/center/)
 	})
 })
 

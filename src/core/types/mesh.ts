@@ -1,6 +1,3 @@
-import { MaybePromise } from '../ts/async'
-import { cached } from '../ts/decorators'
-import di from '../ts/di'
 import { markComputedMethod } from '../computed/decorators'
 import {
 	type GeometryStats,
@@ -9,10 +6,65 @@ import {
 	repairMesh,
 } from '../geometry-utils'
 import { VectorMap } from '../optimizations'
+import { MaybePromise } from '../ts/async'
+import { cached } from '../ts/decorators'
+import di from '../ts/di'
 import { Matrix4, Vector, Vector3 } from './bunches'
 
 const { union3, subtract3, intersect3, hull3 } = di()
 type Numbers3 = readonly [number, number, number]
+
+export type MeshPatternMode = 'union' | 'merge'
+export interface MeshPatternOptions {
+	mode?: MeshPatternMode
+}
+export interface CircularArrayOptions extends MeshPatternOptions {
+	axis?: Vector3
+	center?: Vector3
+	angle?: number
+}
+
+function assertPatternCount(count: number, label = 'count'): number {
+	if (!Number.isFinite(count) || !Number.isInteger(count) || count < 1)
+		throw new Error(`${label} must be a positive integer (got ${count})`)
+	return count
+}
+
+function assertFiniteComponents(value: readonly number[], label: string): void {
+	if (!value || value.length === 0 || ![...value].every(Number.isFinite))
+		throw new Error(`${label} must have finite components`)
+}
+
+function patternMode(options?: MeshPatternOptions | MeshPatternMode): MeshPatternMode {
+	const mode = typeof options === 'string' ? options : options?.mode
+	if (mode === undefined) return 'union'
+	if (mode !== 'union' && mode !== 'merge')
+		throw new Error(`Pattern mode must be 'union' or 'merge' (got ${String(mode)})`)
+	return mode
+}
+
+function componentsOf(
+	value: Vector3 | readonly [number, number, number] | { x?: number; y?: number; z?: number },
+	label: string
+): [number, number, number] {
+	const raw = Array.isArray(value)
+		? [value[0], value[1], value[2]]
+		: [(value as { x?: number })?.x, (value as { y?: number })?.y, (value as { z?: number })?.z]
+	assertFiniteComponents(raw as number[], label)
+	return raw as [number, number, number]
+}
+
+function mergeMeshCopies(copies: AMesh[]): Mesh {
+	const vectors: Vector3[] = []
+	const faces: Numbers3[] = []
+	for (const copy of copies) {
+		const offset = vectors.length
+		vectors.push(...copy.vectors)
+		for (const face of copy.faces)
+			faces.push([face[0] + offset, face[1] + offset, face[2] + offset])
+	}
+	return new Mesh(faces, vectors)
+}
 
 export abstract class AMesh {
 	abstract readonly faces: readonly Numbers3[]
@@ -198,6 +250,95 @@ export abstract class AMesh {
 
 	hull(...others: AMesh[]): MaybePromise<AMesh> {
 		return hull3(this, ...others)
+	}
+
+	private combinePatternCopies(copies: AMesh[], mode: MeshPatternMode): MaybePromise<AMesh> {
+		if (copies.length === 1) return this
+		return mode === 'merge' ? mergeMeshCopies(copies) : union3(copies[0], ...copies.slice(1))
+	}
+
+	/**
+	 * Place `count` copies at offsets `i·step` (i = 0…count−1).
+	 * `count = 1` returns this mesh unchanged without a boolean.
+	 * With `mode: 'merge'` copies are concatenated without booleans
+	 * (intended for non-overlapping copies).
+	 */
+	linearArray(
+		count: number,
+		step: Vector3 | readonly [number, number, number],
+		options?: MeshPatternOptions | MeshPatternMode
+	): MaybePromise<AMesh> {
+		assertPatternCount(count)
+		const [sx, sy, sz] = componentsOf(step, 'step')
+		const mode = patternMode(options)
+		if (count === 1) return this
+		const copies: AMesh[] = []
+		for (let i = 0; i < count; i++)
+			copies.push(i === 0 ? this : this.translate(new Vector3(i * sx, i * sy, i * sz)))
+		return this.combinePatternCopies(copies, mode)
+	}
+
+	/**
+	 * Place copies on a grid: every integer position within `counts`
+	 * along each axis, spaced by `spacing` per axis. A count of 1
+	 * along an axis produces no duplication along that axis.
+	 */
+	gridArray(
+		counts: Vector3 | readonly [number, number, number],
+		spacing: Vector3 | readonly [number, number, number],
+		options?: MeshPatternOptions | MeshPatternMode
+	): MaybePromise<AMesh> {
+		const [cx, cy, cz] = componentsOf(counts, 'counts').map((c, i) =>
+			assertPatternCount(c, `counts[${i}]`)
+		) as [number, number, number]
+		const [sx, sy, sz] = componentsOf(spacing, 'spacing')
+		const mode = patternMode(options)
+		if (cx === 1 && cy === 1 && cz === 1) return this
+		const copies: AMesh[] = []
+		for (let ix = 0; ix < cx; ix++)
+			for (let iy = 0; iy < cy; iy++)
+				for (let iz = 0; iz < cz; iz++) {
+					if (ix === 0 && iy === 0 && iz === 0) copies.push(this)
+					else copies.push(this.translate(new Vector3(ix * sx, iy * sy, iz * sz)))
+				}
+		return this.combinePatternCopies(copies, mode)
+	}
+
+	/**
+	 * Rotate `count` copies around `axis` through `center`
+	 * (defaults: Z axis through the origin). A full turn
+	 * (default `angle = 2π`) spaces copies by `angle / count`
+	 * with no duplicate at the end; an explicit partial angle
+	 * spaces copies from 0 to `angle` inclusive.
+	 */
+	circularArray(count: number, options: CircularArrayOptions | number = {}): MaybePromise<AMesh> {
+		assertPatternCount(count)
+		const opts: CircularArrayOptions = typeof options === 'number' ? { angle: options } : options
+		const axisValue = opts.axis ?? new Vector3(0, 0, 1)
+		const centerValue = opts.center ?? new Vector3(0, 0, 0)
+		const axis = componentsOf(axisValue as Vector3, 'axis')
+		const center = componentsOf(centerValue as Vector3, 'center')
+		const angle = opts.angle ?? 2 * Math.PI
+		if (!Number.isFinite(angle)) throw new Error(`angle must be finite (got ${angle})`)
+		const mode = patternMode(opts)
+		if (count === 1) return this
+		const isFullTurn = opts.angle === undefined || Math.abs(angle) === 2 * Math.PI
+		const copies: AMesh[] = []
+		for (let i = 0; i < count; i++) {
+			if (i === 0) {
+				copies.push(this)
+				continue
+			}
+			const a = isFullTurn ? (i * angle) / count : (i * angle) / (count - 1)
+			const negCenter = new Vector3(-center[0], -center[1], -center[2])
+			const posCenter = new Vector3(center[0], center[1], center[2])
+			copies.push(
+				this.translate(negCenter)
+					.rotate(new Vector3(axis[0], axis[1], axis[2]), a)
+					.translate(posCenter)
+			)
+		}
+		return this.combinePatternCopies(copies, mode)
 	}
 
 	/**
@@ -431,6 +572,9 @@ markComputedMethod(AMesh.prototype, 'subtract')
 markComputedMethod(AMesh.prototype, 'subtractFrom')
 markComputedMethod(AMesh.prototype, 'intersect')
 markComputedMethod(AMesh.prototype, 'hull')
+markComputedMethod(AMesh.prototype, 'linearArray')
+markComputedMethod(AMesh.prototype, 'gridArray')
+markComputedMethod(AMesh.prototype, 'circularArray')
 markComputedMethod(AMesh.prototype, 'analyze', { returns: 'value' })
 markComputedMethod(AMesh.prototype, 'repair')
 

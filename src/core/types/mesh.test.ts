@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
+import { FakeMesh, getOperationCount, resetOperationCount } from '../../algorithms/op3.tester'
+import { box } from '../geometries'
 import { v3 } from './builders'
 import { Matrix4, Vector3 } from './bunches'
-import { box } from '../geometries'
 import { AMesh, Mesh } from './mesh'
 
 // Helper function to create a simple test mesh
@@ -399,6 +400,125 @@ describe('mesh mirroring', () => {
 		expect(() => cube.mirror(v3(0, 0, 0))).toThrowError(/mirror normal/i)
 		expect(() => cube.mirror(v3(Number.NaN, 0, 0))).toThrowError(/mirror normal/i)
 		expect(() => cube.mirror(v3(1, Number.POSITIVE_INFINITY, 0))).toThrowError(/mirror normal/i)
+	})
+})
+
+describe('mesh array patterns', () => {
+	it('linearArray places 3 copies and unions them (bounds -1..11, 3x volume)', async () => {
+		const cube = box({})
+		// Unit tests use the fake union3 backend, which records its inputs.
+		const result = (await cube.linearArray(3, v3(5, 0, 0))) as FakeMesh
+		expect(result).toBeInstanceOf(FakeMesh)
+		expect(result.inputs).toHaveLength(3)
+		const boxes = result.inputs.map((m) => m.bbox())
+		expect(Math.min(...boxes.map((b) => b.min[0]))).toBeCloseTo(-1, 9)
+		expect(Math.max(...boxes.map((b) => b.max[0]))).toBeCloseTo(11, 9)
+		const totalVolume = result.inputs.reduce((s, m) => s + m.analyze().volume, 0)
+		expect(totalVolume).toBeCloseTo(3 * cube.analyze().volume, 6)
+		// The same placement in merge mode yields the merged solid directly.
+		const merged = cube.linearArray(3, v3(5, 0, 0), { mode: 'merge' }) as AMesh
+		expect(merged.bbox().max[0]).toBeCloseTo(11, 9)
+		expect(merged.analyze().volume).toBeCloseTo(3 * cube.analyze().volume, 6)
+	})
+
+	it('linearArray with count 1 returns source unchanged (no boolean)', () => {
+		const cube = box({})
+		resetOperationCount()
+		const result = cube.linearArray(1, v3(5, 0, 0))
+		expect(result).toBe(cube)
+		expect(getOperationCount()).toBe(0)
+	})
+
+	it('gridArray 2x2x1 produces 4 copies', async () => {
+		const cube = box({})
+		const result = (await cube.gridArray(v3(2, 2, 1), v3(5, 5, 0))) as FakeMesh
+		expect(result.inputs).toHaveLength(4)
+		const totalVolume = result.inputs.reduce((s, m) => s + m.analyze().volume, 0)
+		expect(totalVolume).toBeCloseTo(4 * cube.analyze().volume, 6)
+	})
+
+	it('gridArray 1x1x1 returns source unchanged', () => {
+		const cube = box({})
+		expect(cube.gridArray(v3(1, 1, 1), v3(5, 5, 5))).toBe(cube)
+	})
+
+	it('circularArray full turn places 4 copies at 90 degree increments', async () => {
+		const b = box({ center: v3(3, 0, 0), radius: v3(0.5, 0.5, 0.5) })
+		const result = (await b.circularArray(4)) as FakeMesh
+		expect(result.inputs).toHaveLength(4)
+		const totalVolume = result.inputs.reduce((s, m) => s + m.analyze().volume, 0)
+		expect(totalVolume).toBeCloseTo(4 * b.analyze().volume, 6)
+		// copies centered at (3,0),(0,3),(-3,0),(0,-3): check via merge mode
+		const merged = b.circularArray(4, { mode: 'merge' }) as AMesh
+		const bb = merged.bbox()
+		expect(bb.max[0]).toBeCloseTo(3.5, 6)
+		expect(bb.min[0]).toBeCloseTo(-3.5, 6)
+		expect(bb.max[1]).toBeCloseTo(3.5, 6)
+		expect(bb.min[1]).toBeCloseTo(-3.5, 6)
+		expect(merged.analyze().volume).toBeCloseTo(4 * b.analyze().volume, 6)
+	})
+
+	it('circularArray partial sweep places copies at 0, 45, 90 degrees', () => {
+		const b = box({ center: v3(3, 0, 0), radius: v3(0.5, 0.5, 0.5) })
+		const result = b.circularArray(3, { angle: Math.PI / 2, mode: 'merge' }) as AMesh
+		expect(result.faces.length).toBe(3 * b.faces.length)
+		const centers = [0, 1, 2].map((i) => {
+			const vs = result.vectors.slice(i * b.vectors.length, (i + 1) * b.vectors.length)
+			return [
+				vs.reduce((s, v) => s + v[0], 0) / vs.length,
+				vs.reduce((s, v) => s + v[1], 0) / vs.length,
+			]
+		})
+		expect(centers[0][0]).toBeCloseTo(3, 6)
+		expect(centers[0][1]).toBeCloseTo(0, 6)
+		expect(centers[1][0]).toBeCloseTo(3 * Math.SQRT1_2, 6)
+		expect(centers[1][1]).toBeCloseTo(3 * Math.SQRT1_2, 6)
+		expect(centers[2][0]).toBeCloseTo(0, 6)
+		expect(centers[2][1]).toBeCloseTo(3, 6)
+	})
+
+	it('circularArray with count 1 returns source', () => {
+		const cube = box({})
+		expect(cube.circularArray(1)).toBe(cube)
+	})
+
+	it("mode 'merge' concatenates faces without boolean (synchronous Mesh)", () => {
+		const cube = box({})
+		resetOperationCount()
+		const result = cube.linearArray(3, v3(5, 0, 0), { mode: 'merge' })
+		expect(getOperationCount()).toBe(0)
+		// merge path is synchronous, not a Promise from a boolean backend
+		expect(result).not.toBeInstanceOf(Promise)
+		const merged = result as AMesh
+		expect(merged.faces.length).toBe(3 * cube.faces.length)
+		for (const face of merged.faces)
+			for (const idx of face) {
+				expect(idx).toBeGreaterThanOrEqual(0)
+				expect(idx).toBeLessThan(merged.vectors.length)
+			}
+		expect(merged.analyze().volume).toBeCloseTo(3 * cube.analyze().volume, 6)
+	})
+
+	it("mode 'merge' works for gridArray", () => {
+		const cube = box({})
+		const merged = cube.gridArray([2, 2, 1], [5, 5, 0], { mode: 'merge' }) as AMesh
+		expect(merged.faces.length).toBe(4 * cube.faces.length)
+	})
+
+	it('rejects invalid counts and non-finite steps', () => {
+		const cube = box({})
+		expect(() => cube.linearArray(0, v3(5, 0, 0))).toThrowError(/count/)
+		expect(() => cube.linearArray(-1, v3(5, 0, 0))).toThrowError(/count/)
+		expect(() => cube.linearArray(2.5, v3(5, 0, 0))).toThrowError(/count/)
+		expect(() => cube.linearArray(2, v3(Number.NaN, 0, 0))).toThrowError(/step/)
+		expect(() => cube.gridArray(v3(0, 2, 1), v3(5, 5, 0))).toThrowError(/counts/)
+		expect(() => cube.gridArray(v3(2, 2, 1), v3(5, Number.POSITIVE_INFINITY, 0))).toThrowError(
+			/spacing/
+		)
+		expect(() => cube.circularArray(0)).toThrowError(/count/)
+		expect(() => cube.circularArray(3, { angle: Number.NaN })).toThrowError(/angle/)
+		expect(() => cube.circularArray(3, { center: v3(Number.NaN, 0, 0) })).toThrowError(/center/)
+		expect(() => cube.circularArray(3, { axis: v3(0, 0, Number.NaN) })).toThrowError(/axis/)
 	})
 })
 

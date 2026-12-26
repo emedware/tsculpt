@@ -1,9 +1,9 @@
+import { markComputedMethod } from '../computed/decorators'
 import { MaybePromise, maybeAwait } from '../ts/async'
 import { assert } from '../ts/debug'
 import { cache, cached } from '../ts/decorators'
 import di from '../ts/di'
 import { Indexable } from '../ts/indexable'
-import { markComputedMethod } from '../computed/decorators'
 import { Matrix3, Vector2 } from './bunches'
 
 const {
@@ -18,6 +18,29 @@ const {
 	triangulate,
 } = di()
 export type Surface = [Vector2, Vector2, Vector2][]
+
+export interface ContourCircularArrayOptions {
+	center?: Vector2
+	angle?: number
+}
+
+function assertContourPatternCount(count: number, label = 'count'): number {
+	if (!Number.isFinite(count) || !Number.isInteger(count) || count < 1)
+		throw new Error(`${label} must be a positive integer (got ${count})`)
+	return count
+}
+
+function contourVectorComponents(
+	value: Vector2 | readonly [number, number] | { x?: number; y?: number },
+	label: string
+): [number, number] {
+	const raw = Array.isArray(value)
+		? [value[0], value[1]]
+		: [(value as { x?: number })?.x, (value as { y?: number })?.y]
+	if (!raw || raw.length === 0 || !raw.every(Number.isFinite))
+		throw new Error(`${label} must have finite components`)
+	return raw as [number, number]
+}
 
 // Abstract base class for array-like behavior
 abstract class Mappable<T> {
@@ -285,6 +308,75 @@ export abstract class AContour extends ArraySim<Shape>() {
 	union(...others: AContour[]): MaybePromise<AContour> {
 		return union2(this, ...others)
 	}
+
+	private combineContourCopies(copies: AContour[]): MaybePromise<AContour> {
+		if (copies.length === 1) return this
+		return union2(copies[0], ...copies.slice(1))
+	}
+
+	/** Place `count` copies at offsets `i·step`; `count = 1` returns this contour unchanged. */
+	linearArray(count: number, step: Vector2 | readonly [number, number]): MaybePromise<AContour> {
+		assertContourPatternCount(count)
+		const [sx, sy] = contourVectorComponents(step, 'step')
+		if (count === 1) return this
+		const copies: AContour[] = []
+		for (let i = 0; i < count; i++)
+			copies.push(i === 0 ? this : this.translate(new Vector2(i * sx, i * sy)))
+		return this.combineContourCopies(copies)
+	}
+
+	/** Place copies on a 2D grid within `counts`, spaced by `spacing` per axis. */
+	gridArray(
+		counts: Vector2 | readonly [number, number],
+		spacing: Vector2 | readonly [number, number]
+	): MaybePromise<AContour> {
+		const [cx, cy] = contourVectorComponents(counts, 'counts').map((c, i) =>
+			assertContourPatternCount(c, `counts[${i}]`)
+		) as [number, number]
+		const [sx, sy] = contourVectorComponents(spacing, 'spacing')
+		if (cx === 1 && cy === 1) return this
+		const copies: AContour[] = []
+		for (let ix = 0; ix < cx; ix++)
+			for (let iy = 0; iy < cy; iy++) {
+				if (ix === 0 && iy === 0) copies.push(this)
+				else copies.push(this.translate(new Vector2(ix * sx, iy * sy)))
+			}
+		return this.combineContourCopies(copies)
+	}
+
+	/**
+	 * Rotate `count` copies around `center` (default origin).
+	 * A full turn (default `angle = 2π`) spaces copies by
+	 * `angle / count`; an explicit partial angle spaces copies
+	 * from 0 to `angle` inclusive.
+	 */
+	circularArray(
+		count: number,
+		options: ContourCircularArrayOptions | number = {}
+	): MaybePromise<AContour> {
+		assertContourPatternCount(count)
+		const opts: ContourCircularArrayOptions =
+			typeof options === 'number' ? { angle: options } : options
+		const center = contourVectorComponents(opts.center ?? new Vector2(0, 0), 'center')
+		const angle = opts.angle ?? 2 * Math.PI
+		if (!Number.isFinite(angle)) throw new Error(`angle must be finite (got ${angle})`)
+		if (count === 1) return this
+		const isFullTurn = opts.angle === undefined || Math.abs(angle) === 2 * Math.PI
+		const copies: AContour[] = []
+		for (let i = 0; i < count; i++) {
+			if (i === 0) {
+				copies.push(this)
+				continue
+			}
+			const a = isFullTurn ? (i * angle) / count : (i * angle) / (count - 1)
+			copies.push(
+				this.translate(new Vector2(-center[0], -center[1]))
+					.rotate(a)
+					.translate(new Vector2(center[0], center[1]))
+			)
+		}
+		return this.combineContourCopies(copies)
+	}
 	intersect(...others: AContour[]): MaybePromise<AContour> {
 		return intersect2(this, ...others)
 	}
@@ -377,6 +469,9 @@ markComputedMethod(AContour.prototype, 'scale')
 markComputedMethod(AContour.prototype, 'rotate')
 markComputedMethod(AContour.prototype, 'mirror')
 markComputedMethod(AContour.prototype, 'union')
+markComputedMethod(AContour.prototype, 'linearArray')
+markComputedMethod(AContour.prototype, 'gridArray')
+markComputedMethod(AContour.prototype, 'circularArray')
 markComputedMethod(AContour.prototype, 'intersect')
 markComputedMethod(AContour.prototype, 'hull')
 markComputedMethod(AContour.prototype, 'subtract')
