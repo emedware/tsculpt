@@ -196,7 +196,31 @@ export function analyzeGeometry(mesh: AMesh): GeometryStats {
 	}
 	const isConsistentOrientation = inconsistentOrientationEdges === 0
 
-	const signedVolume = volume
+	// For a closed, consistently oriented mesh signed volume is
+	// translation invariant, so recompute it relative to the first valid
+	// vertex: the origin-relative sum above cancels catastrophically
+	// when all coordinates are large (e.g. a small solid at 3e6), and
+	// can report wrong magnitudes or even the wrong sign. Open meshes
+	// keep the origin-relative convention.
+	let signedVolume = volume
+	if (isWatertight && isManifold && isConsistentOrientation && validFaces.length > 0) {
+		const ref = vectors[validFaces[0][0]]
+		let relativeVolume = 0
+		for (const face of validFaces) {
+			const v1 = vectors[face[0]]
+			const v2 = vectors[face[1]]
+			const v3 = vectors[face[2]]
+			const a = [v1[0] - ref[0], v1[1] - ref[1], v1[2] - ref[2]]
+			const b = [v2[0] - ref[0], v2[1] - ref[1], v2[2] - ref[2]]
+			const c = [v3[0] - ref[0], v3[1] - ref[1], v3[2] - ref[2]]
+			relativeVolume +=
+				(a[0] * (b[1] * c[2] - b[2] * c[1]) +
+					a[1] * (b[2] * c[0] - b[0] * c[2]) +
+					a[2] * (b[0] * c[1] - b[1] * c[0])) /
+				6
+		}
+		signedVolume = relativeVolume
+	}
 	const absVolume = Math.abs(signedVolume)
 	const hasInvalidData = invalidIndices > 0 || nonFiniteVertices > 0 || degenerateFaces > 0
 	const issues: string[] = []

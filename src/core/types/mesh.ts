@@ -12,6 +12,7 @@ import {
 	vertexNormals,
 } from '../geometry-utils'
 import { VectorMap } from '../optimizations'
+import { shellMesh } from '../shell'
 import { chamferMesh, filletMesh } from '../solid-fillet-chamfer'
 import { MaybePromise } from '../ts/async'
 import { cached } from '../ts/decorators'
@@ -452,6 +453,22 @@ export abstract class AMesh {
 	fillet(radius: number, segments?: number | { segments?: number }): Mesh {
 		return filletMesh(this, radius, segments)
 	}
+
+	/**
+	 * Hollow this solid to a uniform wall `thickness`: keep the outer
+	 * surface unchanged and append an inward-offset, reversed cavity
+	 * shell, forming one closed, consistently oriented two-shell mesh
+	 * whose signed volume is outer minus cavity. On planar facets the
+	 * wall is exactly `thickness` perpendicular to every face, corners
+	 * included; on curved tessellated walls it is facet-wise. This mesh
+	 * is never mutated. Non-positive/non-finite thickness, open or
+	 * non-manifold input, and thickness collapsing/inverting the cavity
+	 * throw. See `shellMesh` for details. Cut drain holes afterwards
+	 * with ordinary subtractions.
+	 */
+	shell(thickness: number): Mesh {
+		return shellMesh(this, thickness)
+	}
 }
 
 export type MeshSpecification =
@@ -709,5 +726,6 @@ markComputedMethod(AMesh.prototype, 'section')
 markComputedMethod(AMesh.prototype, 'cutByPlane')
 markComputedMethod(AMesh.prototype, 'chamfer')
 markComputedMethod(AMesh.prototype, 'fillet')
+markComputedMethod(AMesh.prototype, 'shell')
 
 export { Mesh as MeshBase }

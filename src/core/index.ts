@@ -55,6 +55,7 @@ export {
 	type SolidFacetAnalysis,
 	type SolidFacetEdge,
 } from './solid-fillet-chamfer'
+export { shellMesh } from './shell'
 
 export * from './algorithms'
 export {
