@@ -18,7 +18,18 @@ async function readDimensions(page: Page): Promise<string> {
 	return ((await row.locator('td').textContent()) ?? '').trim()
 }
 
-const socketDepthControl = (page: Page) => page.locator('.parameter', { hasText: 'Socket depth' })
+/**
+ * Select a parameter block by its exact label. Plain `hasText` is a
+ * case-insensitive substring match over the whole block, so a hint that
+ * mentions another control's label (for example "minimum edge length" in the
+ * maximum edge length hint) would otherwise match two parameters.
+ */
+const parameterControl = (page: Page, label: string) =>
+	page.locator('.parameter').filter({
+		has: page.locator('.parameter-header label', { hasText: new RegExp(`^${label}$`) }),
+	})
+
+const socketDepthControl = (page: Page) => parameterControl(page, 'Socket depth')
 
 test.describe('parameter slider commits', () => {
 	test.beforeEach(async ({ page }) => {
@@ -91,7 +102,7 @@ test('model and global parameters expand and reset independently', async ({ page
 test('surface tolerance steps by decade and ends at Off', async ({ page }) => {
 	await page.goto('/module/contour-example#simpleCircle')
 	await page.getByText('Global parameters', { exact: true }).click()
-	const control = page.locator('.parameter', { hasText: 'Surface tolerance' })
+	const control = parameterControl(page, 'Surface tolerance')
 	const slider = control.getByRole('slider')
 	const input = control.getByRole('spinbutton')
 	await expect(input).toHaveAttribute('placeholder', 'Off')
@@ -117,7 +128,7 @@ for (const [label, first, second] of [
 	test(`${label} tightens to the left and resets to Off`, async ({ page }) => {
 		await page.goto('/module/contour-example#simpleCircle')
 		await page.getByText('Global parameters', { exact: true }).click()
-		const control = page.locator('.parameter', { hasText: label })
+		const control = parameterControl(page, label)
 		const slider = control.getByRole('slider')
 		const input = control.getByRole('spinbutton')
 		await expect(input).toHaveAttribute('placeholder', 'Off')

@@ -47,6 +47,14 @@ export { extrude, type ExtrusionSpec } from './types/extrusion'
 export type { ContourFn, PathFn } from './types/extrusion'
 export { assert } from './ts/debug'
 export * from './math'
+export {
+	analyzeSolidFacets,
+	chamferMesh,
+	filletMesh,
+	type SolidFacet,
+	type SolidFacetAnalysis,
+	type SolidFacetEdge,
+} from './solid-fillet-chamfer'
 
 export * from './algorithms'
 export {

@@ -12,6 +12,7 @@ import {
 	vertexNormals,
 } from '../geometry-utils'
 import { VectorMap } from '../optimizations'
+import { chamferMesh, filletMesh } from '../solid-fillet-chamfer'
 import { MaybePromise } from '../ts/async'
 import { cached } from '../ts/decorators'
 import di from '../ts/di'
@@ -425,6 +426,32 @@ export abstract class AMesh {
 	cutByPlane(normal: Vector3, origin?: Vector3): Mesh {
 		return cutMeshByPlane(this, normal, origin)
 	}
+
+	/**
+	 * Uniformly chamfer every edge of a qualifying solid (closed, manifold,
+	 * planar facets, convex edges turning at least 30°; every corner joins
+	 * exactly three facets — interior one-facet and straight two-facet
+	 * vertices are ignored — see `chamferMesh`): each edge becomes a planar
+	 * band and each corner a corner triangle. `distance` clamps to half the
+	 * shortest facet edge and to the available in-plane room; 0 returns an
+	 * unchanged copy; negative/non-finite sizes throw, as do non-qualifying
+	 * meshes, with an error naming the unmet condition.
+	 */
+	chamfer(distance: number): Mesh {
+		return chamferMesh(this, distance)
+	}
+
+	/**
+	 * Uniformly fillet every edge of a qualifying solid (same domain as
+	 * `chamfer`): each edge becomes a tangent arc strip sampled into
+	 * `segments` bands (default derived from `generation.grain`) and each
+	 * corner a spherical patch. `radius` clamps to half the shortest facet
+	 * edge and to the available in-plane room; 0 returns an unchanged copy;
+	 * invalid sizes/segments throw.
+	 */
+	fillet(radius: number, segments?: number | { segments?: number }): Mesh {
+		return filletMesh(this, radius, segments)
+	}
 }
 
 export type MeshSpecification =
@@ -680,5 +707,7 @@ markComputedMethod(AMesh.prototype, 'vertexNormals', { returns: 'value' })
 markComputedMethod(AMesh.prototype, 'smooth')
 markComputedMethod(AMesh.prototype, 'section')
 markComputedMethod(AMesh.prototype, 'cutByPlane')
+markComputedMethod(AMesh.prototype, 'chamfer')
+markComputedMethod(AMesh.prototype, 'fillet')
 
 export { Mesh as MeshBase }

@@ -19,7 +19,7 @@ Modeling additions should help human authors and coding agents express design in
 |---|---|---|---|
 | Local coordinate frames | Place, compose, invert and reflect parts using an origin, axis and optional orientation hint. Preserve winding. | High | [Planned](../openspec/changes/add-local-coordinate-frames/proposal.md) |
 | Planar faces with holes | Triangulate arbitrary coplanar 3D outlines with multiple openings, preserving shared boundary segments and orientation. | High | [Planned](../openspec/changes/add-planar-face-with-holes/proposal.md) |
-| 3D fillet and chamfer | Start with uniform treatment of convex, three-facet corners. Extend both operations to selected edges, chains, loops, curved rims, concave edges and junctions of arbitrary valence. | High | [Planned base](../openspec/changes/add-solid-fillet-chamfer/proposal.md) and [extension](../openspec/changes/extend-solid-fillet-selection/proposal.md) |
+| 3D fillet and chamfer | Delivered base: uniform `mesh.chamfer(distance)` / `mesh.fillet(radius, segments?)` on closed, consistently oriented, manifold planar-faceted solids where every corner joins exactly three facets and every edge is convex (boxes, prisms, extruded straight-sided profiles, convex polyhedra; interior/straight vertices are ignored and facet angles below 30° (within coordinate-precision tolerance) are treated as curved tessellation). Size clamps to half the shortest facet edge and to the available in-plane room, 0 returns an unchanged copy, and non-qualifying meshes (curved faces, concave edges, open/non-manifold input) throw a descriptive error. Extend both operations to selected edges, chains, loops, curved rims, concave edges and junctions of arbitrary valence. | High | [Delivered base](../openspec/changes/archive/2026-12-27-add-solid-fillet-chamfer/proposal.md) and [extension](../openspec/changes/extend-solid-fillet-selection/proposal.md) |
 | Shell and hollow | Hollow a solid to a specified wall thickness. | High | [Planned](../openspec/changes/add-shell-hollow/proposal.md) |
 | Multi-section solid loft | Connect placed profiles with optional caps. Extend indexed matching to unequal sample counts, automatic alignment, seam anchors and persistent through holes. | High | [Planned base](../openspec/changes/add-solid-loft/proposal.md) and [extension](../openspec/changes/extend-solid-loft-correspondence/proposal.md) |
 | Hole features | Cut single or batched blind, through, tapered, countersunk and counterbored holes in local frames. Rebuild shared faces once for disjoint planar cuts. | High | [Planned](../openspec/changes/add-hole-features/proposal.md) |
@@ -131,7 +131,96 @@ Unplanned formats include STEP (AP203/AP214), IGES, 3MF, glTF/GLB, Collada (DAE)
 | Snapping | Grid, endpoint, midpoint, center, intersection, tangent, and perpendicular snapping. | Unplanned |
 | Selection | Viewport picking for objects, faces, edges, and vertices, with multi-select and filters. | Unplanned |
 | Model organization | Layers, named objects, groups, components, and transform hierarchies. | Unplanned |
-| Parameter editor | Expressions, dependent updates, and user-defined parameters. | Unplanned |
+| Parameter editor | [Shared labels, nested controls, presets and parameter files](#parameter-buckets-and-configurations). | Unplanned |
+
+## Parameter buckets and configurations
+
+**Unplanned design.** Keep labeled function parameters as the source of model controls. Use the same discovery, validation, editing and persistence mechanism for three bucket sources. Avoid a separate global/local switch and a second file-level declaration such as `export const parameters` or `export const config`.
+
+| Source | Discovery and grouping |
+|---|---|
+| Model | Read all exported sculpt functions, including the default export. Keep flat destructuring valid. Nested object destructuring declares named groups and subgroups. Preserve labels, defaults, types, ranges and independently callable functions. |
+| Built-in | Expose individual controls such as `generation.grain` only if a reachable operation can consume them. Keep preview and final quality settings distinct. Preserve explicit per-operation overrides. |
+| Optional library | Discover controls from reachable library uses. Namespace by library and bucket to prevent accidental matches with model labels. Apply the same contract to third-party hardware, gear or enclosure libraries. |
+
+### Sharing by label
+
+Within a sculpt file, the exact, case-sensitive **parameter label** identifies a model value across exports. Group names organize the UI. Local variable names, group paths and export names do not change identity. Store the value once and reconstruct each function's own argument shape at evaluation. Direct function calls still accept ordinary arguments.
+
+For example, the proposed coat-rack signatures could include these groups. The bodies and other controls are omitted.
+
+```ts
+export default function hangerHub({
+  Dimensions: {
+    'Rod diameter': diameter = 18 as Decimal<10, 30>,
+    'Socket depth': depth = 25 as Decimal<20, 30>,
+  } = {},
+  Assembly: { 'Show rods': showRods = false } = {},
+} = {}) { /* ... */ }
+
+export function foot({
+  Socket: {
+    'Rod diameter': rodDiameter = 18 as Decimal<10, 30>,
+    'Socket depth': depth = 25 as Decimal<20, 30>,
+  } = {},
+} = {}) { /* ... */ }
+```
+
+- Declare `Rod diameter` on **hangerHub, foot, centerHooks and sideHooks**. One edit must update the rod preview, matching sockets and hook interfaces in all four exports. Derive radii from that diameter and keep fit allowances separate. Share socket depth and foot angle only among parts using those dimensions.
+- Show a shared value once with its consuming exports, or synchronize references across groups. Keep distinct labels independent even if their defaults match. No YAML references or repeated per-export overrides are required.
+- Proposed conflict rule — if matching labels disagree on type, unit, range, choices or default, report both declaration paths before evaluation. Use distinct labels for unrelated dimensions. Preserve saved values across group moves and variable renames. Support explicit migration aliases for label changes.
+
+### Discovery and viewer behavior
+
+Discover potential dependencies across the whole file, including imported helpers and conditional branches. Use static reachability to omit unused built-ins and library controls. Track actual reads at runtime for incremental recomputation. Keep uncertain dependencies available when static analysis cannot resolve them.
+
+- By default keep all discovered groups visible while switching exports. Enable active controls, mark conditional controls and gray out controls unrelated to the selected export. Offer search, collapsible groups and a relevant-only filter. Preserve inactive values on save.
+- For example, `Show rods` is inactive for the foot. A rod length used only when rods are shown remains discoverable on the hub. A file containing only boxes should omit unused curve sampling controls.
+- Support units, derived expressions, read-only results such as mass or cost, conditional visibility and cross-parameter validation. Diagnose dependency cycles. Invalidate only affected geometry and isolate values across files, concurrent evaluations, previews and batch exports.
+
+### Parameter files and generation
+
+The viewer and CLI should read and write one versioned data format in YAML or JSON. The following proposed file stores model values by label once, irrespective of grouping. Unspecified inputs retain their resolved defaults. A file is optional and supplies values only to discovered controls.
+
+```yaml
+version: 1
+model:
+  Rod diameter: 18
+  Socket depth: 25
+  Foot angle from vertical: 32
+  Show rods: false
+generation:
+  grain: 0.1
+libraries:
+  tsculpt/manufacturing:
+    printer: bambu-a1
+    material: petg
+    fit: sliding
+```
+
+The example assumes the model uses the manufacturing library. Proposed CLI syntax extends [the existing compile command](../README.md) with a dedicated parameter file flag, leaving `--config` for project configuration.
+
+```sh
+tsculpt compile example/coat-rack.sculpt.ts --params-file rack.yaml -o hub.stl
+tsculpt compile example/coat-rack.sculpt.ts --params-file rack.json -o hub.stl
+```
+
+- Support selected exports, batch generation and variant matrices. Require equivalent results from YAML, JSON and the viewer for identical inputs. Test round trips across all four coat-rack exports and verify an inactive value survives export switching.
+- Proposed precedence from lowest to highest is declaration defaults, project defaults, imported profiles in declared order, saved model values and explicit CLI `--params` overrides. Show the effective source. Reject unknown or duplicate keys, incompatible versions, invalid types, ranges and cycles with paths before applying any changes.
+- Save, compare and reload entire configurations or individual buckets. Compose named presets with inheritance, lock values against preset changes, reset a field, bucket or file and optionally restore last-used values per model. Keep last-used viewer state out of unattended CLI builds.
+
+### Optional manufacturing library
+
+A printable model could import `fit`, `printers` and `materials` from `tsculpt/manufacturing`. Only expose relevant controls when used. Ship reusable printer and material catalogs and allow user-calibrated profiles. Keep core modeling usable without those catalogs.
+
+| Bucket | Examples |
+|---|---|
+| Manufacturing | Signed per-side clearance, independent axial play, compensation side, hole correction, elephant-foot relief and calibrated press, snug, sliding and loose fits |
+| Printer | Model, nozzle diameter, layer height and build volume |
+| Material | Material type, density, shrinkage and minimum wall guidance |
+| Validation | Minimum wall and feature sizes, overhang threshold and overrides for profile-derived limits |
+
+For [mating features](#fit-and-clearance), resolve explicit operation clearance first, then a requested calibrated fit, then the manufacturing bucket default, then zero. Diagnose an unknown requested fit. Apply dimensional compensation separately and only once. Changing tessellation quality must preserve the nominal mechanical gap.
 
 ## Test coverage
 
