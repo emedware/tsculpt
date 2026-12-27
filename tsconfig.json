@@ -23,9 +23,8 @@
 		"noUnusedLocals": true,
 		"noUnusedParameters": true,
 		"noFallthroughCasesInSwitch": true,
-		"allowSyntheticDefaultImports": true,
-		"esModuleInterop": true,
 		"paths": {
+			"tsculpt": ["./src/index.ts"],
 			"@client/*": ["./src/client/*"],
 			"@tsculpt": ["./src/core"],
 			"@tsculpt/*": ["./src/core/*"],

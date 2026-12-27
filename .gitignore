@@ -42,3 +42,7 @@ example/package-lock.json
 
 /playwright-report/
 /coverage/
+
+# Default `npm run benchmark` output (and its per-fixture partial reports)
+/benchmark-report.json
+/benchmark-report.json.partial-*.json

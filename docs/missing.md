@@ -42,7 +42,7 @@ Modeling additions should help human authors and coding agents express design in
 
 | Gap | Status |
 |---|---|
-| Repeatable benchmarks for parameter edits, preview stages, and multi-cutter subtraction. | [Planned](../openspec/changes/add-geometry-benchmarks/proposal.md) |
+| Repeatable benchmarks for parameter edits, preview stages, and multi-cutter subtraction. | Done: `npm run benchmark` reports cold/warmed stage timings and exact geometry/topology metrics for the coat-rack hub parameter sequence and the four-cylinder cut — see [benchmarks.md](./benchmarks.md). |
 | Transfer packed mesh data directly to the preview, move diagnostics and statistics off the main thread, and avoid unnecessary edge and grid rebuilds. | [Planned](../openspec/changes/optimize-preview-mesh-pipeline/proposal.md) |
 | Reuse unchanged computed geometry across parameter edits. | [Planned](../openspec/changes/cache-preview-computations-across-parameters/proposal.md) |
 | Measure batched math WASM and numeric vertex indexing, and evaluate the extrusion fallback policy. | [Planned evaluation](../openspec/changes/evaluate-geometry-backend-optimizations/proposal.md) |
