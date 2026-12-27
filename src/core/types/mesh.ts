@@ -2,6 +2,7 @@ import { markComputedMethod } from '../computed/decorators'
 import {
 	type GeometryStats,
 	type MeshSmoothOptions,
+	type RepairOptions,
 	type RepairReport,
 	analyzeGeometry,
 	cutMeshByPlane,
@@ -372,8 +373,8 @@ export abstract class AMesh {
 	 * Returns a brand-new repaired Mesh (never mutates the original)
 	 * and a report of what was fixed.
 	 */
-	repair(): { repaired: AMesh; report: RepairReport } {
-		return repairMesh(this)
+	repair(options: RepairOptions = {}): { repaired: AMesh; report: RepairReport } {
+		return repairMesh(this, options)
 	}
 
 	/**

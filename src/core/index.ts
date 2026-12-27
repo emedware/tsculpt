@@ -70,6 +70,7 @@ export {
 	type Printability,
 	repairMesh,
 	repairReportText,
+	type RepairOptions,
 	type RepairReport,
 	faceNormals,
 	vertexNormals,

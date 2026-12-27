@@ -1768,6 +1768,33 @@ export function cutMeshByPlane(
 
 type Numbers3 = readonly [number, number, number]
 
+/**
+ * Opt-in repairs beyond the default pipeline. All default to `false`, so
+ * `repairMesh(mesh)` / `mesh.repair()` keep their historical behavior
+ * exactly: non-planar loops are skipped with a diagnostic and non-manifold
+ * vertex fans / shared edges are reported but left in place.
+ */
+export interface RepairOptions {
+	/**
+	 * Cap simple non-planar boundary loops whose projection onto the
+	 * dominant Newell plane is a simple polygon and whose lifted cap does
+	 * not collide with the existing surface or itself. Ambiguous,
+	 * self-intersecting, or colliding loops are still skipped and reported.
+	 */
+	fillNonPlanarHoles?: boolean
+	/**
+	 * Separate independently manifold shells that touch at a single indexed
+	 * vertex (by duplicating the vertex per fan) or share an indexed edge
+	 * (by duplicating the edge per shell) when the incident faces partition
+	 * unambiguously. Unresolved configurations are reported and left alone.
+	 * Keep this enabled on repeat repairs of an already-separated mesh:
+	 * the splits are coincident vertices, which the default result
+	 * construction would weld back together; with the option enabled the
+	 * result is built preserving topology exactly, so repair is idempotent.
+	 */
+	separateNonManifoldFans?: boolean
+}
+
 /** Report of what repair actions were taken */
 export interface RepairReport {
 	normalsFlipped: boolean
@@ -1775,6 +1802,12 @@ export interface RepairReport {
 	reoriented: number
 	degenerateRemoved: number
 	holesFilled: number
+	/** Subset of `holesFilled` capped via the opt-in non-planar path. */
+	nonPlanarHolesFilled?: number
+	/** Vertices duplicated to separate touching vertex fans (opt-in). */
+	vertexFansSeparated?: number
+	/** Shared edges duplicated to separate shells (opt-in). */
+	edgesDuplicated?: number
 	/**
 	 * Diagnostics for repairs that were skipped (non-planar, self-intersecting,
 	 * ambiguous, or untraceable boundary loops; non-orientable components;
@@ -2000,6 +2033,158 @@ function segmentsIntersect(
 	)
 }
 
+type Pt3 = readonly [number, number, number]
+
+function pointOnSegment3(p: Pt3, a: Pt3, b: Pt3, tol: number): boolean {
+	const ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]] as Pt3
+	const ap = [p[0] - a[0], p[1] - a[1], p[2] - a[2]] as Pt3
+	const lenSq = ab[0] ** 2 + ab[1] ** 2 + ab[2] ** 2
+	if (!(lenSq > 0)) return Math.hypot(...ap) <= tol
+	const t = (ap[0] * ab[0] + ap[1] * ab[1] + ap[2] * ab[2]) / lenSq
+	if (t < -1e-9 || t > 1 + 1e-9) return false
+	const q = [a[0] + t * ab[0], a[1] + t * ab[1], a[2] + t * ab[2]] as Pt3
+	return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) <= tol
+}
+
+/** Proper segment/triangle hit (interior of segment and triangle), via Möller–Trumbore. */
+function segmentPiercesTriangle(
+	p0: Pt3,
+	p1: Pt3,
+	t0: Pt3,
+	t1: Pt3,
+	t2: Pt3
+): { point: Pt3 } | null {
+	const dir = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]] as Pt3
+	const e1 = [t1[0] - t0[0], t1[1] - t0[1], t1[2] - t0[2]] as Pt3
+	const e2 = [t2[0] - t0[0], t2[1] - t0[1], t2[2] - t0[2]] as Pt3
+	const pv = [
+		dir[1] * e2[2] - dir[2] * e2[1],
+		dir[2] * e2[0] - dir[0] * e2[2],
+		dir[0] * e2[1] - dir[1] * e2[0],
+	] as Pt3
+	const det = e1[0] * pv[0] + e1[1] * pv[1] + e1[2] * pv[2]
+	if (Math.abs(det) < 1e-300) return null
+	const inv = 1 / det
+	const tv = [p0[0] - t0[0], p0[1] - t0[1], p0[2] - t0[2]] as Pt3
+	const u = (tv[0] * pv[0] + tv[1] * pv[1] + tv[2] * pv[2]) * inv
+	if (u <= 1e-9 || u >= 1 - 1e-9) return null
+	const qv = [
+		tv[1] * e1[2] - tv[2] * e1[1],
+		tv[2] * e1[0] - tv[0] * e1[2],
+		tv[0] * e1[1] - tv[1] * e1[0],
+	] as Pt3
+	const v = (dir[0] * qv[0] + dir[1] * qv[1] + dir[2] * qv[2]) * inv
+	if (v <= 1e-9 || u + v >= 1 - 1e-9) return null
+	const t = (e2[0] * qv[0] + e2[1] * qv[1] + e2[2] * qv[2]) * inv
+	if (t <= 1e-9 || t >= 1 - 1e-9) return null
+	return {
+		point: [p0[0] + t * dir[0], p0[1] + t * dir[1], p0[2] + t * dir[2]] as Pt3,
+	}
+}
+
+/**
+ * Whether two triangles improperly collide: an edge of one pierces the
+ * other, or they are coplanar with overlapping area. Contacts along a
+ * shared vertex/edge (same indices) are allowed.
+ *
+ * @internal Exported for direct regression tests only; not re-exported
+ * from the package index.
+ */
+export function trianglesCollide(
+	aIdx: Numbers3,
+	bIdx: Numbers3,
+	vectors: readonly Vector3[],
+	tol: number
+): boolean {
+	const A = aIdx.map((i) => vectors[i] as unknown as Pt3)
+	const B = bIdx.map((i) => vectors[i] as unknown as Pt3)
+	if (A.some((p) => !p) || B.some((p) => !p)) return false
+	const shared = aIdx.filter((i) => bIdx.includes(i))
+	const onShared = (p: Pt3) =>
+		shared.some((i) => {
+			const s = vectors[i] as unknown as Pt3
+			return Math.hypot(p[0] - s[0], p[1] - s[1], p[2] - s[2]) <= tol
+		}) ||
+		(shared.length >= 2 &&
+			pointOnSegment3(
+				p,
+				vectors[shared[0]] as unknown as Pt3,
+				vectors[shared[1]] as unknown as Pt3,
+				tol
+			))
+	const pierces = (pts: Pt3[], tri: Pt3[]) =>
+		pts.some((_, i) => {
+			const hit = segmentPiercesTriangle(pts[i], pts[(i + 1) % 3], tri[0], tri[1], tri[2])
+			return hit !== null && !onShared(hit.point)
+		})
+	if (pierces(A, B) || pierces(B, A)) return true
+	// Coplanar overlap with positive area (shared-edge neighbours only touch).
+	const nA = [
+		(A[1][1] - A[0][1]) * (A[2][2] - A[0][2]) - (A[1][2] - A[0][2]) * (A[2][1] - A[0][1]),
+		(A[1][2] - A[0][2]) * (A[2][0] - A[0][0]) - (A[1][0] - A[0][0]) * (A[2][2] - A[0][2]),
+		(A[1][0] - A[0][0]) * (A[2][1] - A[0][1]) - (A[1][1] - A[0][1]) * (A[2][0] - A[0][0]),
+	]
+	const nLen = Math.hypot(nA[0], nA[1], nA[2])
+	if (
+		nLen > 0 &&
+		B.every(
+			(p) =>
+				Math.abs((p[0] - A[0][0]) * nA[0] + (p[1] - A[0][1]) * nA[1] + (p[2] - A[0][2]) * nA[2]) /
+					nLen <=
+				tol
+		)
+	) {
+		const abs = [Math.abs(nA[0]), Math.abs(nA[1]), Math.abs(nA[2])]
+		const drop = abs[0] >= abs[1] && abs[0] >= abs[2] ? 0 : abs[1] >= abs[2] ? 1 : 2
+		const ax = ([0, 1, 2] as const).filter((x) => x !== drop) as [number, number]
+		const P = (pts: Pt3[]) => pts.map((p) => [p[ax[0]], p[ax[1]]] as readonly [number, number])
+		const pa = P(A)
+		const pb = P(B)
+		// Winding-independent positive-area overlap: Sutherland–Hodgman-clip
+		// A by the (CCW-normalized) triangle B and measure the result.
+		// Neighbours sharing only a vertex/edge clip to a point/segment of
+		// zero area; any genuine overlap has positive area regardless of
+		// either triangle's winding or which endpoints segments start at.
+		const clipTri =
+			signedArea2(pb[0][0], pb[0][1], pb[1][0], pb[1][1], pb[2][0], pb[2][1]) < 0
+				? [pb[0], pb[2], pb[1]]
+				: pb
+		let clipped: [number, number][] = pa.map((p) => [p[0], p[1]] as [number, number])
+		for (let e = 0; e < 3 && clipped.length > 0; e++) {
+			const c0 = clipTri[e]
+			const c1 = clipTri[(e + 1) % 3]
+			const inside = (p: readonly [number, number]) =>
+				signedArea2(c0[0], c0[1], c1[0], c1[1], p[0], p[1]) >= -1e-12
+			const crossing = (p: readonly [number, number], q: readonly [number, number]) => {
+				const cp = signedArea2(c0[0], c0[1], c1[0], c1[1], p[0], p[1])
+				const cq = signedArea2(c0[0], c0[1], c1[0], c1[1], q[0], q[1])
+				const t = cp / (cp - cq)
+				return [p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])] as [number, number]
+			}
+			const next: [number, number][] = []
+			for (let i = 0; i < clipped.length; i++) {
+				const cur = clipped[i]
+				const prev = clipped[(i + clipped.length - 1) % clipped.length]
+				const curIn = inside(cur)
+				const prevIn = inside(prev)
+				if (curIn) {
+					if (!prevIn) next.push(crossing(prev, cur))
+					next.push(cur)
+				} else if (prevIn) next.push(crossing(prev, cur))
+			}
+			clipped = next
+		}
+		let overlapArea = 0
+		for (let i = 0; i < clipped.length; i++) {
+			const a = clipped[i]
+			const b = clipped[(i + 1) % clipped.length]
+			overlapArea += a[0] * b[1] - b[0] * a[1]
+		}
+		if (Math.abs(overlapArea) / 2 > tol * tol) return true
+	}
+	return false
+}
+
 /**
  * Triangulate a simple planar hole loop and return cap faces wound
  * consistently with the adjacent surface (each boundary edge is traversed
@@ -2009,8 +2194,9 @@ function segmentsIntersect(
  */
 function triangulateHoleCap(
 	loop: readonly number[],
-	vectors: readonly Vector3[]
-): { faces: Numbers3[] } | { issue: string } {
+	vectors: readonly Vector3[],
+	options: { allowNonPlanar?: boolean; existingFaces?: readonly Numbers3[] } = {}
+): { faces: Numbers3[]; nonPlanar: boolean } | { issue: string } {
 	const n = loop.length
 	if (n < 3) return { issue: 'hole skipped: boundary loop has fewer than 3 vertices' }
 	if (new Set(loop).size !== n)
@@ -2043,6 +2229,7 @@ function triangulateHoleCap(
 	// when the loop has no net normal (zero area), which also lets the
 	// simple-polygon check below name a bowtie self-intersecting rather than
 	// zero-area.
+	let nonPlanar = false
 	if (normalLength > 0) {
 		const origin = points[0]
 		for (const p of points) {
@@ -2052,7 +2239,11 @@ function triangulateHoleCap(
 						(p[1] - origin[1]) * normal[1] +
 						(p[2] - origin[2]) * normal[2]
 				) / normalLength
-			if (distance > edgeLength * 1e-6) return { issue: 'hole skipped: non-planar boundary loop' }
+			if (distance > edgeLength * 1e-6) {
+				if (!options.allowNonPlanar) return { issue: 'hole skipped: non-planar boundary loop' }
+				nonPlanar = true
+				break
+			}
 		}
 	}
 
@@ -2066,8 +2257,17 @@ function triangulateHoleCap(
 	const extentDropAxis =
 		extents[0] <= extents[1] && extents[0] <= extents[2] ? 0 : extents[1] <= extents[2] ? 1 : 2
 	const extentAxes = ([0, 1, 2] as const).filter((a) => a !== extentDropAxis) as [number, number]
+	// For the opt-in non-planar path the relevant projection is the dominant
+	// Newell plane (the one the cap is triangulated in): the cap is lifted
+	// from there, so simplicity there is what guarantees a graph surface.
+	let simpleAxes: [number, number] = extentAxes
+	if (nonPlanar) {
+		const a3 = [Math.abs(normal[0]), Math.abs(normal[1]), Math.abs(normal[2])]
+		const drop3 = a3[0] >= a3[1] && a3[0] >= a3[2] ? 0 : a3[1] >= a3[2] ? 1 : 2
+		simpleAxes = ([0, 1, 2] as const).filter((a) => a !== drop3) as [number, number]
+	}
 	const extentProjected = points.map(
-		(p) => [p[extentAxes[0]], p[extentAxes[1]]] as readonly [number, number]
+		(p) => [p[simpleAxes[0]], p[simpleAxes[1]]] as readonly [number, number]
 	)
 	for (let i = 0; i < n; i++) {
 		for (let j = i + 1; j < n; j++) {
@@ -2105,25 +2305,70 @@ function triangulateHoleCap(
 
 	const faces: Numbers3[] = []
 	let capArea = 0
+	// Desired winding in the projection plane: that of the reversed cap
+	// loop. Earcut normalizes its output internally, so normalize each
+	// triangle by its projected signed area. (The 3D Newell dot would
+	// mis-wind steep lifted triangles of a non-planar cap.)
+	let capLoopSigned = 0
+	const projPt = (vi: number) => [vectors[vi][axes[0]], vectors[vi][axes[1]]] as const
+	for (let i = 0; i < n; i++) {
+		const a = projPt(capLoop[i])
+		const b = projPt(capLoop[(i + 1) % n])
+		capLoopSigned += a[0] * b[1] - b[0] * a[1]
+	}
 	for (let t = 0; t < indices.length; t += 3) {
 		let tri = [capLoop[indices[t]], capLoop[indices[t + 1]], capLoop[indices[t + 2]]] as Numbers3
-		// Earcut normalizes its output winding internally, so the returned
-		// order is not guaranteed to match the cap loop; normalize each
-		// triangle to the desired plane normal (opposite the loop's).
-		const [va, vb, vc] = tri.map((vi) => vectors[vi])
-		const ux = vb[0] - va[0]
-		const uy = vb[1] - va[1]
-		const uz = vb[2] - va[2]
-		const vx = vc[0] - va[0]
-		const vy = vc[1] - va[1]
-		const vz = vc[2] - va[2]
-		const dot =
-			(uy * vz - uz * vy) * -normal[0] +
-			(uz * vx - ux * vz) * -normal[1] +
-			(ux * vy - uy * vx) * -normal[2]
-		if (dot < 0) tri = [tri[0], tri[2], tri[1]]
+		const [pa, pb, pc] = tri.map(projPt)
+		const sa = signedArea2(pa[0], pa[1], pb[0], pb[1], pc[0], pc[1])
+		if (sa !== 0 && Math.sign(sa) !== Math.sign(capLoopSigned)) tri = [tri[0], tri[2], tri[1]]
 		faces.push(tri)
 		capArea += triangleArea(tri, vectors)
+	}
+
+	if (nonPlanar) {
+		// Validate in the projection plane: the lifted cap is a graph over
+		// it, so projected areas must tile the projected loop exactly, every
+		// projected triangle must wind with the reversed loop, no lifted
+		// triangle may be degenerate, and the cap must not collide with
+		// itself or the existing surface.
+		const proj = (vi: number) => [vectors[vi][axes[0]], vectors[vi][axes[1]]] as const
+		let loopSigned = 0
+		const capProj = [...loop].reverse().map(proj)
+		for (let i = 0; i < n; i++) {
+			const a = capProj[i]
+			const b = capProj[(i + 1) % n]
+			loopSigned += a[0] * b[1] - b[0] * a[1]
+		}
+		const loopAreaP = Math.abs(loopSigned) / 2
+		if (!(loopAreaP > 0)) return { issue: 'hole skipped: boundary loop has zero area' }
+		let capAreaP = 0
+		for (const tri of faces) {
+			const [pa, pb, pc] = tri.map((vi) => vectors[vi])
+			if (isDegenerateTriangle(pa[0], pa[1], pa[2], pb[0], pb[1], pb[2], pc[0], pc[1], pc[2]))
+				return { issue: 'hole skipped: non-planar boundary loop' }
+			const [a, b, c] = tri.map(proj)
+			const sa = signedArea2(a[0], a[1], b[0], b[1], c[0], c[1])
+			capAreaP += Math.abs(sa)
+			if (sa === 0 || Math.sign(sa) !== Math.sign(loopSigned))
+				return { issue: 'hole skipped: cap winding is inconsistent with the boundary' }
+		}
+		if (Math.abs(capAreaP - loopAreaP) > loopAreaP * 1e-6)
+			return { issue: 'hole skipped: cap area does not match boundary loop area' }
+		const tol = edgeLength * 1e-7
+		for (let i = 0; i < faces.length; i++) {
+			for (let j = i + 1; j < faces.length; j++)
+				if (trianglesCollide(faces[i], faces[j], vectors, tol))
+					return { issue: 'hole skipped: non-planar cap would intersect itself' }
+			for (const existing of options.existingFaces ?? [])
+				if (
+					existing.every((vi) => Number.isInteger(vi) && vi >= 0 && vi < vectors.length) &&
+					trianglesCollide(faces[i], existing as Numbers3, vectors, tol)
+				)
+					return {
+						issue: 'hole skipped: non-planar cap would intersect the existing surface',
+					}
+		}
+		return { faces, nonPlanar: true }
 	}
 
 	// Validate: cap area must equal the loop area (½·|Newell|); a mismatch
@@ -2150,7 +2395,7 @@ function triangulateHoleCap(
 			return { issue: 'hole skipped: cap winding is inconsistent with the boundary' }
 	}
 
-	return { faces }
+	return { faces, nonPlanar: false }
 }
 
 function triangleArea(face: Numbers3, vectors: readonly Vector3[]): number {
@@ -2183,6 +2428,193 @@ function signedVolumeOfFaces(
 		volume += det / 6
 	}
 	return volume
+}
+
+/**
+ * Separate independently manifold shells that touch at a vertex or share
+ * an edge (opt-in repair; see {@link RepairOptions}). Faces are copies —
+ * the input arrays are never mutated — and duplicated vertices are
+ * returned in `newVectors` (in append order) for the caller to append.
+ *
+ * @internal Not part of the public API (not re-exported from the package
+ * index): the supported entry point is {@link repairMesh} with
+ * `{ separateNonManifoldFans: true }`, which builds the result correctly.
+ * The raw return value is easy to misuse — the duplicated vertices are
+ * coincident copies, and feeding `faces` + appended `newVectors` to the
+ * ordinary `Mesh`/`MeshBase` constructor welds them straight back
+ * together (VectorMap dedup), silently losing the separation. If this
+ * helper is used directly, the result mesh MUST be built with
+ * `MeshBase.preservingTopology(faces, [...vectors, ...newVectors])`.
+ *
+ * A shared edge is split only when the incident faces partition, through
+ * connections across manifold edges other than the shared edge, into
+ * components each incident to the edge exactly twice. A vertex is split
+ * only when its incident faces fall into disconnected fans (connected
+ * around the vertex through two-face spokes) that are each closed
+ * (0 boundary spokes) or a single open chain (2 boundary spokes). Every
+ * other configuration is reported in `issues` and left untouched.
+ */
+export function separateNonManifoldFans(
+	faces: readonly Numbers3[],
+	vectors: readonly Vector3[]
+): {
+	faces: Numbers3[]
+	newVectors: Vector3[]
+	vertexFansSeparated: number
+	edgesDuplicated: number
+	issues: string[]
+} {
+	const result: Numbers3[] = faces.map((f) => [...f] as Numbers3)
+	const verts: Vector3[] = [...vectors]
+	const newVectors: Vector3[] = []
+	const issues: string[] = []
+	let vertexFansSeparated = 0
+	let edgesDuplicated = 0
+	const valid = (fi: number) =>
+		result[fi].every((i) => Number.isInteger(i) && i >= 0 && i < verts.length) &&
+		new Set(result[fi]).size === 3
+
+	const buildEdgeFaces = () => {
+		const map = new Map<string, number[]>()
+		for (let fi = 0; fi < result.length; fi++) {
+			if (!valid(fi)) continue
+			const face = result[fi]
+			for (let i = 0; i < 3; i++) {
+				const key = edgeKey(face[i], face[(i + 1) % 3])
+				const list = map.get(key)
+				if (list) list.push(fi)
+				else map.set(key, [fi])
+			}
+		}
+		return map
+	}
+	const duplicateVertex = (v: number): number => {
+		const copy = [...verts[v]] as Vector3
+		verts.push(copy)
+		newVectors.push(copy)
+		return verts.length - 1
+	}
+
+	// --- Shared-edge separation (first: it re-homes both endpoints) ---
+	const unresolvedEdges = new Set<string>()
+	for (let guard = result.length + vectors.length + 10; guard > 0; guard--) {
+		const edgeFaces = buildEdgeFaces()
+		const target = [...edgeFaces.entries()].find(
+			([key, list]) => list.length > 2 && !unresolvedEdges.has(key)
+		)
+		if (!target) break
+		const [key, incident] = target
+		const [a, b] = key.split('-').map(Number)
+		// Face components through manifold edges other than the shared edge.
+		const adjacent = (fi: number): number[] => {
+			const out: number[] = []
+			const face = result[fi]
+			for (let i = 0; i < 3; i++) {
+				const k = edgeKey(face[i], face[(i + 1) % 3])
+				if (k === key) continue
+				const list = edgeFaces.get(k) ?? []
+				if (list.length !== 2) continue
+				for (const other of list) if (other !== fi) out.push(other)
+			}
+			return out
+		}
+		const seen = new Set<number>()
+		const components: number[][] = []
+		for (const seed of incident) {
+			if (seen.has(seed)) continue
+			const comp: number[] = []
+			const stack = [seed]
+			seen.add(seed)
+			while (stack.length > 0) {
+				const cur = stack.pop() as number
+				comp.push(cur)
+				for (const nb of adjacent(cur)) {
+					if (!seen.has(nb)) {
+						seen.add(nb)
+						stack.push(nb)
+					}
+				}
+			}
+			components.push(comp)
+		}
+		const perComponent = components.map((comp) => comp.filter((fi) => incident.includes(fi)).length)
+		if (components.length >= 2 && perComponent.every((c) => c === 2)) {
+			for (const comp of components.slice(1)) {
+				const aCopy = duplicateVertex(a)
+				const bCopy = duplicateVertex(b)
+				for (const fi of comp)
+					result[fi] = result[fi].map((v) =>
+						v === a ? aCopy : v === b ? bCopy : v
+					) as unknown as Numbers3
+				edgesDuplicated++
+			}
+		} else {
+			unresolvedEdges.add(key)
+			issues.push(
+				`non-manifold edge ${a}-${b}: ${incident.length} incident face(s) do not partition into manifold shells; left as-is`
+			)
+		}
+	}
+
+	// --- Vertex-fan separation ---
+	const originalVertexCount = vectors.length
+	for (let v = 0; v < originalVertexCount; v++) {
+		const incident: number[] = []
+		for (let fi = 0; fi < result.length; fi++)
+			if (valid(fi) && result[fi].includes(v)) incident.push(fi)
+		if (incident.length < 2) continue
+		const spokes = new Map<number, number[]>()
+		for (const fi of incident)
+			for (const other of result[fi]) {
+				if (other === v) continue
+				const list = spokes.get(other)
+				if (list) list.push(fi)
+				else spokes.set(other, [fi])
+			}
+		if ([...spokes.values()].some((list) => list.length > 2)) continue // shared-edge case above
+		// Fans: faces connected around v through exactly-two-face spokes.
+		const seen = new Set<number>()
+		const components: number[][] = []
+		for (const seed of incident) {
+			if (seen.has(seed)) continue
+			const comp: number[] = []
+			const stack = [seed]
+			seen.add(seed)
+			while (stack.length > 0) {
+				const cur = stack.pop() as number
+				comp.push(cur)
+				for (const other of result[cur]) {
+					if (other === v) continue
+					const list = spokes.get(other) ?? []
+					if (list.length !== 2) continue
+					for (const nb of list) {
+						if (nb !== cur && !seen.has(nb)) {
+							seen.add(nb)
+							stack.push(nb)
+						}
+					}
+				}
+			}
+			components.push(comp)
+		}
+		if (components.length < 2) continue
+		const boundarySpokes = (comp: number[]) =>
+			[...spokes.entries()].filter(([, list]) => list.length === 1 && comp.includes(list[0])).length
+		if (!components.every((c) => boundarySpokes(c) === 0 || boundarySpokes(c) === 2)) {
+			issues.push(
+				`non-manifold vertex ${v}: incident fans are not independently manifold; left as-is`
+			)
+			continue
+		}
+		for (const comp of components.slice(1)) {
+			const copy = duplicateVertex(v)
+			for (const fi of comp)
+				result[fi] = result[fi].map((x) => (x === v ? copy : x)) as unknown as Numbers3
+			vertexFansSeparated++
+		}
+	}
+
+	return { faces: result, newVectors, vertexFansSeparated, edgesDuplicated, issues }
 }
 
 /**
@@ -2324,6 +2756,11 @@ export function repairReportText(report: RepairReport): string {
 	if (report.degenerateRemoved > 0)
 		parts.push(`${report.degenerateRemoved} degenerate faces removed`)
 	if (report.holesFilled > 0) parts.push(`${report.holesFilled} holes filled`)
+	if (report.nonPlanarHolesFilled)
+		parts.push(`${report.nonPlanarHolesFilled} non-planar holes filled`)
+	if (report.vertexFansSeparated)
+		parts.push(`${report.vertexFansSeparated} vertex fan(s) separated`)
+	if (report.edgesDuplicated) parts.push(`${report.edgesDuplicated} shared edge(s) duplicated`)
 	if (report.issues.length > 0) parts.push(`${report.issues.length} issue(s) skipped`)
 	return parts.length > 0 ? parts.join(', ') : 'no changes needed'
 }
@@ -2415,31 +2852,48 @@ export function removeDegenerateFaces(
  */
 export function fillHoles(
 	faces: Numbers3[],
-	vectors: readonly Vector3[]
-): { faces: Numbers3[]; newVectors: Vector3[]; holesFilled: number; skipped: string[] } {
+	vectors: readonly Vector3[],
+	options: boolean | RepairOptions = false
+): {
+	faces: Numbers3[]
+	newVectors: Vector3[]
+	holesFilled: number
+	nonPlanarHolesFilled: number
+	skipped: string[]
+} {
+	const allowNonPlanar =
+		typeof options === 'boolean' ? options : options.fillNonPlanarHoles === true
 	const { loops, issues } = buildBoundaryLoops(faces)
 	const skipped: string[] = [...issues]
 	const newFaces: Numbers3[] = faces.map((f) => [...f] as Numbers3)
 	let holesFilled = 0
+	let nonPlanarHolesFilled = 0
 
 	for (const loop of loops) {
-		const cap = triangulateHoleCap(loop, vectors)
+		const cap = triangulateHoleCap(loop, vectors, {
+			allowNonPlanar,
+			existingFaces: newFaces,
+		})
 		if ('issue' in cap) {
 			skipped.push(cap.issue)
 			continue
 		}
 		newFaces.push(...cap.faces)
 		holesFilled++
+		if (cap.nonPlanar) nonPlanarHolesFilled++
 	}
 
-	return { faces: newFaces, newVectors: [], holesFilled, skipped }
+	return { faces: newFaces, newVectors: [], holesFilled, nonPlanarHolesFilled, skipped }
 }
 
 /**
  * Run all available repair operations on a mesh.
  * Returns a brand-new Mesh (never mutates the original) and a report of actions taken.
  */
-export function repairMesh(mesh: AMesh): { repaired: MeshBase; report: RepairReport } {
+export function repairMesh(
+	mesh: AMesh,
+	options: RepairOptions = {}
+): { repaired: MeshBase; report: RepairReport } {
 	let faces: Numbers3[] = mesh.faces.map((f) => [...f] as Numbers3)
 	const vectors: Vector3[] = mesh.vectors.map((v) => [...v] as Vector3)
 
@@ -2448,6 +2902,9 @@ export function repairMesh(mesh: AMesh): { repaired: MeshBase; report: RepairRep
 		reoriented: 0,
 		degenerateRemoved: 0,
 		holesFilled: 0,
+		nonPlanarHolesFilled: 0,
+		vertexFansSeparated: 0,
+		edgesDuplicated: 0,
 		issues: [],
 		totalActions: 0,
 	}
@@ -2462,7 +2919,19 @@ export function repairMesh(mesh: AMesh): { repaired: MeshBase; report: RepairRep
 	if (dr.invalid > 0)
 		report.issues.push(`${dr.invalid} face(s) with invalid indices or non-finite vertices removed`)
 
-	// 2. Orient faces consistently through adjacency (this also flips each
+	// 2. Opt-in: separate touching vertex fans / shared edges before
+	// orientation, so each resulting shell is oriented independently.
+	// Runs only when requested; unresolved topology is reported.
+	if (options.separateNonManifoldFans) {
+		const sep = separateNonManifoldFans(faces, vectors)
+		faces = sep.faces
+		vectors.push(...sep.newVectors)
+		report.vertexFansSeparated = sep.vertexFansSeparated
+		report.edgesDuplicated = sep.edgesDuplicated
+		report.issues.push(...sep.issues)
+	}
+
+	// 3. Orient faces consistently through adjacency (this also flips each
 	// component whose signed volume is negative).
 	const nr = repairNormals(faces, vectors)
 	faces = nr.faces
@@ -2470,20 +2939,33 @@ export function repairMesh(mesh: AMesh): { repaired: MeshBase; report: RepairRep
 	report.reoriented = nr.reoriented
 	report.issues.push(...nr.issues)
 
-	// 3. Fill boundary holes (simple planar loops only; others are reported).
-	const hr = fillHoles(faces, vectors)
+	// 4. Fill boundary holes (simple planar loops by default; non-planar
+	// loops only with the opt-in, others are reported).
+	const hr = fillHoles(faces, vectors, options)
 	faces = hr.faces
 	report.holesFilled = hr.holesFilled
+	report.nonPlanarHolesFilled = hr.nonPlanarHolesFilled
 	report.issues.push(...hr.skipped)
 
 	report.totalActions =
 		(report.normalsFlipped ? 1 : 0) +
 		report.reoriented +
 		report.degenerateRemoved +
-		report.holesFilled
+		report.holesFilled +
+		(report.vertexFansSeparated ?? 0) +
+		(report.edgesDuplicated ?? 0)
 
+	// Split vertices/edges are coincident copies by design; the ordinary
+	// MeshBase constructor welds coincident vertices (VectorMap dedup),
+	// silently undoing the separation — and on a *repeat* repair, where no
+	// new split ran, it would re-weld a previously separated mesh back
+	// into a non-manifold one with no issue reported. So whenever fan
+	// separation is enabled, preserve topology exactly (even when this
+	// call split nothing, e.g. re-repairing an already-separated mesh).
+	// Default repair keeps the constructor's welding behavior.
+	const preserve = options.separateNonManifoldFans === true
 	return {
-		repaired: new MeshBase(faces, vectors),
+		repaired: preserve ? MeshBase.preservingTopology(faces, vectors) : new MeshBase(faces, vectors),
 		report,
 	}
 }

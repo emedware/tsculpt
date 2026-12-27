@@ -8,7 +8,9 @@ import {
 	repairMesh,
 	repairNormals,
 	repairReportText,
+	separateNonManifoldFans,
 	smoothMesh,
+	trianglesCollide,
 	vertexNormals,
 } from './geometry-utils'
 import { VectorMap } from './optimizations'
@@ -523,6 +525,213 @@ describe('mesh repair (improve-mesh-repair)', () => {
 		).toBe(
 			'normals flipped, 2 faces re-oriented, 1 degenerate faces removed, 1 holes filled, 1 issue(s) skipped'
 		)
+	})
+})
+
+describe('opt-in mesh repair topology (extend-mesh-repair-topology)', () => {
+	const raisedVectors = prismVectors.map((v, i) => (i === 6 ? v3(v.x, v.y, v.z + 0.5) : v))
+
+	it('fills a simple non-planar loop only when opted in', () => {
+		const mesh = meshWith(prismFaces, raisedVectors)
+		const before = JSON.stringify(mesh.faces)
+
+		const def = repairMesh(mesh)
+		expect(def.report.holesFilled).toBe(0)
+		expect(def.report.nonPlanarHolesFilled).toBe(0)
+		expect(def.report.issues.join('\n')).toMatch(/non-planar/i)
+
+		const { repaired, report } = repairMesh(mesh, { fillNonPlanarHoles: true })
+		const stats = analyzeGeometry(repaired as unknown as AMesh)
+		expect(report.holesFilled).toBe(1)
+		expect(report.nonPlanarHolesFilled).toBe(1)
+		expect(stats.isWatertight).toBe(true)
+		expect(stats.isConsistentOrientation).toBe(true)
+		expect(stats.printability).toBe('printable')
+		expect(repaired.vectors.length).toBe(raisedVectors.length)
+		expect(JSON.stringify(mesh.faces)).toBe(before) // source untouched
+		expect(repairReportText(report)).toMatch(/non-planar holes filled/)
+
+		const direct = fillHoles([...prismFaces], raisedVectors, { fillNonPlanarHoles: true })
+		expect(direct.holesFilled).toBe(1)
+		expect(direct.nonPlanarHolesFilled).toBe(1)
+	})
+
+	it('skips a self-intersecting non-planar loop even when opted in', () => {
+		const vectors = [v3(0, 0, 0), v3(2, 2, 1), v3(2, 0, 0), v3(0, 2, 1), v3(1, 1, -1)]
+		const { holesFilled, skipped } = fillHoles(
+			[
+				[0, 1, 4],
+				[1, 2, 4],
+				[2, 3, 4],
+				[3, 0, 4],
+			] as [number, number, number][],
+			vectors,
+			{ fillNonPlanarHoles: true }
+		)
+		expect(holesFilled).toBe(0)
+		expect(skipped.join('\n')).toMatch(/self-intersecting/i)
+	})
+
+	it('skips a non-planar cap that would intersect the existing surface', () => {
+		// A fin in the x=1 plane slices the would-be cap over the raised rim.
+		const vectors = [...raisedVectors, v3(1, -1, 0), v3(1, 2, 0), v3(1, 0.5, 3)]
+		const { holesFilled, nonPlanarHolesFilled, skipped } = fillHoles(
+			[...prismFaces, [12, 13, 14] as [number, number, number]] as [number, number, number][],
+			vectors,
+			{ fillNonPlanarHoles: true }
+		)
+		expect(nonPlanarHolesFilled).toBe(0)
+		expect(holesFilled).toBe(1) // the fin's own triangular loop is planar
+		expect(skipped.join('\n')).toMatch(/intersect the existing surface/)
+	})
+
+	it('skips an ambiguous boundary even when non-planar filling is opted in', () => {
+		const vectors = [v3(0, 0, 0), v3(1, 0, 1), v3(0, 1, 1), v3(-1, 0, 0)]
+		const { holesFilled, skipped } = fillHoles(
+			[
+				[0, 1, 2],
+				[2, 0, 3],
+			] as [number, number, number][],
+			vectors,
+			true
+		)
+		expect(holesFilled).toBe(0)
+		expect(skipped.join('\n')).toMatch(/ambiguous/i)
+	})
+
+	const tetraA: [number, number, number][] = [
+		[0, 2, 1],
+		[0, 1, 3],
+		[0, 3, 2],
+		[1, 2, 3],
+	]
+	const tetraVectors = [v3(0, 0, 0), v3(1, 0, 0), v3(0, 1, 0), v3(0, 0, 1)]
+
+	it('separates two closed shells touching at a single vertex when opted in', () => {
+		const vectors = [...tetraVectors, v3(-1, 0, 0), v3(0, -1, 0), v3(0, 0, -1)]
+		const faces: [number, number, number][] = [
+			...tetraA,
+			[0, 5, 4],
+			[0, 4, 6],
+			[0, 6, 5],
+			[4, 5, 6],
+		]
+		const mesh = meshWith(faces, vectors)
+		const before = JSON.stringify(mesh.faces)
+
+		const def = repairMesh(mesh)
+		expect(def.report.vertexFansSeparated).toBe(0)
+		expect(def.repaired.vectors.length).toBe(vectors.length)
+
+		const { repaired, report } = repairMesh(mesh, { separateNonManifoldFans: true })
+		expect(report.vertexFansSeparated).toBe(1)
+		expect(report.edgesDuplicated).toBe(0)
+		expect(repaired.vectors.length).toBe(vectors.length + 1)
+		// The duplicated vertex copies the shared apex; second-shell faces use it.
+		const copy = repaired.vectors[repaired.vectors.length - 1]
+		expect([copy.x, copy.y, copy.z]).toEqual([0, 0, 0])
+		const copyIndex = repaired.vectors.length - 1
+		expect(repaired.faces.some((f) => f.includes(copyIndex) && f.some((i) => i >= 4))).toBe(true)
+		expect(repaired.faces.some((f) => f.includes(0) && f.some((i) => i >= 4))).toBe(false)
+		expect(JSON.stringify(mesh.faces)).toBe(before)
+	})
+
+	it('separates two closed shells sharing an edge when opted in', () => {
+		const vectors = [...tetraVectors, v3(0, 0, -1), v3(0, 1, -1)]
+		const faces: [number, number, number][] = [
+			...tetraA,
+			[0, 4, 1],
+			[0, 1, 5],
+			[0, 5, 4],
+			[1, 4, 5],
+		]
+		const mesh = meshWith(faces, vectors)
+
+		const def = repairMesh(mesh)
+		expect(def.report.edgesDuplicated).toBe(0)
+		expect(analyzeGeometry(def.repaired as unknown as AMesh).nonManifoldEdges).toBe(1)
+
+		const { repaired, report } = repairMesh(mesh, { separateNonManifoldFans: true })
+		const stats = analyzeGeometry(repaired as unknown as AMesh)
+		expect(report.edgesDuplicated).toBe(1)
+		expect(repaired.vectors.length).toBe(vectors.length + 2)
+		expect(stats.nonManifoldEdges).toBe(0)
+		expect(stats.isWatertight).toBe(true)
+		expect(stats.isConsistentOrientation).toBe(true)
+	})
+
+	it('reports unresolved non-manifold edges and leaves them as-is', () => {
+		const dup = [...tetraA, tetraA[3]]
+		const { faces, edgesDuplicated, vertexFansSeparated, issues } = separateNonManifoldFans(
+			dup,
+			tetraVectors
+		)
+		expect(faces).toEqual(dup.map((f) => [...f]))
+		expect(edgesDuplicated).toBe(0)
+		expect(vertexFansSeparated).toBe(0)
+		expect(issues.join('\n')).toMatch(/non-manifold edge.*left as-is/)
+
+		const { repaired, report } = repairMesh(meshWith(dup, tetraVectors), {
+			separateNonManifoldFans: true,
+		})
+		expect(report.edgesDuplicated).toBe(0)
+		expect(report.issues.join('\n')).toMatch(/left as-is/)
+		expect(repaired.faces.length).toBe(dup.length)
+	})
+
+	it('is idempotent: re-repairing a separated mesh does not re-weld it', () => {
+		// Vertex-touching shells.
+		const vVectors = [...tetraVectors, v3(-1, 0, 0), v3(0, -1, 0), v3(0, 0, -1)]
+		const vFaces: [number, number, number][] = [
+			...tetraA,
+			[0, 5, 4],
+			[0, 4, 6],
+			[0, 6, 5],
+			[4, 5, 6],
+		]
+		const v1 = repairMesh(meshWith(vFaces, vVectors), { separateNonManifoldFans: true })
+		const v2 = repairMesh(v1.repaired, { separateNonManifoldFans: true })
+		expect(v2.report.vertexFansSeparated).toBe(0)
+		expect(v2.report.issues).toEqual([])
+		expect(v2.repaired.vectors.length).toBe(v1.repaired.vectors.length)
+		expect(v2.repaired.faces).toEqual(v1.repaired.faces)
+		const copyIndex = v1.repaired.vectors.length - 1
+		expect(v2.repaired.faces.some((f) => f.includes(copyIndex))).toBe(true)
+
+		// Edge-sharing shells.
+		const eVectors = [...tetraVectors, v3(0, 0, -1), v3(0, 1, -1)]
+		const eFaces: [number, number, number][] = [
+			...tetraA,
+			[0, 4, 1],
+			[0, 1, 5],
+			[0, 5, 4],
+			[1, 4, 5],
+		]
+		const e1 = repairMesh(meshWith(eFaces, eVectors), { separateNonManifoldFans: true })
+		const e2 = repairMesh(e1.repaired, { separateNonManifoldFans: true })
+		expect(e2.report.edgesDuplicated).toBe(0)
+		expect(e2.report.issues).toEqual([])
+		expect(e2.repaired.vectors.length).toBe(e1.repaired.vectors.length)
+		expect(e2.repaired.faces).toEqual(e1.repaired.faces)
+		expect(analyzeGeometry(e2.repaired as unknown as AMesh).nonManifoldEdges).toBe(0)
+	})
+
+	it('detects coplanar overlap sharing an edge regardless of winding', () => {
+		// u=(0,0) v=(2,0) w=(2,2) x=(3,1), all in z=0. Triangles uvw and uvx
+		// share edge uv and overlap near v (edge ux crosses edge vw at an
+		// interior point); neither third vertex lies in the other triangle.
+		const vectors = [v3(0, 0, 0), v3(2, 0, 0), v3(2, 2, 0), v3(3, 1, 0), v3(1, -1, 0)]
+		const tol = 1e-7
+		expect(trianglesCollide([0, 1, 2], [0, 1, 3], vectors, tol)).toBe(true)
+		expect(trianglesCollide([0, 1, 2], [0, 3, 1], vectors, tol)).toBe(true)
+		expect(trianglesCollide([0, 2, 1], [0, 1, 3], vectors, tol)).toBe(true)
+		expect(trianglesCollide([0, 2, 1], [0, 3, 1], vectors, tol)).toBe(true)
+		// Sharing only the edge uv (third vertex on the opposite side): no overlap.
+		expect(trianglesCollide([0, 1, 2], [0, 1, 4], vectors, tol)).toBe(false)
+		expect(trianglesCollide([0, 1, 2], [0, 4, 1], vectors, tol)).toBe(false)
+		// Disjoint coplanar triangles: no overlap.
+		const far = [...vectors, v3(10, 10, 0), v3(12, 10, 0), v3(10, 12, 0)]
+		expect(trianglesCollide([0, 1, 2], [5, 6, 7], far, tol)).toBe(false)
 	})
 })
 

@@ -1,4 +1,3 @@
-18. extend-mesh-repair-topology
 19. add-mesh-subdivision-and-decimation
 20. add-local-coordinate-frames
 21. add-planar-face-with-holes
