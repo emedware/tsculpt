@@ -5,7 +5,7 @@ import Spinner from '@client/components/Spinner.vue'
 import Viewer from '@client/components/Viewer.vue'
 import { useMenuItems } from '@client/lib/menu'
 import { meshToMeshData } from '@client/lib/mesh-export'
-import { unpackMesh } from '@client/lib/pack'
+import { type MeshPack, unpackMesh } from '@client/lib/pack'
 import { localStored } from '@client/lib/stores'
 import { repairReportText } from '@tsculpt'
 import type {
@@ -27,9 +27,11 @@ const props = defineProps<{
 	parametersConfig: ParametersConfig
 }>()
 
-const rendered = computed(async () => {
+// Packed data arrives transferred from the worker and is fed to the Viewer
+// directly; AMesh objects are materialized on demand (export/repair only).
+const renderedPack = computed(async (): Promise<MeshPack> => {
 	props.parametersConfig //make sure we depend on this - as this is refreshed on file change
-	return unpackMesh(await render(props.module, props.entry, parameters.value))
+	return render(props.module, props.entry, parameters.value)
 })
 
 const viewerRef = ref<InstanceType<typeof Viewer>>()
@@ -70,15 +72,21 @@ const repairFailed = ref(false)
 const showRepairToast = ref(false)
 let repairToastTimeout: ReturnType<typeof setTimeout> | null = null
 
-/** The mesh currently being viewed — repaired if available, otherwise original */
-const viewedMesh = computed(() => repairedMesh.value ?? rendered.value)
+/** Source for the viewer: repaired mesh if available, otherwise transferred pack. */
+const viewedSource = computed(() => repairedMesh.value ?? renderedPack.value)
+/** Materialized mesh on demand (repair/export); never for plain preview. */
+const viewedMesh = computed(async (): Promise<AMesh> => {
+	const resolved = await viewedSource.value
+	return repairedMesh.value ?? unpackMesh(resolved as MeshPack)
+})
 
 /**
  * Keep the last successfully rendered mesh so the Viewer stays mounted while a
  * new one renders. Remounting the Viewer would reset the camera to its home
  * position on every parameter change.
  */
-const displayedMesh = shallowRef<AMesh | null>(null)
+const displayedMesh = shallowRef<AMesh | MeshPack | null>(null)
+const displayedPack = shallowRef<MeshPack | null>(null)
 const renderError = ref<Error | null>(null)
 const isRendering = ref(true)
 let renderVersion = 0
@@ -92,7 +100,7 @@ watch(
 )
 
 watch(
-	viewedMesh,
+	viewedSource,
 	async (source) => {
 		const version = ++renderVersion
 		isRendering.value = true
@@ -101,6 +109,13 @@ watch(
 			const mesh = await source
 			if (version !== renderVersion) return
 			displayedMesh.value = mesh
+			displayedPack.value = repairedMesh.value ? null : (mesh as MeshPack)
+			if (showExportDialog.value && !repairedMesh.value && displayedPack.value) {
+				const pack = displayedPack.value
+				currentMesh.value = unpackMesh(pack)
+				currentStats.value = pack.stats ?? currentMesh.value.analyze()
+				exportWarning.value = printabilityWarning(currentStats.value)
+			}
 			if (resetCameraOnNextMesh) {
 				resetCameraOnNextMesh = false
 				await nextTick()
@@ -197,8 +212,17 @@ function triggerDownload(data: ArrayBuffer | string, extension: string) {
 	URL.revokeObjectURL(url)
 }
 
+async function resolveExport(): Promise<{ mesh: AMesh; stats: GeometryStats }> {
+	if (repairedMesh.value) return { mesh: repairedMesh.value, stats: repairedMesh.value.analyze() }
+	// Await the latest render (waits out any in-flight one) — never the pack
+	// that was displayed when the dialog opened.
+	const pack = await renderedPack.value
+	const mesh = unpackMesh(pack)
+	return { mesh, stats: pack.stats ?? mesh.analyze() }
+}
+
 async function doExport() {
-	const mesh = currentMesh.value
+	const { mesh } = await resolveExport().catch(() => ({ mesh: currentMesh.value, stats: null }))
 	if (!mesh) return
 
 	const handler = getHandler(exportFormat.value)
@@ -214,11 +238,13 @@ async function doExport() {
 }
 
 async function openExportDialog(format: ExportFormat) {
-	// Resolve the current viewed mesh (could be repaired)
-	const mesh = await viewedMesh.value
+	// Resolve on demand, always awaiting the latest source (repaired mesh, or
+	// the newest worker pack — waiting out any in-flight render). unpackMesh
+	// only reads the pack — its transferred buffers are not detached, so
+	// preview/export can repeat with the same pack.
+	const { mesh, stats } = await resolveExport()
 	currentMesh.value = mesh
 	exportFormat.value = format
-	const stats = mesh.analyze()
 	currentStats.value = stats
 	exportWarning.value = printabilityWarning(stats)
 	showExportDialog.value = true
@@ -226,12 +252,15 @@ async function openExportDialog(format: ExportFormat) {
 
 // --- End export functionality ---
 
-watch(rendered, () => {
+watch(renderedPack, () => {
 	revertRepair()
 	currentMesh.value = null
 	currentStats.value = null
 	exportWarning.value = ''
-	showExportDialog.value = false
+	// The pack being rendered is stale from this moment: clear it so export /
+	// statistics can never consume it as the current geometry. The viewedSource
+	// watch repopulates it (and refreshes an open export dialog) on arrival.
+	displayedPack.value = null
 })
 
 onBeforeUnmount(() => {
@@ -318,7 +347,18 @@ if (extraMenuItems) {
 		<SplitterPanel v-if="displaySettings.showParameters" :size="20" :style="{ minWidth: '300px' }">
 			<div class="parameters-panel">
 				<Parameters
-					:viewed="displayedMesh ?? viewedMesh"
+					:viewed="repairedMesh ?? undefined"
+					:stats="repairedMesh ? null : (displayedPack?.stats ?? null)"
+					:vertex-count="
+						displayedPack
+							? (displayedPack.stats?.vertexCount ?? displayedPack.vertices.length / 3)
+							: undefined
+					"
+					:face-count="
+						displayedPack
+							? (displayedPack.stats?.faceCount ?? displayedPack.indices.length / 3)
+							: undefined
+					"
 					v-model:parameters="parameters"
 					:parameters-config="parametersConfig"
 					:is-repaired="repairedMesh !== null"

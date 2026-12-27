@@ -1,8 +1,151 @@
-import { type AMesh, MeshBase, Vector3, v3 } from '@tsculpt'
+import { type AMesh, type GeometryStats, MeshBase, Vector3, v3 } from '@tsculpt'
 
 export interface MeshPack {
 	vertices: Float32Array
 	indices: Uint32Array
+	/** Statistics computed in the worker (off the main thread), when available. */
+	stats?: GeometryStats
+}
+
+export function isMeshPack(value: unknown): value is MeshPack {
+	return (
+		typeof value === 'object' &&
+		value !== null &&
+		value instanceof Object &&
+		'vertices' in value &&
+		'indices' in value &&
+		(value as MeshPack).vertices instanceof Float32Array &&
+		(value as MeshPack).indices instanceof Uint32Array
+	)
+}
+
+/**
+ * Pack a mesh into worker-owned buffers suitable for transfer.
+ * `packMesh` may return buffers borrowed from mesh/cache storage
+ * (TypedMesh / CsgResultMesh fast paths); transferring those would
+ * detach the source. This copies them, so only the copies detach.
+ */
+export function packMeshForTransfer(mesh: AMesh): { pack: MeshPack; transfer: Transferable[] } {
+	const source = packMesh(mesh)
+	const vertices = source.vertices.slice()
+	const indices = source.indices.slice()
+	const transfer: Transferable[] = []
+	for (const buffer of [vertices.buffer, indices.buffer]) {
+		if (!transfer.includes(buffer as Transferable)) transfer.push(buffer as Transferable)
+	}
+	const pack: MeshPack = { vertices, indices }
+	// Stats must describe the canonical representation that is displayed and
+	// exported — i.e. the pack after unpackMesh()'s MeshBase deduplication —
+	// not the source mesh, whose topology may differ (e.g. a non-indexed
+	// soup with duplicate vertices analyzes as open 36v, while its unpacked
+	// form is a watertight 8v box). Compute them here, off the main thread.
+	try {
+		pack.stats = analyzePack(pack)
+	} catch (error) {
+		console.warn('[packMeshForTransfer] analyze failed; preview stats omitted', error)
+	}
+	return { pack, transfer }
+}
+
+/** Statistics of the canonical (unpacked/exported) form of a pack. */
+export function analyzePack(pack: MeshPack): GeometryStats {
+	return unpackMesh(pack).analyze()
+}
+
+/** Bounding box of packed vertices: [minX,minY,minZ,maxX,maxY,maxZ]. */
+export function packBounds(
+	vertices: Float32Array
+): [number, number, number, number, number, number] {
+	const bounds: [number, number, number, number, number, number] = [
+		Number.POSITIVE_INFINITY,
+		Number.POSITIVE_INFINITY,
+		Number.POSITIVE_INFINITY,
+		Number.NEGATIVE_INFINITY,
+		Number.NEGATIVE_INFINITY,
+		Number.NEGATIVE_INFINITY,
+	]
+	for (let i = 0; i + 2 < vertices.length; i += 3) {
+		for (let axis = 0; axis < 3; axis++) {
+			const value = vertices[i + axis]
+			if (value < bounds[axis]) bounds[axis] = value
+			if (value > bounds[axis + 3]) bounds[axis + 3] = value
+		}
+	}
+	return bounds
+}
+
+/** Grid step ("nice number") for a span — same rule the Viewer used inline. */
+export function previewGridStep(span: number): number {
+	if (!Number.isFinite(span) || span <= 0) return 0
+	const targetStep = span / 12
+	const magnitude = 10 ** Math.floor(Math.log10(targetStep))
+	return ([1, 2, 5, 10].find((factor) => factor * magnitude >= targetStep) ?? 10) * magnitude
+}
+
+export interface GridRange {
+	min: number
+	max: number
+}
+
+/** Effective per-axis tick ranges for a grid over `bounds` at `step`. */
+export function previewGridRanges(
+	bounds: readonly [number, number, number, number, number, number],
+	step: number
+): [GridRange, GridRange, GridRange] {
+	const axes = [0, 1, 2] as const
+	return axes.map((axis) => ({
+		min: Math.floor(bounds[axis] / step) - 1,
+		max: Math.ceil(bounds[axis + 3] / step) + 1,
+	})) as [GridRange, GridRange, GridRange]
+}
+
+/** Grid plane position per normal axis: 0 when the range straddles it, else the near edge. */
+export function previewGridPlanes(
+	ranges: readonly GridRange[],
+	step: number
+): [number, number, number] {
+	return ranges.map(({ min, max }) => (min <= 0 && max >= 0 ? 0 : min * step)) as [
+		number,
+		number,
+		number,
+	]
+}
+
+/**
+ * Cache key for a reference grid, derived from the *effective* grid
+ * (per-axis ranges, plane positions, step, theme) — not raw bounds, so a
+ * bounds wiggle inside the same ranges/planes reuses the existing grid
+ * (including its label textures) instead of rebuilding it.
+ */
+export function previewGridCacheKey(
+	ranges: readonly GridRange[],
+	planes: readonly number[],
+	step: number,
+	theme: string
+): string {
+	return [
+		...ranges.flatMap(({ min, max }) => [String(min), String(max)]),
+		...planes.map((plane) => plane.toPrecision(10)),
+		step.toPrecision(10),
+		theme,
+	].join('|')
+}
+
+/**
+ * Vertex/face counts for status displays. Worker (canonical) stats win over
+ * raw pack lengths: the unpacked/exported form dedupes vertices, so a
+ * 36-vertex soup pack is a 8-vertex box — counts must describe the same
+ * canonical mesh as the rest of the stats.
+ */
+export function canonicalStatusCounts(
+	stats: GeometryStats | null | undefined,
+	fallbackVertices?: number,
+	fallbackFaces?: number
+): { vertices: number; faces: number } {
+	return {
+		vertices: stats?.vertexCount ?? fallbackVertices ?? 0,
+		faces: stats?.faceCount ?? fallbackFaces ?? 0,
+	}
 }
 
 export function packMesh(mesh: AMesh): MeshPack {

@@ -65,12 +65,14 @@
 </template>
 
 <script setup lang="ts">
+import { canonicalStatusCounts } from '@client/lib/pack'
 import { localStored } from '@client/lib/stores'
 import { deepEqual } from '@client/lib/utils'
 import { repairReportText } from '@tsculpt'
 import type {
 	AMesh,
 	GenerationParameters,
+	GeometryStats,
 	ParameterConfig,
 	ParametersConfig,
 	RepairReport,
@@ -98,7 +100,11 @@ const printabilityClasses: Record<string, string> = {
 
 const shown = localStored('parameters-shown', ['parameters'])
 const props = defineProps<{
-	viewed: AcceptedWaitable<AMesh>
+	/** Repaired mesh only; plain previews pass worker stats instead (no main-thread analyze). */
+	viewed?: AcceptedWaitable<AMesh>
+	stats?: GeometryStats | null
+	vertexCount?: number
+	faceCount?: number
 	parameters: GenerationParameters
 	parametersConfig: ParametersConfig | false
 	isRepaired?: boolean
@@ -112,17 +118,22 @@ const emit = defineEmits<{
 }>()
 const statistics = computed(() => {
 	const viewed = awaited(props.viewed)
-	if (!hasResult(viewed)) return []
-	const basic = {
-		vertices: viewed.vectors.length,
-		faces: viewed.faces.length,
-	}
+	const workerStats = props.stats ?? null
+	if (!workerStats && !hasResult(viewed)) return []
+	// Worker-provided stats for plain previews; analyze only repaired meshes.
+	// Guard above ensures a mesh is present whenever workerStats is absent.
+	const stats = workerStats ?? (viewed as AMesh).analyze()
+	// Counts come from the same canonical stats (worker stats describe the
+	// deduped/unpacked mesh), falling back to prop/viewed counts only when
+	// no stats are available — never raw pack lengths over canonical stats.
+	const basic = canonicalStatusCounts(
+		stats,
+		props.vertexCount ?? (hasResult(viewed) ? viewed.vectors.length : undefined),
+		props.faceCount ?? (hasResult(viewed) ? viewed.faces.length : undefined)
+	)
 	const entries: { field: string; value: string | number; cssClass?: string }[] = Object.entries(
 		basic
 	).map(([field, value]) => ({ field, value }))
-
-	// Run geometry analysis for mesh health
-	const stats = viewed.analyze()
 	const fmt = (n: number) => (n < 0.01 && n > -0.01 ? '~0' : n.toFixed(2))
 	const [sizeX, sizeY, sizeZ] = stats.boundingBox.size
 
@@ -193,10 +204,10 @@ const statistics = computed(() => {
 })
 
 const meshRepairable = computed(() => {
+	if (props.stats) return props.stats.printability !== 'printable'
 	const viewed = awaited(props.viewed)
 	if (!hasResult(viewed)) return false
-	const stats = viewed.analyze()
-	return stats.printability !== 'printable'
+	return viewed.analyze().printability !== 'printable'
 })
 
 const accordionRef = ref()

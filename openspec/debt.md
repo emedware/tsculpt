@@ -1,0 +1,2 @@
+- [ ] example/package.json | low | file dependency hardcodes the packed tarball version (`tsculpt-0.1.0.tgz`); `example:install`/`example:typecheck` fail with ENOENT whenever the root package version changes unless the filename is updated in lockstep.
+- [ ] build:lib / package tarball | low | published `dist` includes test and raw source files (e.g. `dist/worker/workerRef.test.ts`, `dist/client/lib/pack.ts`, `dist/worker/vite.worker.ts`).

@@ -1,5 +1,25 @@
 export type GenericGetter<Output> = (path: string, ...args: any[]) => Output | Promise<Output>
 
+/** Wrap a result with buffers to transfer (zero-copy) instead of structured-clone. */
+export interface TransferableResult<T> {
+	__transferable: true
+	value: T
+	transfer: Transferable[]
+}
+
+export function transferResult<T>(value: T, transfer: Transferable[]): TransferableResult<T> {
+	return { __transferable: true, value, transfer }
+}
+
+function isTransferableResult(value: unknown): value is TransferableResult<unknown> {
+	return (
+		typeof value === 'object' &&
+		value !== null &&
+		(value as TransferableResult<unknown>).__transferable === true &&
+		Array.isArray((value as TransferableResult<unknown>).transfer)
+	)
+}
+
 type Awaited<T> = T extends Promise<infer U> ? Awaited<U> | Promise<U> : T
 type AwaitedFunctions<APIs> = {
 	[K in keyof APIs]: APIs[K] extends (...args: any[]) => infer R
@@ -31,11 +51,19 @@ export default function expose<
 		}
 
 		try {
-			const result = await work()
-			self.postMessage({
-				requestId,
-				result,
-			})
+			const raw = await work()
+			if (isTransferableResult(raw)) {
+				// Transfer listed buffers (detaching only those worker-owned copies).
+				;(self.postMessage as (m: any, t?: Transferable[]) => void)(
+					{ requestId, result: raw.value },
+					raw.transfer
+				)
+			} else {
+				self.postMessage({
+					requestId,
+					result: raw,
+				})
+			}
 		} catch (error) {
 			console.error(`[worker] ${type}:`, error)
 			const msg = error instanceof Error ? `${error.message}\n${error.stack || ''}` : String(error)

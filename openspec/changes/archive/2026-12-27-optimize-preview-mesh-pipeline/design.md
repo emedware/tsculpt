@@ -25,3 +25,17 @@ Confirm that STL export remains equivalent and that reference grids, normals, an
 ## Risks / Trade-offs
 
 Transfer detaches buffers. Test consecutive renders and export after preview to detect detached cached geometry.
+
+## Implementation notes (round 1)
+
+- Canonical stats: `packMeshForTransfer` attaches `analyzePack(pack)` — stats of
+  the unpacked (`MeshBase`-deduped) form that export produces, not of the source
+  mesh. A non-indexed soup (36v, open) therefore reports the watertight 8v box
+  it exports as; see the duplicate-vertex regression test in `pack.test.ts`.
+- Stage benchmark (ad-hoc `tsx` run, sphere 162v/320f, 30 iters, machine-local,
+  indicative only): old pack+structured-clone+unpack ≈0.31ms/iter; new
+  packForTransfer (incl. worker stats)+transfer ≈0.60ms/iter; +unpack ≈0.65ms.
+  The worker unpack+analyze dominates the pack stage; transfer itself is
+  negligible. The win is removing unpack + (repeated) analyze from the main
+  thread, not raw pack speed — hence no worker-computed normals were added
+  ("measure before adding worker normals"); the viewer still computes normals.

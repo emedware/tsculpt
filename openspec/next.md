@@ -1,4 +1,3 @@
-5. optimize-preview-mesh-pipeline
 6. cache-preview-computations-across-parameters
 7. evaluate-geometry-backend-optimizations
 8. add-tessellation-controls

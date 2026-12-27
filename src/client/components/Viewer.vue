@@ -5,6 +5,16 @@
 </template>
 
 <script setup lang="ts">
+import {
+	type MeshPack,
+	isMeshPack,
+	packBounds,
+	packMesh,
+	previewGridCacheKey,
+	previewGridPlanes,
+	previewGridRanges,
+	previewGridStep,
+} from '@client/lib/pack'
 import type { AMesh } from '@tsculpt/types'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
@@ -33,7 +43,8 @@ const colors = {
 }
 
 const props = defineProps<{
-	viewed: AMesh
+	/** A MeshPack is consumed directly (no unpack/copy); an AMesh is packed on demand (repair). */
+	viewed: AMesh | MeshPack
 	displayMode: 'solid' | 'wireframe' | 'solid-edges'
 	showAxes: boolean
 }>()
@@ -49,13 +60,31 @@ let edges: THREE.LineSegments | null = null
 let referenceGrid: THREE.Group | null = null
 let isInitialized = false
 let hasSeenRealMesh = false
-let lastViewedMesh: AMesh | null = null
+let lastViewedMesh: AMesh | MeshPack | null = null
+let edgesGeometryFor: THREE.BufferGeometry | null = null
+let lastGridKey: string | null = null
+// Test/e2e instrumentation (also exposed via defineExpose): build/dispose/render counts.
+const viewerDebug = { gridBuilds: 0, gridDisposals: 0, edgesBuilds: 0, renderCount: 0 }
+function syncViewerDebug() {
+	if (!canvas.value) return
+	const d = canvas.value.dataset
+	d.gridBuilds = String(viewerDebug.gridBuilds)
+	d.gridDisposals = String(viewerDebug.gridDisposals)
+	d.edgesBuilds = String(viewerDebug.edgesBuilds)
+	d.renderCount = String(viewerDebug.renderCount)
+	d.hasMesh = String(mesh !== null)
+	d.hasGrid = String(referenceGrid !== null)
+	d.hasEdges = String(edges !== null)
+	d.edgesVisible = String(edges?.visible ?? false)
+}
 let animationFrameId: number | null = null
 let isOrbiting = false
 
 function renderScene() {
 	if (!renderer || !scene || !camera) return
 	renderer.render(scene, camera)
+	viewerDebug.renderCount++
+	syncViewerDebug()
 }
 
 // Watch for theme changes
@@ -70,12 +99,12 @@ watch(
 )
 
 function updateColors() {
-	if (!scene || !mesh || !edges) return
+	if (!scene || !mesh) return
 
 	const theme = isDark.value ? colors.dark : colors.light
 	scene.background = new THREE.Color(theme.background)
 	;(mesh.material as THREE.MeshStandardMaterial).color.setHex(theme.mesh)
-	;(edges.material as THREE.LineBasicMaterial).color.setHex(theme.edges)
+	if (edges) (edges.material as THREE.LineBasicMaterial).color.setHex(theme.edges)
 
 	// Update lights
 	scene.traverse((object) => {
@@ -143,7 +172,18 @@ function getCameraState() {
 	}
 }
 
-defineExpose({ resetCamera, getCameraState })
+defineExpose({
+	resetCamera,
+	getCameraState,
+	debugState: () => ({
+		...viewerDebug,
+		hasMesh: mesh !== null,
+		hasGrid: referenceGrid !== null,
+		hasEdges: edges !== null,
+		edgesVisible: edges?.visible ?? false,
+		gridKey: lastGridKey,
+	}),
+})
 
 function init() {
 	if (!container.value || !canvas.value) return
@@ -254,7 +294,9 @@ function createGridLabel(text: string, size: number) {
 }
 
 function disposeReferenceGrid() {
+	lastGridKey = null
 	if (!referenceGrid) return
+	viewerDebug.gridDisposals++
 	for (const object of referenceGrid.children) {
 		if (object instanceof THREE.LineSegments) {
 			object.geometry.dispose()
@@ -269,24 +311,38 @@ function disposeReferenceGrid() {
 }
 
 function updateReferenceGrid() {
-	disposeReferenceGrid()
-	if (!scene || !props.showAxes || !mesh || !props.viewed.faces?.length) return
-
+	if (!scene || !props.showAxes || !mesh) {
+		disposeReferenceGrid()
+		return
+	}
 	mesh.geometry.computeBoundingBox()
 	const bounds = mesh.geometry.boundingBox!
 	const size = bounds.getSize(new THREE.Vector3())
 	const span = Math.max(size.x, size.y, size.z)
-	if (!Number.isFinite(span) || span <= 0) return
-
-	const targetStep = span / 12
-	const magnitude = 10 ** Math.floor(Math.log10(targetStep))
-	const step = ([1, 2, 5, 10].find((factor) => factor * magnitude >= targetStep) ?? 10) * magnitude
+	if (!Number.isFinite(span) || span <= 0) {
+		// Degenerate extent: no valid grid — drop any stale one (and its key).
+		disposeReferenceGrid()
+		return
+	}
+	const step = previewGridStep(span)
+	const flatBounds: [number, number, number, number, number, number] = [
+		bounds.min.x,
+		bounds.min.y,
+		bounds.min.z,
+		bounds.max.x,
+		bounds.max.y,
+		bounds.max.z,
+	]
+	const ranges = previewGridRanges(flatBounds, step)
+	const planes = previewGridPlanes(ranges, step)
+	const key = previewGridCacheKey(ranges, planes, step, isDark.value ? 'dark' : 'light')
+	// Reuse grid (and its labels/textures) when the effective grid is unchanged.
+	if (referenceGrid && key === lastGridKey) return
+	disposeReferenceGrid()
+	lastGridKey = key
 	const axes = ['x', 'y', 'z'] as const
-	const ranges = axes.map((axis) => ({
-		min: Math.floor(bounds.min[axis] / step) - 1,
-		max: Math.ceil(bounds.max[axis] / step) + 1,
-	}))
 
+	viewerDebug.gridBuilds++
 	referenceGrid = new THREE.Group()
 	const gridColor = isDark.value ? 0xbfc6d1 : 0x4b5563
 	for (const [normal, u, v] of [
@@ -294,8 +350,7 @@ function updateReferenceGrid() {
 		[1, 0, 2],
 		[0, 1, 2],
 	]) {
-		const { min, max } = ranges[normal]
-		const plane = min <= 0 && max >= 0 ? 0 : min * step
+		const plane = planes[normal]
 		const lines: number[] = []
 		const majorLines: number[] = []
 
@@ -344,190 +399,105 @@ function updateReferenceGrid() {
 	scene.add(referenceGrid)
 }
 
-function updateGeometry() {
-	if (!scene) return
-
-	const theme = isDark.value ? colors.dark : colors.light
-	const isIdentityChange = lastViewedMesh === props.viewed
-
-	if (
-		props.viewed.vectors &&
-		props.viewed.vectors.length > 0 &&
-		props.viewed.faces &&
-		props.viewed.faces.length > 0
-	) {
-		// Build indexed geometry - use unique vertices with index buffer
-		const vertexCount = props.viewed.vectors.length
-		const positions = new Float32Array(vertexCount * 3)
-		for (let i = 0; i < vertexCount; i++) {
-			const vertex = props.viewed.vectors[i]
-			positions[i * 3] = vertex[0]
-			positions[i * 3 + 1] = vertex[1]
-			positions[i * 3 + 2] = vertex[2]
-		}
-
-		// Build face indices
-		const faceIndices: number[] = []
-		let maxFaceIndex = 0
-		for (const face of props.viewed.faces) {
-			if (face[0] > maxFaceIndex) maxFaceIndex = face[0]
-			if (face[1] > maxFaceIndex) maxFaceIndex = face[1]
-			if (face[2] > maxFaceIndex) maxFaceIndex = face[2]
-			faceIndices.push(face[0], face[1], face[2])
-		}
-
-		// Diagnostic: check for data integrity issues at the viewer boundary
-		let nanCount = 0
-		let infCount = 0
-		for (let i = 0; i < vertexCount; i++) {
-			const vertex = props.viewed.vectors[i]
-			for (let j = 0; j < 3; j++) {
-				if (Number.isNaN(vertex[j])) nanCount++
-				if (!Number.isFinite(vertex[j])) infCount++
-			}
-		}
-		const uint16trunc = maxFaceIndex > 65535
-		const oob = maxFaceIndex >= vertexCount
-		if (nanCount > 0 || infCount > 0 || uint16trunc || oob) {
-			console.warn(
-				'[Viewer] MESH INTEGRITY ISSUE:',
-				`vertices=${vertexCount} maxIdx=${maxFaceIndex}`,
-				nanCount > 0 ? `NaN vertices:${nanCount}` : '',
-				infCount > 0 ? `Inf vertices:${infCount}` : '',
-				uint16trunc ? `Uint16 TRUNCATION (maxIdx ${maxFaceIndex} > 65535)` : '',
-				oob ? `OOB indices (maxIdx ${maxFaceIndex} >= vtxCount ${vertexCount})` : ''
-			)
-		}
-
-		// Sample first 3 faces with their vertex coordinates
-		const sampleFaces = Math.min(3, props.viewed.faces.length)
-		const sampleLines: string[] = []
-		for (let fi = 0; fi < sampleFaces; fi++) {
-			const f = props.viewed.faces[fi]
-			const v0 = props.viewed.vectors[f[0]]
-			const v1 = props.viewed.vectors[f[1]]
-			const v2 = props.viewed.vectors[f[2]]
-			sampleLines.push(
-				`  face[${fi}]: [${f[0]} ${f[1]} ${f[2]}] => (${v0[0].toFixed(1)},${v0[1].toFixed(1)},${v0[2].toFixed(1)}) (${v1[0].toFixed(1)},${v1[1].toFixed(1)},${v1[2].toFixed(1)}) (${v2[0].toFixed(1)},${v2[1].toFixed(1)},${v2[2].toFixed(1)})`
-			)
-		}
-		console.debug(
-			'[Viewer] mesh faces:',
-			props.viewed.faces.length,
-			'vertices:',
-			vertexCount,
-			'maxIdx:',
-			maxFaceIndex
-		)
-		if (sampleLines.length) console.debug(`[Viewer] sample faces:\n${sampleLines.join('\n')}`)
-
-		const indices = new Uint32Array(faceIndices)
-
-		if (isIdentityChange && mesh && mesh.geometry.attributes.position.count === vertexCount) {
-			// Reuse existing geometry - just update position attribute
-			const positionAttribute = mesh.geometry.attributes.position
-			for (let i = 0; i < vertexCount; i++) {
-				const vertex = props.viewed.vectors[i]
-				positionAttribute.setXYZ(i, vertex[0], vertex[1], vertex[2])
-			}
-			positionAttribute.needsUpdate = true
-
-			// Update index if needed
-			mesh.geometry.setIndex(new THREE.BufferAttribute(indices, 1))
-
-			// Manually update bounding sphere
-			if (!mesh.geometry.boundingSphere) {
-				mesh.geometry.boundingSphere = new THREE.Sphere()
-			}
-			const center = new THREE.Vector3()
-			const count = vertexCount
-			for (let i = 0; i < count; i++) {
-				center.x += positions[i * 3]
-				center.y += positions[i * 3 + 1]
-				center.z += positions[i * 3 + 2]
-			}
-			center.divideScalar(count)
-			let maxRadiusSq = 0
-			for (let i = 0; i < count; i++) {
-				const dx = positions[i * 3] - center.x
-				const dy = positions[i * 3 + 1] - center.y
-				const dz = positions[i * 3 + 2] - center.z
-				const distSq = dx * dx + dy * dy + dz * dz
-				if (distSq > maxRadiusSq) maxRadiusSq = distSq
-			}
-			mesh.geometry.boundingSphere.set(center, Math.sqrt(maxRadiusSq))
-
-			// Recompute vertex normals for flat shading
-			mesh.geometry.computeVertexNormals()
-
-			// Update edges geometry
-			const edgesGeometry = new THREE.EdgesGeometry(mesh.geometry)
-			if (edges) {
-				edges.geometry.dispose()
-				edges.geometry = edgesGeometry
-			}
-		} else {
-			// Create new geometry
-			if (mesh) scene.remove(mesh)
-			if (edges) scene.remove(edges)
-
-			const geometry = new THREE.BufferGeometry()
-			geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
-			geometry.setIndex(new THREE.BufferAttribute(indices, 1))
-			geometry.computeVertexNormals()
-
-			// Manually compute bounding sphere
-			geometry.boundingSphere = new THREE.Sphere()
-			const center = new THREE.Vector3()
-			const count = vertexCount
-			for (let i = 0; i < count; i++) {
-				center.x += positions[i * 3]
-				center.y += positions[i * 3 + 1]
-				center.z += positions[i * 3 + 2]
-			}
-			center.divideScalar(count)
-			let maxRadiusSq = 0
-			for (let i = 0; i < count; i++) {
-				const dx = positions[i * 3] - center.x
-				const dy = positions[i * 3 + 1] - center.y
-				const dz = positions[i * 3 + 2] - center.z
-				const distSq = dx * dx + dy * dy + dz * dz
-				if (distSq > maxRadiusSq) maxRadiusSq = distSq
-			}
-			geometry.boundingSphere.set(center, Math.sqrt(maxRadiusSq))
-
-			const material = new THREE.MeshStandardMaterial({
-				color: theme.mesh,
-				wireframe: props.displayMode === 'wireframe',
-			})
-
-			mesh = new THREE.Mesh(geometry, material)
-			mesh.frustumCulled = true
-			scene.add(mesh)
-
-			// Add edges for solid-edges mode
-			const edgesGeometry = new THREE.EdgesGeometry(geometry)
-			const edgesMaterial = new THREE.LineBasicMaterial({
-				color: theme.edges,
-				linewidth: 1,
-			})
-			edges = new THREE.LineSegments(edgesGeometry, edgesMaterial)
-			edges.frustumCulled = true
-			edges.visible = props.displayMode === 'solid-edges'
-			scene.add(edges)
-		}
+function disposeEdges() {
+	if (edges) {
+		scene?.remove(edges)
+		edges.geometry.dispose()
+		;(edges.material as THREE.Material).dispose()
+		edges = null
 	}
-
-	// Store reference for identity check
-	lastViewedMesh = props.viewed
-	updateReferenceGrid()
-
-	// Request a render
-	if (!isOrbiting) {
-		renderScene()
-	}
+	edgesGeometryFor = null
 }
 
+function disposeMesh() {
+	if (mesh) {
+		scene?.remove(mesh)
+		mesh.geometry.dispose()
+		;(mesh.material as THREE.Material).dispose()
+		mesh = null
+	}
+	disposeEdges()
+}
+
+/** Build edge overlay lazily — only for solid-edges, only per current geometry. */
+function ensureEdges() {
+	if (!scene || !mesh || props.displayMode !== 'solid-edges') return
+	if (edges && edgesGeometryFor === mesh.geometry) {
+		edges.visible = true
+		return
+	}
+	disposeEdges()
+	const theme = isDark.value ? colors.dark : colors.light
+	viewerDebug.edgesBuilds++
+	edges = new THREE.LineSegments(
+		new THREE.EdgesGeometry(mesh.geometry),
+		new THREE.LineBasicMaterial({ color: theme.edges, linewidth: 1 })
+	)
+	edges.frustumCulled = true
+	edges.visible = true
+	edgesGeometryFor = mesh.geometry
+	scene.add(edges)
+}
+
+function updateGeometry() {
+	if (!scene) return
+	const theme = isDark.value ? colors.dark : colors.light
+	if (lastViewedMesh === props.viewed && mesh) {
+		// Same source object: geometry unchanged; only conditional overlays.
+		ensureEdges()
+		updateReferenceGrid()
+		renderScene()
+		return
+	}
+	const pack: MeshPack = isMeshPack(props.viewed) ? props.viewed : packMesh(props.viewed)
+	const positions = pack.vertices
+	const indices = pack.indices
+	const vertexCount = Math.floor(positions.length / 3)
+	if (vertexCount === 0 || indices.length === 0) {
+		disposeMesh()
+		lastViewedMesh = props.viewed
+		updateReferenceGrid() // mesh is null here, so this also clears the grid state
+		if (!isOrbiting) renderScene()
+		return
+	}
+	let maxIdx = 0
+	let oob = false
+	for (let i = 0; i < indices.length; i++) {
+		if (indices[i] > maxIdx) maxIdx = indices[i]
+		if (indices[i] >= vertexCount) oob = true
+	}
+	if (oob) console.warn('[Viewer] OOB indices', { vertexCount, maxIdx, faces: indices.length / 3 })
+
+	disposeMesh()
+	const geometry = new THREE.BufferGeometry()
+	// Zero-copy for packs: BufferAttribute wraps the transferred array directly.
+	geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+	geometry.setIndex(new THREE.BufferAttribute(indices, 1))
+	geometry.computeVertexNormals()
+	const b = packBounds(positions)
+	geometry.boundingBox = new THREE.Box3(
+		new THREE.Vector3(b[0], b[1], b[2]),
+		new THREE.Vector3(b[3], b[4], b[5])
+	)
+	geometry.boundingSphere = new THREE.Sphere(
+		geometry.boundingBox.getCenter(new THREE.Vector3()),
+		geometry.boundingBox.getSize(new THREE.Vector3()).length() / 2
+	)
+
+	mesh = new THREE.Mesh(
+		geometry,
+		new THREE.MeshStandardMaterial({
+			color: theme.mesh,
+			wireframe: props.displayMode === 'wireframe',
+		})
+	)
+	mesh.frustumCulled = true
+	scene.add(mesh)
+	lastViewedMesh = props.viewed
+	ensureEdges()
+	updateReferenceGrid()
+	if (!isOrbiting) renderScene()
+}
 function animate() {
 	if (!isOrbiting) return
 	animationFrameId = requestAnimationFrame(animate)
@@ -569,6 +539,10 @@ onMounted(() => {
 onBeforeUnmount(() => {
 	window.removeEventListener('resize', handleResize)
 	disposeReferenceGrid()
+	disposeMesh()
+	controls?.dispose()
+	renderer?.dispose()
+	if (animationFrameId !== null) cancelAnimationFrame(animationFrameId)
 })
 
 // Watch for geometry changes - use identity check inside updateGeometry
@@ -587,9 +561,10 @@ watch(
 watch(
 	() => props.displayMode,
 	(mode) => {
-		if (!mesh || !edges) return
+		if (!mesh) return
 		;(mesh.material as THREE.MeshStandardMaterial).wireframe = mode === 'wireframe'
-		edges.visible = mode === 'solid-edges'
+		if (mode === 'solid-edges') ensureEdges()
+		else if (edges) edges.visible = false
 		renderScene()
 	},
 	{ immediate: true }

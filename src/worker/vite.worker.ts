@@ -7,9 +7,9 @@ import { withGlobals } from '@tsculpt/globals'
 import { registerRuntimeAlgorithms } from '@tsculpt/ts/algorithmOrder'
 import { MaybeComputable, isComputation, resolveComputable } from '@tsculpt/ts/async'
 import { algorithmModules } from '../algorithms/registry'
-import { MeshPack, packMesh } from '../client/lib/pack'
+import { MeshPack, packMeshForTransfer } from '../client/lib/pack'
 import { SCULPT_SUFFIXES, isSculptFileName, stripSculptSuffix } from '../sculptFile'
-import expose from './workerRef'
+import expose, { transferResult } from './workerRef'
 
 // ---------------------------------------------------------------------------
 // Error boundary: report any worker crash back to the main thread with
@@ -140,7 +140,11 @@ expose<SourceFiles>({
 			const generated = typeof generate === 'function' ? generate(parameters) : generate
 			return resolveComputable(generated)
 		}, parameters)
-		return packMesh(mesh)
+		// Worker-owned copies, transferred zero-copy; source mesh/cache buffers
+		// are never detached, so consecutive renders/export stay correct.
+		// packMeshForTransfer attaches stats of the canonical unpacked form.
+		const { pack, transfer } = packMeshForTransfer(mesh)
+		return transferResult(pack, transfer) as unknown as MeshPack
 	},
 })
 
