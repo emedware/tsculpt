@@ -2,9 +2,12 @@ import {
 	ComputedValue,
 	createComputation,
 	createDerivedComputation,
+	invalidatePreviewCache,
 	isComputation,
 	isComputed,
 	isPromiseLike,
+	previewInputKeyCallbacks,
+	runtimeComputationOf,
 } from './base'
 import type {
 	Computation,
@@ -61,6 +64,10 @@ function instantiateResolvedComputedClass<T>(
 function wrapDeferredComputedValue<T>(computation: Computation<Awaited<T>>): Computed<Awaited<T>> {
 	let promotedFacade: Computed<Awaited<T>> | undefined
 	const genericFacade = wrapComputedValue(computation)
+	// Chained methods off a lifted computation inherit preview eligibility
+	// only when the underlying computation is explicitly eligible (built-ins);
+	// generic user-lift computations stay conservative.
+	const previewEligible = runtimeComputationOf(computation)?.previewEligible === true
 
 	const promote = async (): Promise<Computed<Awaited<T>> | undefined> => {
 		if (promotedFacade) {
@@ -78,31 +85,39 @@ function wrapDeferredComputedValue<T>(computation: Computation<Awaited<T>>): Com
 				return undefined
 			}
 
-			return (...args: readonly unknown[]) =>
-				computedRegistry.wrap(
-					createComputation(async () => {
-						const promoted = await promote()
-						if (promoted) {
-							const method = Reflect.get(promoted as object, property)
-							if (typeof method !== 'function') {
-								throw new Error(
-									`Property "${property}" is not exposed by the registered computed facade`
-								)
+			return (...args: readonly unknown[]) => {
+				const methodInputs = [computation, ...args]
+				return computedRegistry.wrap(
+					createComputation(
+						async () => {
+							const promoted = await promote()
+							if (promoted) {
+								const method = Reflect.get(promoted as object, property)
+								if (typeof method !== 'function') {
+									throw new Error(
+										`Property "${property}" is not exposed by the registered computed facade`
+									)
+								}
+
+								const result = Reflect.apply(method, promoted, args)
+								return isComputation(result) ? result.compute() : result
 							}
 
-							const result = Reflect.apply(method, promoted, args)
+							const fallbackMethod = Reflect.get(genericFacade as object, property)
+							if (typeof fallbackMethod !== 'function') {
+								throw new Error(`Property "${property}" is not a function on the computed value`)
+							}
+
+							const result = Reflect.apply(fallbackMethod, genericFacade, args)
 							return isComputation(result) ? result.compute() : result
-						}
-
-						const fallbackMethod = Reflect.get(genericFacade as object, property)
-						if (typeof fallbackMethod !== 'function') {
-							throw new Error(`Property "${property}" is not a function on the computed value`)
-						}
-
-						const result = Reflect.apply(fallbackMethod, genericFacade, args)
-						return isComputation(result) ? result.compute() : result
-					}, [computation, ...args])
+						},
+						methodInputs,
+						previewEligible
+							? { previewEligible: true, ...previewInputKeyCallbacks(methodInputs) }
+							: {}
+					)
 				)
+			}
 		},
 	}) as unknown as Computed<Awaited<T>>
 }
@@ -122,22 +137,26 @@ export function wrapComputedValue<T>(
 
 			return (...args: readonly unknown[]) =>
 				computedRegistry.wrap(
-					createDerivedComputation([computation, ...args], (resolvedInputs) => {
-						const [self, ...resolvedArgs] = resolvedInputs
+					createDerivedComputation(
+						[computation, ...args],
+						(resolvedInputs) => {
+							const [self, ...resolvedArgs] = resolvedInputs
 
-						if ((typeof self !== 'object' && typeof self !== 'function') || self === null) {
-							throw new Error(
-								`Cannot call computed method "${property}" on a non-object resolved value`
-							)
-						}
+							if ((typeof self !== 'object' && typeof self !== 'function') || self === null) {
+								throw new Error(
+									`Cannot call computed method "${property}" on a non-object resolved value`
+								)
+							}
 
-						const method = Reflect.get(self, property)
-						if (typeof method !== 'function') {
-							throw new Error(`Property "${property}" is not a function on the resolved value`)
-						}
+							const method = Reflect.get(self, property)
+							if (typeof method !== 'function') {
+								throw new Error(`Property "${property}" is not a function on the resolved value`)
+							}
 
-						return Reflect.apply(method, self, resolvedArgs)
-					})
+							return Reflect.apply(method, self, resolvedArgs)
+						},
+						{ previewEligible: false }
+					)
 				)
 		},
 	}) as unknown as Computed<Awaited<T>>
@@ -145,7 +164,11 @@ export function wrapComputedValue<T>(
 
 export const computedRegistry: ComputedRegistry = {
 	register<Base extends Constructor>(baseClass: Base, computedClass: ComputedClass<Base>) {
+		const previous = computedClasses.get(baseClass)
 		computedClasses.set(baseClass, computedClass)
+		// Replacing a facade changes the source identity behind computed
+		// nodes: preview snapshots from the previous facade must not restore.
+		if (previous && previous !== computedClass) invalidatePreviewCache()
 	},
 	get<Base extends Constructor>(baseClass: Base) {
 		return computedClasses.get(baseClass) as ComputedClass<Base> | undefined

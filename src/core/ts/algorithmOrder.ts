@@ -1,3 +1,4 @@
+import { invalidatePreviewCache } from '../computed/base'
 import { RUNTIME_ALGORITHMS, type RuntimeAlgorithm } from './algorithmPolicy'
 import { DIError, type Service, register } from './di'
 
@@ -14,6 +15,10 @@ export {
  */
 export function registerOnce(...services: Parameters<typeof register>) {
 	register(...services)
+	// Backend identity is established here (first registration wins in the
+	// DI registry): preview snapshots taken before/without this backend
+	// must not be restored afterwards.
+	invalidatePreviewCache()
 }
 
 /**

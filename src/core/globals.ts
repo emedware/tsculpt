@@ -35,15 +35,100 @@ export const defaultGlobals: GenerationParameters = {
 	grain: 0.5,
 	maxEdgeLength: 0,
 }
-export const generation: GenerationParameters = { ...defaultGlobals }
+const generationTarget: GenerationParameters = { ...defaultGlobals }
+
+/**
+ * Scoped generation-read tracking (see computed/preview cache).
+ *
+ * Every active collector receives every read. Attributing only to the
+ * innermost collector misattributes reads when concurrent async
+ * computations interleave across awaits (a resumed computation's reads
+ * would land on whichever sibling collector is currently on top, and its
+ * own read set would miss them — a stale-reuse hazard). Recording on all
+ * active collectors can only over-invalidate (a parent inherits its
+ * children's reads, overlapping siblings share reads), never miss a read.
+ * Collectors are removed by identity, so overlapping executions that
+ * finish out of order cannot pop each other's collector. `withGlobals`
+ * additionally serializes preview renders.
+ */
+const generationReadCollectors: Array<Map<string, unknown>> = []
+
+export function trackGenerationReads<T>(
+	fn: () => MaybePromise<T>
+): Promise<{ value: T; reads: Map<string, unknown> }> {
+	const reads = new Map<string, unknown>()
+	generationReadCollectors.push(reads)
+	const remove = () => {
+		const index = generationReadCollectors.lastIndexOf(reads)
+		if (index >= 0) generationReadCollectors.splice(index, 1)
+	}
+	let result: Promise<T>
+	try {
+		// Invoke synchronously so the synchronous segment of the computer
+		// (where built-in operations read generation) is attributed to this
+		// collector before any sibling computation starts.
+		result = Promise.resolve(fn())
+	} catch (error) {
+		result = Promise.reject(error)
+	}
+	return result.then(
+		(value) => {
+			remove()
+			return { value, reads }
+		},
+		(error: unknown) => {
+			remove()
+			throw error
+		}
+	)
+}
+
+/** True when any recorded read differs from the given (partial) parameters. */
+export function generationReadsChanged(
+	reads: ReadonlyMap<string, unknown>,
+	parameters: Partial<GenerationParameters>
+): boolean {
+	const next: GenerationParameters = { ...defaultGlobals, ...parameters }
+	for (const [key, value] of reads) {
+		if (!Object.is(value, next[key])) return true
+	}
+	return false
+}
+
+/** True when the current generation values still match every recorded read. */
+export function generationReadsMatchCurrent(reads: ReadonlyMap<string, unknown>): boolean {
+	for (const [key, value] of reads) {
+		if (!Object.is(value, generationTarget[key])) return false
+	}
+	return true
+}
+
+export const generation: GenerationParameters = new Proxy(generationTarget, {
+	get(target, property, receiver) {
+		if (typeof property === 'string') {
+			for (const collector of generationReadCollectors) {
+				collector.set(property, target[property])
+			}
+		}
+		return Reflect.get(target, property, receiver)
+	},
+	has(target, property) {
+		if (typeof property === 'string') {
+			for (const collector of generationReadCollectors) {
+				collector.set(property, target[property])
+			}
+		}
+		return Reflect.has(target, property)
+	},
+})
 
 const globalUsage = new Semaphore()
 function replaceGlobals(next: Partial<GenerationParameters>) {
-	for (const key of Object.keys(generation)) delete generation[key]
-	Object.assign(generation, next)
+	for (const key of Object.keys(generationTarget)) delete generationTarget[key]
+	Object.assign(generationTarget, next)
 }
 function useGlobals(usedGlobals: Partial<GenerationParameters>) {
-	Object.assign(generation, { ...defaultGlobals, ...generation, ...usedGlobals })
+	Object.assign(generationTarget, { ...defaultGlobals, ...generationTarget, ...usedGlobals })
 }
 export async function withGlobals<T>(
 	fn: () => MaybePromise<T>,

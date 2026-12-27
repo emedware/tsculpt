@@ -86,10 +86,14 @@ export function linearExtrude(
 	spec: Computable<LinearExtrudeSpec> = {}
 ): Computed<MeshBase> {
 	return computedRegistry.wrap(
-		createDerivedComputation([contour, spec], (resolvedArgs) => {
-			const [resolvedContour, resolvedSpec] = resolvedArgs
-			return linearExtrudeBase(resolvedContour as ContourBase, resolvedSpec as LinearExtrudeSpec)
-		})
+		createDerivedComputation(
+			[contour, spec],
+			(resolvedArgs) => {
+				const [resolvedContour, resolvedSpec] = resolvedArgs
+				return linearExtrudeBase(resolvedContour as ContourBase, resolvedSpec as LinearExtrudeSpec)
+			},
+			{ previewEligible: true }
+		)
 	)
 }
 
@@ -140,10 +144,14 @@ export function rotateExtrude(
 	spec: Computable<RotateExtrudeSpec> = {}
 ): Computed<MeshBase> {
 	return computedRegistry.wrap(
-		createDerivedComputation([contour, spec], (resolvedArgs) => {
-			const [resolvedContour, resolvedSpec] = resolvedArgs
-			return rotateExtrudeBase(resolvedContour as ContourBase, resolvedSpec as RotateExtrudeSpec)
-		})
+		createDerivedComputation(
+			[contour, spec],
+			(resolvedArgs) => {
+				const [resolvedContour, resolvedSpec] = resolvedArgs
+				return rotateExtrudeBase(resolvedContour as ContourBase, resolvedSpec as RotateExtrudeSpec)
+			},
+			{ previewEligible: true }
+		)
 	)
 }
 

@@ -2,7 +2,7 @@ import { modules } from 'virtual:sculpt-modules'
 import type { SourceFiles } from '@client/lib/source'
 import { type Module, parameterizedExports } from '@meta'
 import { AMesh, GenerationParameters, GeometryStats, ParametersConfig } from '@tsculpt'
-import { invalidateComputations } from '@tsculpt/computed'
+import { invalidateComputationsForParameters, invalidatePreviewCache } from '@tsculpt/computed'
 import { withGlobals } from '@tsculpt/globals'
 import { registerRuntimeAlgorithms } from '@tsculpt/ts/algorithmOrder'
 import { MaybeComputable, isComputation, resolveComputable } from '@tsculpt/ts/async'
@@ -108,6 +108,8 @@ async function readModule(path: string): Promise<Module> {
 			path: logicalPath(path),
 		})
 		moduleCache.delete(evaluate)
+		// Reloaded source must not restore snapshots from the previous module.
+		invalidatePreviewCache()
 	})
 	return parameterizedExports(await module)
 }
@@ -133,14 +135,19 @@ expose<SourceFiles>({
 		const generate = module[entry] as RenderableEntry
 		const renderKey = `${path}#${entry}`
 		const parametersKey = JSON.stringify(parameters, Object.keys(parameters).sort())
-		if (lastRenderParameters.get(renderKey) !== parametersKey) {
-			lastRenderParameters.set(renderKey, parametersKey)
-			// Function exports create fresh computations from the parameters
-			// argument; constant exports reuse cached ones, so their dependency
-			// chain must be invalidated to observe changed globals.
-			if (isComputation(generate)) invalidateComputations(generate)
-		}
 		const mesh = await withGlobals(() => {
+			// Parameter comparison + selective invalidation must happen inside
+			// withGlobals: it serializes renders, so an overlapping render
+			// cannot invalidate (or reuse a pending promise from) a render
+			// that is still in flight under different parameters. Function
+			// exports create fresh computations from the parameters argument;
+			// constant exports reuse cached ones, so selectively invalidate
+			// only branches whose recorded generation reads changed
+			// (ineligible/opaque branches are re-evaluated conservatively).
+			if (lastRenderParameters.get(renderKey) !== parametersKey) {
+				lastRenderParameters.set(renderKey, parametersKey)
+				if (isComputation(generate)) invalidateComputationsForParameters(generate, parameters)
+			}
 			const generated = typeof generate === 'function' ? generate(parameters) : generate
 			return resolveComputable(generated)
 		}, parameters)

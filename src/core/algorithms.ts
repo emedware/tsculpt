@@ -50,10 +50,14 @@ export function union<Target extends AContour | AMesh>(
 	...source: Computable<Target>[]
 ): Computed<Target> {
 	return computedRegistry.wrap(
-		createDerivedComputation([source1, ...source], (resolvedArgs) => {
-			const [first, ...rest] = resolvedArgs
-			return unionBase(first as Target, ...(rest as Target[]))
-		}) as Computation<Awaited<Target>>
+		createDerivedComputation(
+			[source1, ...source],
+			(resolvedArgs) => {
+				const [first, ...rest] = resolvedArgs
+				return unionBase(first as Target, ...(rest as Target[]))
+			},
+			{ previewEligible: true }
+		) as Computation<Awaited<Target>>
 	) as unknown as Computed<Target>
 }
 
@@ -85,10 +89,14 @@ export function intersect<Target extends AContour | AMesh>(
 	...source: Computable<Target>[]
 ): Computed<Target> {
 	return computedRegistry.wrap(
-		createDerivedComputation([source1, ...source], (resolvedArgs) => {
-			const [first, ...rest] = resolvedArgs
-			return intersectBase(first as Target, ...(rest as Target[]))
-		}) as Computation<Awaited<Target>>
+		createDerivedComputation(
+			[source1, ...source],
+			(resolvedArgs) => {
+				const [first, ...rest] = resolvedArgs
+				return intersectBase(first as Target, ...(rest as Target[]))
+			},
+			{ previewEligible: true }
+		) as Computation<Awaited<Target>>
 	) as unknown as Computed<Target>
 }
 
@@ -117,10 +125,14 @@ export function subtract<Target extends AContour | AMesh>(
 	source2: Computable<Target>
 ): Computed<Target> {
 	return computedRegistry.wrap(
-		createDerivedComputation([source1, source2], (resolvedArgs) => {
-			const [first, second] = resolvedArgs
-			return subtractBase(first as Target, second as Target)
-		}) as Computation<Awaited<Target>>
+		createDerivedComputation(
+			[source1, source2],
+			(resolvedArgs) => {
+				const [first, second] = resolvedArgs
+				return subtractBase(first as Target, second as Target)
+			},
+			{ previewEligible: true }
+		) as Computation<Awaited<Target>>
 	) as unknown as Computed<Target>
 }
 
@@ -149,10 +161,14 @@ export function hull<Target extends AContour | AMesh>(
 	...source: Computable<Target>[]
 ): Computed<Target> {
 	return computedRegistry.wrap(
-		createDerivedComputation([source1, ...source], (resolvedArgs) => {
-			const [first, ...rest] = resolvedArgs
-			return hullBase(first as Target, ...(rest as Target[]))
-		}) as Computation<Awaited<Target>>
+		createDerivedComputation(
+			[source1, ...source],
+			(resolvedArgs) => {
+				const [first, ...rest] = resolvedArgs
+				return hullBase(first as Target, ...(rest as Target[]))
+			},
+			{ previewEligible: true }
+		) as Computation<Awaited<Target>>
 	) as unknown as Computed<Target>
 }
 
@@ -162,8 +178,12 @@ export function offsetBase(contour: AContour, delta: number): MaybePromise<ACont
 
 export function offset(contour: Computable<AContour>, delta: number): Computed<AContour> {
 	return computedRegistry.wrap(
-		createDerivedComputation([contour], (resolvedArgs) => {
-			return offsetBase(resolvedArgs[0] as AContour, delta)
-		})
+		createDerivedComputation(
+			[contour],
+			(resolvedArgs) => {
+				return offsetBase(resolvedArgs[0] as AContour, delta)
+			},
+			{ previewEligible: true }
+		)
 	) as Computed<AContour>
 }

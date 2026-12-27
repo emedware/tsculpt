@@ -13,10 +13,23 @@ import {
 export interface ComputedClassOptions {
 	name?: string
 	autoRegister?: boolean
+	/**
+	 * Opt in to cross-parameter preview reuse for this class's constructor
+	 * and decorated methods. Defaults to false: user classes may close over
+	 * mutable state that read tracking cannot see, so their nodes are
+	 * re-evaluated conservatively. Only built-in geometry facades (whose
+	 * methods are pure in resolved inputs + generation reads) enable this.
+	 */
+	previewEligible?: boolean
 }
 
 export interface LiftOptions {
 	name?: string
+	/**
+	 * Opt in to cross-parameter preview reuse. Only for built-in pure
+	 * functions of their resolved arguments and generation reads.
+	 */
+	previewEligible?: boolean
 }
 
 const internalComputationSymbol = Symbol('internalComputation')
@@ -105,9 +118,13 @@ export function computedClass<Base extends Constructor>(
 		public constructor(...args: readonly unknown[]) {
 			const computation: Computation<BaseInstance> =
 				getInternalConstruction<BaseInstance>(args) ??
-				(createDerivedComputation(args, (resolvedArgs) => {
-					return new BaseClass(...(resolvedArgs as ConstructorParameters<Base>))
-				}) as Computation<BaseInstance>)
+				(createDerivedComputation(
+					args,
+					(resolvedArgs) => {
+						return new BaseClass(...(resolvedArgs as ConstructorParameters<Base>))
+					},
+					{ previewEligible: options.previewEligible ?? false }
+				) as Computation<BaseInstance>)
 
 			super(computation, {
 				getMethod: (property) => {
@@ -129,7 +146,8 @@ export function computedClass<Base extends Constructor>(
 								}
 
 								return callResolvedMethod(self, property, resolvedArgs)
-							}
+							},
+							{ previewEligible: options.previewEligible ?? false }
 						)
 
 						return wrapMethodResult(internalComputedClass, resultComputation, metadata.returns)
@@ -158,9 +176,13 @@ export function lift<F extends (...args: never[]) => unknown>(
 ): ComputedFunction<F> {
 	const lifted = (...args: readonly unknown[]) =>
 		computedRegistry.wrap(
-			createDerivedComputation(args, (resolvedArgs) => {
-				return fn(...(resolvedArgs as Parameters<F>))
-			})
+			createDerivedComputation(
+				args,
+				(resolvedArgs) => {
+					return fn(...(resolvedArgs as Parameters<F>))
+				},
+				{ previewEligible: options.previewEligible ?? false }
+			)
 		)
 
 	setFunctionName(lifted, options.name ?? (fn.name || undefined))
