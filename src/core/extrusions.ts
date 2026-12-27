@@ -4,7 +4,12 @@ import './facades'
 import { createDerivedComputation } from './computed/base'
 import { computedRegistry } from './computed/registry'
 import type { Computable, Computed } from './computed/types'
-import { activeControl, capByMinEdgeLength, resolveSegmentCount } from './tessellation'
+import {
+	activeControl,
+	capByMinEdgeLength,
+	maxChordSegmentCount,
+	resolveSegmentCount,
+} from './tessellation'
 import { MaybePromise } from './ts/async'
 import { Vector2, Vector3, v2, v3 } from './types'
 import { Contour, ContourBase, Polygon, PolygonBase } from './types/contour'
@@ -90,11 +95,48 @@ export function linearExtrudeBase(
 		// positive radius governs the minEdgeLength cap.
 		minChordRadius: Number.isFinite(minPositiveRadius) ? minPositiveRadius : undefined,
 	})
+	// maxEdgeLength requirement for the extrusion steps themselves,
+	// independent of the resolver's twist-chord estimate: the height step
+	// |height|/n, the twist chord at the largest radius, and the combined
+	// helical chord sqrt((2ρ·sin(|twist|/2n))² + (|height|/n)²) of a point
+	// at the largest (scale-adjusted) radius must each fit the cap. The
+	// helical check subsumes the other two, but keep all three explicit.
+	const maxEdge = activeControl(generation.maxEdgeLength)
+	const scaleFactor =
+		typeof scale === 'number'
+			? Math.max(1, Math.abs(scale))
+			: Math.max(1, Math.abs(scale.x), Math.abs(scale.y))
+	const helicalRadius = maxRadius * scaleFactor
+	let requiredByMax = 0
+	if (maxEdge > 0) {
+		const heightRequired = Math.ceil(Math.abs(height) / maxEdge)
+		const twistRequired = maxChordSegmentCount(Math.abs(twist), helicalRadius, maxEdge)
+		let helicalRequired = Math.max(1, heightRequired, twistRequired)
+		for (let guard = 0; guard < 1000; guard++) {
+			const n = helicalRequired
+			const combined = Math.hypot(
+				2 * helicalRadius * Math.sin(Math.abs(twist) / (2 * n)),
+				Math.abs(height) / n
+			)
+			if (combined <= maxEdge) break
+			const next = Math.ceil((n * combined) / maxEdge)
+			helicalRequired = next > n ? next : n + 1
+		}
+		requiredByMax = helicalRequired
+		if (segments < requiredByMax) segments = requiredByMax
+	}
 	// A vertex on the twist axis (radius 0) traces no twist arc, so its edge
 	// between consecutive rings is purely vertical, of length |height|/n.
-	// Cap by that step as well when the contour touches the axis.
+	// Cap by that step as well when the contour touches the axis, floored
+	// at the maxEdgeLength requirement (which wins on a genuine conflict,
+	// but does not disable the cap when it is non-binding).
 	if (hasAxisVertex) {
-		segments = capByMinEdgeLength(segments, Math.abs(height), generation.minEdgeLength, 1)
+		segments = capByMinEdgeLength(
+			segments,
+			Math.abs(height),
+			generation.minEdgeLength,
+			Math.max(1, requiredByMax)
+		)
 	}
 
 	// Use the generic extrusion engine
@@ -159,6 +201,9 @@ export function rotateExtrudeBase(
 		curvatureRadius: trueMaxRadius,
 		referenceLength: arcLength,
 		minChordRadius: Number.isFinite(minPositiveAbsX) ? minPositiveAbsX : undefined,
+		// A profile point at x traces a circle of radius |x|; the largest
+		// governs the maxEdgeLength chord cap.
+		maxChordRadius: maxRadius > 0 && Number.isFinite(maxRadius) ? maxRadius : undefined,
 	})
 	// `extrude` count sampling takes a point count (facets = samples − 1).
 	// Legacy behavior passes the segment count as the sample count; when a
@@ -169,7 +214,8 @@ export function rotateExtrudeBase(
 		requestedSegments === undefined &&
 		(activeControl(generation.tolerance) > 0 ||
 			activeControl(generation.angleTolerance) > 0 ||
-			activeControl(generation.minEdgeLength) > 0)
+			activeControl(generation.minEdgeLength) > 0 ||
+			activeControl(generation.maxEdgeLength) > 0)
 	const sampleCount = tessellationActive ? calculatedSegments + 1 : calculatedSegments
 
 	// For rotation extrusion, we need to create a circular path and use Frenet orientation

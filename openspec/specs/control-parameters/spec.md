@@ -166,3 +166,12 @@ An explicit per-constructor `segments` option SHALL override every global tessel
 
 - **WHEN** `withGlobals` runs a function with `{ tolerance: 0.05, minEdgeLength: 1 }`
 - **THEN** `generation.tolerance` is 0.05 and `generation.minEdgeLength` is 1 inside the function and the previous values are restored afterwards
+
+### Requirement: Automatic curved sampling edge-length cap
+
+Positive generation.maxEdgeLength SHALL bound automatically sampled curved chords on supported constructors, with explicit segment requests retaining precedence.
+
+#### Scenario: Sample a circular primitive
+
+- **WHEN** a cylinder is automatically tessellated with a positive maximum sampled edge length
+- **THEN** consecutive rim vertices lie within the requested distance and explicit segments still select the stated count

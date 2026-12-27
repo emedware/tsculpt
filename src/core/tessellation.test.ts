@@ -24,6 +24,35 @@ function minEdgeLength(pts: any[], closed = true): number {
 	return m
 }
 
+function maxChordLength(pts: any[], closed = true): number {
+	let m = 0
+	const n = closed ? pts.length : pts.length - 1
+	for (let i = 0; i < n; i++) {
+		const a = pts[i]
+		const b = pts[(i + 1) % pts.length]
+		m = Math.max(m, Math.hypot(b.x - a.x, b.y - a.y))
+	}
+	return m
+}
+
+function maxMeshEdge(mesh: any): number {
+	let m = 0
+	const seen = new Set<string>()
+	for (const f of mesh.faces) {
+		for (let i = 0; i < 3; i++) {
+			const ia = f[i]
+			const ib = f[(i + 1) % 3]
+			const key = ia < ib ? `${ia}-${ib}` : `${ib}-${ia}`
+			if (seen.has(key)) continue
+			seen.add(key)
+			const a = mesh.vectors[ia]
+			const b = mesh.vectors[ib]
+			m = Math.max(m, Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z))
+		}
+	}
+	return m
+}
+
 /** Largest angle between consecutive edges of a closed polygon. */
 function maxChordTurn(pts: any[]): number {
 	let m = 0
@@ -169,6 +198,51 @@ describe('shared resolver', () => {
 		expect(
 			resolveSubdivisions({ grainEstimate: 3, radius: 2, explicit: 1, angleTolerance: 0.01 })
 		).toBe(1)
+	})
+	it('maxEdgeLength raises the count via the exact chord relation', () => {
+		// r=10, maxEdge=1: ceil(2π / (2·asin(1/20))) = 63.
+		expect(resolveSegmentCount({ ...base, maxEdgeLength: 1 })).toBe(63)
+		// Falls back to referenceLength / maxEdgeLength without a sweep/radius.
+		expect(resolveSegmentCount({ grainEstimate: 2, referenceLength: 10, maxEdgeLength: 3 })).toBe(4)
+	})
+	it('maxEdgeLength wins over minEdgeLength on conflict; explicit wins over both', () => {
+		expect(
+			resolveSegmentCount({ ...base, grainEstimate: 100, minEdgeLength: 2, maxEdgeLength: 1 })
+		).toBe(63)
+		expect(
+			resolveSegmentCount({ ...base, explicit: 4, maxEdgeLength: 0.01, minEdgeLength: 5 })
+		).toBe(4)
+	})
+	it('maxEdgeLength subdivisions: projection overshoot boundary levels', () => {
+		// Nominal edge at level n is 2.102/2^n for r=2, but projection
+		// stretches the longest edge by up to ~1.259x, so the resolver must
+		// use the factored bound 1.27·2.102/2^n.
+		// maxEdge at the nominal level-3 edge still needs level 4.
+		expect(resolveSubdivisions({ grainEstimate: 0, radius: 2, maxEdgeLength: 0.26275 })).toBe(4)
+		// Just above the factored level-4 threshold (1.27·2.102/16): level 4.
+		expect(
+			resolveSubdivisions({ grainEstimate: 0, radius: 2, maxEdgeLength: 0.16684625 * 1.001 })
+		).toBe(4)
+		// Just below it: level 5.
+		expect(
+			resolveSubdivisions({ grainEstimate: 0, radius: 2, maxEdgeLength: 0.16684625 * 0.999 })
+		).toBe(5)
+	})
+	it('maxEdgeLength subdivisions: raises level, wins over minEdgeLength cap', () => {
+		// r=2, maxEdge=0.5: ceil(log2(1.27·1.051·2/0.5)) = 3.
+		expect(resolveSubdivisions({ grainEstimate: 0, radius: 2, maxEdgeLength: 0.5 })).toBe(3)
+		expect(
+			resolveSubdivisions({ grainEstimate: 3, radius: 2, maxEdgeLength: 0.5, minEdgeLength: 100 })
+		).toBe(3)
+		expect(
+			resolveSubdivisions({ grainEstimate: 3, radius: 2, explicit: 1, maxEdgeLength: 0.001 })
+		).toBe(1)
+	})
+	it('treats non-positive/non-finite maxEdgeLength as disabled', () => {
+		for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+			expect(resolveSegmentCount({ ...base, maxEdgeLength: bad })).toBe(10)
+			expect(resolveSubdivisions({ grainEstimate: 3, radius: 2, maxEdgeLength: bad })).toBe(3)
+		}
 	})
 })
 
@@ -675,5 +749,186 @@ describe('round-2 regression: curve minEdgeLength enforced per chord', () => {
 			},
 			{ grain: 0.05, minEdgeLength: 2 }
 		)
+	})
+})
+
+describe('maxEdgeLength on automatic curved sampling', () => {
+	it('bounds every circle chord and raises the segment count', async () => {
+		await withGlobals(
+			() => {
+				const pts = outerPts(circle({ radius: 10 }))
+				expect(pts.length).toBeGreaterThanOrEqual(63)
+				expect(maxChordLength(pts)).toBeLessThanOrEqual(1 + 1e-9)
+			},
+			{ grain: 10, maxEdgeLength: 1 }
+		)
+	})
+
+	it('bounds cylinder rim chords; explicit segments still select the stated count', async () => {
+		await withGlobals(
+			() => {
+				const m: any = cylinder({ radius: 10 })
+				const segs = (m.vectors.length - 2) / 2
+				expect(segs).toBeGreaterThanOrEqual(63)
+				const rim = m.vectors
+					.filter((v: any) => Math.abs(v.z + 1) < 1e-9 && Math.hypot(v.x, v.y) > 9)
+					.sort((p: any, q: any) => Math.atan2(p.y, p.x) - Math.atan2(q.y, q.x))
+				expect(rim.length).toBe(segs)
+				for (let i = 0; i < rim.length; i++) {
+					const a = rim[i]
+					const b = rim[(i + 1) % rim.length]
+					expect(Math.hypot(b.x - a.x, b.y - a.y)).toBeLessThanOrEqual(1 + 1e-9)
+				}
+				const explicit: any = cylinder({ radius: 10, segments: 8 })
+				expect((explicit.vectors.length - 2) / 2).toBe(8)
+			},
+			{ grain: 10, maxEdgeLength: 1 }
+		)
+	})
+
+	it('bounds ellipse chords governed by the major axis', async () => {
+		await withGlobals(
+			() => {
+				const pts = outerPts(ellipse({ radius: v2(20, 3) }))
+				expect(maxChordLength(pts)).toBeLessThanOrEqual(2 + 1e-9)
+			},
+			{ grain: 100, maxEdgeLength: 2 }
+		)
+	})
+
+	it('bounds every bezier chord; explicit curve segments still win', async () => {
+		await withGlobals(
+			() => {
+				const ctrl = [v2(0, 0), v2(0, 10), v2(10, 10), v2(10, 0)]
+				const pts = outerPts(bezier(ctrl))
+				expect(maxChordLength(pts, false)).toBeLessThanOrEqual(0.5 + 1e-9)
+				expect(outerPts(bezier(ctrl, { segments: 3 })).length).toBe(4)
+			},
+			{ grain: 10, maxEdgeLength: 0.5 }
+		)
+	})
+
+	it('maxEdgeLength wins over a conflicting minEdgeLength on a circle', async () => {
+		await withGlobals(
+			() => {
+				const pts = outerPts(circle({ radius: 10 }))
+				// minEdgeLength 2 alone would cap at 31; the maximum cap requires 63.
+				expect(pts.length).toBeGreaterThanOrEqual(63)
+				expect(maxChordLength(pts)).toBeLessThanOrEqual(1 + 1e-9)
+			},
+			{ grain: 10, maxEdgeLength: 1, minEdgeLength: 2 }
+		)
+	})
+
+	it('bounds geodesic sphere edges', async () => {
+		const plainFaces = sphere({ radius: 2 }).faces.length
+		await withGlobals(
+			() => {
+				const m = sphere({ radius: 2 })
+				expect(maxMeshEdge(m)).toBeLessThanOrEqual(0.2 + 1e-9)
+				expect(m.faces.length).toBeGreaterThan(plainFaces)
+			},
+			{ grain: 100, maxEdgeLength: 0.2 }
+		)
+	})
+
+	it('sphere at the nominal-edge boundary uses the overshoot level', async () => {
+		await withGlobals(
+			() => {
+				const m = sphere({ radius: 2 })
+				// Level 4 (5120 faces), not the nominal level 3: the projected
+				// level-3 longest edge (~0.329) would exceed 0.26275.
+				expect(m.faces.length).toBe(5120)
+				expect(maxMeshEdge(m)).toBeLessThanOrEqual(0.26275 + 1e-9)
+			},
+			{ grain: 100, maxEdgeLength: 0.26275 }
+		)
+	})
+
+	it('non-binding maxEdgeLength does not disable the curve minEdgeLength cap', async () => {
+		const ctrl = [v2(0, 0), v2(0, 10), v2(10, 10), v2(10, 0)]
+		const count = (opts: any) =>
+			withGlobals(() => outerPts(bezier(ctrl)).length, { grain: 0.5, ...opts })
+		const minAlone = await count({ minEdgeLength: 2 })
+		const maxAlone = await count({ maxEdgeLength: 10 })
+		const both = await withGlobals(
+			() => {
+				const pts = outerPts(bezier(ctrl))
+				expect(minEdgeLength(pts, false)).toBeGreaterThanOrEqual(2 - 1e-9)
+				expect(maxChordLength(pts, false)).toBeLessThanOrEqual(10 + 1e-9)
+				return pts.length
+			},
+			{ grain: 0.5, minEdgeLength: 2, maxEdgeLength: 10 }
+		)
+		// No genuine conflict: both controls together match minEdgeLength alone.
+		expect(both).toBe(minAlone)
+		expect(both).toBeLessThan(maxAlone)
+	})
+
+	it('rotateExtrude maxEdgeLength uses the segments-to-samples conversion', async () => {
+		const profile = Contour.from([v2(1, -1), v2(2, -1), v2(2, 1), v2(1, 1)])
+		const mesh: any = await withGlobals(() => rotateExtrudeBase(profile, { angle: Math.PI / 2 }), {
+			grain: 100,
+			maxEdgeLength: 0.3,
+		})
+		// Largest trajectory radius is |x|=2: ceil((π/2)/(2·asin(0.3/4))) = 11 facets
+		// (above the structural minimum of 9), via the +1 samples conversion.
+		expect(rotateRingAngles(mesh).length - 1).toBe(11)
+		const explicit: any = await withGlobals(
+			() => rotateExtrudeBase(profile, { angle: Math.PI / 2, segments: 5 }),
+			{ grain: 100, maxEdgeLength: 0.3 }
+		)
+		// Explicit segments keep legacy samples semantics: 5 samples = 4 facets.
+		expect(rotateRingAngles(explicit).length - 1).toBe(4)
+	})
+
+	it('linearExtrude axis cap applies under a non-binding maxEdgeLength', async () => {
+		const contour = Contour.from([v2(0, 0), v2(10, 0), v2(10, 1)])
+		const mesh: any = await withGlobals(
+			() => linearExtrudeBase(contour, { height: 1, twist: Math.PI }),
+			{ grain: 1, minEdgeLength: 1, maxEdgeLength: 100 }
+		)
+		const zs = [...new Set<number>(mesh.vectors.map((v: any) => Math.round(v.z * 1e6) / 1e6))]
+		// One step satisfies both vertical ≥ minEdgeLength (1/1) and ≤ maxEdgeLength.
+		expect(zs.length - 1).toBe(1)
+	})
+
+	it('linearExtrude twist maxEdgeLength bounds height and helical chords', async () => {
+		const contour = Contour.from([v2(5, 0), v2(6, 0), v2(6, 1), v2(5, 1)])
+		const mesh: any = await withGlobals(
+			() => linearExtrudeBase(contour, { height: 100, twist: 0.1 }),
+			{ grain: 10, maxEdgeLength: 1 }
+		)
+		const ringOf = (v: any) => Math.round(v.z * 1e6) / 1e6
+		const zs = [...new Set<number>(mesh.vectors.map(ringOf))].sort((a, b) => a - b)
+		// Height alone needs 100 steps; the helical chord at the largest
+		// radius pushes it to 101 (combined just over 1 at 100).
+		expect(zs.length - 1).toBe(101)
+		for (let i = 0; i < zs.length - 1; i++) {
+			expect(zs[i + 1] - zs[i]).toBeLessThanOrEqual(1 + 1e-6)
+			const here = mesh.vectors.filter((v: any) => ringOf(v) === zs[i])
+			const next = mesh.vectors.filter((v: any) => ringOf(v) === zs[i + 1])
+			for (const v of here) {
+				let best = Number.POSITIVE_INFINITY
+				for (const w of next) {
+					best = Math.min(best, Math.hypot(w.x - v.x, w.y - v.y, w.z - v.z))
+				}
+				expect(best).toBeLessThanOrEqual(1 + 1e-4)
+			}
+		}
+	})
+
+	it('disabled/invalid maxEdgeLength preserves legacy grain counts', async () => {
+		const plain = circleSegments(circle({ radius: 10 }))
+		for (const maxEdgeLength of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+			const n = await withGlobals(() => circleSegments(circle({ radius: 10 })), {
+				grain: 10,
+				maxEdgeLength,
+			})
+			// grain 10 alone: max(8, ceil(2π·10/10)) = 8 (structural) — the plain
+			// default-grain count is only a sanity reference for explicit wins.
+			expect(n).toBe(8)
+			expect(plain).toBeGreaterThan(8)
+		}
 	})
 })

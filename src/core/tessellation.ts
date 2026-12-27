@@ -4,6 +4,7 @@ export interface TessellationControls {
 	tolerance?: number
 	angleTolerance?: number
 	minEdgeLength?: number
+	maxEdgeLength?: number
 }
 
 export interface SegmentCountOptions extends TessellationControls {
@@ -26,6 +27,13 @@ export interface SegmentCountOptions extends TessellationControls {
 	 * chord = 2R·sin(sweep/(2n)) instead of arc length.
 	 */
 	minChordRadius?: number
+	/**
+	 * Radius governing the maxEdgeLength cap (largest sampled chord run).
+	 * When given, the cap uses the exact chord relation
+	 * chord = 2R·sin(sweep/(2n)) ≤ maxEdgeLength instead of the curvature
+	 * radius. Defaults to `curvatureRadius` when that is present.
+	 */
+	maxChordRadius?: number
 	/**
 	 * Multiplier on the sweep for the angleTolerance requirement (>=1).
 	 * For uniformly-parameterized non-circular curves the tangent turns
@@ -61,6 +69,7 @@ function controlsFrom(options: TessellationControls): Required<TessellationContr
 		tolerance: activeControl(options.tolerance ?? generation.tolerance),
 		angleTolerance: activeControl(options.angleTolerance ?? generation.angleTolerance),
 		minEdgeLength: activeControl(options.minEdgeLength ?? generation.minEdgeLength),
+		maxEdgeLength: activeControl(options.maxEdgeLength ?? generation.maxEdgeLength),
 	}
 }
 
@@ -125,6 +134,25 @@ export function capByMinChordLength(
 	return Math.min(count, Math.max(structuralMinimum, cap))
 }
 
+/**
+ * Smallest segment count whose chords on a circular run of the given
+ * (largest-run) radius are at most maxEdgeLength long. Chord length for
+ * sweep θ over n segments is 2R·sin(θ/2n) ≤ maxEdge, i.e.
+ * n ≥ θ / (2·asin(min(1, maxEdge/2R))). Returns 0 when disabled/unusable.
+ */
+export function maxChordSegmentCount(
+	sweepAngle: number,
+	chordRadius: number,
+	maxEdgeLength: number
+): number {
+	const maxEdge = activeControl(maxEdgeLength)
+	const sweep = Math.abs(sweepAngle)
+	const radius = chordRadius
+	if (!maxEdge || !(sweep > 0) || !(radius > 0) || !Number.isFinite(radius)) return 0
+	const ratio = Math.min(1, maxEdge / (2 * radius))
+	return Math.ceil(sweep / (2 * Math.asin(ratio)))
+}
+
 /** Cap a count by minEdgeLength, floored at the structural minimum. */
 export function capByMinEdgeLength(
 	count: number,
@@ -142,10 +170,13 @@ export function capByMinEdgeLength(
 
 /**
  * Shared segment-count resolver. Effective count is the largest of the
- * grain estimate, tolerance requirement and angleTolerance requirement,
- * capped by minEdgeLength down to the structural minimum. With all three
- * controls disabled it returns the grain estimate unchanged (floored at
- * the structural minimum, which legacy estimates already satisfy).
+ * grain estimate, tolerance requirement, angleTolerance requirement and
+ * the maxEdgeLength requirement, capped by minEdgeLength down to the
+ * structural minimum. When maxEdgeLength and minEdgeLength conflict (no
+ * count satisfies both), the maximum cap wins: the minEdgeLength cap is
+ * floored at the count required by maxEdgeLength. With all controls
+ * disabled it returns the grain estimate unchanged (floored at the
+ * structural minimum, which legacy estimates already satisfy).
  */
 export function resolveSegmentCount(options: SegmentCountOptions): number {
 	if (options.explicit !== undefined) return options.explicit
@@ -166,20 +197,32 @@ export function resolveSegmentCount(options: SegmentCountOptions): number {
 			angleSegmentCount(options.sweepAngle * turnFactor, controls.angleTolerance)
 		)
 	}
+	let requiredByMax = 0
+	if (controls.maxEdgeLength) {
+		const maxRadius = options.maxChordRadius ?? options.curvatureRadius
+		if (maxRadius && options.sweepAngle) {
+			requiredByMax = maxChordSegmentCount(options.sweepAngle, maxRadius, controls.maxEdgeLength)
+		} else if (options.referenceLength && options.referenceLength > 0) {
+			requiredByMax = Math.ceil(options.referenceLength / controls.maxEdgeLength)
+		}
+		if (requiredByMax > count) count = requiredByMax
+	}
+	// The maximum cap wins any min/max conflict, so it acts as a floor.
+	const minFloor = Math.max(structuralMinimum, requiredByMax)
 	if (controls.minEdgeLength && options.minChordRadius && options.sweepAngle) {
 		count = capByMinChordLength(
 			count,
 			options.sweepAngle,
 			options.minChordRadius,
 			controls.minEdgeLength,
-			structuralMinimum
+			minFloor
 		)
 	} else {
 		count = capByMinEdgeLength(
 			count,
 			options.referenceLength ?? 0,
 			controls.minEdgeLength,
-			structuralMinimum
+			minFloor
 		)
 	}
 	return Math.max(count, structuralMinimum)
@@ -194,6 +237,16 @@ export function resolveSegmentCount(options: SegmentCountOptions): number {
  * within the requested bounds.
  */
 export const GEODESIC_EDGE_ANGLE_FACTOR = 1.25
+
+/**
+ * Worst-case ratio between the actual longest projected geodesic edge
+ * length and the nominal estimate 1.051·R/2ⁿ, measured on levels 0–6
+ * (1.000, 1.176, 1.237, 1.253, 1.258, 1.259, 1.259 — converging to ~1.259).
+ * The 1.27 factor below keeps actual mesh edges within maxEdgeLength;
+ * the nominal estimate alone undershoots (e.g. R=2 at level 3: nominal
+ * 0.2628 but actual longest edge ≈ 0.329).
+ */
+export const GEODESIC_MAX_EDGE_FACTOR = 1.27
 
 export function resolveSubdivisions(options: SubdivisionOptions): number {
 	if (options.explicit !== undefined) return options.explicit
@@ -214,6 +267,19 @@ export function resolveSubdivisions(options: SubdivisionOptions): number {
 				if (Number.isFinite(needed)) level = Math.max(level, needed)
 			}
 		}
+		let requiredByMax = 0
+		if (controls.maxEdgeLength) {
+			// Longest projected edge ≈ factor · 1.051·rMax / 2^n ≤ maxEdgeLength
+			// (projection onto the sphere stretches edges beyond the nominal
+			// estimate; see GEODESIC_MAX_EDGE_FACTOR). The maximum cap wins
+			// any min/max conflict, so record it as a floor applied after the
+			// minEdgeLength cap below.
+			const needed = Math.ceil(
+				Math.log2((GEODESIC_MAX_EDGE_FACTOR * 1.051 * radius) / controls.maxEdgeLength)
+			)
+			if (Number.isFinite(needed)) requiredByMax = Math.max(0, needed)
+			level = Math.max(level, requiredByMax)
+		}
 		if (controls.minEdgeLength) {
 			// Shortest edge length estimate 1.051·rMin / 2^n ≥ minEdgeLength,
 			// down to level 0. rMin is the smallest semi-axis for anisotropic
@@ -222,6 +288,8 @@ export function resolveSubdivisions(options: SubdivisionOptions): number {
 			const cap =
 				edgeRadius > 0 ? Math.floor(Math.log2((1.051 * edgeRadius) / controls.minEdgeLength)) : 0
 			level = Math.min(level, Math.max(0, cap))
+			// Prioritise the maximum cap over the minimum conflict.
+			if (controls.maxEdgeLength) level = Math.max(level, requiredByMax)
 		}
 	}
 	return Math.max(0, level)

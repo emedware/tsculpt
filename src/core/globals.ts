@@ -9,9 +9,14 @@ export type GenerationParameters = {
 	 */
 	grain: number
 	/**
-	 * Maximum edge length for adaptive extrusion sampling.
-	 * Positive finite values cap the distance between consecutive sampled path origins;
-	 * 0 (or non-positive/non-finite) disables the control and preserves legacy grain sampling.
+	 * Maximum edge length for automatic sampling.
+	 * Positive finite values cap consecutive sampled chords on automatically
+	 * sampled curved constructors (primitives, contours and curves) and the
+	 * distance between consecutive sampled path origins in adaptive extrusion
+	 * sampling; they win over `minEdgeLength` when the two conflict. Flat
+	 * interior edges of flat faces are outside this sampled-chord guarantee.
+	 * 0 (or non-positive/non-finite) disables the control and preserves legacy
+	 * grain sampling. Explicit per-constructor `segments` always win.
 	 * @default 0
 	 */
 	maxEdgeLength: number
@@ -46,11 +51,6 @@ export const globalsConfig: ParametersConfig = {
 		type: 'Exponential',
 		args: [20],
 	},
-	maxEdgeLength: {
-		default: 0,
-		type: 'Decimal',
-		args: [0, 100],
-	},
 	tolerance: {
 		default: 0,
 		type: 'Decimal',
@@ -61,6 +61,11 @@ export const globalsConfig: ParametersConfig = {
 		type: 'Decimal',
 		args: [0, 3.14],
 	},
+	maxEdgeLength: {
+		default: 0,
+		type: 'Decimal',
+		args: [0, 100],
+	},
 	minEdgeLength: {
 		default: 0,
 		type: 'Decimal',
@@ -70,9 +75,9 @@ export const globalsConfig: ParametersConfig = {
 
 export const defaultGlobals: GenerationParameters = {
 	grain: 0.5,
-	maxEdgeLength: 0,
 	tolerance: 0,
 	angleTolerance: 0,
+	maxEdgeLength: 0,
 	minEdgeLength: 0,
 }
 const generationTarget: GenerationParameters = { ...defaultGlobals }

@@ -1,0 +1,16 @@
+# Tasks
+
+## 1. Geometry and validation
+
+- [ ] 1.1 After add-solid-fillet-chamfer archives, replace global qualification. Extend both methods with selection by position, angle, connected chain or loop and explicit edge sets. Support all feature edges by default. Add type tests for concrete and computed callers.
+- [ ] 1.2 Implement the geometry kernel in src/core. Build half-edge adjacency once. Suppress coplanar diagonals and smooth tessellation seams by local normal continuity with a configurable crease threshold and explicit overrides. Trace selected chains, offset neighboring sampled surfaces, trim locally and join rails by ruled bands or sampled tangent arcs. Stitch endpoints and arbitrary-valence junctions via shared trim loops. Reverse offset sense at reentrant edges. Check collisions spatially and report offending edges atomically. Keep the existing simple convex path, avoid clamping rim radii to tessellation chord length.
+- [ ] 1.3 Add unit regressions for every invalid-input scenario and verify failures leave source buffers unchanged.
+- [ ] 1.4 Verify that when a radius 3 fillet or distance 3 bevel targets only the upper loop of a 96-sided diameter 50 cylinder of height 8, the lower rim stays sharp, the upper setback is 3 within sampling tolerance and the solid remains printable.
+- [ ] 1.5 Verify that when both operations run separately on an L recess and a four-edge pyramid apex, concave bands add material where appropriate, junctions close and no internal triangulation diagonal becomes a crease.
+
+## 2. Public use and performance
+
+- [ ] 2.1 Export through src/core/index.ts and wire the computed facade. Change a parameter twice and check equality with eager evaluation and cache invalidation.
+- [ ] 2.2 Publish a runnable example for a flanged pipe with a recessed boss in docs/geometry-model.md. Exercise rounded pad rims in a coat-rack integration fixture without manual triangle loops.
+- [ ] 2.3 Extend npm run benchmark with paired direct and public versions at equal sampling. Check dimensions, area or volume, winding, boundary and non-manifold counts before timing. Record triangle counts and Boolean calls.
+- [ ] 2.4 Compare cold builds and warmed parameter edits against the direct fixture under the parity protocol in openspec/next.md. Profile and resolve regressions before acceptance. Run npm test, npm run check:type and npm run test:integration.

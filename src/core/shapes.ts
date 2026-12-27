@@ -54,10 +54,16 @@ export function ellipse({
 		sweepAngle: 2 * Math.PI,
 		curvatureRadius,
 		referenceLength: approxPerimeter,
-		// Shortest sampled edges occur at the minor-axis ends, where the
+		// Shortest sampled edges occur at the major-axis ends, where the
 		// parameter speed is minAxis; the tangent also turns fastest there
-		// (worst rate maxAxis/minAxis per radian), hence the turn factor.
+		// (turn rate dφ/dt = ab/(a²sin²t + b²cos²t) peaks at the major-axis
+		// ends, worst rate maxAxis/minAxis per radian; slowest at the
+		// minor-axis ends), hence the turn factor.
 		minChordRadius: minAxis > 0 ? minAxis : undefined,
+		// Longest sampled chords occur near the minor-axis ends, where the
+		// parameter speed |d/dt| = sqrt((a·sin t)² + (b·cos t)²) reaches
+		// maxAxis (not the curvature radius a²/b, which governs sagitta).
+		maxChordRadius: maxAxis > 0 ? maxAxis : undefined,
 		angleTurnFactor: minAxis > 0 ? 1.25 * (maxAxis / minAxis) : undefined,
 	})
 	const cosR = Math.cos(rotation)

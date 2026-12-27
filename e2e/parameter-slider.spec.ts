@@ -111,7 +111,7 @@ test('surface tolerance steps by decade and ends at Off', async ({ page }) => {
 
 for (const [label, first, second] of [
 	['Angle tolerance', '3.14', '2'],
-	['Maximum path step', '100', '50'],
+	['Maximum edge length', '100', '50'],
 	['Minimum edge length', '0.001', '0.002'],
 ]) {
 	test(`${label} tightens to the left and resets to Off`, async ({ page }) => {

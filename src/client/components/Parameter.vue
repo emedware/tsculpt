@@ -61,8 +61,8 @@ const limits: Record<string, { label: string; hint: string; steps: number[] }> =
 		steps: [0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 3.14],
 	},
 	maxEdgeLength: {
-		label: 'Maximum path step',
-		hint: 'Maximum sample spacing along adaptive extrusion paths, in model units.',
+		label: 'Maximum edge length',
+		hint: 'Limits long sampled edges in model units. Smaller values give finer detail; wins over minimum edge length when they conflict.',
 		steps: [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100],
 	},
 	minEdgeLength: {

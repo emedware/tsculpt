@@ -8,44 +8,113 @@ Modeling additions should help human authors and coding agents express design in
 
 | Gap | Status |
 |---|---|
-| A box subtraction that flattens the coat-rack hub produced 60 open edges in the default export. | Fixed: single-plane truncations derive the cap from the retained surface's boundary. The hub example now builds its sole directly (ridge outline + cap, no Boolean; 8,134 triangles, volume 313,433.02 mm³ at defaults), while the verified box cut is retained as the frozen ts-csg reference in test support (`src/integration/coat-rack-reference.ts`, raw general subtraction). Intersection and disconnected cutters are covered below. [fix-solid-cut-closure](../openspec/changes/fix-solid-cut-closure/proposal.md), [construct-coat-rack-sole-directly](../openspec/changes/archive/2026-12-27-construct-coat-rack-sole-directly/proposal.md) |
-| The four-cylinder disconnected cutter leaves open edges in the plate. Intersecting the coat-rack hub with a box also leaves open edges. | Fixed: disconnected components are geometrically ordered before sequential clipping, seam weld/stitch tolerances are scale-aware with micro-hole filling in polygon conversion, and single-plane intersections derive their cap from the retained surface like truncating subtractions. Four-cylinder plate: 10,880 faces (native) / 9,212 faces (WASM union order), 0 boundary/non-manifold edges, volume 14,250.66 vs analytic 14,250.67, deterministic across runs and component orders (previously 8k–17k faces and 9–27 boundary edges, varying per process); timings ≈0.95 s for the full native four-cylinder regression in a debug build (three subtractions) and ≈0.41 s for one WASM build (three unions + subtract). Hub tip intersection: closed with sockets preserved, ≈40 ms via WASM (previously 222+ boundary edges). CLI closure verified by compiling `example/coat-rack.sculpt.ts` to STL: 8,134 triangles (direct sole construction; the frozen ts-csg box-cut reference produces 8,248), 0 non-manifold edges, 0 unmatched directed edges, volume 313,433.02 mm³. [fix-boolean-closure-regressions](../openspec/changes/fix-boolean-closure-regressions/proposal.md) |
-| Planar mesh repair can fail in the bundled CLI when invoking Earcut. | [Planned](../openspec/changes/fix-packaged-cli-mesh-repair/proposal.md) |
+| A box subtraction that flattens the coat-rack hub produced 60 open edges in the default export. | Fixed: single-plane truncations derive the cap from the retained surface's boundary. The hub example now builds its sole directly (ridge outline + cap, no Boolean; 8,134 triangles, volume 313,433.02 mm³ at defaults), while the verified box cut is retained as the frozen ts-csg reference in test support (`src/integration/coat-rack-reference.ts`, raw general subtraction). Intersection and disconnected cutters are covered below. [fix-solid-cut-closure](../openspec/changes/archive/2026-12-26-fix-solid-cut-closure/proposal.md), [construct-coat-rack-sole-directly](../openspec/changes/archive/2026-12-27-construct-coat-rack-sole-directly/proposal.md) |
+| The four-cylinder disconnected cutter leaves open edges in the plate. Intersecting the coat-rack hub with a box also leaves open edges. | Fixed: disconnected components are geometrically ordered before sequential clipping, seam weld/stitch tolerances are scale-aware with micro-hole filling in polygon conversion, and single-plane intersections derive their cap from the retained surface like truncating subtractions. Four-cylinder plate: 10,880 faces (native) / 9,212 faces (WASM union order), 0 boundary/non-manifold edges, volume 14,250.66 vs analytic 14,250.67, deterministic across runs and component orders (previously 8k–17k faces and 9–27 boundary edges, varying per process); timings ≈0.95 s for the full native four-cylinder regression in a debug build (three subtractions) and ≈0.41 s for one WASM build (three unions + subtract). Hub tip intersection: closed with sockets preserved, ≈40 ms via WASM (previously 222+ boundary edges). CLI closure verified by compiling `example/coat-rack.sculpt.ts` to STL: 8,134 triangles (direct sole construction; the frozen ts-csg box-cut reference produces 8,248), 0 non-manifold edges, 0 unmatched directed edges, volume 313,433.02 mm³. [fix-boolean-closure-regressions](../openspec/changes/archive/2026-12-26-fix-boolean-closure-regressions/proposal.md) |
+| Planar mesh repair can fail in the bundled CLI when invoking Earcut. | [Archived](../openspec/changes/archive/2026-12-27-fix-packaged-cli-mesh-repair/proposal.md) |
 | Triangulation robustness for complex concave polygons, nested holes, self-intersections, and nearly degenerate triangles. | Unplanned |
 
 ## Modeling
 
 | Operation | Scope | Priority | Status |
 |---|---|---|---|
-| 3D fillet and chamfer | Round and bevel edges on qualifying planar-faceted solids. | High | [Planned](../openspec/changes/add-solid-fillet-chamfer/proposal.md) |
+| Local coordinate frames | Place, compose, invert and reflect parts using an origin, axis and optional orientation hint. Preserve winding. | High | [Planned](../openspec/changes/add-local-coordinate-frames/proposal.md) |
+| Planar faces with holes | Triangulate arbitrary coplanar 3D outlines with multiple openings, preserving shared boundary segments and orientation. | High | [Planned](../openspec/changes/add-planar-face-with-holes/proposal.md) |
+| 3D fillet and chamfer | Start with uniform treatment of convex, three-facet corners. Extend both operations to selected edges, chains, loops, curved rims, concave edges and junctions of arbitrary valence. | High | [Planned base](../openspec/changes/add-solid-fillet-chamfer/proposal.md) and [extension](../openspec/changes/extend-solid-fillet-selection/proposal.md) |
 | Shell and hollow | Hollow a solid to a specified wall thickness. | High | [Planned](../openspec/changes/add-shell-hollow/proposal.md) |
-| Multi-section solid loft | Connect ordered closed profiles positioned in 3D, with optional caps. For example, loft the coat-rack foot’s horizontal pad profiles into tilted neck profiles, then subtract the blind socket. | — | [Planned](../openspec/changes/add-solid-loft/proposal.md) |
+| Multi-section solid loft | Connect placed profiles with optional caps. Extend indexed matching to unequal sample counts, automatic alignment, seam anchors and persistent through holes. | High | [Planned base](../openspec/changes/add-solid-loft/proposal.md) and [extension](../openspec/changes/extend-solid-loft-correspondence/proposal.md) |
+| Hole features | Cut single or batched blind, through, tapered, countersunk and counterbored holes in local frames. Rebuild shared faces once for disjoint planar cuts. | High | [Planned](../openspec/changes/add-hole-features/proposal.md) |
+| Generic surface stitching and sewing | Join independently generated surfaces into watertight solids without Boolean operations. Reconcile boundary subdivisions within an explicit tolerance and report gaps, overlaps and ambiguous joins. Preserve intentional clearances. | Very high | Unplanned |
+| Persistent face, edge and vertex selection | Name faces, edges and vertices in sculpt code. Track them across parameter edits and report lost or ambiguous references after splits or merges. | Very high | Unplanned |
+| Advanced sweep | Vary sections along a path with guide rails, controlled twist, stable orientation through inflections and seam closure on loops. | Very high | Unplanned |
+| Generic surface patches | Build ruled surfaces, boundary patches and smooth transitions between arbitrary contours, with optional tangent continuity to adjacent surfaces and shared edge samples. | Very high | Unplanned |
+| Draft and taper | For molds, housings and mechanical parts, tilt selected walls about a neutral plane along a pull direction while preserving mating dimensions. | High | Unplanned |
+| Variable-radius fillets | Interpolate radius along selected chains, handle junctions and locate infeasible blends. | High | Unplanned |
+| Loft with topology changes | Specify splits, merges and hole starts or ends explicitly, including branching ducts. | High | Unplanned |
+| Extrude to face / until intersection | Stop at a selected face or first intersection, with signed offset and diagnostics for missed or ambiguous targets. | High | Unplanned |
+| Generic feature patterns | Extend [linear, grid and circular arrays](../openspec/specs/geometry-patterns/spec.md) to repeat operations along curves, across faces and at arbitrary frames with orientation and exclusions. | High | Unplanned |
+| Local mesh modification | Rebuild only affected regions when editing a feature. Preserve untouched boundaries and selections, and measure work as unrelated geometry grows. | High | Unplanned |
+| NURBS and freeform surfaces | Sample weighted spline curves and freeform surface patches into contours and meshes for industrial and organic forms. | Medium | Unplanned |
+| Bend, twist and deformation | Parametrically deform complete solids with nonlinear bends, twists and other deformation fields. | Medium | Unplanned |
+| Geometric constraints | Maintain dimensional relationships, alignment, concentricity, tangency and perpendicularity through edits. Report conflicting and underconstrained relationships. | Medium | Unplanned |
 | Text-to-contour | Turn glyph outlines into 2D contours. | High | [Planned](../openspec/changes/add-text-to-contour/proposal.md) |
-| NURBS | Sample NURBS curves into contours. | High | Unplanned |
 | Projection | Project a mesh onto a plane as a 2D contour. | Medium | [Planned](../openspec/changes/add-mesh-projection-and-thickening/proposal.md) |
 | Thicken | Give a planar open surface a specified thickness. | Medium | [Planned](../openspec/changes/add-mesh-projection-and-thickening/proposal.md) |
 | Subdivision and decimation | Refine triangle meshes or reduce their triangle count while preserving topology. | Medium | [Planned](../openspec/changes/add-mesh-subdivision-and-decimation/proposal.md) |
 | Non-manifold resolution | Separate unambiguous non-manifold vertex fans or shared edges. | Medium | [Planned](../openspec/changes/extend-mesh-repair-topology/proposal.md) |
 | Non-planar hole filling | Cap supported non-planar boundary loops. | Low | [Planned](../openspec/changes/extend-mesh-repair-topology/proposal.md) |
-| Nonlinear bend and twist | Deform a mesh along a nonlinear bend or twist. | Low | Unplanned |
 | Contour from image | Trace a bitmap into vector contours. | Low | Unplanned |
 | Edge split and weld | Edit mesh topology at edges. | Low | Unplanned |
+
+## 3D printing and mechanical assemblies
+
+All items in this section are **unplanned**. The first three form a useful end-to-end workflow. Design a mating pair, calibrate it on the target process and verify the assembled result. Existing [mesh validation](../openspec/specs/mesh-validation/spec.md) checks geometry. A `printable` mesh can still bind, have thin walls or need supports.
+
+### Fit and clearance
+
+| Capability | Expected behavior | Priority |
+|---|---|---|
+| Mating profiles | Derive both parts from one nominal interface, including asymmetric, round, keyed, polygonal and tapered profiles. Specify signed normal clearance per side and independent axial end play. Keep either part nominal or distribute the allowance between them. Report collapsed offsets and lost details. | Very high |
+| Calibration coupons and profiles | Generate labeled test pairs over a range of gaps in the intended print orientation. Save measured corrections by printer, material, process, orientation and feature type. Keep fit presets such as sliding, snug and press user-calibrated. | Very high |
+| Assembly checks | Measure minimum gap and locate interference along insertion, sliding or rotation paths. Check tolerance extremes, distinguish intentional interference from collisions and report sampling resolution. | Very high |
+| Dimensional compensation | Apply opt-in XY and Z shrinkage corrections, internal hole compensation and first-layer relief for elephant foot in print coordinates. Show nominal and compensated dimensions and flag duplicate slicer compensation. | High |
+
+**Clearance convention.** For a round pin and bore, per-side clearance is `(boreDiameter - pinDiameter) / 2`. Holding a 10.00 mm pin fixed and requesting +0.15 mm per side gives a 10.30 mm bore. Zero means nominal contact and negative values mean designed interference. This example illustrates units only. Keep the requested clearance separate from manufacturing variation, mesh tessellation tolerance and numerical welding tolerance. For tapered interfaces, measure at the specified seating depth. Check the sampled geometry as well as the nominal dimensions.
+
+With the male diameter fixed, apply twice the signed per-side allowance to the female diameter. These examples illustrate the convention in millimeters, without prescribing fit values.
+
+| Clearance per side | Male diameter | Female diameter |
+|---:|---:|---:|
+| +0.20 | 10.00 | 10.40 |
+| +0.10 | 10.00 | 10.20 |
+| 0.00 | 10.00 | 10.00 |
+| −0.05 | 10.00 | 9.90 |
+
+The following proposed API illustrates two ways to specify the same interface. It is not implemented. The first example keeps the male profile fixed and adjusts the female profile. The second uses a sliding fit chosen from a printed calibration coupon for this printer and material.
+
+```ts
+const { male, female } = matingPair(profile, {
+  clearance: 0.15,
+  axialClearance: 0.3,
+  compensate: 'female',
+})
+
+const joint = matingPair(profile, {
+  fit: 'sliding',
+  calibration: myPrinterPLA,
+})
+```
+
+### Printable features and checks
+
+| Capability | Expected behavior | Priority |
+|---|---|---|
+| Assembly joints | Generate matched pins, keyed sockets, dovetails, tongue-and-groove joints and snap fits with lead-ins, stops, root relief and accessible assembly paths. | High |
+| Fasteners | Build screw bosses, pilot holes, nut traps, captive fastener pockets and heat-set insert seats from editable hardware dimensions. Check remaining wall thickness and tool access. | High |
+| Threads | Generate matching internal and external threads from pitch, profile, handedness, starts, engagement length, lead-in and flank clearance. | High |
+| Print-in-place mechanisms | Preserve separate moving bodies in hinges, sliders and captive joints. Check gaps through travel and flag inaccessible supports or fused first layers. | High |
+| Wall and feature analysis | Highlight thin walls, weak pin sections, narrow slots and undersized embossed or engraved details against a selected process profile. Report measured values and locations. | Very high |
+| Orientation and supports | Compare build directions for bed contact, overhangs, bridges, unsupported islands and critical fit surfaces. Offer self-supporting hole profiles and removable support geometry. | High |
+| Build-volume splitting | Split oversized parts into printable pieces with registration keys, assembly clearance, glue relief and individually oriented exports. | High |
+| Hollow-part drainage | Detect enclosed cavities and trapped material by orientation. Place drain and vent openings and recheck shell thickness and connectivity. | High |
+| Multi-part export | Preserve independent bodies, names, units, assembly placement and print transforms in a 3MF project or separate part files. | Medium |
 
 ## Tessellation controls
 
 | Gap | Status |
 |---|---|
 | Chordal deviation (`tolerance`), angular tolerance (`angleTolerance`), and minimum sampled edge length (`minEdgeLength`). | Delivered: global generation controls (default `0`, disabled) resolved through one shared tessellation rule in `src/core/tessellation.ts` for shapes, curves, curved primitives, fillet arcs and twist/rotation extrusion sampling. |
-| Apply `maxEdgeLength` to automatically sampled curved primitives and contours. | [Planned](../openspec/changes/extend-maximum-edge-length-sampling/proposal.md) |
+| Apply `maxEdgeLength` to automatically sampled curved primitives and contours. | Delivered: positive `generation.maxEdgeLength` bounds automatically sampled curved chords (explicit `segments` still win; the maximum cap wins over `minEdgeLength` on conflict; flat interior edges are out of scope). |
 
 ## Performance
+
+Readable sculpt code and direct mesh performance are joint acceptance criteria. Follow the [parity protocol](../openspec/next.md#parity-protocol) for the five new operations and extensions. Compare equivalent geometry on both the coat-rack and independent fixtures. Keep manual triangle loops in benchmark references and library internals. Verify topology and dimensions before comparing cold and warm timings.
 
 | Gap | Status |
 |---|---|
 | Repeatable benchmarks for parameter edits, preview stages, and multi-cutter subtraction. | Done: `npm run benchmark` reports cold/warmed stage timings and exact geometry/topology metrics for the coat-rack hub parameter sequence and the four-cylinder cut — see [benchmarks.md](./benchmarks.md). |
-| Transfer packed mesh data directly to the preview, move diagnostics and statistics off the main thread, and avoid unnecessary edge and grid rebuilds. | [Planned](../openspec/changes/optimize-preview-mesh-pipeline/proposal.md) |
-| Reuse unchanged computed geometry across parameter edits. | [Planned](../openspec/changes/cache-preview-computations-across-parameters/proposal.md) |
-| Measure batched math WASM and numeric vertex indexing, and evaluate the extrusion fallback policy. | [Planned evaluation](../openspec/changes/evaluate-geometry-backend-optimizations/proposal.md) |
+| Transfer packed mesh data directly to the preview, move diagnostics and statistics off the main thread, and avoid unnecessary edge and grid rebuilds. | [Archived](../openspec/changes/archive/2026-12-27-optimize-preview-mesh-pipeline/proposal.md) |
+| Reuse unchanged computed geometry across parameter edits. | [Archived](../openspec/changes/archive/2026-12-27-cache-preview-computations-across-parameters/proposal.md) |
+| Measure batched math WASM and numeric vertex indexing, and evaluate the extrusion fallback policy. | [Archived evaluation](../openspec/changes/archive/2026-12-27-evaluate-geometry-backend-optimizations/proposal.md) |
 | Benchmark repeated mesh unions separately from preview rendering. Consider GPU geometry computation if measurements show a remaining parallelizable bottleneck. | Unplanned |
 
 ## Import and export
@@ -56,7 +125,6 @@ Unplanned formats include STEP (AP203/AP214), IGES, 3MF, glTF/GLB, Collada (DAE)
 
 | Gap | Scope | Status |
 |---|---|---|
-| Constraints | Dimensional and geometric constraints with a solver. | Unplanned |
 | Interactive sketching | Sketch plane selection, line/arc/circle/spline drawing, dimension-driven editing, and extrusion from sketches. | Unplanned |
 | Undo and redo | Operation history and rollback. | Unplanned |
 | Measurement | Distances and angles between points, edges, and faces. | Unplanned |

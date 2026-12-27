@@ -199,7 +199,9 @@ describe('preview computation caching across parameters', () => {
 
 	it('constant circle export observes changed grain and reuses when only unrelated parameters change', async () => {
 		const constant = circle({ radius: 1 })
-		const params = (grain: number, maxEdgeLength: number) => ({ grain, maxEdgeLength })
+		// maxEdgeLength now bounds automatic circle sampling too, so it is no
+		// longer an unrelated parameter for a circle; use a key nothing reads.
+		const params = (grain: number, unrelated: number) => ({ grain, unrelatedParam: unrelated })
 
 		const first = await render(constant, params(0.5, 0))
 		const firstCount = first[0].polygon.length

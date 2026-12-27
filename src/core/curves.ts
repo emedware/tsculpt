@@ -77,8 +77,11 @@ export const MAX_CURVE_SEGMENTS = 65536
  * controls by repeatedly doubling until every coarse span's true midpoint
  * (taken from a twice-denser sampling) lies within `tolerance` of the
  * chord midpoint and consecutive chord angles lie within
- * `angleTolerance`, then cap by `minEdgeLength` down to the structural
- * minimum. With all controls disabled this returns `initial` unchanged.
+ * `angleTolerance`, then raise the count so every sampled chord is at
+ * most `maxEdgeLength`, then cap by `minEdgeLength` down to the structural
+ * minimum. The maximum cap wins any min/max conflict, so the min cap is
+ * floored at the count required by the maximum. With all controls
+ * disabled this returns `initial` unchanged.
  */
 function refineCurveSegments(
 	initial: number,
@@ -133,13 +136,56 @@ function refineCurveSegments(
 			total *= 2
 		}
 	}
+	// maxEdgeLength cap, enforced per chord (checked refinement).
+	// First compute the minimal count the maximum cap requires,
+	// independently of the current (possibly much larger) grain count, by
+	// refining from the structural minimum. That independent requirement
+	// — not the current total — floors the minEdgeLength cap below, so a
+	// non-binding maximum does not disable the minimum. Then verify the
+	// current count against the actual sampled chords.
+	const longestChord = (count: number): number => {
+		const pts = sample(count)
+		let longest = 0
+		const n = closed ? pts.length : pts.length - 1
+		for (let i = 0; i < n; i++) {
+			longest = Math.max(longest, dist(pts[i], pts[(i + 1) % pts.length]))
+		}
+		return longest
+	}
+	const refineForMax = (start: number, maxEdge: number): number => {
+		let count = start
+		for (let guard = 0; guard < 1000 && count < MAX_CURVE_SEGMENTS; guard++) {
+			const longest = longestChord(count)
+			if (longest <= maxEdge) break
+			let next = Math.ceil((count * longest) / maxEdge)
+			if (next <= count) next = count + 1
+			count = Math.min(MAX_CURVE_SEGMENTS, next)
+		}
+		return count
+	}
+	const maxEdge = activeControl(generation.maxEdgeLength)
+	let requiredByMax = 0
+	if (maxEdge > 0) {
+		requiredByMax = refineForMax(structuralMinimum, maxEdge)
+		total = refineForMax(Math.max(total, requiredByMax), maxEdge)
+		// Verification at the (possibly raised) count is genuine: if it had
+		// to go higher, that higher count is the requirement.
+		if (total > requiredByMax && longestChord(total) <= maxEdge) {
+			// Keep the independent requirement: total may exceed it only
+			// because grain/tolerance already asked for more, which the
+			// minEdgeLength cap is free to reduce back down to requiredByMax.
+		} else {
+			requiredByMax = total
+		}
+	}
 	// minEdgeLength cap, enforced per chord (not on average):
 	// repeatedly estimate the reduced count from the current shortest
 	// sampled chord (chord length scales ~1/total) and verify against the
 	// actual sampled chords, down to the structural minimum.
 	const minEdge = activeControl(generation.minEdgeLength)
+	const minFloor = Math.max(structuralMinimum, requiredByMax)
 	if (minEdge > 0) {
-		for (let guard = 0; guard < 1000 && total > structuralMinimum; guard++) {
+		for (let guard = 0; guard < 1000 && total > minFloor; guard++) {
 			const pts = sample(total)
 			let shortest = Number.POSITIVE_INFINITY
 			const n = closed ? pts.length : pts.length - 1
@@ -149,7 +195,7 @@ function refineCurveSegments(
 			if (shortest >= minEdge) break
 			let next = Math.floor((total * shortest) / minEdge)
 			if (next >= total) next = total - 1
-			total = Math.max(structuralMinimum, next)
+			total = Math.max(minFloor, next)
 		}
 	}
 	return total
