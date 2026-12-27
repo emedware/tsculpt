@@ -1,4 +1,3 @@
-3. fix-packaged-cli-mesh-repair
 4. add-geometry-benchmarks
 5. optimize-preview-mesh-pipeline
 6. cache-preview-computations-across-parameters

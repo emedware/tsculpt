@@ -54,7 +54,11 @@ try {
 			'vue',
 			'vue-router',
 			'clipper2-wasm',
-			'earcut',
+			// earcut is intentionally bundled (not external): it is ESM-only,
+			// and esbuild's Node-mode CJS interop for an external `require` of
+			// an ESM package sets `.default` to the whole module namespace
+			// instead of the default-exported function, breaking planar
+			// repair in the packaged CLI (fix-packaged-cli-mesh-repair).
 			'flat-diamond',
 			'ts-morph',
 		],

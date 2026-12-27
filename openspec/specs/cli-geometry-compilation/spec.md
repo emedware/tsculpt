@@ -31,3 +31,12 @@ The system SHALL satisfy the following observable behavior for supported inputs.
 - **THEN** the STL has no degenerate triangles
 - **AND** every undirected edge has exactly two incident faces with opposite traversal after matching coincident STL vertices
 - **AND** topology is asserted as its own check, separately from the CLI registration assertions
+
+### Requirement: Packaged planar mesh repair
+
+The packaged CLI SHALL compile a sculpt that repairs a supported planar hole and returns the repaired geometry.
+
+#### Scenario: Repair and export
+
+- **WHEN** an installed CLI runs a sculpt that repairs a simple concave planar hole
+- **THEN** compilation succeeds and the exported cap is nonoverlapping and consistently wound

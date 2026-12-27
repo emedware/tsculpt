@@ -196,6 +196,47 @@ try {
 	const primitive = checkStl(join(cwd, 'primitive.stl'))
 	assert.ok(Math.abs(primitive.volume - 1000) < 1, `primitive volume ~1000, got ${primitive.volume}`)
 
+	// Planar mesh repair through the packaged CLI (fix-packaged-cli-mesh-repair):
+	// a concave L-shaped prism with its top cap missing (and one locally
+	// reversed side triangle) repaired via repairMesh(). The cap is a
+	// concave hexagon, whose triangulation is the earcut path that failed in
+	// the CJS CLI bundle (`import_earcut.default is not a function`) because
+	// earcut is ESM-only and was external. A closed, consistently wound STL
+	// (badEdges/degen checks below) proves the cap is nonoverlapping.
+	write(
+		'repair.sculpt.ts',
+		[
+			"import { Mesh, repairMesh, resolveComputable, v3 } from 'tsculpt'",
+			'const ring = [[0, 0], [2, 0], [2, 1], [1, 1], [1, 2], [0, 2]]',
+			'const vectors = [...ring.map(([x, y]) => v3(x, y, 0)), ...ring.map(([x, y]) => v3(x, y, 1))]',
+			'const faces = [',
+			'\t[0, 2, 1], [0, 3, 2], [0, 4, 3], [0, 5, 4],',
+			'\t[0, 7, 1], [0, 7, 6], [1, 2, 8], [1, 8, 7],',
+			'\t[2, 3, 9], [2, 9, 8], [3, 4, 10], [3, 10, 9],',
+			'\t[4, 5, 11], [4, 11, 10], [5, 0, 6], [5, 6, 11],',
+			']',
+			'export default async () => {',
+			'\tconst { repaired, report } = repairMesh(await resolveComputable(new Mesh(faces, vectors)))',
+			"\tif (report.holesFilled !== 1) throw new Error(`expected 1 hole filled, got ${report.holesFilled}: ${report.issues.join('; ')}`)",
+			'\treturn repaired',
+			'}',
+			'',
+		].join('\n')
+	)
+	const repairRun = runCli(['compile', 'repair.sculpt.ts', '-o', 'repair.stl'])
+	assertSuccessfulCompile(repairRun, 'mesh-repair')
+	assert.doesNotMatch(
+		repairRun.diagnostics,
+		/import_earcut\.default is not a function|earcut.*not a function/,
+		'mesh-repair: earcut interop error absent'
+	)
+	const repair = checkStl(join(cwd, 'repair.stl'))
+	assert.equal(repair.degenerate, 0, `repair STL: degenerate triangles, got ${repair.degenerate}`)
+	assert.equal(repair.badEdges, 0, `repair STL: bad edges (count!=2 or same-direction), got ${repair.badEdges}`)
+	assert.ok(Math.abs(repair.volume - 3) < 1e-3, `repair volume ~3 (L area 3 x height 1), got ${repair.volume}`)
+	for (const [i, expected] of [2, 2, 1].entries())
+		assert.ok(Math.abs(repair.size[i] - expected) < 1e-3, `repair size[${i}] is ${expected}, got ${repair.size[i]}`)
+
 	// Escaped-path scenario (fix-cli-temp-files): the sculpt lives under a
 	// directory and filename containing spaces and `#`, which only import
 	// correctly if the temp module URL is built with pathToFileURL under
