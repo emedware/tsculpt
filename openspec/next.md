@@ -1,4 +1,3 @@
-17. add-mesh-projection-and-thickening
 18. extend-mesh-repair-topology
 19. add-mesh-subdivision-and-decimation
 20. add-local-coordinate-frames

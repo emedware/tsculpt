@@ -1072,7 +1072,7 @@ export function sectionMesh(
 // ---------------------------------------------------------------------------
 
 /** Deterministic plane frame shared with `sectionMesh`: u least-parallel axis projected, v = n × u. */
-function planeFrame(n: readonly [number, number, number]): {
+export function planeFrame(n: readonly [number, number, number]): {
 	u: [number, number, number]
 	v: [number, number, number]
 } {

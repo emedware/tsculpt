@@ -53,6 +53,8 @@ describe('computed decorator metadata', () => {
 		expect(meshOptions.get('hull')).toEqual({})
 		expect(meshOptions.get('smooth')).toEqual({})
 		expect(meshOptions.get('section')).toEqual({})
+		expect(meshOptions.get('project')).toEqual({})
+		expect(meshOptions.get('thicken')).toEqual({})
 		expect(meshOptions.get('cutByPlane')).toEqual({})
 	})
 })

@@ -11,6 +11,7 @@ import {
 	smoothMesh,
 	vertexNormals,
 } from '../geometry-utils'
+import { projectMesh, thickenMesh } from '../mesh-projection-thickening'
 import { VectorMap } from '../optimizations'
 import { shellMesh } from '../shell'
 import { chamferMesh, filletMesh } from '../solid-fillet-chamfer'
@@ -18,7 +19,7 @@ import { MaybePromise } from '../ts/async'
 import { cached } from '../ts/decorators'
 import di from '../ts/di'
 import { Matrix4, Vector, Vector3 } from './bunches'
-import type { AContour } from './contour'
+import type { AContour, Contour } from './contour'
 
 const { union3, subtract3, intersect3, hull3 } = di()
 type Numbers3 = readonly [number, number, number]
@@ -417,6 +418,31 @@ export abstract class AMesh {
 	}
 
 	/**
+	 * Orthographically project this mesh onto the plane through `origin`
+	 * (default origin) with the given `normal`: the union of the projected
+	 * triangles as a 2D contour in the deterministic section plane frame
+	 * (see `projectMesh`). Overlapping projections produce no duplicate
+	 * regions and holes in the projection appear as contour holes. A zero
+	 * or non-finite normal, or a non-finite origin, throws. Returns a
+	 * `MaybePromise` because contour union uses the active 2D backend.
+	 */
+	project(normal: Vector3, origin?: Vector3): MaybePromise<Contour> {
+		return projectMesh(this, normal, origin)
+	}
+
+	/**
+	 * Thicken this planar, orientable open patch to `thickness`: offset
+	 * each side by half the thickness along the patch normal and stitch
+	 * every boundary loop (outer and hole rims) into a closed solid (see
+	 * `thickenMesh`). Non-positive/non-finite thickness, closed/non-planar/
+	 * non-manifold/inconsistently oriented patches throw. Curved patches
+	 * are not supported. This mesh is never mutated.
+	 */
+	thicken(thickness: number): Mesh {
+		return thickenMesh(this, thickness)
+	}
+
+	/**
 	 * Clip this mesh to the closed positive half-space of the plane through
 	 * `origin` (default origin) with the given `normal`, keeping the side
 	 * the normal points into (boundary included) and capping the cut
@@ -723,6 +749,8 @@ markComputedMethod(AMesh.prototype, 'faceNormals', { returns: 'value' })
 markComputedMethod(AMesh.prototype, 'vertexNormals', { returns: 'value' })
 markComputedMethod(AMesh.prototype, 'smooth')
 markComputedMethod(AMesh.prototype, 'section')
+markComputedMethod(AMesh.prototype, 'project')
+markComputedMethod(AMesh.prototype, 'thicken')
 markComputedMethod(AMesh.prototype, 'cutByPlane')
 markComputedMethod(AMesh.prototype, 'chamfer')
 markComputedMethod(AMesh.prototype, 'fillet')
