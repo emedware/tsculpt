@@ -125,6 +125,56 @@ test.describe('preview mesh pipeline', () => {
 		expect(sizes[2]).toBeCloseTo(DEPTH, 2)
 		expect(errors).toEqual([])
 	})
+
+	test('rapid edits coalesce: prior mesh stays visible and final STL matches the latest edit', async ({
+		page,
+	}) => {
+		const errors: string[] = []
+		page.on('pageerror', (e) => errors.push(e.message))
+		await page.goto(URL)
+		await page.waitForSelector('canvas', { timeout: 30_000 })
+		const before = await dimensions(page)
+
+		// Three quick edits without waiting for renders in between: intermediate
+		// geometry must never replace the visible mesh or the exported STL.
+		await setWidth(page, 26)
+		await expect(page.locator('canvas')).toBeVisible() // prior mesh stays mounted
+		await setWidth(page, 34)
+		await setWidth(page, 18)
+		await page.getByText('Export', { exact: true }).first().click()
+		await page.getByText('Export STL', { exact: true }).click()
+		const volume = page
+			.locator('.export-stats .stat-row')
+			.filter({ hasText: 'Volume:' })
+			.locator('.stat-value')
+		await expect(volume).toHaveText((18 * DEPTH * HEIGHT).toFixed(3), { timeout: 30_000 })
+
+		const [download] = await Promise.all([
+			page.waitForEvent('download'),
+			page.getByRole('button', { name: 'Export' }).last().click(),
+		])
+		const path = await download.path()
+		expect(path).toBeTruthy()
+		const sizes = await stlSizes(path!)
+		expect(sizes[0]).toBeCloseTo(18, 2)
+		expect(sizes[1]).toBeCloseTo(HEIGHT, 2)
+		expect(sizes[2]).toBeCloseTo(DEPTH, 2)
+
+		await expect.poll(() => dimensions(page), { timeout: 15_000 }).not.toBe(before)
+		expect(await dimensions(page)).toContain('18')
+
+		// Chromium trace marks distinguish queue / geometry / first frame.
+		const marks = await page.evaluate(() =>
+			performance
+				.getEntriesByType('mark')
+				.map((entry) => entry.name)
+				.filter((name) => name.startsWith('tsculpt:preview-'))
+		)
+		expect(marks).toContain('tsculpt:preview-queued')
+		expect(marks).toContain('tsculpt:preview-geometry')
+		expect(marks).toContain('tsculpt:preview-frame')
+		expect(errors).toEqual([])
+	})
 })
 
 async function setNumberParam(page: Page, label: string, value: number) {
@@ -251,6 +301,77 @@ test.describe('preview conditional rebuilds (preview-fixture)', () => {
 		await setNumberParam(page, 'Mode', 0)
 		await expect.poll(async () => (await canvasData(page)).hasMesh).toBe('true')
 		await expect.poll(async () => (await canvasData(page)).hasGrid).toBe('true')
+		expect(errors).toEqual([])
+	})
+
+	test('controlled slow render: prior mesh stays visible, intermediate edit never displayed, final STL is latest', async ({
+		page,
+	}) => {
+		const errors: string[] = []
+		page.on('pageerror', (e) => errors.push(e.message))
+
+		// Start from a fast, settled Size=12 mesh.
+		await setNumberParam(page, 'Size', 12)
+		await expect.poll(() => dimensions(page), { timeout: 15_000 }).toBe('12.00 × 6.00 × 14.00')
+
+		// Record every distinct displayed dimensions string from here on.
+		await page.evaluate(() => {
+			const w = window as unknown as { __dims?: string[] }
+			const dims: string[] = []
+			w.__dims = dims
+			setInterval(() => {
+				const row = [...document.querySelectorAll('.statistics-table tr')].find((tr) =>
+					tr.textContent?.includes('dimensions')
+				)
+				const text = row?.querySelector('td')?.textContent?.trim()
+				if (text && dims.at(-1) !== text) dims.push(text)
+				const canvas = document.querySelector('canvas')
+				if (canvas && dims.at(-1) !== '__canvas__') dims.push('__canvas__')
+			}, 25)
+		})
+
+		// Mode 3 = busy-wait ~1.2 s in the worker (slow render A, same Size=12).
+		await setNumberParam(page, 'Mode', 3)
+		// Prior mesh stays mounted/visible while A is in flight.
+		await expect(page.locator('canvas')).toBeVisible()
+		await expect.poll(async () => (await canvasData(page)).hasMesh).toBe('true')
+		// Cog appears (after its 100 ms delay) over the prior mesh.
+		await expect
+			.poll(async () => page.locator('.viewer-loading').count(), { timeout: 5_000 })
+			.toBe(1)
+
+		// Two quick edits while A runs: B (18) must be replaced by C (14) pending.
+		await setNumberParam(page, 'Size', 18)
+		await setNumberParam(page, 'Size', 14)
+		await expect(page.locator('canvas')).toBeVisible()
+
+		// Final geometry is C; poll the recorded display history. Exact strings:
+		// a bare '14' substring would match the 14-deep pre-edit mesh.
+		await expect.poll(() => dimensions(page), { timeout: 15_000 }).toBe('14.00 × 6.00 × 14.00')
+		const recorded = await page.evaluate(() => {
+			const w = window as unknown as { __dims?: string[] }
+			return w.__dims ?? []
+		})
+		expect(recorded).toContain('__canvas__')
+		expect(recorded.some((d) => d === '14.00 × 6.00 × 14.00')).toBe(true)
+		// B (Size 18) was coalesced away: its dimensions never displayed.
+		expect(recorded.some((d) => d === '18.00 × 6.00 × 14.00')).toBe(false)
+		expect(recorded.some((d) => d.includes('18'))).toBe(false)
+
+		// Final STL matches the latest edit exactly.
+		await page.getByText('Export', { exact: true }).first().click()
+		await page.getByText('Export STL', { exact: true }).click()
+		await expect(page.locator('.p-dialog')).toBeVisible()
+		const [download] = await Promise.all([
+			page.waitForEvent('download'),
+			page.getByRole('button', { name: 'Export' }).last().click(),
+		])
+		const path = await download.path()
+		expect(path).toBeTruthy()
+		const sizes = await stlSizes(path!)
+		expect(sizes[0]).toBeCloseTo(14, 2)
+		expect(sizes[1]).toBeCloseTo(6, 2)
+		expect(sizes[2]).toBeCloseTo(14, 2)
 		expect(errors).toEqual([])
 	})
 })

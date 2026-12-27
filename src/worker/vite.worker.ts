@@ -1,13 +1,17 @@
 import { modules } from 'virtual:sculpt-modules'
 import type { SourceFiles } from '@client/lib/source'
 import { type Module, parameterizedExports } from '@meta'
-import { AMesh, GenerationParameters, ParametersConfig } from '@tsculpt'
+import { AMesh, GenerationParameters, GeometryStats, ParametersConfig } from '@tsculpt'
 import { invalidateComputations } from '@tsculpt/computed'
 import { withGlobals } from '@tsculpt/globals'
 import { registerRuntimeAlgorithms } from '@tsculpt/ts/algorithmOrder'
 import { MaybeComputable, isComputation, resolveComputable } from '@tsculpt/ts/async'
 import { algorithmModules } from '../algorithms/registry'
-import { MeshPack, packMeshForTransfer } from '../client/lib/pack'
+import {
+	MeshPack,
+	analyzePack as analyzePackCanonical,
+	packMeshForTransfer,
+} from '../client/lib/pack'
 import { SCULPT_SUFFIXES, isSculptFileName, stripSculptSuffix } from '../sculptFile'
 import expose, { transferResult } from './workerRef'
 
@@ -143,8 +147,15 @@ expose<SourceFiles>({
 		// Worker-owned copies, transferred zero-copy; source mesh/cache buffers
 		// are never detached, so consecutive renders/export stay correct.
 		// packMeshForTransfer attaches stats of the canonical unpacked form.
-		const { pack, transfer } = packMeshForTransfer(mesh)
+		// Geometry first: no synchronous analysis on the render path. Stats are
+		// computed later by analyzePack below (separate worker instance).
+		const { pack, transfer } = packMeshForTransfer(mesh, { analyze: false })
 		return transferResult(pack, transfer) as unknown as MeshPack
+	},
+	async analyzePack(pack: MeshPack): Promise<GeometryStats> {
+		// Canonical stats of the unpacked/exported form. The pack arrives as a
+		// structured-clone copy, so analyzing it cannot detach viewer buffers.
+		return analyzePackCanonical(pack)
 	},
 })
 

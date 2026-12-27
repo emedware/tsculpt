@@ -6,6 +6,13 @@ import Viewer from '@client/components/Viewer.vue'
 import { useMenuItems } from '@client/lib/menu'
 import { meshToMeshData } from '@client/lib/mesh-export'
 import { type MeshPack, unpackMesh } from '@client/lib/pack'
+import {
+	DelayedIndicator,
+	PreviewSession,
+	mergePreviewParameters,
+	printabilityWarning,
+	wirePreviewDispatch,
+} from '@client/lib/preview-controller'
 import { localStored } from '@client/lib/stores'
 import { repairReportText } from '@tsculpt'
 import type {
@@ -13,26 +20,18 @@ import type {
 	GenerationParameters,
 	GeometryStats,
 	ParametersConfig,
-	Printability,
 	RepairReport,
 } from '@tsculpt'
 import { defaultGlobals } from '@tsculpt/globals'
-import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { getHandler } from '../../io/index'
-import { render } from '../lib/source'
+import { analyzePackRemote, render } from '../lib/source'
 
 const props = defineProps<{
 	module: string
 	entry: string
 	parametersConfig: ParametersConfig
 }>()
-
-// Packed data arrives transferred from the worker and is fed to the Viewer
-// directly; AMesh objects are materialized on demand (export/repair only).
-const renderedPack = computed(async (): Promise<MeshPack> => {
-	props.parametersConfig //make sure we depend on this - as this is refreshed on file change
-	return render(props.module, props.entry, parameters.value)
-})
 
 const viewerRef = ref<InstanceType<typeof Viewer>>()
 const { extraMenuItems } = useMenuItems()
@@ -44,7 +43,13 @@ const displaySettings = localStored('viewer-display', {
 	showParameters: true,
 })
 
-const parameters = ref<GenerationParameters>({ ...defaultGlobals })
+// Resolved before first dispatch: globals + entry defaults (+ saved overrides
+// across entry switches), so startup renders exactly once instead of once
+// with bare globals and again when Parameters.vue fills in defaults.
+const parameters = ref<GenerationParameters>(
+	mergePreviewParameters(defaultGlobals, props.parametersConfig)
+)
+const userOverrides = ref<Partial<GenerationParameters>>({})
 //watch(() => [props.module, props.entry], ()=> setTimeout(goHome), { immediate: true })
 // TODO: remember cameras per model/entry
 function goHome() {
@@ -72,14 +77,6 @@ const repairFailed = ref(false)
 const showRepairToast = ref(false)
 let repairToastTimeout: ReturnType<typeof setTimeout> | null = null
 
-/** Source for the viewer: repaired mesh if available, otherwise transferred pack. */
-const viewedSource = computed(() => repairedMesh.value ?? renderedPack.value)
-/** Materialized mesh on demand (repair/export); never for plain preview. */
-const viewedMesh = computed(async (): Promise<AMesh> => {
-	const resolved = await viewedSource.value
-	return repairedMesh.value ?? unpackMesh(resolved as MeshPack)
-})
-
 /**
  * Keep the last successfully rendered mesh so the Viewer stays mounted while a
  * new one renders. Remounting the Viewer would reset the camera to its home
@@ -87,49 +84,127 @@ const viewedMesh = computed(async (): Promise<AMesh> => {
  */
 const displayedMesh = shallowRef<AMesh | MeshPack | null>(null)
 const displayedPack = shallowRef<MeshPack | null>(null)
+/** Canonical stats for displayedPack; cleared as soon as a new edit is submitted. */
+const displayedStats = ref<GeometryStats | null>(null)
 const renderError = ref<Error | null>(null)
-const isRendering = ref(true)
-let renderVersion = 0
+const showCog = ref(false)
 let resetCameraOnNextMesh = false
 
-watch(
-	() => [props.module, props.entry],
-	() => {
-		resetCameraOnNextMesh = true
+/** Trace marks (docs/benchmarks.md): queue \u2192 worker \u2192 cog \u2192 geometry \u2192 first frame. */
+function markPreview(name: string, detail?: Record<string, unknown>) {
+	try {
+		performance.mark(name, detail ? { detail } : undefined)
+	} catch {
+		// performance.mark is best-effort diagnostics only
 	}
-)
+}
 
-watch(
-	viewedSource,
-	async (source) => {
-		const version = ++renderVersion
-		isRendering.value = true
-		renderError.value = null
-		try {
-			const mesh = await source
-			if (version !== renderVersion) return
-			displayedMesh.value = mesh
-			displayedPack.value = repairedMesh.value ? null : (mesh as MeshPack)
-			if (showExportDialog.value && !repairedMesh.value && displayedPack.value) {
-				const pack = displayedPack.value
+// One 100 ms timer per continuous wait: a replaced job keeps the original
+// deadline, and a render that settles (geometry) before 100 ms never shows it
+// even if statistics are still pending. Navigation ends the wait (busy goes
+// false for the new generation) and the next job begins a fresh one.
+const cog = new DelayedIndicator(100, undefined, (visible) => {
+	showCog.value = visible
+	if (visible) markPreview('tsculpt:preview-cog', { entry: props.entry })
+})
+
+// Export state is declared before the session below: the immediate parameters
+// watcher submits the first preview during setup, before later declarations run.
+const showExportDialog = ref(false)
+const exportWarning = ref('')
+const currentMesh = shallowRef<AMesh | null>(null)
+const currentStats = ref<GeometryStats | null>(null)
+
+interface RenderSnapshot {
+	module: string
+	entry: string
+	parameters: GenerationParameters
+}
+
+// Render + deferred-statistics session: geometry first, analysis afterwards
+// on a separate worker (see source.ts), one latest pending analysis. The
+// session drops late stats/results; this component only mirrors refs.
+const session = new PreviewSession<RenderSnapshot, MeshPack, GeometryStats, AMesh>(
+	(snapshot) => render(snapshot.module, snapshot.entry, snapshot.parameters),
+	(pack) => analyzePackRemote(pack),
+	{
+		onBusyChange: (busy) => (busy ? cog.begin() : cog.end()),
+		onGeometry: async (pack, meta) => {
+			markPreview('tsculpt:preview-geometry', { revision: meta.revision, entry: props.entry })
+			displayedMesh.value = session.displayedSource ?? pack
+			displayedPack.value = repairedMesh.value ? null : pack
+			displayedStats.value = pack.stats ?? null
+			if (showExportDialog.value && !repairedMesh.value) {
 				currentMesh.value = unpackMesh(pack)
-				currentStats.value = pack.stats ?? currentMesh.value.analyze()
-				exportWarning.value = printabilityWarning(currentStats.value)
+				currentStats.value = displayedStats.value
+				exportWarning.value = displayedStats.value ? printabilityWarning(displayedStats.value) : ''
 			}
+			requestAnimationFrame(() =>
+				requestAnimationFrame(() =>
+					markPreview('tsculpt:preview-frame', { revision: meta.revision, entry: props.entry })
+				)
+			)
 			if (resetCameraOnNextMesh) {
 				resetCameraOnNextMesh = false
 				await nextTick()
 				viewerRef.value?.resetCamera()
 			}
-		} catch (error) {
-			if (version !== renderVersion) return
+		},
+		onStats: (stats) => {
+			displayedStats.value = stats
+			if (showExportDialog.value && currentMesh.value) {
+				currentStats.value = stats
+				exportWarning.value = printabilityWarning(stats)
+			}
+		},
+		onAnalysisError: (error) => {
+			console.warn('[EntryViewer] preview analysis failed; stats omitted', error)
+		},
+		onError: (error) => {
 			renderError.value = asError(error)
-		} finally {
-			if (version === renderVersion) isRendering.value = false
-		}
-	},
-	{ immediate: true }
+		},
+	}
 )
+
+/** Materialized mesh on demand (repair/export); never for plain preview. */
+async function latestViewedMesh(): Promise<AMesh> {
+	return (await session.latestMesh((pack) => unpackMesh(pack))) as AMesh
+}
+
+function submitPreview() {
+	revertRepair()
+	// The displayed pack is stale from this moment: clear it (and its stats) so
+	// export/statistics can never consume it as current geometry. The prior
+	// mesh itself stays visible (displayedMesh) until the new one arrives.
+	displayedPack.value = null
+	displayedStats.value = null
+	currentMesh.value = null
+	currentStats.value = null
+	exportWarning.value = ''
+	renderError.value = null
+	const snapshotParameters: GenerationParameters = { ...parameters.value }
+	for (const [name, value] of Object.entries(snapshotParameters)) {
+		if (Array.isArray(value)) snapshotParameters[name] = [...value]
+	}
+	markPreview('tsculpt:preview-queued', { entry: props.entry, module: props.module })
+	session.submit({ module: props.module, entry: props.entry, parameters: snapshotParameters })
+}
+
+wirePreviewDispatch({
+	parameters,
+	globals: defaultGlobals,
+	config: () => props.parametersConfig,
+	entrySource: () => [props.module, props.entry, props.parametersConfig] as const,
+	userOverrides,
+	submit: submitPreview,
+	invalidate: () => {
+		session.invalidate('entry changed')
+		displayedStats.value = null
+	},
+	onEntryChanged: () => {
+		resetCameraOnNextMesh = true
+	},
+})
 
 function hideRepairToastLater() {
 	if (repairToastTimeout) clearTimeout(repairToastTimeout)
@@ -141,9 +216,11 @@ function hideRepairToastLater() {
 
 async function handleRepair() {
 	try {
-		const mesh = await viewedMesh.value
+		const mesh = await latestViewedMesh()
 		const result = mesh.repair()
+		session.setRepaired(result.repaired)
 		repairedMesh.value = result.repaired
+		displayedMesh.value = result.repaired
 		repairReport.value = result.report
 		repairFailed.value = false
 	} catch (error) {
@@ -156,6 +233,7 @@ async function handleRepair() {
 			issues: [`repair failed: ${error instanceof Error ? error.message : String(error)}`],
 			totalActions: 0,
 		}
+		session.revertRepair()
 		repairedMesh.value = null
 		repairFailed.value = true
 	}
@@ -167,6 +245,8 @@ function revertRepair() {
 		clearTimeout(repairToastTimeout)
 		repairToastTimeout = null
 	}
+	session.revertRepair()
+	if (displayedPack.value) displayedMesh.value = displayedPack.value
 	repairedMesh.value = null
 	repairReport.value = null
 	repairFailed.value = false
@@ -178,27 +258,7 @@ function revertRepair() {
 const exportFormats = ['stl', 'obj', 'amf', 'x3d'] as const
 type ExportFormat = (typeof exportFormats)[number]
 
-const showExportDialog = ref(false)
 const exportFormat = ref<ExportFormat>('stl')
-const exportWarning = ref('')
-const currentMesh = shallowRef<AMesh | null>(null)
-const currentStats = ref<GeometryStats | null>(null)
-
-const printabilitySummary: Record<Printability, string> = {
-	printable: 'This mesh is printable (watertight, manifold, positive volume).',
-	'not-watertight':
-		'This mesh is NOT watertight — it has holes. The slicer may fail or produce unexpected results.',
-	'non-manifold': 'This mesh has non-manifold edges. 3D printing will likely fail.',
-	'inconsistent-orientation':
-		'This mesh has inconsistently oriented faces (neighbouring faces traverse a shared edge in the same direction). 3D printing will likely fail.',
-	degenerate: 'This mesh is degenerate. It cannot be 3D printed.',
-}
-
-function printabilityWarning(stats: GeometryStats): string {
-	if (stats.printability === 'printable') return ''
-	if (stats.printability === 'degenerate') return stats.issues.join(' ')
-	return printabilitySummary[stats.printability]
-}
 
 function triggerDownload(data: ArrayBuffer | string, extension: string) {
 	const blob = new Blob([data], { type: 'application/octet-stream' })
@@ -213,12 +273,13 @@ function triggerDownload(data: ArrayBuffer | string, extension: string) {
 }
 
 async function resolveExport(): Promise<{ mesh: AMesh; stats: GeometryStats }> {
-	if (repairedMesh.value) return { mesh: repairedMesh.value, stats: repairedMesh.value.analyze() }
-	// Await the latest render (waits out any in-flight one) — never the pack
-	// that was displayed when the dialog opened.
-	const pack = await renderedPack.value
-	const mesh = unpackMesh(pack)
-	return { mesh, stats: pack.stats ?? mesh.analyze() }
+	// Follows the latest revision, awaits matching analysis, throws after
+	// teardown instead of looping (see PreviewSession.resolveExport).
+	const { mesh, stats } = await session.resolveExport(
+		(pack) => unpackMesh(pack),
+		(m) => m.analyze()
+	)
+	return { mesh, stats }
 }
 
 async function doExport() {
@@ -252,19 +313,10 @@ async function openExportDialog(format: ExportFormat) {
 
 // --- End export functionality ---
 
-watch(renderedPack, () => {
-	revertRepair()
-	currentMesh.value = null
-	currentStats.value = null
-	exportWarning.value = ''
-	// The pack being rendered is stale from this moment: clear it so export /
-	// statistics can never consume it as the current geometry. The viewedSource
-	// watch repopulates it (and refreshes an open export dialog) on arrival.
-	displayedPack.value = null
-})
-
 onBeforeUnmount(() => {
 	if (repairToastTimeout) clearTimeout(repairToastTimeout)
+	session.dispose()
+	cog.dispose()
 })
 
 if (extraMenuItems) {
@@ -337,7 +389,7 @@ if (extraMenuItems) {
 				/>
 				<ErrorView v-if="renderError" :error="renderError" />
 				<Spinner
-					v-if="isRendering && !renderError"
+					v-if="showCog && !renderError"
 					class="viewer-loading"
 					icon="cog"
 					:size="displayedMesh ? 3 : 10"
@@ -348,15 +400,15 @@ if (extraMenuItems) {
 			<div class="parameters-panel">
 				<Parameters
 					:viewed="repairedMesh ?? undefined"
-					:stats="repairedMesh ? null : (displayedPack?.stats ?? null)"
+					:stats="repairedMesh ? null : (displayedStats ?? displayedPack?.stats ?? null)"
 					:vertex-count="
 						displayedPack
-							? (displayedPack.stats?.vertexCount ?? displayedPack.vertices.length / 3)
+							? (displayedStats?.vertexCount ?? displayedPack.stats?.vertexCount ?? displayedPack.vertices.length / 3)
 							: undefined
 					"
 					:face-count="
 						displayedPack
-							? (displayedPack.stats?.faceCount ?? displayedPack.indices.length / 3)
+							? (displayedStats?.faceCount ?? displayedPack.stats?.faceCount ?? displayedPack.indices.length / 3)
 							: undefined
 					"
 					v-model:parameters="parameters"

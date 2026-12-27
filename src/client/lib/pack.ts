@@ -25,7 +25,10 @@ export function isMeshPack(value: unknown): value is MeshPack {
  * (TypedMesh / CsgResultMesh fast paths); transferring those would
  * detach the source. This copies them, so only the copies detach.
  */
-export function packMeshForTransfer(mesh: AMesh): { pack: MeshPack; transfer: Transferable[] } {
+export function packMeshForTransfer(
+	mesh: AMesh,
+	options: { analyze?: boolean } = {}
+): { pack: MeshPack; transfer: Transferable[] } {
 	const source = packMesh(mesh)
 	const vertices = source.vertices.slice()
 	const indices = source.indices.slice()
@@ -38,11 +41,19 @@ export function packMeshForTransfer(mesh: AMesh): { pack: MeshPack; transfer: Tr
 	// exported — i.e. the pack after unpackMesh()'s MeshBase deduplication —
 	// not the source mesh, whose topology may differ (e.g. a non-indexed
 	// soup with duplicate vertices analyzes as open 36v, while its unpacked
-	// form is a watertight 8v box). Compute them here, off the main thread.
-	try {
-		pack.stats = analyzePack(pack)
-	} catch (error) {
-		console.warn('[packMeshForTransfer] analyze failed; preview stats omitted', error)
+	// form is a watertight 8v box).
+	//
+	// The preview path passes { analyze: false }: geometry transfers first and
+	// canonical stats are computed afterwards on a separate analysis worker
+	// (see analyzePack / source.ts), so analysis never delays the first frame
+	// and a failed analysis cannot fail the render. Default (analyze: true)
+	// keeps the historical synchronous-stats behavior for other callers.
+	if (options.analyze !== false) {
+		try {
+			pack.stats = analyzePack(pack)
+		} catch (error) {
+			console.warn('[packMeshForTransfer] analyze failed; preview stats omitted', error)
+		}
 	}
 	return { pack, transfer }
 }

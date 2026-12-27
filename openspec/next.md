@@ -1,4 +1,3 @@
-6. streamline-preview-updates
 7. construct-coat-rack-sole-directly
 8. cache-preview-computations-across-parameters
 9. evaluate-geometry-backend-optimizations

@@ -18,8 +18,8 @@ export function module(path: string) {
 }
 */
 
-import { MeshPack } from '@client/lib/pack'
-import type { GenerationParameters, ParametersConfig } from '@tsculpt'
+import { type MeshPack } from '@client/lib/pack'
+import type { GenerationParameters, GeometryStats, ParametersConfig } from '@tsculpt'
 import ViteWorker from '../../worker/vite.worker?worker'
 import { WorkerManager } from './worker-manager'
 
@@ -27,6 +27,7 @@ export type SourceFiles = {
 	modules(): Promise<string[]>
 	entries(module: string): Promise<Record<string, ParametersConfig>>
 	render(module: string, entry: string, parameters: GenerationParameters): Promise<MeshPack>
+	analyzePack(pack: MeshPack): Promise<GeometryStats>
 }
 export type ModulesChangedEvent = {
 	type: 'add' | 'unlink'
@@ -35,6 +36,20 @@ export type ModulesChangedEvent = {
 const viteWorker = new WorkerManager<SourceFiles>(new ViteWorker())
 
 export const { modules, entries, render } = viteWorker.call
+
+/**
+ * Canonical pack analysis on a *separate* worker instance, scheduled only
+ * after geometry is displayed. The pack is cloned by postMessage (never
+ * transferred), so viewer buffers stay intact, and a slow analysis cannot
+ * block renders queued on the render worker. Created lazily so startup pays
+ * for one worker.
+ */
+let analyzeWorker: WorkerManager<SourceFiles> | null = null
+export function analyzePackRemote(pack: MeshPack): Promise<GeometryStats> {
+	analyzeWorker ??= new WorkerManager<SourceFiles>(new ViteWorker())
+	const copy: MeshPack = { vertices: pack.vertices.slice(), indices: pack.indices.slice() }
+	return analyzeWorker.call.analyzePack(copy)
+}
 export const onModuleChanged = (path: string, cb: () => void) =>
 	viteWorker.listen((data) => data.type === 'module-changed' && data.path === path && cb())
 

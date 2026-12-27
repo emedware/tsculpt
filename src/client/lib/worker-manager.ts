@@ -3,6 +3,10 @@ import { onMounted, onUnmounted, toRaw } from 'vue'
 
 export function recursiveToRaw<T>(obj: T): T {
 	if (obj === null || typeof obj !== 'object') return obj
+	// Typed arrays / ArrayBuffers (e.g. a MeshPack sent for analysis) must pass
+	// through untouched: walking their indices would rebuild them as plain
+	// objects. postMessage structured-clones them, preserving the source.
+	if (ArrayBuffer.isView(obj) || obj instanceof ArrayBuffer) return obj
 	const raw = toRaw(obj)
 	if (Array.isArray(raw)) {
 		return raw.map((item) => recursiveToRaw(item)) as T

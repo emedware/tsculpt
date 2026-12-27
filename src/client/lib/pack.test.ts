@@ -144,6 +144,21 @@ describe('canonical pack statistics', () => {
 		const { pack } = packMeshForTransfer(soupMesh)
 		expect(pack.stats).toEqual(canonical)
 	})
+
+	it('analyze:false splits analysis from transfer — geometry ready, no stats, buffers intact', () => {
+		const mesh = box({ radius: 1 })
+		const { pack, transfer } = packMeshForTransfer(mesh, { analyze: false })
+		expect(pack.stats).toBeUndefined()
+		const vertexLength = pack.vertices.length
+		const moved = structuredClone(pack, { transfer })
+		expect(moved.vertices.length).toBeGreaterThan(0)
+		// Deferred canonical analysis on a copy gives the same stats.
+		expect(
+			analyzePack({ vertices: moved.vertices.slice(), indices: moved.indices.slice() })
+		).toEqual(analyzePack(packMeshForTransfer(mesh).pack))
+		// Viewer buffers were not detached by the analysis copy.
+		expect(moved.vertices.length).toBe(vertexLength)
+	})
 })
 
 describe('canonicalStatusCounts', () => {

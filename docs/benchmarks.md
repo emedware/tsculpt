@@ -81,6 +81,38 @@ sample into stages: `evaluateMs`/`computeMs` (construction + CSG compute),
 }
 ```
 
+## Preview-update latency (Chromium, streamline-preview-updates)
+
+Interactive preview timings are wall-clock and machine-dependent; treat them
+as distributions, not absolutes. EntryViewer emits `performance.mark`s so a
+Chromium trace separates the phases of an edit:
+
+| Mark | Meaning |
+| --- | --- |
+| `tsculpt:preview-queued` | Edit resolved and submitted to the per-viewer queue (at most one running + one pending; idle dispatch is immediate) |
+| `tsculpt:preview-cog` | The 100 ms delayed cog actually appeared (continuous-wait deadline) |
+| `tsculpt:preview-geometry` | Worker geometry returned and was delivered to the Viewer (statistics are deferred to a separate analysis worker after this point) |
+| `tsculpt:preview-frame` | First updated frame presented (double rAF after geometry) |
+
+Queue time is `preview-cog`/`preview-geometry` minus `preview-queued` for the
+same edit; worker time is queued→geometry when the queue was idle. Reproduce
+with `npx playwright test --config=e2e/playwright.config.ts
+e2e/preview-pipeline.spec.ts` (the rapid-edit test asserts the marks exist)
+and inspect `performance.getEntriesByType('mark')` in DevTools.
+
+Pre-change baseline (hub edits in Chromium, observed before this work):
+startup submitted **two** renders (bare globals, then resolved defaults), the
+cog showed for **836 ms** on one hub edit and **1,664 ms** on two quick edits
+(each edit posted its own render job, and synchronous pack analysis delayed
+geometry).
+
+Post-change check on the small `export-fixture` box (dev server, Chromium):
+startup queued exactly **one** render (queued→geometry ≈35 ms, →frame
+≈113 ms from the queued mark); a single Width edit queued→geometry ≈25 ms
+with **no cog mark** (settled before the 100 ms delay). Hub-scale numbers
+depend on geometry cost; the queue/cog/frame separation above is what to
+compare on larger entries.
+
 ## Correctness gate
 
 The benchmark asserts correctness before reporting, so a faster invalid
