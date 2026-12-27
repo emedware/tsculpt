@@ -3,12 +3,15 @@ import { availableParallelism } from 'node:os'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import hangerHub from '../../example/coat-rack.sculpt'
-import tsCsg from '../algorithms/ts-csg'
+import tsCsg, { planarSubtractStats } from '../algorithms/ts-csg'
 import { summarize, summarizeStages } from '../benchmarks/stats'
 import { box, cylinder } from '../core/geometries'
 import { analyzeGeometry } from '../core/geometry-utils'
+import { box as publicBox, frame as publicFrame } from '../core/public'
 import type { AMesh } from '../core/types'
 import { v3 } from '../core/types/builders'
+import { Matrix4, Vector3 } from '../core/types/bunches'
+import { Mesh } from '../core/types/mesh'
 import {
 	coatRackBlindStops,
 	coatRackFlatZ,
@@ -51,6 +54,7 @@ interface GeometryMetrics {
 	boundaryEdges: number
 	nonManifoldEdges: number
 	printability: string
+	booleanCalls?: number
 }
 
 interface Sample {
@@ -315,6 +319,149 @@ async function runFourCylinderCut(): Promise<Sample> {
 	}
 }
 
+// --- Fixtures: repeated angled brackets (direct vs public frame) -----------
+
+const BRACKET_COUNT = 12
+// One benchmark sample runs this tilt-parameter sequence (parameter edits
+// within the sample); the measured/report geometry is the final step.
+// Cold and warm repeats rerun the identical sequence, so their geometry
+// must match exactly. This fixture does NOT measure preview-cache reuse
+// across slider edits -- that parity (changing a parameter twice and
+// matching eager evaluation) is covered by the unit suite in
+// src/core/local-coordinate-frames.test.ts.
+const BRACKET_TILT_STEPS = [0.3, 0.5, 0.7] as const
+const FINAL_BRACKET_TILT_STEP = BRACKET_TILT_STEPS[BRACKET_TILT_STEPS.length - 1]
+const bracketSource = () => box({ radius: v3(6, 1, 1), center: v3(0, 0, 6) })
+const bracketExpectedVolume = (): number => {
+	const one = analyzeGeometry(bracketSource())
+	return BRACKET_COUNT * one.volume
+}
+
+/**
+ * Measured Boolean (subtraction-dispatch) calls: delta of the general
+ * ts-csg subtract counter plus the planar-cut accelerated/fallback
+ * counters around a build. Both bracket builders run no Boolean at all,
+ * so the measured delta must be 0 -- this is counted, not assumed.
+ */
+const booleanCallsNow = (): number =>
+	generalSubtractStats.calls + planarSubtractStats.accelerated + planarSubtractStats.fallbacks
+
+function concatPlaced(copies: readonly AMesh[]): AMesh {
+	const vectors: Vector3[] = []
+	const faces: [number, number, number][] = []
+	for (const copy of copies) {
+		const offset = vectors.length
+		vectors.push(...copy.vectors)
+		for (const face of copy.faces)
+			faces.push([face[0] + offset, face[1] + offset, face[2] + offset])
+	}
+	return Mesh.preservingTopology(faces, vectors)
+}
+
+/** Direct version: hand-built rotation/translation matrices, no frame API. */
+function directAngledBrackets(tiltStep: number): AMesh {
+	const source = bracketSource()
+	const copies: AMesh[] = []
+	for (let i = 0; i < BRACKET_COUNT; i++) {
+		const tilt = i * tiltStep
+		const sin = Math.sin(tilt)
+		const cos = Math.cos(tilt)
+		// Columns are the hand-derived axes: x=(0,1,0), y=(-cos,0,sin), z=(sin,0,cos).
+		const matrix = new Matrix4(0, -cos, sin, i * 20, 1, 0, 0, 0, 0, sin, cos, 0, 0, 0, 0, 1)
+		copies.push(source.transform(matrix))
+	}
+	return concatPlaced(copies)
+}
+
+/** Public version: the same placements through `frame(...).place(mesh)`. */
+async function publicAngledBrackets(tiltStep: number): Promise<AMesh> {
+	const source = publicBox({ radius: v3(6, 1, 1), center: v3(0, 0, 6) })
+	const copies: AMesh[] = []
+	for (let i = 0; i < BRACKET_COUNT; i++) {
+		const tilt = i * tiltStep
+		copies.push(
+			await publicFrame({
+				origin: v3(i * 20, 0, 0),
+				z: v3(Math.sin(tilt), 0, Math.cos(tilt)),
+				xHint: v3(0, 1, 0),
+			})
+				.place(source)
+				.compute()
+		)
+	}
+	return concatPlaced(copies)
+}
+
+type BracketBuilder = (tiltStep: number) => Promise<AMesh> | AMesh
+const bracketBuilderFor = (label: string): BracketBuilder =>
+	label.includes('frame') ? publicAngledBrackets : directAngledBrackets
+
+// Cross-fixture comparator, built once per process (untimed, outside the
+// timed build) so direct and public geometry are compared against each
+// other at the final tilt step, not only against constants.
+const bracketComparatorCache = new Map<string, AMesh>()
+async function bracketComparator(label: string): Promise<AMesh> {
+	const counterpart = label.includes('frame') ? 'angled-brackets-direct' : 'angled-brackets-frame'
+	const key = `${counterpart}@${FINAL_BRACKET_TILT_STEP}`
+	let mesh = bracketComparatorCache.get(key)
+	if (!mesh) {
+		mesh = await bracketBuilderFor(counterpart)(FINAL_BRACKET_TILT_STEP)
+		bracketComparatorCache.set(key, mesh)
+	}
+	return mesh
+}
+
+function expectSameBracketGeometry(mesh: AMesh, other: AMesh, label: string): void {
+	expect(other.faces.length, `${label} cross-compare triangles`).toBe(mesh.faces.length)
+	expect(other.vectors.length, `${label} cross-compare vertices`).toBe(mesh.vectors.length)
+	const relError =
+		Math.abs(analyzeGeometry(mesh).volume - analyzeGeometry(other).volume) /
+		analyzeGeometry(other).volume
+	expect(relError, `${label} cross-compare volume relError`).toBeLessThan(1e-6)
+	const b = meshBounds(mesh)
+	const ob = meshBounds(other)
+	for (const key of ['minX', 'maxX', 'minY', 'maxY', 'minZ', 'maxZ'] as const)
+		expect(Math.abs(b[key] - ob[key]), `${label} cross-compare bounds ${key}`).toBeLessThan(1e-6)
+	for (const v of mesh.vectors)
+		expect(minVertexDistance(other, v), `${label} cross-compare vertex ${[...v]}`).toBeLessThan(
+			1e-6
+		)
+}
+
+async function runAngledBrackets(buildOneStep: BracketBuilder, label: string): Promise<Sample> {
+	const stages: StageMap = {}
+	const booleanBefore = booleanCallsNow()
+	const mesh = await timed(stages, 'computeMs', async () => {
+		let last: AMesh | undefined
+		for (const tiltStep of BRACKET_TILT_STEPS) last = await buildOneStep(tiltStep)
+		return last as AMesh
+	})
+	const measuredBooleanCalls = booleanCallsNow() - booleanBefore
+	await timed(stages, 'packMs', () => packStage(mesh))
+	const geometry = await timed(stages, 'analyzeMs', () => metrics(mesh, bracketExpectedVolume()))
+	geometry.booleanCalls = measuredBooleanCalls
+	// Correctness gate before any timing is interpreted: dimensions/volume,
+	// winding (printable + positive volume), and topology counts.
+	const stats = analyzeGeometry(mesh)
+	expect(geometry.backend, `${label} backend`).toBe('Mesh')
+	expect(measuredBooleanCalls, `${label} measured Boolean calls`).toBe(0)
+	expect(stats.boundaryEdges, `${label} boundary edges`).toBe(0)
+	expect(stats.nonManifoldEdges, `${label} non-manifold edges`).toBe(0)
+	expect(stats.signedVolume, `${label} signed volume`).toBeGreaterThan(0)
+	expect(
+		Math.abs(stats.volume - bracketExpectedVolume()) / bracketExpectedVolume(),
+		`${label} volume relError`
+	).toBeLessThan(1e-6)
+	expect(geometry.triangles, `${label} triangles`).toBe(BRACKET_COUNT * 12)
+	const b = meshBounds(mesh)
+	expect(b.minY, `${label} minY`).toBeCloseTo(-6, 9)
+	expect(b.maxY, `${label} maxY`).toBeCloseTo(6, 9)
+	expect(b.minX, `${label} minX`).toBeCloseTo(-1, 6)
+	// Cross-compare against the paired direct/public build at equal sampling.
+	expectSameBracketGeometry(mesh, await bracketComparator(label), label)
+	return { stagesMs: stages, totalMs: Object.values(stages).reduce((a, b) => a + b, 0), geometry }
+}
+
 async function benchmarkFixture(
 	id: string,
 	description: string,
@@ -385,6 +532,28 @@ const ALL_FIXTURES: {
 		expectedBackend: 'ts-csg-wasm',
 		run: runFourCylinderCut,
 	},
+	{
+		id: 'angled-brackets-direct',
+		description:
+			'Direct repeated angled brackets: each sample runs the tiltStep sequence [0.3, 0.5, 0.7] (12 copies of the ' +
+			'same 12-triangle bracket per step, hand-built rotation/translation matrices at equal sampling); the ' +
+			'final step is measured and cross-compared untimed against the public frame build. Boolean calls are ' +
+			'measured counter deltas around the build. Paired with angled-brackets-frame.',
+		parameters: { brackets: BRACKET_COUNT, tiltSteps: BRACKET_TILT_STEPS },
+		expectedBackend: 'Mesh',
+		run: () => runAngledBrackets(directAngledBrackets, 'angled-brackets-direct'),
+	},
+	{
+		id: 'angled-brackets-frame',
+		description:
+			'Public repeated angled brackets: each sample runs the tiltStep sequence [0.3, 0.5, 0.7] (the same 12 ' +
+			'placements per step through frame({origin,z,xHint}).place(mesh) at equal sampling); the final step is ' +
+			'measured and cross-compared untimed against the direct build. Boolean calls are measured counter ' +
+			'deltas around the build. Paired with angled-brackets-direct.',
+		parameters: { brackets: BRACKET_COUNT, tiltSteps: BRACKET_TILT_STEPS },
+		expectedBackend: 'Mesh',
+		run: () => runAngledBrackets(publicAngledBrackets, 'angled-brackets-frame'),
+	},
 ]
 
 describe('geometry benchmarks', () => {
@@ -435,6 +604,24 @@ describe('geometry benchmarks', () => {
 			const rv = refFixture.groups[1].geometry.volume
 			const dv = directFixture.groups[1].geometry.volume
 			expect(Math.abs(dv - rv) / rv, 'cross-fixture report volume relError').toBeLessThan(0.001)
+		}
+		// Same report-level cross-check for the paired bracket fixtures
+		// when both ran in this process (the per-fixture processes used by
+		// `npm run benchmark` instead cross-compare geometries directly
+		// in runAngledBrackets).
+		const bracketDirect = fixtures.find((f) => f.id === 'angled-brackets-direct')
+		const bracketFrame = fixtures.find((f) => f.id === 'angled-brackets-frame')
+		if (bracketDirect && bracketFrame) {
+			for (const kind of ['direct', 'frame'] as const) {
+				const dg = (kind === 'direct' ? bracketDirect : bracketFrame).groups[1].geometry
+				const fg = (kind === 'direct' ? bracketFrame : bracketDirect).groups[1].geometry
+				expect(dg.triangles, `bracket cross-report triangles (${kind})`).toBe(fg.triangles)
+				expect(
+					Math.abs(dg.volume - fg.volume) / fg.volume,
+					`bracket cross-report volume relError (${kind})`
+				).toBeLessThan(1e-6)
+				expect(dg.booleanCalls, `bracket cross-report booleanCalls (${kind})`).toBe(0)
+			}
 		}
 
 		const report = {

@@ -48,6 +48,26 @@ runs all fixtures in one process (diagnostic mode only).
 - **`four-cylinder-cut`** — an 80×60×3 plate minus the union of four
   disconnected through-cylinders (r=2, h=3.2, 26 segments at (±30, ±20));
   the ts-csg control fixture.
+- **`angled-brackets-direct`** / **`angled-brackets-frame`** — a paired
+  direct/public fixture (`add-local-coordinate-frames`): each sample runs
+  the tilt-step parameter sequence `[0.3, 0.5, 0.7]` (parameter edits
+  within the sample; the final step is measured), placing 12 copies of
+  the same 12-triangle bracket at equal sampling per step, either by
+  hand-built rotation/translation matrices or through
+  `frame({ origin, z, xHint }).place(mesh)`. Before timing is interpreted,
+  each build must pass the bounds/volume/winding/topology gates, and it
+  is cross-compared (untimed, cached) against the paired build's actual
+  geometry — vertex positions, bounds, volume and triangle counts — not
+  only against constants. Cold and warmed repeats rerun the identical
+  sequence, so their reported geometry must match exactly; this fixture
+  does **not** measure preview-cache reuse across slider edits (that
+  parity — changing a parameter twice and matching eager evaluation — is
+  covered by the unit suite). The report records triangle counts (12 per
+  bracket, 144 total) and `booleanCalls` as the *measured* delta of the
+  Boolean-subtraction counters (`generalSubtractStats` +
+  `planarSubtractStats`) around the timed build, expected 0 for both
+  versions. Cold/warmed samples otherwise follow the parity protocol
+  below.
 
 For each fixture the report separates **cold** samples (first run in that
 fixture's own benchmark process, DI/WASM init still in flight) from

@@ -71,6 +71,30 @@ const mesh = loftSolid([
 
 `mesh.subdivide(iterations?)` (also `subdivideMesh`) applies Loop subdivision: each iteration quadruples the triangle count (`faces × 4^iterations`; sizing is exact), interior vertices use the Warren β rule and interior edge points the 3/8–1/8 rule, while boundary vertices/edges use the 3/4–1/8 and midpoint rules so boundary loops are preserved topologically (each boundary edge is split in two per iteration). `mesh.decimate(targetTriangles)` (also `decimateMesh`) greedily collapses the shortest edge (ties by endpoint indices) whose collapse passes the link condition and stays manifold with no duplicated faces, moving the survivor to the edge midpoint; it reduces the count by two per interior collapse. Boundary-incident edges are never collapsed, so open meshes keep their boundary loops — vertex positions and edge count — exactly, and closed meshes stay closed. Stopping: subdivision stops after the requested iteration count (`0` returns an unchanged copy; negative/non-integer counts throw); decimation stops at or below the target, or earlier when no topology-preserving collapse remains. `decimateMeshDetailed(mesh, target)` returns `{ mesh, sourceTriangles, targetTriangles, achievedTriangles, reachedTarget, stoppedReason: 'target' | 'topology', collapses }` so the achieved count is always visible; `decimateMesh`/`mesh.decimate` return just the mesh. Non-manifold, inconsistently oriented, or malformed input (edge shared by >2 faces, duplicated face vertex sets including reversed-winding "pillow" duplicates, disconnected vertex fans, boundary vertex incident to ≠0/2 boundary edges, invalid indices, non-finite coordinates) throws naming the condition; inputs are never mutated. Known complexity debt: decimation rebuilds adjacency/edge ordering and revalidates a full copy of the mesh per candidate attempt after every collapse (up to O(F³) work overall on large meshes); incremental adjacency with a lazy edge heap is deferred until large-mesh decimation is a measured need. For example, `box({}).subdivide(1)` turns a 12-triangle cube into 48 closed triangles, and `.decimate(24)` then reduces it toward 24 triangles while reporting `achievedTriangles` if topology stops it first.
 
+### Local coordinate frames
+
+`frame({ origin, z, xHint })` (also `frameBase` for the direct form) builds an orthonormal local frame: `z` is normalized, `xHint` is projected onto the plane perpendicular to `z` and normalized as the X axis, and `Y = Z × X`. `origin` defaults to `(0, 0, 0)` and `z` to `(0, 0, 1)`. Without `xHint`, X is derived from the world basis axis least aligned with `z` (XYZ tie order). A zero/non-finite `origin`, `z` or `xHint`, or a hint parallel to `z`, throws an error naming the offending input and produces no geometry.
+
+- `frame.point(p)` maps a local point (`origin + R·p`); `frame.direction(d)` maps a local direction (`R·d`, no translation).
+- `frame.inverse()` is the inverse frame; `parent.compose(child)` applies `child` first, then `parent`.
+- `frame.mirror()` / `frame.mirror('x'|'y'|'z')` negates that local axis; `frame.mirror(normal, origin?)` reflects the frame across the given plane. Mirroring twice with the same arguments restores the original frame. Handedness (the determinant sign) is stored through composition, inversion and mirroring.
+- `frame.place(mesh)` transforms each unique mesh vertex once and, for a negative determinant, swaps each face's winding once — so mirrored placements of closed solids keep positive signed volume without hand-reversing triangles. The source mesh is never mutated.
+
+The computed facade accepts computed `origin`/`z`/`xHint` fields (or a computed options object) and exposes the same methods; changing a parameter resolves with exactly the eager semantics above.
+
+```ts
+// Repeated angled brackets: one bracket built upright, placed by frames.
+const bracket = box({ radius: v3(6, 1, 1), center: v3(0, 0, 6) })
+const brackets = [0, 1, 2].map((i) =>
+  frame({
+    origin: v3(i * 20, 0, 0),
+    z: v3(Math.sin(i * 0.6), 0, Math.cos(i * 0.6)), // tilt increasing with i
+    xHint: v3(0, 1, 0),
+  }).place(bracket)
+)
+const mirroredBracket = frame({ origin: v3(60, 0, 0) }).mirror('x').place(bracket)
+```
+
 ## Consequences and trade-offs
 
 - **Precision is fixed before operations.** Set `generation.grain`, per-constructor `segments` and `generation.maxEdgeLength` for the smallest feature before chaining booleans or extrusions. Changing them after a contour or mesh exists does not change that value; reconstruct or recompile the model at the new density.

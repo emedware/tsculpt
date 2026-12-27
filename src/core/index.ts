@@ -1,7 +1,13 @@
 export * from './types'
 export * from './computed'
-export { Contour, Mesh } from './facades'
-export type { ContourType, MeshType } from './facades'
+export { Contour, LocalFrame, Mesh } from './facades'
+export type { ContourType, LocalFrameType, MeshType } from './facades'
+export {
+	frameBase,
+	LocalFrameBase,
+	type FrameOptions,
+	type Vec3Input,
+} from './local-coordinate-frames'
 
 export { generation, type GenerationParameters } from './globals'
 export * from './expression/linear'
@@ -35,6 +41,8 @@ export {
 	catmullRom,
 	bspline,
 	textContour,
+	frame,
+	type ComputableFrameOptions,
 } from './public'
 export type { TextContourOptions } from './text'
 export { textContourBase } from './text'
