@@ -7,7 +7,7 @@ Run `npm run dev` from the repository root and open **features** in the viewer. 
 - [Topology repair](repair.sculpt.ts) — Select **Original**, **Default** or **Opt-in** for either export. Check the Status panel and the repair counts in the browser console or CLI stderr. The default export has four open edges until opt-in repair caps the raised rim. The `seam` export has one nonmanifold edge until repair separates the two shells. The demo then shifts the lower shell by 3 mm to make the separation visible and prevent STL readers from welding the vertices again.
 - [Edge treatments](fillet-chamfer.sculpt.ts) — Compare the sharp, beveled and rounded boxes. The narrow prism clamps its bevel to 2 mm.
 - [Shell](shell.sculpt.ts) — Measure the wall on the cutaway or export the whole enclosure.
-- [Loft](loft.sculpt.ts) — Change the top width and tilt, then compare capped and open ends.
+- [Loft](loft.sculpt.ts) — Change the top width and tilt, then compare capped and open ends. The `squareToCircle` export anchors the four square corners to a tilted circle and twists the seam; the `reducer` export tapers two identified bores while the upper sections list them in swapped order.
 - [Text](text.sculpt.ts) — Vary alignment, size and depth while inspecting the openings in B and O.
 
 ## CLI examples
@@ -22,6 +22,8 @@ node bin/tsculpt.cjs compile example/features/shell.sculpt.ts --params '{"Wall":
 node bin/tsculpt.cjs compile example/features/shell.sculpt.ts --export complete -o shell.stl
 node bin/tsculpt.cjs compile example/features/loft.sculpt.ts --params '{"Top width":10,"Tilt (degrees)":0}' -o straight.stl
 node bin/tsculpt.cjs compile example/features/loft.sculpt.ts --export openEnds -o open.stl
+node bin/tsculpt.cjs compile example/features/loft.sculpt.ts --export squareToCircle --params '{"Seam twist (degrees)":45}' -o twist.stl
+node bin/tsculpt.cjs compile example/features/loft.sculpt.ts --export reducer --params '{"Neck width":12}' -o reducer.stl
 node bin/tsculpt.cjs compile example/features/text.sculpt.ts --params '{"Alignment":"left","Depth":2}' -o bo.stl
 node bin/tsculpt.cjs compile example/features/text.sculpt.ts --export letterB -o b.stl
 node bin/tsculpt.cjs compile example/features/projection.sculpt.ts --export bracket -o bracket.stl

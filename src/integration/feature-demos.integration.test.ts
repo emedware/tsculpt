@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { textContourBase } from '../core/text'
-import { MeshBase, v3 } from '../core/types'
+import { MeshBase, type Vector3, v3 } from '../core/types'
 import { bounds } from './helpers'
 
 const dir = mkdtempSync(join(tmpdir(), 'feature-demos-'))
@@ -54,6 +54,16 @@ function compileResult(file: string, name: string, params: Record<string, unknow
 
 function compile(file: string, name: string, params: Record<string, unknown> = {}) {
 	return compileResult(file, name, params).mesh
+}
+
+function findVertex(mesh: MeshBase, point: Vector3, tolerance = 0.01): number {
+	return mesh.vectors.findIndex(
+		(v) => Math.hypot(v.x - point.x, v.y - point.y, v.z - point.z) <= tolerance
+	)
+}
+
+function hasEdge(mesh: MeshBase, a: number, b: number): boolean {
+	return mesh.faces.some((face) => face.includes(a) && face.includes(b))
 }
 
 const variants = [
@@ -105,6 +115,18 @@ const variants = [
 		'openEnds',
 		{ 'Top width': 4, 'Tilt (degrees)': -10 },
 		{ 'Top width': 12, 'Tilt (degrees)': 10 },
+	],
+	[
+		'loft',
+		'squareToCircle',
+		{ 'Circle diameter': 4, 'Tilt (degrees)': -15, 'Seam twist (degrees)': 0 },
+		{ 'Circle diameter': 12, 'Tilt (degrees)': 15, 'Seam twist (degrees)': 45 },
+	],
+	[
+		'loft',
+		'reducer',
+		{ 'Neck width': 12, 'Bore diameter': 2 },
+		{ 'Neck width': 18, 'Bore diameter': 4 },
 	],
 	[
 		'text',
@@ -262,13 +284,111 @@ it.each(variants)('compiles %s#%s with defaults and range limits', (file, name, 
 		}
 	}
 	if (file === 'loft') {
-		const straight = compile(file, name, { 'Top width': 10, 'Tilt (degrees)': 0 })
-		if (name === 'default') expect(straight.analyze().volume).toBeCloseTo(400)
-		else {
-			// Each of the two end squares has four unpaired edges.
-			for (const z of [0, 4]) {
-				const ring = straight.vectors.filter((v) => v.z === z)
-				expect(ring).toHaveLength(4)
+		if (name === 'default' || name === 'openEnds') {
+			const straight = compile(file, name, { 'Top width': 10, 'Tilt (degrees)': 0 })
+			if (name === 'default') expect(straight.analyze().volume).toBeCloseTo(400)
+			else {
+				// Each of the two end squares has four unpaired edges.
+				for (const z of [0, 4]) {
+					const ring = straight.vectors.filter((v) => v.z === z)
+					expect(ring).toHaveLength(4)
+				}
+			}
+		}
+		if (name === 'squareToCircle') {
+			const twisted = compile(file, name, { 'Seam twist (degrees)': 45 })
+			expect(Math.abs(twisted.analyze().volume - standard.analyze().volume)).toBeGreaterThan(10)
+			for (const [mesh, diameter, tilt, twist] of [
+				[standard, 8, 12, 0],
+				[low, 4, -15, 0],
+				[high, 12, 15, 45],
+			] as const) {
+				const radius = diameter / 2
+				const angle = (tilt * Math.PI) / 180
+				const b = bounds(mesh)
+				expect(b.maxX - b.minX).toBeCloseTo(Math.max(10, diameter), 2)
+				expect(b.maxY - b.minY).toBeCloseTo(Math.max(10, diameter * Math.cos(angle)), 2)
+				expect(b.minZ).toBeCloseTo(0, 2)
+				expect(b.maxZ).toBeCloseTo(6 + radius * Math.abs(Math.sin(angle)), 2)
+				// All 32 circle vertices stay in the mesh and each square corner
+				// is joined by an edge to its anchored circle vertex.
+				const corners: [number, number][] = [
+					[-5, -5],
+					[5, -5],
+					[5, 5],
+					[-5, 5],
+				]
+				const offset = Math.round((twist / 360) * 32)
+				for (const [corner, [x, y]] of corners.entries()) {
+					const anchor = (20 + offset + corner * 8) % 32
+					const local = (2 * Math.PI * anchor) / 32
+					const lx = radius * Math.cos(local)
+					const ly = radius * Math.sin(local)
+					const cornerIndex = findVertex(mesh, v3(x, y, 0))
+					const anchorIndex = findVertex(
+						mesh,
+						v3(lx, ly * Math.cos(angle), 6 + ly * Math.sin(angle))
+					)
+					expect(cornerIndex).toBeGreaterThanOrEqual(0)
+					expect(anchorIndex).toBeGreaterThanOrEqual(0)
+					expect(hasEdge(mesh, cornerIndex, anchorIndex)).toBe(true)
+					// The arc midpoint on either side is shared with the neighboring corner.
+					for (const delta of [-4, 4]) {
+						const midpoint = (2 * Math.PI * (anchor + delta)) / 32
+						const mx = radius * Math.cos(midpoint)
+						const my = radius * Math.sin(midpoint)
+						const midpointIndex = findVertex(
+							mesh,
+							v3(mx, my * Math.cos(angle), 6 + my * Math.sin(angle))
+						)
+						expect(midpointIndex).toBeGreaterThanOrEqual(0)
+						expect(hasEdge(mesh, cornerIndex, midpointIndex)).toBe(true)
+					}
+				}
+				for (let i = 0; i < 32; i++) {
+					const a = (2 * Math.PI * i) / 32
+					const lx = radius * Math.cos(a)
+					const ly = radius * Math.sin(a)
+					expect(
+						findVertex(mesh, v3(lx, ly * Math.cos(angle), 6 + ly * Math.sin(angle)))
+					).toBeGreaterThanOrEqual(0)
+				}
+			}
+		}
+		if (name === 'reducer') {
+			for (const [mesh, neck, diameter] of [
+				[standard, 14, 4],
+				[low, 12, 2],
+				[high, 18, 4],
+			] as const) {
+				const b = bounds(mesh)
+				expect(b.maxX - b.minX).toBeCloseTo(20, 2)
+				expect(b.maxY - b.minY).toBeCloseTo(20, 2)
+				expect(b.minZ).toBeCloseTo(0, 2)
+				expect(b.maxZ).toBeCloseTo(6, 2)
+				// Two square frustums (side widths 20, mid, neck) minus both
+				// 16-gon bores through the full 6 mm height.
+				const mid = (20 + neck) / 2
+				const outer = 400 + 20 * mid + mid * mid + (mid * mid + mid * neck + neck * neck)
+				const large = diameter / 2
+				const small = large * 0.6
+				const bore = 8 * Math.sin(Math.PI / 8) * (large * large + small * small)
+				expect(mesh.analyze().volume).toBeCloseTo(outer - bore * 6, 0)
+				// One closed solid with two through bores has genus 2.
+				expect(mesh.vectors.length - mesh.faces.length / 2).toBe(-2)
+				// Each bore keeps its id across the swapped middle section, so
+				// each bottom bore vertex joins its own middle vertex.
+				const midOffset = mid / 4
+				for (const [x0, x1] of [
+					[-5 + large, -midOffset + large],
+					[5 + small, midOffset + small],
+				] as const) {
+					const from = findVertex(mesh, v3(x0, 0, 0))
+					const to = findVertex(mesh, v3(x1, 0, 3))
+					expect(from).toBeGreaterThanOrEqual(0)
+					expect(to).toBeGreaterThanOrEqual(0)
+					expect(hasEdge(mesh, from, to)).toBe(true)
+				}
 			}
 		}
 	}

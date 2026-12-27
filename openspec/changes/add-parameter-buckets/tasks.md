@@ -17,3 +17,7 @@
 
 - [ ] 3.1 Document defaults, failure behavior and a runnable example for shared labels and nested function arguments. Update docs/missing.md.
 - [ ] 3.2 Run npm run check:type, npm test and npm run test:integration. Exercise the public workflow in src/vite/paramMetadata.ts, src/core/types/parameters.ts, CLI compiler and coat-rack example and record results.
+
+## 4. Demo
+
+- [ ] 4.1 Implement and verify the demo for this change as specified in the [demo backlog](../../demos.md). Remove its entry once the demo and checks pass.

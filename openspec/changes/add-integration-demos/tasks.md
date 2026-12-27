@@ -17,3 +17,7 @@
 - [ ] 3.1 Compile every part at defaults and valid parameter limits. Test viewer edits and compare alternate configurations with CLI dimensions, volume and export placements. Confirm pose edits leave print coordinates unchanged.
 - [ ] 3.2 Run the paired rack benchmark in docs/benchmarks.md, record distributions and resolve regressions before acceptance.
 - [ ] 3.3 Run type checks, integration and browser tests. Document runnable commands, controls and configuration paths and link the examples from openspec/demos.md.
+
+## 4. Demo
+
+- [ ] 4.1 Implement and verify the demo for this change as specified in the [demo backlog](../../demos.md). Remove its entry once the demo and checks pass.

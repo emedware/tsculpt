@@ -14,3 +14,7 @@
 - [ ] 2.2 Publish a runnable example for a multi-hole mounting plate in docs/geometry-model.md. Exercise blind sockets and rod preview in a coat-rack integration fixture without manual triangle loops.
 - [ ] 2.3 Extend npm run benchmark with paired direct and public versions at equal sampling. Check dimensions, area or volume, winding, boundary and non-manifold counts before timing. Record triangle counts and Boolean calls.
 - [ ] 2.4 Compare cold builds and warmed parameter edits against the direct fixture under the parity protocol in docs/benchmarks.md (Parity protocol). Profile and resolve regressions before acceptance. Run npm test, npm run check:type and npm run test:integration.
+
+## 3. Demo
+
+- [ ] 3.1 Implement and verify the demo for this change as specified in the [demo backlog](../../demos.md). Remove its entry once the demo and checks pass.

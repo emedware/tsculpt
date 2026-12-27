@@ -1,4 +1,3 @@
-22. extend-solid-loft-correspondence
 23. extend-solid-fillet-selection
 24. add-hole-features
 25. add-parameter-buckets

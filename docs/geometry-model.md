@@ -48,7 +48,9 @@ No operation re-evaluates the curve or primitive that produced an operand. Addit
 
 ### Solid loft
 
-`loftSolid(sections, options?)` (also `loftSolidBase` for the direct form) builds a closed, outward-oriented solid through an ordered list of placed 2D profiles. Each section is `{ contour, origin, xAxis, yAxis }` and places its contour in 3D by `origin + u·xAxis + v·yAxis`, so a section can be tapered, shifted or tilted independently. Correspondence is positional: vertex `i` of section `k` joins vertex `i` of section `k+1`, so authors must match starting vertices. The first section is capped with `cw` triangulation and the last with `ccw` (the `extrude()` convention); `caps: false` leaves both ends open. Every section must hold a single outer polygon with no holes, all sections must share the same vertex count and consistent winding (consistently clockwise sections are accepted and flipped outward; mixing directions is rejected), frames must be finite with non-zero, non-parallel axes, and consecutive sections must not coincide — violations throw descriptive errors and produce no geometry. The built mesh must analyze as `printable` when capped; with `caps: false` it must still be manifold, consistently oriented and non-degenerate, with side faces pointing outward relative to the section order. Sections that cross or twist through each other produce a self-intersecting (but closed) mesh and are not detected; holes, resampling and correspondence matching are not supported. For example, lofting two 10×10 squares 4 apart — origins `(0, 0, 0)` and `(0, 0, 4)` with identity `xAxis`/`yAxis` — gives a printable box of volume 400 spanning `z ∈ [0, 4]`.
+`loftSolid(sections, options?)` (also `loftSolidBase` for the direct form) builds a closed, outward-oriented solid through an ordered list of placed 2D profiles. Each section is `{ contour, origin, xAxis, yAxis }` and places its contour in 3D by `origin + u·xAxis + v·yAxis`, so a section can be tapered, shifted or tilted independently. Correspondence is automatic by default: equal vertex counts pair by index, while unequal counts are matched by a deterministic nearest seam in section coordinates (index tie-breaks) followed by a linear merge of edge midpoints on the normalized perimeter — one ring advances per triangle, both for a quad — so every source boundary vertex is kept and repeated evaluations choose identical seams. Force the behaviour with `correspondence: 'index'` (strict: unequal counts are rejected) or `correspondence: 'auto'`, and pin explicit paired vertices with seam anchors, e.g. `anchors: [{ a: 0, b: 3 }]` (vertex `a` of the lower section paired with vertex `b` of the upper; anchors split the rings into spans and must keep the same order around both rings). The first section is capped facing against the section order and the last along it (the `extrude()` convention, via perforated-cap triangulation); `caps: false` leaves both ends open. Every section must hold a single outer polygon and consistent winding (consistently clockwise sections are accepted and flipped outward; mixing directions is rejected), frames must be finite with non-zero, non-parallel axes, and consecutive sections must not coincide — violations throw descriptive errors naming the offending section, hole or anchor and produce no geometry. Missing or changed hole ids, crossed anchors and intersecting strips are rejected the same way. The built mesh must analyze as `printable` when capped; with `caps: false` it must still be manifold, consistently oriented and non-degenerate, with side faces pointing outward relative to the section order. For example, lofting two 10×10 squares 4 apart — origins `(0, 0, 0)` and `(0, 0, 4)` with identity `xAxis`/`yAxis` — gives a printable box of volume 400 spanning `z ∈ [0, 4]`.
+
+Through holes persist by stable id: pass `holes: [{ id, polygon }]` on each section (loops in section coordinates), or carry the holes in the contour shape with `holeIds` parallel to the shape holes. Every section must carry the same set of hole ids; inner walls are reversed relative to the outer wall and the caps are triangulated around the holes, so the passages stay open. Holes are matched by id, never by list position.
 
 ```ts
 const mesh = loftSolid([
@@ -56,6 +58,28 @@ const mesh = loftSolid([
   { contour: rect({ size: 10 }), origin: v3(0, 0, 4), xAxis: v3(1, 0, 0), yAxis: v3(0, 1, 0) },
 ])
 ```
+
+Two-channel duct reducer — a wide square pad tapering to a smaller, shifted octagonal neck while two bores run through (the second section lists its bores in swapped order, matched by id):
+
+```ts
+const bore = (cx, size) => [v2(cx - size / 2, -size / 2), v2(cx + size / 2, -size / 2), v2(cx + size / 2, size / 2), v2(cx - size / 2, size / 2)]
+const ductSection = (contour, z, flip) => ({
+  contour,
+  origin: v3(0, 0, z),
+  xAxis: v3(1, 0, 0),
+  yAxis: v3(0, 1, 0),
+  holes: flip
+    ? [{ id: 'bore-b', polygon: bore(3, 3) }, { id: 'bore-a', polygon: bore(-3, 2) }]
+    : [{ id: 'bore-a', polygon: bore(-4, 2) }, { id: 'bore-b', polygon: bore(4, 3) }],
+})
+const duct = loftSolid([
+  ductSection(rect({ size: 20 }), 0, false),
+  ductSection(rect({ size: 16 }), 3, true),
+  ductSection(regularPolygon({ sides: 8, radius: 7 }), 6, true),
+])
+```
+
+This is a computed value (resolve it with `.compute()` or use it in a sculpt expression); `loftSolidBase` is the direct, awaited form of the same call.
 
 ### Planar face with holes
 

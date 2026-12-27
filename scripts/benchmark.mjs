@@ -66,6 +66,8 @@ const FIXTURE_IDS = [
 	'angled-brackets-frame',
 	'planar-face-direct',
 	'planar-face-public',
+	'solid-loft-duct-direct',
+	'solid-loft-duct-public',
 ]
 // Per-fixture backend labels: the reference hub (original ID) and the
 // four-cylinder control run the real ts-csg WASM backend; the direct hub
@@ -78,6 +80,8 @@ const EXPECTED_BACKENDS = {
 	'angled-brackets-frame': 'Mesh',
 	'planar-face-direct': 'Mesh',
 	'planar-face-public': 'Mesh',
+	'solid-loft-duct-direct': 'Mesh',
+	'solid-loft-duct-public': 'Mesh',
 }
 const isWindows = process.platform === 'win32'
 // npm is a .cmd shim on Windows, which Node cannot exec without a shell.

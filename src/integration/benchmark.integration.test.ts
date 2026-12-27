@@ -11,11 +11,14 @@ import { planarFaceBase } from '../core/planar-face'
 import {
 	box as publicBox,
 	frame as publicFrame,
+	loftSolid as publicLoftSolid,
 	planarFace as publicPlanarFace,
 } from '../core/public'
 import type { AMesh } from '../core/types'
+import { v2 } from '../core/types/builders'
 import { v3 } from '../core/types/builders'
 import { Matrix4, Vector3 } from '../core/types/bunches'
+import { Contour, Polygon } from '../core/types/contour'
 import { Mesh } from '../core/types/mesh'
 import {
 	coatRackBlindStops,
@@ -589,6 +592,195 @@ async function runPerforatedPanel(buildOneStep: PanelBuilder, label: string): Pr
 	return { stagesMs: stages, totalMs: Object.values(stages).reduce((a, b) => a + b, 0), geometry }
 }
 
+// --- Fixtures: two-channel duct reducer (direct vs public loftSolid) --------
+// Outer square (sampled at 8 boundary points) tapers 20 -> 16 -> 12 while two
+// square bores persist by id; the public build lists the bores in swapped
+// order on later sections. Each sample runs the hole-size sequence
+// [0.8, 1, 1.2]; the final step is measured and cross-compared.
+
+const DUCT_STEPS = [0.8, 1.0, 1.2] as const
+type Pt2 = { x: number; y: number }
+const ductOuter = (half: number): Pt2[] => [
+	{ x: -half, y: -half },
+	{ x: 0, y: -half },
+	{ x: half, y: -half },
+	{ x: half, y: 0 },
+	{ x: half, y: half },
+	{ x: 0, y: half },
+	{ x: -half, y: half },
+	{ x: -half, y: 0 },
+]
+const ductHole = (cx: number, size: number): Pt2[] => [
+	{ x: cx - size / 2, y: -size / 2 },
+	{ x: cx + size / 2, y: -size / 2 },
+	{ x: cx + size / 2, y: size / 2 },
+	{ x: cx - size / 2, y: size / 2 },
+]
+interface DuctSectionSpec {
+	z: number
+	outer: Pt2[]
+	a: Pt2[]
+	b: Pt2[]
+}
+const ductSpecs = (step: number): DuctSectionSpec[] => [
+	{ z: 0, outer: ductOuter(10), a: ductHole(-5, 2 * step), b: ductHole(5, 3 * step) },
+	{ z: 3, outer: ductOuter(8), a: ductHole(-4, 2 * step), b: ductHole(4, 3 * step) },
+	{ z: 6, outer: ductOuter(6), a: ductHole(-3, 2 * step), b: ductHole(3, 3 * step) },
+]
+const polyArea = (pts: readonly Pt2[]): number => {
+	let twice = 0
+	for (let i = 0; i < pts.length; i++) {
+		const p = pts[i]
+		const q = pts[(i + 1) % pts.length]
+		twice += p.x * q.y - q.x * p.y
+	}
+	return Math.abs(twice) / 2
+}
+const ductExpectedVolume = (step: number): number => {
+	const specs = ductSpecs(step)
+	let volume = 0
+	for (let s = 0; s + 1 < specs.length; s++) {
+		const h = specs[s + 1].z - specs[s].z
+		for (const key of ['outer', 'a', 'b'] as const) {
+			const a1 = polyArea(specs[s][key])
+			const a2 = polyArea(specs[s + 1][key])
+			const slab = (h / 3) * (a1 + a2 + Math.sqrt(a1 * a2))
+			volume += key === 'outer' ? slab : -slab
+		}
+	}
+	return volume
+}
+const ductContour = (pts: readonly Pt2[]) =>
+	Contour.from(new Polygon(...pts.map((p) => v2(p.x, p.y))))
+
+async function publicDuct(step: number): Promise<AMesh> {
+	const specs = ductSpecs(step)
+	const sections = specs.map((spec, i) => ({
+		contour: ductContour(spec.outer),
+		origin: v3(0, 0, spec.z),
+		xAxis: v3(1, 0, 0),
+		yAxis: v3(0, 1, 0),
+		holes:
+			i === 0
+				? [
+						{ id: 'bore-a', polygon: spec.a },
+						{ id: 'bore-b', polygon: spec.b },
+					]
+				: [
+						{ id: 'bore-b', polygon: spec.b },
+						{ id: 'bore-a', polygon: spec.a },
+					],
+	}))
+	return (await publicLoftSolid(sections).compute()) as AMesh
+}
+
+async function directDuct(step: number): Promise<AMesh> {
+	const specs = ductSpecs(step)
+	const vectors: Vector3[] = []
+	const faces: [number, number, number][] = []
+	const sectionOf = specs.map((spec) => {
+		const placed = (pts: readonly Pt2[]) => pts.map((p) => v3(p.x, p.y, spec.z))
+		const outer = placed(spec.outer)
+		const a = placed(spec.a)
+		const b = placed(spec.b)
+		const entry = { outer, a, b, offset: vectors.length }
+		vectors.push(...outer, ...a, ...b)
+		return entry
+	})
+	// Side walls by hand-built index strips (outer outward, bores reversed).
+	const ringOffsets = sectionOf.map((s) => ({
+		outer: s.offset,
+		a: s.offset + s.outer.length,
+		b: s.offset + s.outer.length + s.a.length,
+	}))
+	const quad = (loBase: number, hiBase: number, n: number, flip: boolean) => {
+		for (let j = 0; j < n; j++) {
+			const a0 = loBase + j
+			const a1 = loBase + ((j + 1) % n)
+			const b0 = hiBase + j
+			const b1 = hiBase + ((j + 1) % n)
+			if (flip) faces.push([a0, b0, a1], [a1, b0, b1])
+			else faces.push([a0, a1, b0], [a1, b1, b0])
+		}
+	}
+	for (let s = 0; s + 1 < specs.length; s++) {
+		quad(ringOffsets[s].outer, ringOffsets[s + 1].outer, specs[s].outer.length, false)
+		quad(ringOffsets[s].a, ringOffsets[s + 1].a, specs[s].a.length, true)
+		quad(ringOffsets[s].b, ringOffsets[s + 1].b, specs[s].b.length, true)
+	}
+	for (const [idx, flipCap] of [
+		[0, true],
+		[specs.length - 1, false],
+	] as const) {
+		const s = sectionOf[idx]
+		const cap = await planarFaceBase({ outer: s.outer, holes: [s.a, s.b] })
+		for (const f of cap.faces) {
+			const tri: [number, number, number] = [f[0] + s.offset, f[1] + s.offset, f[2] + s.offset]
+			faces.push(flipCap ? [tri[0], tri[2], tri[1]] : tri)
+		}
+	}
+	return Mesh.preservingTopology(faces, vectors)
+}
+
+const ductComparatorCache = new Map<string, AMesh>()
+async function ductComparator(label: string): Promise<AMesh> {
+	const counterpart = label.includes('public') ? 'solid-loft-duct-direct' : 'solid-loft-duct-public'
+	const key = `${counterpart}@${DUCT_STEPS[DUCT_STEPS.length - 1]}`
+	let mesh = ductComparatorCache.get(key)
+	if (!mesh) {
+		const step = DUCT_STEPS[DUCT_STEPS.length - 1]
+		mesh = counterpart.includes('public') ? await publicDuct(step) : await directDuct(step)
+		ductComparatorCache.set(key, mesh)
+	}
+	return mesh
+}
+
+async function runDuctReducer(
+	build: (step: number) => Promise<AMesh>,
+	label: string
+): Promise<Sample> {
+	const stages: StageMap = {}
+	const booleanBefore = booleanCallsNow()
+	const mesh = await timed(stages, 'computeMs', async () => {
+		let last: AMesh | undefined
+		for (const step of DUCT_STEPS) last = await build(step)
+		return last as AMesh
+	})
+	const measuredBooleanCalls = booleanCallsNow() - booleanBefore
+	await timed(stages, 'packMs', () => packStage(mesh))
+	const finalStep = DUCT_STEPS[DUCT_STEPS.length - 1]
+	const geometry = await timed(stages, 'analyzeMs', () =>
+		metrics(mesh, ductExpectedVolume(finalStep))
+	)
+	geometry.booleanCalls = measuredBooleanCalls
+	const stats = analyzeGeometry(mesh)
+	expect(geometry.backend, `${label} backend`).toBe('Mesh')
+	expect(measuredBooleanCalls, `${label} measured Boolean calls`).toBe(0)
+	expect(stats.boundaryEdges, `${label} boundary edges`).toBe(0)
+	expect(stats.nonManifoldEdges, `${label} non-manifold edges`).toBe(0)
+	expect(stats.printability, `${label} printability`).toBe('printable')
+	expect(
+		Math.abs(stats.volume - ductExpectedVolume(finalStep)) / ductExpectedVolume(finalStep),
+		`${label} volume relError`
+	).toBeLessThan(1e-6)
+	const b = meshBounds(mesh)
+	expect(b.minX, `${label} minX`).toBeCloseTo(-10, 9)
+	expect(b.maxX, `${label} maxX`).toBeCloseTo(10, 9)
+	expect(b.maxZ, `${label} maxZ`).toBeCloseTo(6, 9)
+	// Cross-compare against the paired build at equal sampling (untimed).
+	const other = await ductComparator(label)
+	const otherStats = analyzeGeometry(other)
+	expect(
+		Math.abs(otherStats.volume - stats.volume) / stats.volume,
+		`${label} cross-compare volume`
+	).toBeLessThan(1e-6)
+	expect(other.faces.length, `${label} cross-compare triangles`).toBe(mesh.faces.length)
+	const ob = meshBounds(other)
+	for (const key of ['minX', 'maxX', 'minY', 'maxY', 'minZ', 'maxZ'] as const)
+		expect(Math.abs(b[key] - ob[key]), `${label} cross-compare bounds ${key}`).toBeLessThan(1e-6)
+	return { stagesMs: stages, totalMs: Object.values(stages).reduce((a, b) => a + b, 0), geometry }
+}
+
 async function benchmarkFixture(
 	id: string,
 	description: string,
@@ -696,6 +888,22 @@ const ALL_FIXTURES: {
 		parameters: { tiltSteps: PANEL_TILT_STEPS },
 		expectedBackend: 'Mesh',
 		run: () => runPerforatedPanel(publicPerforatedPanel, 'planar-face-public'),
+	},
+	{
+		id: 'solid-loft-duct-direct',
+		description:
+			'Direct two-channel duct reducer: hand-built index strips for the tapered outer wall and the two reversed bore walls (8-point outer, 4-point bores at equal sampling), perforated caps via planarFaceBase; each sample runs the hole-size sequence [0.8, 1, 1.2] and the final step is measured and cross-compared untimed against the public loftSolid build. Boolean calls are measured counter deltas, expected 0. Paired with solid-loft-duct-public.',
+		parameters: { holeSizeSteps: DUCT_STEPS },
+		expectedBackend: 'Mesh',
+		run: () => runDuctReducer(directDuct, 'solid-loft-duct-direct'),
+	},
+	{
+		id: 'solid-loft-duct-public',
+		description:
+			'Public two-channel duct reducer: the same sections through loftSolid with persistent bore ids (listed in swapped order on later sections); each sample runs the hole-size sequence [0.8, 1, 1.2] and the final step is measured and cross-compared untimed against the direct build. Boolean calls are measured counter deltas, expected 0. Paired with solid-loft-duct-direct.',
+		parameters: { holeSizeSteps: DUCT_STEPS },
+		expectedBackend: 'Mesh',
+		run: () => runDuctReducer(publicDuct, 'solid-loft-duct-public'),
 	},
 ]
 

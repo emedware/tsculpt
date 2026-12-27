@@ -78,7 +78,16 @@ export {
 	type MeshSubdivisionOptions,
 } from './mesh-subdivision-decimation'
 export { projectMesh, thickenMesh } from './mesh-projection-thickening'
-export { loftSolidBase, type LoftSection, type LoftSolidOptions } from './solid-loft'
+export {
+	loftSolidBase,
+	type LoftAnchor,
+	type LoftCorrespondence,
+	type LoftHole,
+	type LoftHoleInput,
+	type LoftSeamAnchor,
+	type LoftSection,
+	type LoftSolidOptions,
+} from './solid-loft'
 export {
 	planarFaceBase,
 	type PlanarFaceOptions,

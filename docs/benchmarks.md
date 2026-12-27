@@ -87,6 +87,22 @@ runs all fixtures in one process (diagnostic mode only).
   boundary is 8 edges). Cold/warmed samples follow the parity protocol
   below.
 
+- **`solid-loft-duct-direct`** / **`solid-loft-duct-public`** — a paired
+  direct/public fixture (`extend-solid-loft-correspondence`): each sample runs
+  the hole-size sequence `[0.8, 1, 1.2]` for a two-channel duct reducer (outer
+  square tapering 20 → 16 → 12 sampled at 8 boundary points, two persistent
+  square bores). The direct version hand-builds index strips (outer outward,
+  bores reversed) and perforated caps via `planarFaceBase`; the public version
+  builds the same sections through computed `loftSolid` with bore ids listed
+  in swapped order on later sections, at equal sampling. Before timing is
+  interpreted, each build must pass the dimensions/volume (analytic frustum
+  volume net of both bores), winding (`printable`), boundary (0) and
+  non-manifold (0) gates, and is cross-compared (untimed, cached) against the
+  paired build's volume, bounds and triangle count. The report records
+  triangle counts and `booleanCalls` as the *measured* delta of the
+  Boolean-subtraction counters, expected 0 for both. Cold/warmed samples
+  follow the parity protocol below.
+
 For each fixture the report separates **cold** samples (first run in that
 fixture's own benchmark process, DI/WASM init still in flight) from
 **warmed** repeats, and breaks each

@@ -47,7 +47,13 @@ import {
 	square as squareBase,
 	star as starBase,
 } from './shapes'
-import { type LoftSection, type LoftSolidOptions, loftSolidBase } from './solid-loft'
+import {
+	type LoftAnchor,
+	type LoftHoleInput,
+	type LoftSection,
+	type LoftSolidOptions,
+	loftSolidBase,
+} from './solid-loft'
 import { textContourBase } from './text'
 import type { ContourBase, MeshBase } from './types'
 
@@ -204,24 +210,174 @@ export function planarFace(
 	) as Computed<MeshBase>
 }
 
-type ComputableLoftSection = Omit<LoftSection, 'contour'> & { contour: Computable<ContourBase> }
+/** A hole whose loop (or whole entry) may be computed. */
+export interface ComputableLoftHoleInput {
+	id: string
+	polygon?: Computable<NonNullable<LoftHoleInput['polygon']>>
+	contour?: Computable<ContourBase>
+	points?: Computable<NonNullable<LoftHoleInput['points']>>
+	ring?: Computable<NonNullable<LoftHoleInput['ring']>>
+}
 
-/** Computed `loftSolid`: section contours (nested in the section objects) and options may be computed. */
+export type ComputableLoftSection = Omit<
+	LoftSection,
+	'contour' | 'origin' | 'xAxis' | 'yAxis' | 'holes' | 'holeIds'
+> & {
+	contour: Computable<ContourBase>
+	origin: Computable<LoftSection['origin']>
+	xAxis: Computable<LoftSection['xAxis']>
+	yAxis: Computable<LoftSection['yAxis']>
+	holes?:
+		| Computable<readonly LoftHoleInput[]>
+		| readonly (ComputableLoftHoleInput | Computable<LoftHoleInput>)[]
+	holeIds?: Computable<readonly string[]> | readonly Computable<string>[]
+}
+
+/** `loftSolid` options whose fields may themselves be computed. */
+export interface ComputableLoftSolidOptions {
+	caps?: Computable<boolean>
+	correspondence?: Computable<LoftSolidOptions['correspondence']>
+	mode?: Computable<LoftSolidOptions['mode']>
+	matching?: Computable<LoftSolidOptions['matching']>
+	anchors?: Computable<readonly LoftAnchor[]> | readonly Computable<LoftAnchor>[]
+	seamAnchors?: Computable<readonly LoftAnchor[]> | readonly Computable<LoftAnchor>[]
+}
+
+const isComputableValue = (v: unknown): boolean => isComputation(v) || isPromiseLike(v)
+
+/**
+ * Computed `loftSolid`: the whole options object or any of its fields
+ * (`caps`, `correspondence`, `anchors`, …), each section's contour and
+ * frame fields, and each section's `holes`/`holeIds` (whole list, single
+ * hole, hole loop, or single id) may be computed; they resolve with the
+ * same semantics as concrete `loftSolidBase` inputs.
+ */
 export function loftSolid(
 	sections: readonly ComputableLoftSection[],
-	options: Computable<LoftSolidOptions> = {}
+	options: Computable<LoftSolidOptions> | ComputableLoftSolidOptions = {}
 ): Computed<MeshBase> {
-	const contours = sections.map((s) => s?.contour)
+	if (!Array.isArray(sections))
+		throw new Error('loftSolid: sections must be an array of loft sections')
+	const optionsIsComputed = isComputableValue(options)
+	const optFields = optionsIsComputed ? null : (options as ComputableLoftSolidOptions)
+
+	// Collect dependencies in a fixed traversal order; the resolver below
+	// walks the same order with a cursor over the resolved values.
+	const deps: unknown[] = []
+	const pushValue = (v: unknown) => {
+		deps.push(v)
+	}
+	for (const s of sections) {
+		pushValue(s?.contour)
+		pushValue(s?.origin)
+		pushValue(s?.xAxis)
+		pushValue(s?.yAxis)
+		const holes = s?.holes
+		if (holes !== undefined && !isComputableValue(holes)) {
+			if (!Array.isArray(holes))
+				throw new Error('loftSolid: section holes must be an array of identified holes')
+			for (const hole of holes) {
+				if (isComputableValue(hole)) pushValue(hole)
+				else if (hole && typeof hole === 'object') {
+					const h = hole as ComputableLoftHoleInput
+					for (const key of ['polygon', 'contour', 'points', 'ring'] as const)
+						if (isComputableValue(h[key])) pushValue(h[key])
+				}
+			}
+		} else if (holes !== undefined) pushValue(holes)
+		const holeIds = s?.holeIds
+		if (holeIds !== undefined && !isComputableValue(holeIds) && Array.isArray(holeIds)) {
+			for (const id of holeIds) if (isComputableValue(id)) pushValue(id)
+		} else if (holeIds !== undefined) pushValue(holeIds)
+	}
+	if (optionsIsComputed) {
+		pushValue(options)
+	} else if (optFields) {
+		for (const key of ['caps', 'correspondence', 'mode', 'matching'] as const)
+			if (isComputableValue(optFields[key])) pushValue(optFields[key])
+		for (const key of ['anchors', 'seamAnchors'] as const) {
+			const v = optFields[key]
+			if (v === undefined) continue
+			if (isComputableValue(v) || !Array.isArray(v)) pushValue(v)
+			else for (const a of v) if (isComputableValue(a)) pushValue(a)
+		}
+	}
+
 	return computedRegistry.wrap(
 		createDerivedComputation(
-			[...contours, options],
+			deps,
 			(resolved) => {
-				const resolvedOptions = resolved[resolved.length - 1] as LoftSolidOptions
-				const resolvedSections = sections.map((s, i) => ({
-					...s,
-					contour: resolved[i] as ContourBase,
-				})) as LoftSection[]
-				return loftSolidBase(resolvedSections, resolvedOptions)
+				let cur = 0
+				// Contour/frame deps are always pushed; every other dep is
+				// pushed only when its raw value is computable.
+				const take = (raw: unknown, always = false): unknown =>
+					always || isComputableValue(raw) ? resolved[cur++] : raw
+				const resolvedSections = sections.map((s) => {
+					const contour = take(s?.contour, true) as ContourBase
+					const origin = take(s?.origin, true) as LoftSection['origin']
+					const xAxis = take(s?.xAxis, true) as LoftSection['xAxis']
+					const yAxis = take(s?.yAxis, true) as LoftSection['yAxis']
+					let holes: LoftHoleInput[] | undefined
+					const rawHoles = s?.holes
+					if (rawHoles !== undefined) {
+						if (isComputableValue(rawHoles)) {
+							holes = take(rawHoles) as LoftHoleInput[]
+						} else {
+							holes = (rawHoles as readonly unknown[]).map((hole) => {
+								if (isComputableValue(hole)) return take(hole) as LoftHoleInput
+								const h = hole as ComputableLoftHoleInput
+								const out: LoftHoleInput = { id: h.id }
+								for (const key of ['polygon', 'contour', 'points', 'ring'] as const) {
+									if (h[key] !== undefined) {
+										;(out as unknown as Record<string, unknown>)[key] = take(h[key])
+									}
+								}
+								return out
+							})
+						}
+					}
+					let holeIds: string[] | undefined
+					const rawIds = s?.holeIds
+					if (rawIds !== undefined) {
+						if (isComputableValue(rawIds) || !Array.isArray(rawIds)) {
+							holeIds = take(rawIds) as string[]
+						} else {
+							holeIds = rawIds.map((id) => take(id) as string)
+						}
+					}
+					return {
+						...(s as object),
+						contour,
+						origin,
+						xAxis,
+						yAxis,
+						...(holes === undefined ? {} : { holes }),
+						...(holeIds === undefined ? {} : { holeIds }),
+					} as LoftSection
+				})
+				let resolvedOptions: LoftSolidOptions
+				if (optionsIsComputed) {
+					resolvedOptions = take(options) as LoftSolidOptions
+				} else {
+					const opts: LoftSolidOptions = {}
+					const o = (optFields ?? {}) as ComputableLoftSolidOptions
+					for (const key of ['caps', 'correspondence', 'mode', 'matching'] as const) {
+						if (o[key] !== undefined) {
+							;(opts as unknown as Record<string, unknown>)[key] = take(o[key])
+						}
+					}
+					for (const key of ['anchors', 'seamAnchors'] as const) {
+						const v = o[key]
+						if (v === undefined) continue
+						if (isComputableValue(v) || !Array.isArray(v)) {
+							;(opts as unknown as Record<string, unknown>)[key] = take(v)
+						} else {
+							;(opts as unknown as Record<string, unknown>)[key] = v.map((a) => take(a))
+						}
+					}
+					resolvedOptions = opts
+				}
+				return loftSolidBase(resolvedSections, resolvedOptions ?? {})
 			},
 			{ previewEligible: true }
 		)

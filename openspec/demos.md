@@ -19,7 +19,6 @@ The [feature demo specification](specs/feature-demos/spec.md) records shipped fe
 
 | Demo artifact | OpenSpec change | What to demonstrate and verify |
 |---|---|---|
-| `features/loft.sculpt.ts` | `extend-solid-loft-correspondence` | Transition a square into a tilted circle with seam anchors and maintain two identified bores through a reducer. |
 | `features/fillet-chamfer.sculpt.ts` | `extend-solid-fillet-selection` | Select one cylinder rim and a recessed edge. Keep unselected edges sharp. |
 | `features/holes.sculpt.ts` | `add-hole-features` | Compare blind, tapered, through, countersunk and counterbored cuts on one plate, including a batch. |
 | `parameters/shared-parameters.sculpt.ts` | `add-parameter-buckets` | Change one labeled diameter across pin and socket exports with different nested groups and local names. |

@@ -90,3 +90,33 @@ for (const file of ['frames', 'perforated-panel']) {
 		await expect(dimensions).not.toHaveText(before)
 	})
 }
+
+for (const [variant, control, closed] of [
+	['squareToCircle', 'Seam twist (degrees)', false],
+	['reducer', 'Neck width', true],
+] as const) {
+	test(`features/loft#${variant} supports edits`, async ({ page }) => {
+		await page.goto(`/module/features/loft#${variant}`)
+		await expect(page.locator('canvas')).toBeVisible()
+		const table = page.locator('.statistics-table')
+		if (!(await table.isVisible())) await page.getByText('Status', { exact: true }).click()
+		const stat = (name: string) => table.getByText(name, { exact: true }).locator('xpath=../td')
+		const metric = stat('volume')
+		await expect(metric).toHaveText(/\d/)
+		if (closed) {
+			await expect(stat('watertight')).toContainText('Yes')
+			// One closed solid with two through bores has genus 2.
+			const vertices = Number(await stat('vertices').innerText())
+			const faces = Number(await stat('faces').innerText())
+			expect(vertices - faces / 2).toBe(-2)
+		}
+		const before = await metric.innerText()
+		await page
+			.locator('.parameter')
+			.filter({ has: page.getByText(control, { exact: true }) })
+			.getByRole('slider')
+			.press('End')
+		await expect(metric).not.toHaveText(before)
+		await expect(page.locator('canvas')).toBeVisible()
+	})
+}

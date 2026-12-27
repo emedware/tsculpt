@@ -8,7 +8,7 @@ Build closed solids through an ordered list of placed 2D profiles, connecting co
 
 ### Requirement: Solid loft through ordered sections
 
-`loftSolid(sections, options?)` SHALL return a closed, outward-oriented triangle mesh connecting the given sections in order. Each section places its 2D contour in 3D with `origin + u·xAxis + v·yAxis`, and consecutive sections SHALL connect corresponding vertex indices with side faces.
+`loftSolid(sections, options?)` SHALL return a closed, outward-oriented triangle mesh connecting the given sections in order. Each section places its 2D contour in 3D with `origin + u·xAxis + v·yAxis`, and consecutive sections SHALL connect matched boundary samples with side faces.
 
 #### Scenario: Two equal squares form a box
 
@@ -27,17 +27,19 @@ Build closed solids through an ordered list of placed 2D profiles, connecting co
 
 ### Requirement: Section correspondence and validation
 
-Sections SHALL contain one outer polygon with no holes; all sections SHALL have the same vertex count and consistent winding; vertex `i` of section `k` SHALL correspond to vertex `i` of section `k+1`. Inputs that break these rules SHALL throw a descriptive error and produce no geometry.
+loftSolid SHALL pair equal counts by index and unequal counts automatically by default, support forced automatic or strict index matching and paired seam anchors, and preserve through holes matched by stable ID. Each section SHALL have one simple outer loop and the same set of hole IDs. Computed inputs SHALL resolve with the same semantics as concrete inputs.
 
-#### Scenario: Mismatched vertex counts
+#### Scenario: Unequal tilted sections
+- **WHEN** a square transitions to a shifted 96-point circle through a tilted hexagon
+- **THEN** the capped result is printable, keeps every source boundary vertex and repeated evaluations choose identical seams
 
-- **WHEN** a 4-vertex square is lofted to a 6-vertex hexagon
-- **THEN** an error naming the vertex-count mismatch is thrown
+#### Scenario: Hollow reducer
+- **WHEN** two bores swap list order while retaining IDs across three sections
+- **THEN** each bore connects to its own ID and caps leave both passages open
 
-#### Scenario: Section with a hole
-
-- **WHEN** a section's contour contains a hole
-- **THEN** an error stating that loft sections take a single outer polygon is thrown
+#### Scenario: Invalid geometry
+- **WHEN** the caller supplies missing hole IDs, crossed anchors, intersecting strips or unequal counts in strict index mode
+- **THEN** the operation SHALL identify the offending input and return no partial geometry
 
 #### Scenario: Fewer than two sections
 

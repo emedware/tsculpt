@@ -25,6 +25,11 @@ Each demo SHALL expose labeled parameters and callable default and named geometr
 - **WHEN** a user varies the upper size and tilt in `loft.sculpt.ts`
 - **THEN** the equal-count sections connect in order, the capped variant is a closed solid and the open variant has exactly two boundary loops
 
+#### Scenario: Loft correspondence and bores
+
+- **WHEN** a user varies the diameter, tilt and seam twist in `loft.sculpt.ts`
+- **THEN** the square-to-circle export keeps every circle vertex and joins each square corner to its anchored circle vertex, and the reducer export keeps two identified bores open while the upper sections list them in swapped order
+
 #### Scenario: Text counters
 
 - **WHEN** a user extrudes BO with left, center and right alignment in `text.sculpt.ts` offline
