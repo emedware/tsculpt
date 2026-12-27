@@ -1,4 +1,5 @@
-import { lift } from './computed'
+import { computedRegistry, createDerivedComputation, lift } from './computed'
+import type { Computable, Computed } from './computed/types'
 export { Contour, Mesh } from './facades'
 import {
 	bezier as bezierBase,
@@ -33,6 +34,8 @@ import {
 	square as squareBase,
 	star as starBase,
 } from './shapes'
+import { loftSolidBase, type LoftSection, type LoftSolidOptions } from './solid-loft'
+import type { ContourBase, MeshBase } from './types'
 
 export const rect = lift(rectBase, { name: 'rect', previewEligible: true })
 export const square = lift(squareBase, { name: 'square', previewEligible: true })
@@ -68,3 +71,22 @@ export const prism = lift(prismBase, { name: 'prism', previewEligible: true })
 export const pyramid = lift(pyramidBase, { name: 'pyramid', previewEligible: true })
 export const capsule3D = lift(capsule3DBase, { name: 'capsule3D', previewEligible: true })
 export const hemisphere = lift(hemisphereBase, { name: 'hemisphere', previewEligible: true })
+type ComputableLoftSection = Omit<LoftSection, 'contour'> & { contour: Computable<ContourBase> }
+
+/** Computed `loftSolid`: section contours (nested in the section objects) and options may be computed. */
+export function loftSolid(
+	sections: readonly ComputableLoftSection[],
+	options: Computable<LoftSolidOptions> = {}
+): Computed<MeshBase> {
+	const contours = sections.map((s) => s?.contour)
+	return computedRegistry.wrap(
+		createDerivedComputation([...contours, options], (resolved) => {
+			const resolvedOptions = resolved[resolved.length - 1] as LoftSolidOptions
+			const resolvedSections = sections.map((s, i) => ({
+				...s,
+				contour: resolved[i] as ContourBase,
+			})) as LoftSection[]
+			return loftSolidBase(resolvedSections, resolvedOptions)
+		}, { previewEligible: true })
+	) as Computed<MeshBase>
+}

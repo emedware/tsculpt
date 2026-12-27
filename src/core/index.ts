@@ -18,6 +18,7 @@ export {
 	pyramid,
 	capsule3D,
 	hemisphere,
+	loftSolid,
 	rect,
 	square,
 	ellipse,
@@ -56,6 +57,7 @@ export {
 	type SolidFacetEdge,
 } from './solid-fillet-chamfer'
 export { shellMesh } from './shell'
+export { loftSolidBase, type LoftSection, type LoftSolidOptions } from './solid-loft'
 
 export * from './algorithms'
 export {

@@ -1,4 +1,3 @@
-15. add-solid-loft
 16. add-text-to-contour
 17. add-mesh-projection-and-thickening
 18. extend-mesh-repair-topology
