@@ -381,25 +381,35 @@ async function benchExtrusion() {
 	const mod = loaded.mod
 	const samplesCount = quick ? 200 : 2000
 	const square = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]]
-	// Flat inputs for extrude_wasm (same layout as ts-extrude.ts).
-	const origins = [], xs = [], ys = [], cverts = [], offsets = [], lengths = []
+	// Flat inputs for extrude_wasm (same ring layout as ts-extrude.ts).
+	const origins = [], xs = [], ys = [], cverts = []
+	const ringOffsets = [], ringLengths = [], sampleRingOffsets = [], sampleRingCounts = []
 	for (let i = 0; i < samplesCount; i++) {
 		const t = i / (samplesCount - 1)
 		origins.push(0, 0, t); xs.push(1, 0, 0); ys.push(0, 1, 0)
-		offsets.push(cverts.length / 2)
+		sampleRingOffsets.push(ringOffsets.length)
+		ringOffsets.push(cverts.length / 2)
 		for (const [x, y] of square) cverts.push(x, y)
-		lengths.push(4)
+		ringLengths.push(4)
+		sampleRingCounts.push(1)
 	}
+	// earcut(square) = [2,3,0, 2,0,1]; start cap is CW (reversed), end CCW.
+	const startCapIndices = [2, 0, 3, 2, 1, 0]
+	const endCapIndices = [2, 3, 0, 2, 0, 1]
+	const extrudeArgs = () => [
+		new Float32Array(origins), new Float32Array(xs), new Float32Array(ys),
+		new Float32Array(cverts), new Uint32Array(ringOffsets), new Uint32Array(ringLengths),
+		new Uint32Array(sampleRingOffsets), new Uint32Array(sampleRingCounts),
+		new Uint32Array(startCapIndices), new Uint32Array(endCapIndices), true,
+	]
 	const wasmSweepRaw = () => {
-		const r = mod.extrude_wasm(new Float32Array(origins), new Float32Array(xs), new Float32Array(ys),
-			new Float32Array(cverts), new Uint32Array(offsets), new Uint32Array(lengths), true)
+		const r = mod.extrude_wasm(...extrudeArgs())
 		try { return { vertices: Array.from(r.vertices), faces: Array.from(r.faces) } } finally { r.free() }
 	}
 	// Timed WASM path reads lengths only (no Array.from copy — that copy is
 	// part of the one-off equivalence extraction above, not the sweep).
 	const wasmSweep = () => {
-		const r = mod.extrude_wasm(new Float32Array(origins), new Float32Array(xs), new Float32Array(ys),
-			new Float32Array(cverts), new Uint32Array(offsets), new Uint32Array(lengths), true)
+		const r = mod.extrude_wasm(...extrudeArgs())
 		try { return r.vertices.length / 3 + r.faces.length / 3 } finally { r.free() }
 	}
 	// JS fallback geometry for this constant square profile, mirroring

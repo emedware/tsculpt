@@ -1,0 +1,31 @@
+# Spec Delta
+
+## Purpose
+
+Provide four editable files under example/features that isolate the behavior of shipped public modeling operations.
+
+## ADDED Requirements
+
+### Requirement: Interactive feature comparisons
+
+Each demo SHALL expose labeled parameters and callable default and named geometry exports, compile at defaults and valid range endpoints and update visibly in the viewer.
+
+#### Scenario: Fillet and chamfer
+
+- **WHEN** a user compares a sharp box with chamfered and filleted copies in `fillet-chamfer.sculpt.ts`
+- **THEN** zero size restores the sharp shape, increasing fillet segments refines the rounding and the narrow prism variant demonstrates clamping while remaining printable
+
+#### Scenario: Shell thickness
+
+- **WHEN** the wall control changes in `shell.sculpt.ts`
+- **THEN** the complete hollow box retains its exterior dimensions and the cutaway reveals the requested wall thickness on opposite sides
+
+#### Scenario: Loft caps and inclination
+
+- **WHEN** a user varies the upper size and tilt in `loft.sculpt.ts`
+- **THEN** the equal-count sections connect in order, the capped variant is a closed solid and the open variant has exactly two boundary loops
+
+#### Scenario: Text counters
+
+- **WHEN** a user extrudes BO with left, center and right alignment in `text.sculpt.ts` offline
+- **THEN** alignment shifts the text relative to a fixed origin without resizing it, the three counters stay open and the font license accompanies the local bytes

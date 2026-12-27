@@ -1,0 +1,53 @@
+import { expect, test } from '@playwright/test'
+
+for (const [file, control, variant, variantControl] of [
+	['fillet-chamfer', 'Edge size', 'narrow', 'Bevel'],
+	['shell', 'Wall', 'complete', 'Wall'],
+	['loft', 'Top width', 'openEnds', 'Top width'],
+	['text', 'Depth', 'letterB', 'Depth'],
+]) {
+	test(`features/${file} supports edits and export switching`, async ({ page }) => {
+		const external: string[] = []
+		await page.route('**/*', (route) => {
+			const url = new URL(route.request().url())
+			if (url.protocol.startsWith('http') && url.hostname !== 'localhost') {
+				external.push(url.href)
+				return route.abort()
+			}
+			return route.continue()
+		})
+		await page.goto('/')
+		await page.getByRole('treeitem', { name: 'features', exact: true }).getByRole('button').click()
+		await page.locator(`a[href$="module/features/${file}"]`).click()
+		await expect(page.locator('canvas')).toBeVisible()
+		const table = page.locator('.statistics-table')
+		if (!(await table.isVisible())) await page.getByText('Status', { exact: true }).click()
+		const stat = (name: string) => table.getByText(name, { exact: true }).locator('xpath=../td')
+		const metric = stat('volume')
+		await expect(metric).toHaveText(/\d/)
+		if (file === 'text') {
+			// Closed triangular mesh: V - F/2 = 2 components × 2 - 3 handles × 2.
+			await expect(stat('watertight')).toContainText('Yes')
+			const vertices = Number(await stat('vertices').innerText())
+			const faces = Number(await stat('faces').innerText())
+			expect(vertices - faces / 2).toBe(-2)
+		}
+		const before = await metric.innerText()
+		const slider = (name: string) =>
+			page
+				.locator('.parameter')
+				.filter({
+					has: page.getByText(name, { exact: true }),
+				})
+				.getByRole('slider')
+		await slider(control).press('End')
+		await expect(metric).not.toHaveText(before)
+		const dimensions = await stat('dimensions').innerText()
+		await page.goto(`/module/features/${file}#${variant}`)
+		await expect(slider(variantControl)).toBeVisible()
+		if (file === 'loft') await expect(stat('holes (boundary edges)')).toHaveText('8')
+		else await expect(stat('dimensions')).not.toHaveText(dimensions)
+		await expect(page.locator('canvas')).toBeVisible()
+		if (file === 'text') expect(external).toEqual([])
+	})
+}

@@ -1,5 +1,6 @@
 import { MAX_CURVE_SEGMENTS } from './curves'
 import { generation } from './globals'
+import { activeControl } from './tessellation'
 import di from './ts/di'
 import { Vector2 } from './types/bunches'
 import { Contour, IntermediateContour, Polygon, Shape } from './types/contour'
@@ -46,50 +47,156 @@ function cubicAt(p0: Pt, p1: Pt, p2: Pt, p3: Pt, t: number): Pt {
 	}
 }
 
-// Flatten a quadratic/cubic segment by recursive splitting until the curve
-// midpoint deviates from the chord midpoint by at most `tolerance` and the
-// chord itself is at most `tolerance` long (straight-line deviation is half
-// the curve/chord midpoint distance, so this bounds sagitta well under the
-// grain step). Endpoints are appended to `out` (excluding the start point);
-// every segment always emits its endpoint, preserving topology. The caller
-// adapts `tolerance` upward when the total would exceed MAX_CURVE_SEGMENTS.
-function flattenQuad(p0: Pt, p1: Pt, p2: Pt, tolerance: number, out: Pt[], depth = 0): void {
-	const curveMid = quadAt(p0, p1, p2, 0.5)
-	const chordMid = mid(p0, p2)
-	if (depth >= 24 || (dist(curveMid, chordMid) <= tolerance && dist(p0, p2) <= tolerance)) {
-		out.push(p2)
-		return
-	}
-	const a = mid(p0, p1)
-	const b = mid(p1, p2)
-	const m = mid(a, b)
-	flattenQuad(p0, a, m, tolerance, out, depth + 1)
-	flattenQuad(m, b, p2, tolerance, out, depth + 1)
+// Effective flattening controls for one build pass. Disabled controls are 0.
+// `grain` is the legacy grain step (possibly loosened with the rest of the
+// controls when the global MAX_CURVE_SEGMENTS budget requires it).
+type FlattenControls = {
+	grain: number
+	tolerance: number
+	angleTolerance: number
+	maxEdgeLength: number
+	minEdgeLength: number
 }
 
-function flattenCubic(
-	p0: Pt,
-	p1: Pt,
-	p2: Pt,
-	p3: Pt,
-	tolerance: number,
-	out: Pt[],
-	depth = 0
-): void {
-	const curveMid = cubicAt(p0, p1, p2, p3, 0.5)
-	const chordMid = mid(p0, p3)
-	if (depth >= 24 || (dist(curveMid, chordMid) <= tolerance && dist(p0, p3) <= tolerance)) {
-		out.push(p3)
-		return
+function sampleQuad(p0: Pt, p1: Pt, p2: Pt, count: number): Pt[] {
+	const out: Pt[] = []
+	for (let i = 0; i <= count; i++) out.push(quadAt(p0, p1, p2, i / count))
+	return out
+}
+
+function sampleCubic(p0: Pt, p1: Pt, p2: Pt, p3: Pt, count: number): Pt[] {
+	const out: Pt[] = []
+	for (let i = 0; i <= count; i++) out.push(cubicAt(p0, p1, p2, p3, i / count))
+	return out
+}
+
+// Number of line segments needed so a straight run's chords stay within
+// maxEdgeLength (1 when disabled or already short enough).
+function lineSegmentCount(from: Pt, to: Pt, maxEdgeLength: number): number {
+	if (!(maxEdgeLength > 0)) return 1
+	const length = dist(from, to)
+	if (!(length > maxEdgeLength)) return 1
+	return Math.max(1, Math.min(MAX_CURVE_SEGMENTS, Math.ceil(length / maxEdgeLength)))
+}
+
+type CurveTangents = {
+	/** True tangent direction at the curve start. */
+	start?: { x: number; y: number }
+	/** True tangent direction at the curve end. */
+	end?: { x: number; y: number }
+}
+
+function angleBetween(ax: number, ay: number, bx: number, by: number): number {
+	const la = Math.hypot(ax, ay)
+	const lb = Math.hypot(bx, by)
+	if (!(la > 0) || !(lb > 0)) return 0
+	const cos = Math.min(1, Math.max(-1, (ax * bx + ay * by) / (la * lb)))
+	return Math.acos(cos)
+}
+
+// Resolve a glyph Bézier command's segment count from the active controls,
+// mirroring curves.ts: tolerance/angleTolerance raise the count (verified
+// against the sampled curve), maxEdgeLength raises it to its own requirement
+// and floors the minEdgeLength cap, and minEdgeLength caps it down to the
+// structural minimum. Disabled controls leave the grain-derived count alone.
+// With angleTolerance active, the first/last chords are additionally kept
+// within half the tolerance of the true endpoint tangents so smooth joins
+// between adjacent glyph commands stay within angleTolerance as well.
+function curveSegmentCount(
+	sample: (total: number) => Pt[],
+	initial: number,
+	controls: FlattenControls,
+	structuralMinimum = 1,
+	tangents: CurveTangents = {}
+): number {
+	const tolerance = controls.tolerance
+	const angleTolerance = controls.angleTolerance
+	let total = Math.max(structuralMinimum, Math.min(MAX_CURVE_SEGMENTS, initial))
+	if (tolerance > 0 || angleTolerance > 0) {
+		while (total < MAX_CURVE_SEGMENTS) {
+			const coarse = sample(total)
+			const fine = sample(total * 2)
+			const coarseSegs = coarse.length - 1
+			const fineSegs = fine.length - 1
+			if (coarseSegs < 1 || fineSegs < 1) break
+			let ok = true
+			if (tolerance > 0) {
+				for (let i = 0; i < coarseSegs && ok; i++) {
+					const a = coarse[i]
+					const b = coarse[i + 1]
+					const fineIndex = Math.min(fineSegs, Math.round(((i + 0.5) * fineSegs) / coarseSegs))
+					const midPoint = fine[fineIndex]
+					const deviation = Math.hypot(midPoint.x - (a.x + b.x) / 2, midPoint.y - (a.y + b.y) / 2)
+					if (deviation > tolerance) ok = false
+				}
+			}
+			if (ok && angleTolerance > 0) {
+				for (let i = 0; i + 2 < coarse.length; i++) {
+					const a = coarse[i]
+					const b = coarse[i + 1]
+					const c = coarse[i + 2]
+					if (angleBetween(b.x - a.x, b.y - a.y, c.x - b.x, c.y - b.y) > angleTolerance) {
+						ok = false
+						break
+					}
+				}
+				const half = angleTolerance / 2
+				if (ok && tangents.start) {
+					const p0 = coarse[0]
+					const p1 = coarse[1]
+					if (angleBetween(p1.x - p0.x, p1.y - p0.y, tangents.start.x, tangents.start.y) > half)
+						ok = false
+				}
+				if (ok && tangents.end) {
+					const pn = coarse[coarse.length - 1]
+					const pn1 = coarse[coarse.length - 2]
+					if (angleBetween(pn.x - pn1.x, pn.y - pn1.y, tangents.end.x, tangents.end.y) > half)
+						ok = false
+				}
+			}
+			if (ok) break
+			total = Math.min(MAX_CURVE_SEGMENTS, total * 2)
+		}
 	}
-	const a = mid(p0, p1)
-	const b = mid(p1, p2)
-	const c = mid(p2, p3)
-	const d = mid(a, b)
-	const e = mid(b, c)
-	const m = mid(d, e)
-	flattenCubic(p0, a, d, m, tolerance, out, depth + 1)
-	flattenCubic(m, e, c, p3, tolerance, out, depth + 1)
+	const longestChord = (count: number): number => {
+		const pts = sample(count)
+		let longest = 0
+		for (let i = 0; i + 1 < pts.length; i++) longest = Math.max(longest, dist(pts[i], pts[i + 1]))
+		return longest
+	}
+	const refineForMax = (start: number, maxEdge: number): number => {
+		let count = Math.max(structuralMinimum, start)
+		for (let guard = 0; guard < 1000 && count < MAX_CURVE_SEGMENTS; guard++) {
+			const longest = longestChord(count)
+			if (longest <= maxEdge) break
+			let next = Math.ceil((count * longest) / maxEdge)
+			if (next <= count) next = count + 1
+			count = Math.min(MAX_CURVE_SEGMENTS, next)
+		}
+		return count
+	}
+	const maxEdge = controls.maxEdgeLength
+	let requiredByMax = 0
+	if (maxEdge > 0) {
+		requiredByMax = refineForMax(structuralMinimum, maxEdge)
+		total = refineForMax(Math.max(total, requiredByMax), maxEdge)
+		if (!(total > requiredByMax && longestChord(total) <= maxEdge)) requiredByMax = total
+	}
+	const minEdge = controls.minEdgeLength
+	const minFloor = Math.max(structuralMinimum, requiredByMax)
+	if (minEdge > 0) {
+		for (let guard = 0; guard < 1000 && total > minFloor; guard++) {
+			const pts = sample(total)
+			let shortest = Number.POSITIVE_INFINITY
+			for (let i = 0; i + 1 < pts.length; i++)
+				shortest = Math.min(shortest, dist(pts[i], pts[i + 1]))
+			if (shortest >= minEdge) break
+			let next = Math.floor((total * shortest) / minEdge)
+			if (next >= total) next = total - 1
+			total = Math.max(minFloor, next)
+		}
+	}
+	return Math.max(total, structuralMinimum)
 }
 
 function ringArea(ring: Pt[]): number {
@@ -505,13 +612,17 @@ function dedupeRing(points: Pt[]): Pt[] {
  * Turn one line of text into a 2D contour using caller-supplied TTF/OTF font
  * bytes. Glyphs are laid out left-to-right by font advances plus kerning,
  * scaled so the em equals `size` (default 1), with the baseline at `y = 0`.
- * Outlines are flattened at `generation.grain` precision and normalised
- * through the 2D boolean backend into non-overlapping shapes (CCW outers,
- * CW holes). Flattening is governed by `generation.grain` only; the
+ * Outlines are flattened using `generation.grain` plus the active
  * `tolerance`/`angleTolerance`/`maxEdgeLength`/`minEdgeLength` tessellation
- * controls are not applied to glyph curves (flattening tolerance adapts
- * upward so total curve points stay within `MAX_CURVE_SEGMENTS`). The caller is responsible for licensing the font they pass in;
- * no font is bundled. Multi-line text and complex-script shaping are not
+ * controls (same semantics as curves.ts: tolerance and angleTolerance raise
+ * curve segment counts, maxEdgeLength caps sampled chords on curves and
+ * straight runs, and minEdgeLength caps segment counts down to each curve
+ * command's structural minimum; maxEdgeLength wins min/max conflicts) and
+ * normalised through the 2D boolean backend into non-overlapping shapes (CCW
+ * outers, CW holes). When the global `MAX_CURVE_SEGMENTS` budget requires it,
+ * the flattening controls adapt upward together so total curve points stay
+ * within the cap. The caller is responsible for licensing the font they pass
+ * in; no font is bundled. Multi-line text and complex-script shaping are not
  * supported.
  */
 export async function textContourBase(
@@ -541,6 +652,12 @@ export async function textContourBase(
 	const grain = generation.grain
 	if (typeof grain !== 'number' || !Number.isFinite(grain) || grain <= 0)
 		throw new Error(`${fn}: generation.grain must be a positive finite number`)
+	// Active tessellation controls (same semantics as curves.ts). Disabled
+	// (non-positive / non-finite) controls are 0.
+	const toleranceControl = activeControl(generation.tolerance)
+	const angleControl = activeControl(generation.angleTolerance)
+	const maxEdgeControl = activeControl(generation.maxEdgeLength)
+	const minEdgeControl = activeControl(generation.minEdgeLength)
 
 	// Lazy-load opentype.js so it stays out of the main bundle path.
 	const opentypeModule = (await import('opentype.js')) as {
@@ -611,6 +728,7 @@ export async function textContourBase(
 	}
 	const glyphCommands: OutputCommand[][] = []
 	let estimatedCurveLength = 0
+	let estimatedLineLength = 0
 	{
 		let pen = 0
 		glyphs.forEach((glyph, glyphIndex) => {
@@ -626,7 +744,9 @@ export async function textContourBase(
 				switch (command.type) {
 					case 'M':
 					case 'L': {
-						current = toOutput(command.x ?? 0, command.y ?? 0)
+						const next = toOutput(command.x ?? 0, command.y ?? 0)
+						if (command.type === 'L' && current) estimatedLineLength += dist(current, next)
+						current = next
 						commands.push({ type: command.type, end: current })
 						break
 					}
@@ -658,53 +778,127 @@ export async function textContourBase(
 		})
 	}
 
-	// Flatten all glyphs at a tolerance, counting curve points emitted.
-	const buildGlyphRings = (tolerance: number) => {
-		let curvePoints = 0
+	// Scale every flattening control by `budget` (>= 1). A budget above 1
+	// loosens all bounds together so the global MAX_CURVE_SEGMENTS cap can
+	// always be satisfied at extreme size/precision combinations; budget 1
+	// keeps the requested controls exact.
+	const controlsForBudget = (budget: number): FlattenControls => ({
+		grain: grain * budget,
+		tolerance: toleranceControl > 0 ? toleranceControl * budget : 0,
+		angleTolerance: angleControl > 0 ? angleControl * budget : 0,
+		maxEdgeLength: maxEdgeControl > 0 ? maxEdgeControl * budget : 0,
+		minEdgeLength: minEdgeControl > 0 ? minEdgeControl * budget : 0,
+	})
+
+	// Flatten all glyphs with the given effective controls, counting every
+	// emitted ring point. If the count would exceed MAX_CURVE_SEGMENTS the
+	// pass aborts early (reporting the requested overage) so the caller can
+	// loosen the controls and rebuild without materialising unbounded data.
+	const buildGlyphRings = (controls: FlattenControls) => {
+		let pointCount = 0
 		const groups: Pt[][][] = []
+		const reserve = (count: number): boolean => {
+			pointCount += count
+			return pointCount <= MAX_CURVE_SEGMENTS
+		}
+		const overflow = () => ({ groups: [] as Pt[][][], pointCount })
 		for (const commands of glyphCommands) {
 			const glyphRings: Pt[][] = []
 			let ring: Pt[] = []
 			let current: Pt | undefined
-			const finishRing = () => {
+			const finishRing = (): boolean => {
+				if (ring.length === 0) return true
+				// Subdivide the implicit closing edge of the ring so straight
+				// runs also honour maxEdgeLength.
+				if (ring.length >= 2 && controls.maxEdgeLength > 0) {
+					const first = ring[0]
+					const last = ring[ring.length - 1]
+					const closingSegments = lineSegmentCount(last, first, controls.maxEdgeLength)
+					if (closingSegments > 1) {
+						if (!reserve(closingSegments - 1)) return false
+						for (let s = 1; s < closingSegments; s++) {
+							const t = s / closingSegments
+							ring.push({ x: last.x + (first.x - last.x) * t, y: last.y + (first.y - last.y) * t })
+						}
+					}
+				}
 				const cleaned = dedupeRing(ring)
 				// Keep zero-signed-area rings (e.g. self-intersecting bowties):
 				// the clipper normalisation below resolves them; only
 				// degenerate (<3 point) rings are dropped pre-clip.
 				if (cleaned.length >= 3) glyphRings.push(cleaned)
 				ring = []
+				return true
 			}
 			for (const command of commands) {
 				switch (command.type) {
 					case 'M': {
-						if (ring.length) finishRing()
+						if (ring.length && !finishRing()) return overflow()
 						current = command.end
-						if (current) ring.push(current)
+						if (current) {
+							if (!reserve(1)) return overflow()
+							ring.push(current)
+						}
 						break
 					}
 					case 'L': {
+						if (!command.end) break
+						const from = current
+						const segments = from ? lineSegmentCount(from, command.end, controls.maxEdgeLength) : 1
+						if (!reserve(segments)) return overflow()
+						if (from && segments > 1) {
+							for (let s = 1; s <= segments; s++) {
+								const t = s / segments
+								ring.push({
+									x: from.x + (command.end.x - from.x) * t,
+									y: from.y + (command.end.y - from.y) * t,
+								})
+							}
+						} else {
+							ring.push(command.end)
+						}
 						current = command.end
-						if (current) ring.push(current)
 						break
 					}
 					case 'Q': {
 						if (!current || !command.c1 || !command.end) break
-						const before = ring.length
-						flattenQuad(current, command.c1, command.end, tolerance, ring)
-						curvePoints += ring.length - before
-						current = command.end
+						const p0 = current
+						const c1 = command.c1
+						const end = command.end
+						const net = dist(p0, c1) + dist(c1, end)
+						const initial = Math.max(1, Math.ceil(net / controls.grain))
+						const sample = (total: number) => sampleQuad(p0, c1, end, total)
+						const count = curveSegmentCount(sample, initial, controls, 1, {
+							start: { x: c1.x - p0.x, y: c1.y - p0.y },
+							end: { x: end.x - c1.x, y: end.y - c1.y },
+						})
+						if (!reserve(count)) return overflow()
+						const pts = sample(count)
+						for (let i = 1; i < pts.length; i++) ring.push(pts[i])
+						current = end
 						break
 					}
 					case 'C': {
 						if (!current || !command.c1 || !command.c2 || !command.end) break
-						const before = ring.length
-						flattenCubic(current, command.c1, command.c2, command.end, tolerance, ring)
-						curvePoints += ring.length - before
-						current = command.end
+						const p0 = current
+						const c1 = command.c1
+						const c2 = command.c2
+						const end = command.end
+						const net = dist(p0, c1) + dist(c1, c2) + dist(c2, end)
+						const initial = Math.max(1, Math.ceil(net / controls.grain))
+						const sample = (total: number) => sampleCubic(p0, c1, c2, end, total)
+						const count = curveSegmentCount(sample, initial, controls, 1, {
+							start: { x: c1.x - p0.x, y: c1.y - p0.y },
+							end: { x: end.x - c2.x, y: end.y - c2.y },
+						})
+						if (!reserve(count)) return overflow()
+						const pts = sample(count)
+						for (let i = 1; i < pts.length; i++) ring.push(pts[i])
+						current = end
 						break
 					}
 					case 'Z': {
-						finishRing()
+						if (!finishRing()) return overflow()
 						current = undefined
 						break
 					}
@@ -712,33 +906,35 @@ export async function textContourBase(
 						break
 				}
 			}
-			if (ring.length) finishRing()
+			if (ring.length && !finishRing()) return overflow()
 			groups.push(glyphRings)
 		}
-		return { groups, curvePoints }
+		return { groups, pointCount }
 	}
 
-	// Adapt the flattening tolerance so the total curve-point count fits
+	// Adapt the control budget so the total point count fits
 	// MAX_CURVE_SEGMENTS (the cap curves.ts uses) while staying as close to
-	// `generation.grain` as possible. Starting from the length estimate
+	// the requested controls as possible. Starting from the length estimates
 	// avoids ever materialising an unbounded first pass at extreme
-	// size/grain combinations; every curve keeps its endpoint and topology
-	// at the adapted tolerance instead of being truncated.
-	let tolerance = Math.max(grain, estimatedCurveLength / MAX_CURVE_SEGMENTS)
-	let built = buildGlyphRings(tolerance)
+	// size/precision combinations; every curve keeps its endpoint and
+	// topology at the adapted controls instead of being truncated.
+	let budget = Math.max(
+		1,
+		estimatedCurveLength / (MAX_CURVE_SEGMENTS * grain),
+		maxEdgeControl > 0
+			? (estimatedCurveLength + estimatedLineLength) / (MAX_CURVE_SEGMENTS * maxEdgeControl)
+			: 0
+	)
+	let built = buildGlyphRings(controlsForBudget(budget))
 	for (let iteration = 0; iteration < 60; iteration++) {
-		if (built.curvePoints > MAX_CURVE_SEGMENTS) {
-			tolerance *= Math.max(1.25, built.curvePoints / MAX_CURVE_SEGMENTS)
-			built = buildGlyphRings(tolerance)
-		} else if (
-			tolerance > grain &&
-			built.curvePoints > 0 &&
-			built.curvePoints < MAX_CURVE_SEGMENTS / 4
-		) {
-			const refined = Math.max(grain, (tolerance * built.curvePoints) / MAX_CURVE_SEGMENTS)
-			if (refined >= tolerance) break
-			tolerance = refined
-			built = buildGlyphRings(tolerance)
+		if (built.pointCount > MAX_CURVE_SEGMENTS) {
+			budget *= Math.max(1.25, built.pointCount / MAX_CURVE_SEGMENTS)
+			built = buildGlyphRings(controlsForBudget(budget))
+		} else if (budget > 1 && built.pointCount > 0 && built.pointCount < MAX_CURVE_SEGMENTS / 4) {
+			const refined = Math.max(1, (budget * built.pointCount) / MAX_CURVE_SEGMENTS)
+			if (refined >= budget) break
+			budget = refined
+			built = buildGlyphRings(controlsForBudget(budget))
 		} else break
 	}
 	const glyphShapeGroups: Shape[][] = built.groups.map((rings) => glyphShapes(rings))

@@ -1,6 +1,7 @@
 import { Algorithms } from '@tsculpt/ts/di'
-import { AMesh } from '@tsculpt/types'
+import { AMesh, v3 } from '@tsculpt/types'
 import type { AContour, ContourBase, Vector3 } from '@tsculpt/types'
+import earcut from 'earcut'
 import type { ExtrusionResult } from '../../public/ts-extrude-wasm/ts_extrude.js'
 import { readWasmBytes } from './wasm'
 
@@ -46,43 +47,127 @@ class ExtrusionMesh extends AMesh {
 	}
 }
 
+interface ContourArrays {
+	/** Concatenated x,y pairs for every ring of every sample. */
+	vertices: Float32Array
+	/** Per-ring starting point offset into `vertices`. */
+	ringOffsets: Uint32Array
+	/** Per-ring point count. */
+	ringLengths: Uint32Array
+	/** Per-sample starting ring index into `ringOffsets`/`ringLengths`. */
+	sampleRingOffsets: Uint32Array
+	/** Per-sample ring count. */
+	sampleRingCounts: Uint32Array
+	/** Start cap triangles as local sample point-index triples (final winding). */
+	startCapIndices: Uint32Array
+	/** End cap triangles as local sample point-index triples (final winding). */
+	endCapIndices: Uint32Array
+}
+
+type RingPoint = { x: number; y: number }
+
+// Triangulate one shape's outer ring + holes (in flatten order) through
+// earcut, mapping each triangle back to sample-local point indices. Holes
+// stay owned by their shape so caps never bridge across holes or shapes.
+function capTrianglesForShape(
+	outer: Iterable<RingPoint>,
+	holes: Iterable<Iterable<RingPoint>>,
+	shapeStartLocal: number,
+	winding: 'cw' | 'ccw'
+): number[] {
+	const coords: number[] = []
+	const holeIndices: number[] = []
+	for (const p of outer) coords.push(p.x, p.y)
+	for (const hole of holes) {
+		const ring: RingPoint[] = []
+		for (const p of hole) ring.push(p)
+		if (ring.length === 0) continue
+		holeIndices.push(coords.length / 2)
+		for (const p of ring) coords.push(p.x, p.y)
+	}
+	if (coords.length < 6) return []
+	const indices = earcut(coords, holeIndices.length > 0 ? holeIndices : undefined)
+	const triangles: number[] = []
+	for (let i = 0; i + 2 < indices.length; i += 3) {
+		const a = shapeStartLocal + indices[i]
+		const b = shapeStartLocal + indices[i + 1]
+		const c = shapeStartLocal + indices[i + 2]
+		// earcut emits CCW triangles; the start (bottom) cap needs CW while
+		// the end (top) cap stays CCW (mirroring Shape.triangulate).
+		if (winding === 'cw') triangles.push(a, c, b)
+		else triangles.push(a, b, c)
+	}
+	return triangles
+}
+
 /**
- * Convert AContour to flat arrays for WASM
+ * Convert AContour to flat arrays for WASM, preserving ring boundaries and
+ * hole ownership: each shape's outer ring and its holes are separate rings in
+ * every sample, and start/end caps are triangulated with their holes intact.
  */
 function contourToFlatArrays(
 	contour: AContour | ((t: number) => ContourBase),
-	samples: number
-): { vertices: Float32Array; offsets: Uint32Array; lengths: Uint32Array } {
+	samples: number,
+	caps: boolean
+): ContourArrays {
 	const vertices: number[] = []
-	const offsets: number[] = []
-	const lengths: number[] = []
+	const ringOffsets: number[] = []
+	const ringLengths: number[] = []
+	const sampleRingOffsets: number[] = []
+	const sampleRingCounts: number[] = []
+	const startCap: number[] = []
+	const endCap: number[] = []
+
+	const pushRing = (ring: Iterable<RingPoint>) => {
+		ringOffsets.push(vertices.length / 2)
+		let count = 0
+		for (const p of ring) {
+			vertices.push(p.x, p.y)
+			count++
+		}
+		ringLengths.push(count)
+	}
 
 	for (let i = 0; i < samples; i++) {
-		offsets.push(vertices.length / 2)
+		sampleRingOffsets.push(ringOffsets.length)
 
 		// Get contour for this sample (handle both static and parametric contours)
 		const currentContour = typeof contour === 'function' ? contour(i / (samples - 1)) : contour
+		const sampleStartLocal = vertices.length / 2
+		const capTarget = caps && i === 0 ? startCap : caps && i === samples - 1 ? endCap : null
+		const capWinding = i === 0 ? 'cw' : 'ccw'
+		let ringCount = 0
 
-		// Flatten all polygons in the contour
 		for (const shape of currentContour) {
-			for (const vertex of shape.polygon) {
-				vertices.push(vertex.x, vertex.y)
-			}
-			// Holes are included in the vertex array
+			const shapeStartLocal = vertices.length / 2 - sampleStartLocal
+			pushRing(shape.polygon)
+			ringCount++
 			for (const hole of shape.holes) {
-				for (const vertex of hole) {
-					vertices.push(vertex.x, vertex.y)
-				}
+				pushRing(hole)
+				ringCount++
+			}
+			if (capTarget) {
+				const triangles = capTrianglesForShape(
+					shape.polygon,
+					shape.holes,
+					shapeStartLocal,
+					capWinding
+				)
+				for (const index of triangles) capTarget.push(index)
 			}
 		}
 
-		lengths.push(vertices.length / 2 - offsets[offsets.length - 1])
+		sampleRingCounts.push(ringCount)
 	}
 
 	return {
 		vertices: new Float32Array(vertices),
-		offsets: new Uint32Array(offsets),
-		lengths: new Uint32Array(lengths),
+		ringOffsets: new Uint32Array(ringOffsets),
+		ringLengths: new Uint32Array(ringLengths),
+		sampleRingOffsets: new Uint32Array(sampleRingOffsets),
+		sampleRingCounts: new Uint32Array(sampleRingCounts),
+		startCapIndices: new Uint32Array(startCap),
+		endCapIndices: new Uint32Array(endCap),
 	}
 }
 
@@ -103,17 +188,7 @@ function wasmResultToMesh(result: ReturnType<typeof takeResultArrays>): AMesh {
 
 	// Convert flat vertex array to Vector3[]
 	for (let i = 0; i < result.vertices.length; i += 3) {
-		const x = result.vertices[i]
-		const y = result.vertices[i + 1]
-		const z = result.vertices[i + 2]
-
-		const vertex = {
-			x,
-			y,
-			z,
-		} as Vector3
-
-		vertices.push(vertex)
+		vertices.push(v3(result.vertices[i], result.vertices[i + 1], result.vertices[i + 2]))
 	}
 
 	const vertexCount = vertices.length
@@ -184,7 +259,7 @@ export const extrudeWasm = async (
 	}
 
 	// Build contour arrays
-	const contourArrays = contourToFlatArrays(contour, samples)
+	const contourArrays = contourToFlatArrays(contour, samples, caps)
 
 	// Call WASM
 	const result = mod.extrude_wasm(
@@ -192,8 +267,12 @@ export const extrudeWasm = async (
 		new Float32Array(pathXAxes),
 		new Float32Array(pathYAxes),
 		contourArrays.vertices,
-		contourArrays.offsets,
-		contourArrays.lengths,
+		contourArrays.ringOffsets,
+		contourArrays.ringLengths,
+		contourArrays.sampleRingOffsets,
+		contourArrays.sampleRingCounts,
+		contourArrays.startCapIndices,
+		contourArrays.endCapIndices,
 		caps
 	)
 
@@ -226,33 +305,39 @@ export const extrudeParallelWasm = async (
 	}
 
 	// Build contour arrays
-	const contourArrays = contourToFlatArrays(contour, samples)
+	const contourArrays = contourToFlatArrays(contour, samples, caps)
 
-	// Split into segments
-	const segmentSize = Math.ceil(samples / workerCount)
+	// Split sample pairs [pairStart, pairEnd) into contiguous segments so
+	// every pair is generated exactly once (segments share boundary samples
+	// through the shared contour data rather than dropping the cross-segment
+	// pair).
+	const totalPairs = samples - 1
+	const segmentSize = Math.max(1, Math.ceil(totalPairs / workerCount))
 	const segments: Array<{
-		start: number
-		end: number
+		pairStart: number
+		pairEnd: number
 		isFirst: boolean
 		isLast: boolean
 	}> = []
 
 	for (let i = 0; i < workerCount; i++) {
-		const start = i * segmentSize
-		const end = Math.min((i + 1) * segmentSize, samples)
-		if (start >= samples) break
+		const pairStart = i * segmentSize
+		const pairEnd = Math.min((i + 1) * segmentSize, totalPairs)
+		if (pairStart >= pairEnd) break
 		segments.push({
-			start,
-			end,
+			pairStart,
+			pairEnd,
 			isFirst: i === 0,
-			isLast: end >= samples || i === workerCount - 1,
+			isLast: pairEnd >= totalPairs,
 		})
 	}
 
 	// Merge results
 	const allVertices: Vector3[] = []
 	const allFaces: [number, number, number][] = []
-	let vertexOffset = 0
+	// Shared samples have identical Float32 coordinates in both segments.
+	// Use exact keys so stitching does not close small intended gaps.
+	const vertexIndices = new Map<string, number>()
 
 	for (const seg of segments) {
 		const result = takeResultArrays(
@@ -261,39 +346,40 @@ export const extrudeParallelWasm = async (
 				new Float32Array(pathXAxes),
 				new Float32Array(pathYAxes),
 				contourArrays.vertices,
-				contourArrays.offsets,
-				contourArrays.lengths,
-				seg.start,
-				seg.end,
+				contourArrays.ringOffsets,
+				contourArrays.ringLengths,
+				contourArrays.sampleRingOffsets,
+				contourArrays.sampleRingCounts,
+				contourArrays.startCapIndices,
+				contourArrays.endCapIndices,
+				seg.pairStart,
+				seg.pairEnd,
 				caps,
 				seg.isFirst,
 				seg.isLast
 			)
 		)
-		const segmentVertexCount = result.vertices.length / 3
-
-		// Add vertices
+		const indices = new Uint32Array(result.vertices.length / 3)
 		for (let i = 0; i < result.vertices.length; i += 3) {
-			allVertices.push({
-				x: result.vertices[i],
-				y: result.vertices[i + 1],
-				z: result.vertices[i + 2],
-			} as Vector3)
-		}
-
-		// Add faces with offset adjustment
-		for (let i = 0; i < result.faces.length; i += 3) {
-			const v0 = result.faces[i] + vertexOffset
-			const v1 = result.faces[i + 1] + vertexOffset
-			const v2 = result.faces[i + 2] + vertexOffset
-
-			// Validate face indices
-			if (v0 < allVertices.length && v1 < allVertices.length && v2 < allVertices.length) {
-				allFaces.push([v0, v1, v2] as [number, number, number])
+			const x = result.vertices[i]
+			const y = result.vertices[i + 1]
+			const z = result.vertices[i + 2]
+			const key = `${x},${y},${z}`
+			let index = vertexIndices.get(key)
+			if (index === undefined) {
+				index = allVertices.length
+				vertexIndices.set(key, index)
+				allVertices.push(v3(x, y, z))
 			}
+			indices[i / 3] = index
 		}
 
-		vertexOffset += segmentVertexCount
+		for (let i = 0; i < result.faces.length; i += 3) {
+			const [a, b, c] = [result.faces[i], result.faces[i + 1], result.faces[i + 2]]
+			if (a >= indices.length || b >= indices.length || c >= indices.length)
+				throw new Error('Invalid segment vertex index')
+			allFaces.push([indices[a], indices[b], indices[c]])
+		}
 	}
 
 	return new ExtrusionMesh(allVertices, allFaces)

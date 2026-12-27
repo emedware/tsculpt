@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { extrudeParallelWasm, extrudeWasm } from '../algorithms/ts-extrude'
 import { square } from '../core/shapes'
-import { v3 } from '../core/types/builders'
+import { v2, v3 } from '../core/types/builders'
+import { Contour, Polygon, Shape } from '../core/types/contour'
 import { extrude } from '../core/types/extrusion'
 import { bounds, signedVolume } from './helpers'
 
@@ -34,13 +35,31 @@ describe('real ts-extrude WASM extrusion (no silent JS fallback)', () => {
 		expect(mesh.faces).toHaveLength(8)
 	})
 
+	it('preserves an inner ring through wall extrusion and cap triangulation', async () => {
+		// 2×2 square with a 1×1 hole swept 1 unit: volume 3, genus 1 (Euler 0).
+		const outer = new Polygon(v2(-1, -1), v2(1, -1), v2(1, 1), v2(-1, 1))
+		const hole = new Polygon(v2(-0.5, -0.5), v2(-0.5, 0.5), v2(0.5, 0.5), v2(0.5, -0.5))
+		const contour = new Contour(new Shape(outer, [hole]))
+		const mesh = await extrudeWasm(frame, contour, 2, true)
+		expect(mesh.constructor.name).toBe('ExtrusionMesh')
+		// 2 rings × 4 points × 2 cap samples, and 16 wall + 8 + 8 cap triangles.
+		expect(mesh.vectors).toHaveLength(16)
+		expect(mesh.faces).toHaveLength(32)
+		expect(signedVolume(mesh)).toBeCloseTo(3, 3)
+		expect(mesh.vectors.length - mesh.faces.length / 2).toBe(0)
+
+		// Adjacent segments must share both outer and inner seam indices.
+		const segmented = await extrudeParallelWasm(frame, contour, 5, true, 3)
+		expect(segmented.vectors).toHaveLength(5 * 8)
+		expect(segmented.analyze().boundaryEdges).toBe(0)
+		expect(signedVolume(segmented)).toBeCloseTo(3, 3)
+	})
+
 	it('extrudeParallelWasm agrees on the unit cube extents', async () => {
-		// 9 samples / 3 workers → 3 segments of 3 samples each, so every
-		// segment has interior sample pairs (segment splitting needs >1
-		// pair per segment; a 2-sample sweep yields no faces — see README).
 		const mesh = await extrudeParallelWasm(frame, square({ size: 1 }), 9, true, 3)
 		expect(mesh.constructor.name).toBe('ExtrusionMesh')
-		expect(mesh.faces.length).toBeGreaterThan(0)
+		expect(mesh.vectors).toHaveLength(9 * 4)
+		expect(mesh.faces).toHaveLength(8 * 8 + 4)
 		const b = bounds(mesh)
 		expect(b.minX).toBeCloseTo(-0.5, 3)
 		expect(b.maxX).toBeCloseTo(0.5, 3)

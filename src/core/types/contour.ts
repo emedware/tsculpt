@@ -80,8 +80,8 @@ function holeInsidePolygon(hole: APolygon, outer: APolygon): boolean {
 }
 
 // --- Integrity-check helpers -------------------------------------------------
-// The integrity checks below run on every Polygon/Shape/Contour construction
-// (fire-and-forget, see ts/debug.ts). They must stay near-linear: the naive
+// The integrity checks below run synchronously on every Polygon/Shape/Contour
+// construction (see ts/debug.ts). They must stay near-linear: the naive
 // all-pairs / per-vertex-backend versions explode (and starve the event
 // loop) on the tens-of-thousands-of-vertices polygons that fine grain or
 // large text produce. These local synchronous helpers use a uniform grid
@@ -765,7 +765,7 @@ export abstract class APolygon extends ArraySim<Vector2>() {
 
 // Concrete Polygon implementation
 @assert.integrity({
-	async 'No intersections'() {
+	'No intersections'() {
 		// Grid-accelerated proper-crossing check (see helpers above) instead
 		// of an awaited all-pairs backend loop, which starves the event loop
 		// on very large polygons. Touching edges do not count.
@@ -830,11 +830,11 @@ export abstract class AShape {
 
 // Concrete Shape implementation
 @assert.integrity({
-	async 'All holes in polygon'() {
+	'All holes in polygon'() {
 		const outer = [...this.polygon]
 		return this.holes.every((hole) => ringInsideOrOn2([...hole], outer))
 	},
-	async 'Distinct holes'() {
+	'Distinct holes'() {
 		// Holes may touch each other at a boundary point; only overlapping
 		// interiors are invalid.
 		for (let i = 0; i < this.holes.length; i++)

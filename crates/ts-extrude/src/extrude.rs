@@ -1,6 +1,8 @@
 use crate::hash::VertexMap;
 use wasm_bindgen::prelude::*;
 
+const EPSILON: f32 = 1e-6;
+
 #[derive(Clone, Copy)]
 struct Frame {
     origin: [f32; 3],
@@ -43,25 +45,151 @@ fn transform_vertex(v2x: f32, v2y: f32, frame: &Frame) -> [f32; 3] {
     [x, y, z]
 }
 
-/// Simple fan triangulation for caps using pre-resolved vertex indices
-fn triangulate_index_fan(indices: &[u32], clockwise: bool) -> Vec<u32> {
-    let mut faces = Vec::new();
-    if indices.len() < 3 {
-        return faces;
+fn frame_at(path_origins: &[f32], path_x_axes: &[f32], path_y_axes: &[f32], index: usize) -> Frame {
+    let base = index * 3;
+    Frame {
+        origin: [
+            path_origins[base],
+            path_origins[base + 1],
+            path_origins[base + 2],
+        ],
+        x: [
+            path_x_axes[base],
+            path_x_axes[base + 1],
+            path_x_axes[base + 2],
+        ],
+        y: [
+            path_y_axes[base],
+            path_y_axes[base + 1],
+            path_y_axes[base + 2],
+        ],
     }
-    let first = indices[0];
-    for i in 1..indices.len() - 1 {
-        if clockwise {
-            faces.push(first);
-            faces.push(indices[i + 1]);
-            faces.push(indices[i]);
-        } else {
-            faces.push(first);
-            faces.push(indices[i]);
-            faces.push(indices[i + 1]);
+}
+
+/// Ring-structured contour data for one sweep.
+///
+/// `vertices` holds x,y pairs concatenated for all rings of all samples.
+/// `ring_offsets`/`ring_lengths` address each ring by point (offset in points,
+/// length in points), preserving ring boundaries (outer rings and holes).
+/// `sample_ring_offsets`/`sample_ring_counts` list the rings belonging to each
+/// sample. Cap triangles are supplied by local point index into a sample's
+/// concatenated ring order (see `sample_rings`), already carrying hole-aware
+/// triangulation and the final winding for their cap side.
+struct ContourData<'a> {
+    vertices: &'a [f32],
+    ring_offsets: &'a [u32],
+    ring_lengths: &'a [u32],
+    sample_ring_offsets: &'a [u32],
+    sample_ring_counts: &'a [u32],
+}
+
+impl<'a> ContourData<'a> {
+    fn new(
+        vertices: &'a [f32],
+        ring_offsets: &'a [u32],
+        ring_lengths: &'a [u32],
+        sample_ring_offsets: &'a [u32],
+        sample_ring_counts: &'a [u32],
+    ) -> Self {
+        Self {
+            vertices,
+            ring_offsets,
+            ring_lengths,
+            sample_ring_offsets,
+            sample_ring_counts,
         }
     }
-    faces
+
+    fn sample_ring_range(&self, sample: usize) -> (usize, usize) {
+        let start = *self.sample_ring_offsets.get(sample).unwrap_or(&0) as usize;
+        let count = *self.sample_ring_counts.get(sample).unwrap_or(&0) as usize;
+        let ring_count = self.ring_offsets.len().min(self.ring_lengths.len());
+        let start = start.min(ring_count);
+        let end = start.saturating_add(count).min(ring_count);
+        (start, end)
+    }
+
+    /// Transform and index every ring of one sample. Returns the per-ring
+    /// vertex index lists and the sample's flattened local index order (rings
+    /// concatenated in sample order, matching the cap triangle indices).
+    fn sample_rings(
+        &self,
+        sample: usize,
+        frame: &Frame,
+        vertex_map: &mut VertexMap,
+    ) -> (Vec<Vec<u32>>, Vec<u32>) {
+        let (start, end) = self.sample_ring_range(sample);
+        let mut rings = Vec::with_capacity(end.saturating_sub(start));
+        let mut flat = Vec::new();
+        for ring_index in start..end {
+            let offset = self.ring_offsets[ring_index] as usize;
+            let length = self.ring_lengths[ring_index] as usize;
+            let mut ring = Vec::with_capacity(length);
+            for j in 0..length {
+                let base = (offset + j) * 2;
+                if base + 1 >= self.vertices.len() {
+                    break;
+                }
+                let v3 = transform_vertex(self.vertices[base], self.vertices[base + 1], frame);
+                let index = vertex_map.index(v3[0], v3[1], v3[2], EPSILON) as u32;
+                ring.push(index);
+                flat.push(index);
+            }
+            rings.push(ring);
+        }
+        (rings, flat)
+    }
+}
+
+/// Generate side walls between matching rings of consecutive samples. Each
+/// ring connects only to itself so outer rings and holes keep their own
+/// boundaries (no walls across ring boundaries).
+fn connect_rings(previous: &[Vec<u32>], next: &[Vec<u32>], faces: &mut Vec<u32>) {
+    for (last_indices, next_indices) in previous.iter().zip(next.iter()) {
+        let n = last_indices.len();
+        if n < 3 || n != next_indices.len() {
+            continue;
+        }
+        let mut v_pl = last_indices[n - 1];
+        let mut v_nl = next_indices[n - 1];
+        for j in 0..n {
+            let v_pr = last_indices[j];
+            let v_nr = next_indices[j];
+
+            // Triangulate the quad (matching the JS winding order).
+            faces.extend_from_slice(&[v_nl, v_pr, v_nr]);
+            faces.extend_from_slice(&[v_pl, v_pr, v_nl]);
+
+            v_pl = v_pr;
+            v_nl = v_nr;
+        }
+    }
+}
+
+/// Emit triangles from local sample indices through the sample's flattened
+/// ring vertex indices.
+fn add_cap_faces(faces: &mut Vec<u32>, sample_flat: &[u32], cap_indices: &[u32]) {
+    let len = sample_flat.len();
+    for triangle in cap_indices.chunks_exact(3) {
+        let a = triangle[0] as usize;
+        let b = triangle[1] as usize;
+        let c = triangle[2] as usize;
+        if a < len && b < len && c < len {
+            let (va, vb, vc) = (sample_flat[a], sample_flat[b], sample_flat[c]);
+            if va != vb && vb != vc && va != vc {
+                faces.extend_from_slice(&[va, vb, vc]);
+            }
+        }
+    }
+}
+
+fn flatten_vertices(vertex_map: &VertexMap) -> Vec<f32> {
+    let vertices = vertex_map.vertices();
+    let mut flat = Vec::with_capacity(vertices.len() * 3);
+    for vertex in vertices {
+        flat.extend_from_slice(vertex);
+    }
+    flat
 }
 
 #[wasm_bindgen]
@@ -70,311 +198,126 @@ pub fn extrude_wasm(
     path_x_axes: Vec<f32>,
     path_y_axes: Vec<f32>,
     contour_vertices: Vec<f32>,
-    contour_offsets: Vec<u32>,
-    contour_lengths: Vec<u32>,
+    ring_offsets: Vec<u32>,
+    ring_lengths: Vec<u32>,
+    sample_ring_offsets: Vec<u32>,
+    sample_ring_counts: Vec<u32>,
+    start_cap_indices: Vec<u32>,
+    end_cap_indices: Vec<u32>,
     caps: bool,
 ) -> ExtrusionResult {
-    let epsilon = 1e-6;
     let num_samples = path_origins.len() / 3;
-
-    // Handle edge cases
     if num_samples < 2 {
         return ExtrusionResult::new();
     }
+    let contour = ContourData::new(
+        &contour_vertices,
+        &ring_offsets,
+        &ring_lengths,
+        &sample_ring_offsets,
+        &sample_ring_counts,
+    );
 
     let mut vertex_map = VertexMap::new();
     let mut faces = Vec::new();
 
-    // Helper to get frame at sample index
-    let get_frame = |i: usize| -> Frame {
-        let base = i * 3;
-        Frame {
-            origin: [
-                path_origins[base],
-                path_origins[base + 1],
-                path_origins[base + 2],
-            ],
-            x: [
-                path_x_axes[base],
-                path_x_axes[base + 1],
-                path_x_axes[base + 2],
-            ],
-            y: [
-                path_y_axes[base],
-                path_y_axes[base + 1],
-                path_y_axes[base + 2],
-            ],
-        }
-    };
+    let first_frame = frame_at(&path_origins, &path_x_axes, &path_y_axes, 0);
+    let (mut previous_rings, first_flat) = contour.sample_rings(0, &first_frame, &mut vertex_map);
+    let mut last_flat = first_flat.clone();
 
-    // Helper to get contour vertices at sample index
-    let get_contour_vertices = |i: usize| -> Vec<[f32; 2]> {
-        let offset = contour_offsets[i] as usize;
-        let length = contour_lengths[i] as usize;
-        let mut vertices = Vec::with_capacity(length);
-        for j in 0..length {
-            let base = (offset + j) * 2;
-            vertices.push([contour_vertices[base], contour_vertices[base + 1]]);
-        }
-        vertices
-    };
-
-    // Helper to transform contour vertices to 3D indices
-    let contour_to_indices =
-        |contour: &[[f32; 2]], frame: &Frame, vertex_map: &mut VertexMap| -> Vec<u32> {
-            contour
-                .iter()
-                .map(|v2| {
-                    let v3 = transform_vertex(v2[0], v2[1], frame);
-                    vertex_map.index(v3[0], v3[1], v3[2], epsilon) as u32
-                })
-                .collect()
-        };
-
-    // Process first contour
-    let first_frame = get_frame(0);
-    let first_contour = get_contour_vertices(0);
-    let mut last_indices = contour_to_indices(&first_contour, &first_frame, &mut vertex_map);
-
-    // Store first contour indices for cap generation
-    let first_indices = last_indices.clone();
-
-    // Process each pair of consecutive samples
     for i in 1..num_samples {
-        let frame = get_frame(i);
-        let contour = get_contour_vertices(i);
-        let next_indices = contour_to_indices(&contour, &frame, &mut vertex_map);
-
-        // Generate faces between last and next contours
-        let n = last_indices.len();
-        if n > 0 && n == next_indices.len() {
-            // Wrap around: last vertex is at index n-1
-            let mut v_pl = last_indices[n - 1];
-            let mut v_nl = next_indices[n - 1];
-
-            for j in 0..n {
-                let v_pr = last_indices[j];
-                let v_nr = next_indices[j];
-
-                // Triangulate the quad (matching JS winding order)
-                faces.push(v_nl);
-                faces.push(v_pr);
-                faces.push(v_nr);
-
-                faces.push(v_pl);
-                faces.push(v_pr);
-                faces.push(v_nl);
-
-                v_pl = v_pr;
-                v_nl = v_nr;
-            }
-        }
-
-        last_indices = next_indices;
+        let frame = frame_at(&path_origins, &path_x_axes, &path_y_axes, i);
+        let (next_rings, next_flat) = contour.sample_rings(i, &frame, &mut vertex_map);
+        connect_rings(&previous_rings, &next_rings, &mut faces);
+        previous_rings = next_rings;
+        last_flat = next_flat;
     }
 
-    // Store last contour indices for cap generation
-    let last_cap_indices = last_indices.clone();
-
-    // Generate caps if requested
     if caps {
-        // Start cap - clockwise winding (matching JS: triangulate('cw'))
-        if first_indices.len() >= 3 {
-            let cap_faces = triangulate_index_fan(&first_indices, true);
-            faces.extend(cap_faces);
-        }
-
-        /// Extrude a segment of the path (for parallel processing)
-        #[wasm_bindgen]
-        pub fn extrude_segment_wasm(
-            path_origins: Vec<f32>,
-            path_x_axes: Vec<f32>,
-            path_y_axes: Vec<f32>,
-            contour_vertices: Vec<f32>,
-            contour_offsets: Vec<u32>,
-            contour_lengths: Vec<u32>,
-            segment_start: usize,
-            segment_end: usize,
-            caps: bool,
-            is_first_segment: bool,
-            is_last_segment: bool,
-        ) -> ExtrusionResult {
-            let mut result = ExtrusionResult::new();
-
-            if path_origins.len() < 6 || path_x_axes.len() < 6 || path_y_axes.len() < 6 {
-                return result;
-            }
-
-            let num_samples = path_origins.len() / 3;
-            if segment_end > num_samples {
-                return result;
-            }
-
-            let vertex_map = &mut VertexMap::new();
-            let epsilon = 1e-6;
-
-            // Capture first and last contour indices for cap generation
-            let mut first_segment_indices: Option<Vec<u32>> = None;
-            let mut last_segment_indices: Option<Vec<u32>> = None;
-
-            // Process each pair of consecutive samples in the segment
-            for i in segment_start..segment_end.saturating_sub(1) {
-                let next_i = i + 1;
-
-                // Get frames for current and next sample
-                let frame_origin = [
-                    path_origins[i * 3],
-                    path_origins[i * 3 + 1],
-                    path_origins[i * 3 + 2],
-                ];
-                let frame_x = [
-                    path_x_axes[i * 3],
-                    path_x_axes[i * 3 + 1],
-                    path_x_axes[i * 3 + 2],
-                ];
-                let frame_y = [
-                    path_y_axes[i * 3],
-                    path_y_axes[i * 3 + 1],
-                    path_y_axes[i * 3 + 2],
-                ];
-
-                let next_frame_origin = [
-                    path_origins[next_i * 3],
-                    path_origins[next_i * 3 + 1],
-                    path_origins[next_i * 3 + 2],
-                ];
-                let next_frame_x = [
-                    path_x_axes[next_i * 3],
-                    path_x_axes[next_i * 3 + 1],
-                    path_x_axes[next_i * 3 + 2],
-                ];
-                let next_frame_y = [
-                    path_y_axes[next_i * 3],
-                    path_y_axes[next_i * 3 + 1],
-                    path_y_axes[next_i * 3 + 2],
-                ];
-
-                let frame = Frame {
-                    origin: frame_origin,
-                    x: frame_x,
-                    y: frame_y,
-                };
-                let next_frame = Frame {
-                    origin: next_frame_origin,
-                    x: next_frame_x,
-                    y: next_frame_y,
-                };
-
-                // Get contour vertices for this sample
-                let offset = contour_offsets[i] as usize;
-                let length = contour_lengths[i] as usize;
-                let mut contour_vertices_2d: Vec<[f32; 2]> = Vec::with_capacity(length / 2);
-                for j in 0..length / 2 {
-                    contour_vertices_2d.push([
-                        contour_vertices[offset + j * 2],
-                        contour_vertices[offset + j * 2 + 1],
-                    ]);
-                }
-
-                let next_offset = contour_offsets[next_i] as usize;
-                let next_length = contour_lengths[next_i] as usize;
-                let mut next_contour_vertices_2d: Vec<[f32; 2]> =
-                    Vec::with_capacity(next_length / 2);
-                for j in 0..next_length / 2 {
-                    next_contour_vertices_2d.push([
-                        contour_vertices[next_offset + j * 2],
-                        contour_vertices[next_offset + j * 2 + 1],
-                    ]);
-                }
-
-                // Transform and index vertices
-                let mut last_indices: Vec<usize> = Vec::with_capacity(contour_vertices_2d.len());
-                for v2 in &contour_vertices_2d {
-                    let v3 = transform_vertex(v2[0], v2[1], &frame);
-                    last_indices.push(vertex_map.index(v3[0], v3[1], v3[2], epsilon));
-                }
-
-                // Capture first contour indices for cap
-                if first_segment_indices.is_none() {
-                    first_segment_indices =
-                        Some(last_indices.iter().map(|&idx| idx as u32).collect());
-                }
-
-                let mut next_indices: Vec<usize> =
-                    Vec::with_capacity(next_contour_vertices_2d.len());
-                for v2 in &next_contour_vertices_2d {
-                    let v3 = transform_vertex(v2[0], v2[1], &next_frame);
-                    next_indices.push(vertex_map.index(v3[0], v3[1], v3[2], epsilon));
-                }
-
-                // Update last contour indices for cap
-                last_segment_indices = Some(next_indices.iter().map(|&idx| idx as u32).collect());
-
-                // Generate faces between contours
-                let vertices_per_poly = last_indices.len();
-                for j in 0..vertices_per_poly {
-                    let vpl = last_indices[(j + vertices_per_poly - 1) % vertices_per_poly];
-                    let vpr = last_indices[j];
-                    let vnl = next_indices[(j + vertices_per_poly - 1) % vertices_per_poly];
-                    let vnr = next_indices[j];
-
-                    result.faces.push(vnl as u32);
-                    result.faces.push(vpr as u32);
-                    result.faces.push(vnr as u32);
-
-                    result.faces.push(vpl as u32);
-                    result.faces.push(vpr as u32);
-                    result.faces.push(vnl as u32);
-                }
-            }
-
-            // Generate caps if this is the first or last segment
-            if caps {
-                if is_first_segment {
-                    if let Some(ref indices) = first_segment_indices {
-                        if indices.len() >= 3 {
-                            let cap_faces = triangulate_index_fan(indices, true);
-                            result.faces.extend(cap_faces);
-                        }
-                    }
-                }
-
-                if is_last_segment {
-                    if let Some(ref indices) = last_segment_indices {
-                        if indices.len() >= 3 {
-                            let cap_faces = triangulate_index_fan(indices, false);
-                            result.faces.extend(cap_faces);
-                        }
-                    }
-                }
-            }
-
-            // Collect vertices
-            for v in vertex_map.vertices() {
-                result.vertices.push(v[0]);
-                result.vertices.push(v[1]);
-                result.vertices.push(v[2]);
-            }
-
-            result
-        }
-
-        // End cap - counter-clockwise winding (matching JS: triangulate('ccw'))
-        if last_cap_indices.len() >= 3 {
-            let cap_faces = triangulate_index_fan(&last_cap_indices, false);
-            faces.extend(cap_faces);
-        }
+        // Start cap (clockwise winding, outward away from the sweep).
+        add_cap_faces(&mut faces, &first_flat, &start_cap_indices);
+        // End cap (counter-clockwise winding, outward along the sweep).
+        add_cap_faces(&mut faces, &last_flat, &end_cap_indices);
     }
-
-    // Flatten vertices to Vec<f32>
-    let vertices_flat: Vec<f32> = vertex_map
-        .vertices()
-        .iter()
-        .flat_map(|v| v.iter().cloned())
-        .collect();
 
     ExtrusionResult {
-        vertices: vertices_flat,
+        vertices: flatten_vertices(&vertex_map),
+        faces,
+    }
+}
+
+/// Extrude a contiguous range of sample pairs `[pair_start, pair_end)` of the
+/// path (for parallel processing). `is_first_segment`/`is_last_segment` select
+/// which end cap (if any) to emit for the segment.
+#[wasm_bindgen]
+pub fn extrude_segment_wasm(
+    path_origins: Vec<f32>,
+    path_x_axes: Vec<f32>,
+    path_y_axes: Vec<f32>,
+    contour_vertices: Vec<f32>,
+    ring_offsets: Vec<u32>,
+    ring_lengths: Vec<u32>,
+    sample_ring_offsets: Vec<u32>,
+    sample_ring_counts: Vec<u32>,
+    start_cap_indices: Vec<u32>,
+    end_cap_indices: Vec<u32>,
+    pair_start: usize,
+    pair_end: usize,
+    caps: bool,
+    is_first_segment: bool,
+    is_last_segment: bool,
+) -> ExtrusionResult {
+    let num_samples = path_origins.len() / 3;
+    if num_samples < 2 {
+        return ExtrusionResult::new();
+    }
+    let total_pairs = num_samples - 1;
+    let start = pair_start.min(total_pairs);
+    let end = pair_end.min(total_pairs);
+    if start >= end {
+        return ExtrusionResult::new();
+    }
+    let contour = ContourData::new(
+        &contour_vertices,
+        &ring_offsets,
+        &ring_lengths,
+        &sample_ring_offsets,
+        &sample_ring_counts,
+    );
+
+    let mut vertex_map = VertexMap::new();
+    let mut faces = Vec::new();
+
+    let first_frame = frame_at(&path_origins, &path_x_axes, &path_y_axes, start);
+    let (mut previous_rings, mut previous_flat) =
+        contour.sample_rings(start, &first_frame, &mut vertex_map);
+    let first_flat = if is_first_segment && start == 0 {
+        Some(previous_flat.clone())
+    } else {
+        None
+    };
+
+    for pair in start..end {
+        let frame = frame_at(&path_origins, &path_x_axes, &path_y_axes, pair + 1);
+        let (next_rings, next_flat) = contour.sample_rings(pair + 1, &frame, &mut vertex_map);
+        connect_rings(&previous_rings, &next_rings, &mut faces);
+        previous_rings = next_rings;
+        previous_flat = next_flat;
+    }
+
+    if caps {
+        if is_first_segment {
+            if let Some(flat) = first_flat.as_ref() {
+                add_cap_faces(&mut faces, flat, &start_cap_indices);
+            }
+        }
+        if is_last_segment && end == total_pairs {
+            add_cap_faces(&mut faces, &previous_flat, &end_cap_indices);
+        }
+    }
+
+    ExtrusionResult {
+        vertices: flatten_vertices(&vertex_map),
         faces,
     }
 }
@@ -383,19 +326,47 @@ pub fn extrude_wasm(
 mod tests {
     use super::*;
 
+    // Unit square (CCW) polygon data for one or more identical samples.
+    fn square_contour(samples: usize) -> (Vec<f32>, Vec<u32>, Vec<u32>, Vec<u32>, Vec<u32>) {
+        let square = [[-0.5f32, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]];
+        let mut vertices = Vec::new();
+        for _ in 0..samples {
+            for [x, y] in square {
+                vertices.push(x);
+                vertices.push(y);
+            }
+        }
+        let ring_offsets: Vec<u32> = (0..samples).map(|i| (i * 4) as u32).collect();
+        let ring_lengths = vec![4u32; samples];
+        let sample_ring_offsets: Vec<u32> = (0..samples).map(|i| i as u32).collect();
+        let sample_ring_counts = vec![1u32; samples];
+        (
+            vertices,
+            ring_offsets,
+            ring_lengths,
+            sample_ring_offsets,
+            sample_ring_counts,
+        )
+    }
+
+    const SQUARE_START_CAP: [u32; 6] = [0, 3, 2, 1, 0, 2];
+    const SQUARE_END_CAP: [u32; 6] = [2, 3, 0, 2, 0, 1];
+
     /// Unit square contour swept 0→height along +Z with identity frames.
     fn unit_cube_input(height: f32, caps: bool) -> ExtrusionResult {
+        let (vertices, ring_offsets, ring_lengths, sample_ring_offsets, sample_ring_counts) =
+            square_contour(2);
         extrude_wasm(
             vec![0.0, 0.0, 0.0, 0.0, 0.0, height],
             vec![1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
             vec![0.0, 1.0, 0.0, 0.0, 1.0, 0.0],
-            // Two identical square samples (offsets/lengths per sample).
-            vec![
-                -0.5, -0.5, 0.5, -0.5, 0.5, 0.5, -0.5, 0.5, //
-                -0.5, -0.5, 0.5, -0.5, 0.5, 0.5, -0.5, 0.5,
-            ],
-            vec![0, 4],
-            vec![4, 4],
+            vertices,
+            ring_offsets,
+            ring_lengths,
+            sample_ring_offsets,
+            sample_ring_counts,
+            SQUARE_START_CAP.to_vec(),
+            SQUARE_END_CAP.to_vec(),
             caps,
         )
     }
@@ -434,18 +405,177 @@ mod tests {
     }
 
     #[test]
+    fn multiple_rings_extrude_without_cross_ring_walls() {
+        // Two disjoint unit squares side by side on every sample.
+        let samples = 2usize;
+        let mut vertices = Vec::new();
+        for _ in 0..samples {
+            for x0 in [-1.0f32, 0.5] {
+                for [x, y] in [[x0, -0.5], [x0 + 0.5, -0.5], [x0 + 0.5, 0.5], [x0, 0.5]] {
+                    vertices.push(x);
+                    vertices.push(y);
+                }
+            }
+        }
+        let ring_offsets: Vec<u32> = (0..samples * 2).map(|i| (i * 4) as u32).collect();
+        let ring_lengths = vec![4u32; samples * 2];
+        let sample_ring_offsets: Vec<u32> = (0..samples).map(|i| (i * 2) as u32).collect();
+        let sample_ring_counts = vec![2u32; samples];
+        let r = extrude_wasm(
+            vec![0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
+            vec![1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+            vec![0.0, 1.0, 0.0, 0.0, 1.0, 0.0],
+            vertices,
+            ring_offsets,
+            ring_lengths,
+            sample_ring_offsets,
+            sample_ring_counts,
+            Vec::new(),
+            Vec::new(),
+            false,
+        );
+        // 2 rings × 4 quads × 2 triangles, none bridging the ring boundary.
+        assert_eq!(r.vertices.len() / 3, 16);
+        assert_eq!(r.faces.len() / 3, 16);
+        for face in r.faces.chunks_exact(3) {
+            let xs: Vec<f32> = face.iter().map(|&i| r.vertices[i as usize * 3]).collect();
+            let all_left = xs.iter().all(|&x| x < 0.0);
+            let all_right = xs.iter().all(|&x| x > 0.0);
+            assert!(all_left || all_right, "face bridges disjoint rings: {xs:?}");
+        }
+    }
+
+    #[test]
+    fn cap_triangles_map_local_sample_indices() {
+        // Two rings per sample; the end cap references only the second ring.
+        let mut vertices = Vec::new();
+        let mut ring_offsets = Vec::new();
+        let samples = 2usize;
+        for i in 0..samples {
+            let dx = i as f32 * 2.0;
+            vertices.extend_from_slice(&[
+                dx,
+                0.0,
+                dx + 1.0,
+                0.0,
+                dx + 1.0,
+                1.0,
+                dx,
+                1.0, // outer
+                dx + 0.2,
+                0.2,
+                dx + 0.2,
+                0.8,
+                dx + 0.8,
+                0.8,
+                dx + 0.8,
+                0.2, // hole
+            ]);
+            ring_offsets.push((i * 8) as u32);
+            ring_offsets.push((i * 8 + 4) as u32);
+        }
+        let ring_lengths = vec![4u32; samples * 2];
+        let sample_ring_offsets: Vec<u32> = (0..samples).map(|i| (i * 2) as u32).collect();
+        let sample_ring_counts = vec![2u32; samples];
+        // End cap triangle [4,5,6] = three local points of the hole ring.
+        let r = extrude_wasm(
+            vec![0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
+            vec![1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+            vec![0.0, 1.0, 0.0, 0.0, 1.0, 0.0],
+            vertices,
+            ring_offsets,
+            ring_lengths,
+            sample_ring_offsets,
+            sample_ring_counts,
+            Vec::new(),
+            vec![4, 5, 6],
+            true,
+        );
+        assert_eq!(r.faces.len() / 3, 17);
+        let last: Vec<f32> = r.faces[r.faces.len() - 3..]
+            .iter()
+            .flat_map(|&i| {
+                let base = i as usize * 3;
+                [r.vertices[base], r.vertices[base + 1], r.vertices[base + 2]]
+            })
+            .collect();
+        // Second sample's hole ring (x offset 2.0 + 0.2/0.8) at z = 1.
+        assert!(
+            last[0] >= 2.0 && last[3] >= 2.0 && last[6] >= 2.0,
+            "{last:?}"
+        );
+        assert!(
+            (last[2] - 1.0).abs() < 1e-6
+                && (last[5] - 1.0).abs() < 1e-6
+                && (last[8] - 1.0).abs() < 1e-6
+        );
+    }
+
+    #[test]
     fn single_sample_is_empty() {
+        let (vertices, ring_offsets, ring_lengths, sample_ring_offsets, sample_ring_counts) =
+            square_contour(1);
         let r = extrude_wasm(
             vec![0.0, 0.0, 0.0],
             vec![1.0, 0.0, 0.0],
             vec![0.0, 1.0, 0.0],
-            vec![-0.5, -0.5, 0.5, -0.5, 0.5, 0.5, -0.5, 0.5],
-            vec![0],
-            vec![4],
+            vertices,
+            ring_offsets,
+            ring_lengths,
+            sample_ring_offsets,
+            sample_ring_counts,
+            SQUARE_START_CAP.to_vec(),
+            SQUARE_END_CAP.to_vec(),
             true,
         );
         assert!(r.vertices.is_empty());
         assert!(r.faces.is_empty());
+    }
+
+    #[test]
+    fn extrude_segment_covers_sample_pairs() {
+        let (vertices, ring_offsets, ring_lengths, sample_ring_offsets, sample_ring_counts) =
+            square_contour(5);
+        let origins: Vec<f32> = (0..5).flat_map(|i| [0.0, 0.0, i as f32]).collect();
+        let xs: Vec<f32> = (0..5).flat_map(|_| [1.0, 0.0, 0.0]).collect();
+        let ys: Vec<f32> = (0..5).flat_map(|_| [0.0, 1.0, 0.0]).collect();
+        let a = extrude_segment_wasm(
+            origins.clone(),
+            xs.clone(),
+            ys.clone(),
+            vertices.clone(),
+            ring_offsets.clone(),
+            ring_lengths.clone(),
+            sample_ring_offsets.clone(),
+            sample_ring_counts.clone(),
+            SQUARE_START_CAP.to_vec(),
+            SQUARE_END_CAP.to_vec(),
+            0,
+            2,
+            true,
+            true,
+            false,
+        );
+        let b = extrude_segment_wasm(
+            origins,
+            xs,
+            ys,
+            vertices,
+            ring_offsets,
+            ring_lengths,
+            sample_ring_offsets,
+            sample_ring_counts,
+            SQUARE_START_CAP.to_vec(),
+            SQUARE_END_CAP.to_vec(),
+            2,
+            4,
+            true,
+            false,
+            true,
+        );
+        // 2 wall pairs (2 rings × 4 quads × 2 triangles each) + 1 cap pair.
+        assert_eq!(a.faces.len() / 3, 16 + 2);
+        assert_eq!(b.faces.len() / 3, 16 + 2);
     }
 
     #[test]
@@ -457,15 +587,5 @@ mod tests {
         };
         // (2,3) in frame coords -> origin + 2*X + 3*Y.
         assert_eq!(transform_vertex(2.0, 3.0, &frame), [12.0, 20.0, 33.0]);
-    }
-
-    #[test]
-    fn fan_triangulation_counts() {
-        assert_eq!(triangulate_index_fan(&[0, 1, 2], false), vec![0, 1, 2]);
-        assert_eq!(
-            triangulate_index_fan(&[0, 1, 2, 3], false),
-            vec![0, 1, 2, 0, 2, 3]
-        );
-        assert_eq!(triangulate_index_fan(&[0, 1], false), Vec::<u32>::new());
     }
 }

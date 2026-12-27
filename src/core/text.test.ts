@@ -68,6 +68,63 @@ async function withGrain<T>(grain: number, fn: () => Promise<T>): Promise<T> {
 	}
 }
 
+type TessellationControls = Pick<
+	typeof generation,
+	'tolerance' | 'angleTolerance' | 'maxEdgeLength' | 'minEdgeLength'
+>
+
+async function withControls<T>(
+	controls: Partial<TessellationControls>,
+	fn: () => Promise<T>
+): Promise<T> {
+	const keys = ['tolerance', 'angleTolerance', 'maxEdgeLength', 'minEdgeLength'] as const
+	const original: Partial<TessellationControls> = {}
+	for (const key of keys) original[key] = generation[key]
+	for (const key of keys) if (controls[key] !== undefined) generation[key] = controls[key]!
+	try {
+		return await fn()
+	} finally {
+		for (const key of keys) generation[key] = original[key]!
+	}
+}
+
+function totalVertices(rings: { x: number; y: number }[][]): number {
+	return rings.reduce((sum, ring) => sum + ring.length, 0)
+}
+
+function maxRingChord(rings: { x: number; y: number }[][]): number {
+	let max = 0
+	for (const ring of rings) {
+		for (let i = 0; i < ring.length; i++) {
+			const a = ring[i]
+			const b = ring[(i + 1) % ring.length]
+			max = Math.max(max, Math.hypot(b.x - a.x, b.y - a.y))
+		}
+	}
+	return max
+}
+
+function maxRingTurnAngle(rings: { x: number; y: number }[][]): number {
+	let max = 0
+	for (const ring of rings) {
+		for (let i = 0; i < ring.length; i++) {
+			const a = ring[i]
+			const b = ring[(i + 1) % ring.length]
+			const c = ring[(i + 2) % ring.length]
+			const v1x = b.x - a.x
+			const v1y = b.y - a.y
+			const v2x = c.x - b.x
+			const v2y = c.y - b.y
+			const l1 = Math.hypot(v1x, v1y)
+			const l2 = Math.hypot(v2x, v2y)
+			if (!(l1 > 0) || !(l2 > 0)) continue
+			const cos = Math.min(1, Math.max(-1, (v1x * v2x + v1y * v2y) / (l1 * l2)))
+			max = Math.max(max, Math.acos(cos))
+		}
+	}
+	return max
+}
+
 describe('textContour', () => {
 	it('produces flattened mesh-native rings for a single letter', async () => {
 		const rings = ringsOf(await textContourBase('A', { font: fontBuffer, size: 10 }))
@@ -115,6 +172,57 @@ describe('textContour', () => {
 		const count = (rings: { x: number; y: number }[][]) =>
 			rings.reduce((sum, ring) => sum + ring.length, 0)
 		expect(count(fine)).toBeGreaterThan(count(coarse))
+	})
+
+	it('refines glyph curves for an active tolerance control', async () => {
+		const base = ringsOf(await textContourBase('o', { font: fontBuffer, size: 10 }))
+		const refined = ringsOf(
+			await withControls({ tolerance: 0.01 }, () =>
+				textContourBase('o', { font: fontBuffer, size: 10 })
+			)
+		)
+		expect(totalVertices(refined)).toBeGreaterThan(totalVertices(base))
+	})
+
+	it('caps every sampled chord at maxEdgeLength, including straight runs', async () => {
+		const maxEdge = 0.5
+		const rings = ringsOf(
+			await withControls({ maxEdgeLength: maxEdge }, () =>
+				textContourBase('B', { font: fontBuffer, size: 10 })
+			)
+		)
+		expect(rings.length).toBeGreaterThanOrEqual(2)
+		expect(maxRingChord(rings)).toBeLessThanOrEqual(maxEdge + 1e-6)
+	})
+
+	it('bounds consecutive chord turns by angleTolerance on curved outlines', async () => {
+		const angleTolerance = Math.PI / 32
+		const rings = ringsOf(
+			await withControls({ angleTolerance }, () =>
+				textContourBase('o', { font: fontBuffer, size: 10 })
+			)
+		)
+		expect(rings.length).toBe(2)
+		expect(maxRingTurnAngle(rings)).toBeLessThanOrEqual(angleTolerance + 1e-6)
+	})
+
+	it('caps curve segment counts with minEdgeLength while maxEdgeLength wins conflicts', async () => {
+		const base = ringsOf(await textContourBase('o', { font: fontBuffer, size: 10 }))
+		const capped = ringsOf(
+			await withControls({ minEdgeLength: 2 }, () =>
+				textContourBase('o', { font: fontBuffer, size: 10 })
+			)
+		)
+		expect(totalVertices(capped)).toBeLessThan(totalVertices(base))
+		expect(capped.every((ring) => ring.length >= 3)).toBe(true)
+
+		const maxEdge = 0.5
+		const conflict = ringsOf(
+			await withControls({ maxEdgeLength: maxEdge, minEdgeLength: 100 }, () =>
+				textContourBase('B', { font: fontBuffer, size: 10 })
+			)
+		)
+		expect(maxRingChord(conflict)).toBeLessThanOrEqual(maxEdge + 1e-6)
 	})
 
 	it("advances the second glyph of 'AV' by advance plus kerning", async () => {
