@@ -1,0 +1,34 @@
+# Feature demos
+
+Run `npm run dev` from the repository root and open **features** in the viewer. Switch exports to compare variants. Dimensions are in millimeters.
+
+- [Projection and thickening](projection.sculpt.ts) — Compare the source `bracket` with its projected plate. Tilting the plane around X changes the footprint. The plate lies flat for measurement and extends half the thickness on either side of Z = 0.
+- [Topology repair](repair.sculpt.ts) — Select **Original**, **Default** or **Opt-in** for either export. Check the Status panel and the repair counts in the browser console or CLI stderr. The default export has four open edges until opt-in repair caps the raised rim. The `seam` export has one nonmanifold edge until repair separates the two shells. The demo then shifts the lower shell by 3 mm to make the separation visible and prevent STL readers from welding the vertices again.
+- [Edge treatments](fillet-chamfer.sculpt.ts) — Compare the sharp, beveled and rounded boxes. The narrow prism clamps its bevel to 2 mm.
+- [Shell](shell.sculpt.ts) — Measure the wall on the cutaway or export the whole enclosure.
+- [Loft](loft.sculpt.ts) — Change the top width and tilt, then compare capped and open ends.
+- [Text](text.sculpt.ts) — Vary alignment, size and depth while inspecting the openings in B and O.
+
+## CLI examples
+
+Run these commands from the repository root with the WASM backends built. Each file also has a named export for comparison.
+
+```sh
+npm run build:lib
+node bin/tsculpt.cjs compile example/features/fillet-chamfer.sculpt.ts --params '{"Edge size":2,"Arc segments":6}' -o edges.stl
+node bin/tsculpt.cjs compile example/features/fillet-chamfer.sculpt.ts --export narrow -o narrow.stl
+node bin/tsculpt.cjs compile example/features/shell.sculpt.ts --params '{"Wall":3}' -o cutaway.stl
+node bin/tsculpt.cjs compile example/features/shell.sculpt.ts --export complete -o shell.stl
+node bin/tsculpt.cjs compile example/features/loft.sculpt.ts --params '{"Top width":10,"Tilt (degrees)":0}' -o straight.stl
+node bin/tsculpt.cjs compile example/features/loft.sculpt.ts --export openEnds -o open.stl
+node bin/tsculpt.cjs compile example/features/text.sculpt.ts --params '{"Alignment":"left","Depth":2}' -o bo.stl
+node bin/tsculpt.cjs compile example/features/text.sculpt.ts --export letterB -o b.stl
+node bin/tsculpt.cjs compile example/features/projection.sculpt.ts --export bracket -o bracket.stl
+node bin/tsculpt.cjs compile example/features/projection.sculpt.ts --params '{"Tilt (degrees)":30,"Thickness":2}' -o plate.stl
+node bin/tsculpt.cjs compile example/features/repair.sculpt.ts --params '{"Mode":"Default"}' -o opening.stl
+node bin/tsculpt.cjs compile example/features/repair.sculpt.ts --export seam --params '{"Mode":"Opt-in"}' -o separated.stl
+```
+
+The open loft intentionally has two boundary loops. The [text example](./text.sculpt.ts) uses a [licensed local font](./OFL-LiberationSansNarrow-subset.txt). Its 2D contours and extruded meshes preserve all three openings as two disconnected closed solids: B has two counters and O has one.
+
+Run `npm run test:integration -- feature-demos` for the [CLI and contour checks](../../src/integration/feature-demos.integration.test.ts) and `npx playwright test -c e2e/playwright.config.ts feature-demos` for the [viewer checks](../../e2e/feature-demos.spec.ts).

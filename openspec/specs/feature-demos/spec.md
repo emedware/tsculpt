@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Provide four editable files under example/features that isolate the behavior of shipped public modeling operations.
+Provide editable files under example/features that isolate the behavior of shipped public modeling operations.
 
 ## Requirements
 
@@ -29,3 +29,13 @@ Each demo SHALL expose labeled parameters and callable default and named geometr
 
 - **WHEN** a user extrudes BO with left, center and right alignment in `text.sculpt.ts` offline
 - **THEN** alignment shifts the text relative to a fixed origin without resizing it, the three counters stay open and the font license accompanies the local bytes
+
+#### Scenario: Projection and thickening
+
+- **WHEN** a user projects a bracket onto an inclined plane and thickens the planar result in `projection.sculpt.ts`
+- **THEN** the source bracket and flattened plate exports compile, the plate lies centered on Z = 0 with the requested thickness and its footprint matches the inclination
+
+#### Scenario: Topology repair modes
+
+- **WHEN** a user selects Original, Default or Opt-in for the non-planar opening or non-manifold seam in `repair.sculpt.ts`
+- **THEN** opt-in repair fills the opening and separates the seam shells while Original and Default leave the damage, and repair counts are reported

@@ -1,14 +1,12 @@
 # Sculpt demo inventory
 
-**Done** and **Planned** describe feature implementation. Each row specifies what its demo should show, whether or not the file already exists. Paths are relative to [example/](../example/).
-
-Move a row to Done when the feature ships. Keep later extensions in Planned until they ship, even when they share the same demo file.
+Each row lists a demo still to be done. Paths are relative to [example/](../example/). Remove a row once its feature and demo ship.
 
 - Keep examples short and self-contained. Use labeled controls with safe ranges, public operations and named exports for meaningful variations. Include any required local assets and their licenses.
 - Register each demo as an integration fixture. Compile every geometry export at defaults and valid boundary values. Check the observable result below, including dimensions, topology or diagnostics as appropriate. Test intentional errors separately.
 - Exercise interactive controls in the viewer. For CLI and configuration demos, check equivalent viewer and CLI results and include reproducible commands. For performance claims, use the [parity protocol](../docs/benchmarks.md#parity-protocol).
 
-The [feature demo specification](specs/feature-demos/spec.md) covers the four shipped operations below. The [integration demo plan](changes/add-integration-demos/proposal.md) combines features in four models under `example/`.
+The [feature demo specification](specs/feature-demos/spec.md) records shipped feature demos. The [integration demo plan](changes/add-integration-demos/proposal.md) combines features in the integrated examples below.
 
 | Integrated example | What to verify |
 |---|---|
@@ -17,39 +15,10 @@ The [feature demo specification](specs/feature-demos/spec.md) covers the four sh
 | `articulated-arm.sculpt.ts` | Pivot alignment, clearance and interference throughout motion. |
 | `duct-manifold.sculpt.ts` | Branch connectivity, wall thickness and watertight junctions. |
 
-## Done
-
-| Demo artifact | OpenSpec change | What to demonstrate and verify |
-|---|---|---|
-| [`features/fillet-chamfer.sculpt.ts`](../example/features/fillet-chamfer.sculpt.ts) | `add-solid-fillet-chamfer` | Compare a sharp box, chamfer and fillet. Vary size and sampling and show clamping on a narrow prism. |
-| [`features/shell.sculpt.ts`](../example/features/shell.sculpt.ts) | `add-shell-hollow` | Section a hollow enclosure to reveal wall thickness. Change thickness while keeping exterior dimensions fixed. |
-| [`features/loft.sculpt.ts`](../example/features/loft.sculpt.ts) | `add-solid-loft` | Compare capped and open lofts through equal-count sections with changing size and inclination. |
-| [`features/text.sculpt.ts`](../example/features/text.sculpt.ts) | `add-text-to-contour` | Extrude aligned text using a licensed local font fixture. Preserve counters in letters such as B and O. |
-
-Run these commands from the repository root with the WASM backends built. Each file also has a named export for comparison.
-
-```sh
-npm run build:lib
-node bin/tsculpt.cjs compile example/features/fillet-chamfer.sculpt.ts --params '{"Edge size":2,"Arc segments":6}' -o edges.stl
-node bin/tsculpt.cjs compile example/features/fillet-chamfer.sculpt.ts --export narrow -o narrow.stl
-node bin/tsculpt.cjs compile example/features/shell.sculpt.ts --params '{"Wall":3}' -o cutaway.stl
-node bin/tsculpt.cjs compile example/features/shell.sculpt.ts --export complete -o shell.stl
-node bin/tsculpt.cjs compile example/features/loft.sculpt.ts --params '{"Top width":10,"Tilt (degrees)":0}' -o straight.stl
-node bin/tsculpt.cjs compile example/features/loft.sculpt.ts --export openEnds -o open.stl
-node bin/tsculpt.cjs compile example/features/text.sculpt.ts --params '{"Alignment":"left","Depth":2}' -o bo.stl
-node bin/tsculpt.cjs compile example/features/text.sculpt.ts --export letterB -o b.stl
-```
-
-The open loft intentionally has two boundary loops. The [text example](../example/features/text.sculpt.ts) uses a [licensed local font](../example/features/OFL-LiberationSansNarrow-subset.txt). Its 2D contours and extruded meshes preserve all three openings as two disconnected closed solids: B has two counters and O has one.
-
-Run `npm run test:integration -- feature-demos` for the [CLI and contour checks](../src/integration/feature-demos.integration.test.ts) and `npx playwright test -c e2e/playwright.config.ts feature-demos` for the [viewer checks](../e2e/feature-demos.spec.ts).
-
 ## Planned
 
 | Demo artifact | OpenSpec change | What to demonstrate and verify |
 |---|---|---|
-| `features/projection.sculpt.ts` | `add-mesh-projection-and-thickening` | Project a bracket onto an inclined plane and thicken the planar result. Measure thickness and footprint. |
-| `features/repair.sculpt.ts` | `extend-mesh-repair-topology` | Compare original, default repair and opt-in repair for a nonplanar opening and a nonmanifold seam. Show repair counts. |
 | `features/mesh-resolution.sculpt.ts` | `add-mesh-subdivision-and-decimation` | Refine and simplify the same part. Compare face counts and retained boundaries. |
 | `features/frames.sculpt.ts` | `add-local-coordinate-frames` | Place and mirror brackets in nested frames. Check inverse placement and outward winding. |
 | `features/perforated-panel.sculpt.ts` | `add-planar-face-with-holes` | Cut disjoint openings into an inclined concave face and preserve all boundary segments. |

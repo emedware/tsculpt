@@ -7,9 +7,7 @@
 		"strict": true,
 		"skipLibCheck": true,
 		"isolatedModules": true,
-		"allowSyntheticDefaultImports": true,
-		"esModuleInterop": true,
 		"types": []
 	},
-	"include": ["*.sculpt.ts", "*.d.ts"]
+	"include": ["*.sculpt.ts", "features/*.sculpt.ts", "*.d.ts", "features/*.d.mts"]
 }

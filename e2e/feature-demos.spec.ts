@@ -5,6 +5,8 @@ for (const [file, control, variant, variantControl] of [
 	['shell', 'Wall', 'complete', 'Wall'],
 	['loft', 'Top width', 'openEnds', 'Top width'],
 	['text', 'Depth', 'letterB', 'Depth'],
+	['projection', 'Thickness', 'bracket', 'Height'],
+	['repair', 'Rise', 'seam', 'Length'],
 ]) {
 	test(`features/${file} supports edits and export switching`, async ({ page }) => {
 		const external: string[] = []
@@ -48,6 +50,12 @@ for (const [file, control, variant, variantControl] of [
 		if (file === 'loft') await expect(stat('holes (boundary edges)')).toHaveText('8')
 		else await expect(stat('dimensions')).not.toHaveText(dimensions)
 		await expect(page.locator('canvas')).toBeVisible()
+		if (file === 'repair') {
+			await expect(stat('watertight')).toContainText('Yes')
+			await page.locator('.union-group').getByRole('combobox').click()
+			await page.getByRole('option', { name: 'Default', exact: true }).click()
+			await expect(stat('non-manifold edges')).toHaveText('1')
+		}
 		if (file === 'text') expect(external).toEqual([])
 	})
 }

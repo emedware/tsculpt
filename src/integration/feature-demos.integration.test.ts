@@ -1,4 +1,5 @@
-import { execFileSync } from 'node:child_process'
+/// <reference types="node" />
+import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -14,34 +15,57 @@ beforeAll(() => {
 })
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
 
-function compile(file: string, name: string, params: Record<string, unknown> = {}) {
+function compileResult(file: string, name: string, params: Record<string, unknown> = {}) {
 	const output = join(dir, `${file}-${name}.stl`)
 	rmSync(output, { force: true })
-	execFileSync(process.execPath, [
-		'bin/tsculpt.cjs',
-		'compile',
-		`example/features/${file}.sculpt.ts`,
-		...(name === 'default' ? [] : ['--export', name]),
-		'--params',
-		JSON.stringify(params),
-		'-o',
-		output,
-	])
+	const result = spawnSync(
+		process.execPath,
+		[
+			'bin/tsculpt.cjs',
+			'compile',
+			`example/features/${file}.sculpt.ts`,
+			...(name === 'default' ? [] : ['--export', name]),
+			'--params',
+			JSON.stringify(params),
+			'-o',
+			output,
+		],
+		{ encoding: 'utf8' }
+	)
+	if (result.error || result.status !== 0) {
+		throw new Error(`compile ${file}#${name} failed: ${result.error?.message ?? result.stderr}`)
+	}
 	const bytes = readFileSync(output)
 	const count = bytes.readUInt32LE(80)
 	expect(count).toBeGreaterThan(0)
 	expect(bytes.length).toBe(84 + count * 50)
 	const point = (offset: number) =>
 		v3(bytes.readFloatLE(offset), bytes.readFloatLE(offset + 4), bytes.readFloatLE(offset + 8))
-	return new MeshBase(
-		Array.from({ length: count }, (_, i) => {
-			const start = 84 + 50 * i + 12
-			return [point(start), point(start + 12), point(start + 24)] as const
-		})
-	)
+	return {
+		mesh: new MeshBase(
+			Array.from({ length: count }, (_, i) => {
+				const start = 84 + 50 * i + 12
+				return [point(start), point(start + 12), point(start + 24)] as const
+			})
+		),
+		stderr: result.stderr ?? '',
+	}
+}
+
+function compile(file: string, name: string, params: Record<string, unknown> = {}) {
+	return compileResult(file, name, params).mesh
 }
 
 const variants = [
+	[
+		'projection',
+		'default',
+		{ Height: 2, 'Tilt (degrees)': 0, Thickness: 1 },
+		{ Height: 10, 'Tilt (degrees)': 60, Thickness: 5 },
+	],
+	['projection', 'bracket', { Height: 2 }, { Height: 10 }],
+	['repair', 'default', { Rise: 1 }, { Rise: 8 }],
+	['repair', 'seam', { Length: 12 }, { Length: 30 }],
 	[
 		'fillet-chamfer',
 		'default',
@@ -79,6 +103,74 @@ it.each(variants)('compiles %s#%s with defaults and range limits', (file, name, 
 		expect(stats.boundaryEdges).toBe(name === 'openEnds' ? 8 : 0)
 		expect(stats.nonManifoldEdges).toBe(0)
 		if (name !== 'openEnds') expect(stats.printability).toBe('printable')
+	}
+	if (file === 'projection') {
+		for (const [mesh, height, tilt, thickness] of [
+			[standard, 6, 30, 2],
+			[low, 2, 0, 1],
+			[high, 10, 60, 5],
+		] as const) {
+			const angle = name === 'bracket' ? 0 : (tilt * Math.PI) / 180
+			const depth = name === 'bracket' ? height : thickness
+			const b = bounds(mesh)
+			expect(b.maxZ - b.minZ).toBeCloseTo(depth, 2)
+			if (name === 'bracket') {
+				expect(b.minZ).toBeCloseTo(0, 2)
+				expect(b.maxZ).toBeCloseTo(height, 2)
+			} else {
+				// The plate is centered on Z = 0, half the thickness on each side.
+				expect(b.minZ).toBeCloseTo(-thickness / 2, 2)
+				expect(b.maxZ).toBeCloseTo(thickness / 2, 2)
+			}
+			expect(b.maxX - b.minX).toBeCloseTo(30, 2)
+			// The projected contour union rounds the inclined boundary by ~0.004 mm.
+			expect(b.maxY - b.minY).toBeCloseTo(24 * Math.cos(angle) + height * Math.sin(angle), 1)
+			// Projected L area plus the strip swept by the full-width edge.
+			const footprint = (30 * 8 + 16 * 8) * Math.cos(angle) + 30 * height * Math.sin(angle)
+			// Contour union and float32 STL rounding leave ~0.03% of footprint.
+			expect(Math.abs(mesh.analyze().volume / depth - footprint)).toBeLessThan(footprint * 0.002)
+		}
+	}
+	if (file === 'repair') {
+		const counts =
+			name === 'seam'
+				? {
+						default: /edges duplicated: 0/,
+						optIn: /edges duplicated: 1/,
+						optInIssue: '1 shared edge(s) duplicated',
+					}
+				: {
+						default: /non-planar holes filled: 0/,
+						optIn: /non-planar holes filled: 1/,
+						optInIssue: '1 non-planar holes filled',
+					}
+		for (const Mode of ['Original', 'Default'] as const) {
+			const { mesh: damaged, stderr } = compileResult(file, name, { Mode })
+			if (Mode === 'Original') expect(stderr).toBe('')
+			else {
+				expect(stderr).toContain('Default')
+				expect(stderr).toMatch(counts.default)
+				expect(stderr).toContain('1 issue(s) skipped')
+			}
+			const stats = damaged.analyze()
+			if (name === 'seam') {
+				expect(stats.nonManifoldEdges).toBe(1)
+				expect(standard.vectors.length - damaged.vectors.length).toBe(2)
+				expect(bounds(standard).minZ - bounds(damaged).minZ).toBeCloseTo(-3, 2)
+			} else {
+				expect(stats.boundaryEdges).toBe(4)
+				expect(standard.faces.length - damaged.faces.length).toBe(2)
+			}
+		}
+		// Defaults select Opt-in, which reports its own repair counts.
+		const optIn = compileResult(file, name)
+		expect(optIn.stderr).toContain('Opt-in')
+		expect(optIn.stderr).toMatch(counts.optIn)
+		expect(optIn.stderr).toContain(counts.optInIssue)
+		if (name === 'seam') {
+			// The lower repaired shell is shifted 3 mm down for inspection.
+			for (const mesh of [standard, low, high]) expect(bounds(mesh).minZ).toBeCloseTo(-15, 2)
+		}
 	}
 	if (file === 'fillet-chamfer') {
 		if (name === 'narrow') {
