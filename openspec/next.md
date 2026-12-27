@@ -1,4 +1,3 @@
-2. fix-boolean-closure-regressions
 3. fix-packaged-cli-mesh-repair
 4. add-geometry-benchmarks
 5. optimize-preview-mesh-pipeline

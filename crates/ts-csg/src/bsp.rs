@@ -28,7 +28,7 @@ fn v3_cross(a: &V3, b: &V3) -> V3 {
 }
 fn v3_normalize(v: &V3) -> V3 {
     let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-    if len < EPSILON {
+    if len < EPSILON * EPSILON {
         [0.0, 0.0, 0.0]
     } else {
         [v[0] / len, v[1] / len, v[2] / len]
@@ -166,7 +166,7 @@ impl Polygon {
 /// typically an interior fan vertex that happens to lie on a neighbouring
 /// fragment's diagonal — so every vertex is a candidate, restricted by the
 /// x-range window below.
-fn stitch_t_junctions(vertices: &[V3], faces: Vec<Tri>) -> Vec<Tri> {
+fn stitch_t_junctions(vertices: &[V3], faces: Vec<Tri>, tol: f32) -> Vec<Tri> {
     let edge_key = |a: u32, b: u32| (a.min(b), a.max(b));
     let mut counts = HashMap::new();
     for face in &faces {
@@ -194,8 +194,8 @@ fn stitch_t_junctions(vertices: &[V3], faces: Vec<Tri>) -> Vec<Tri> {
             if counts[&edge_key(a, b)] != 1 {
                 continue;
             }
-            let lo = candidates.partition_point(|&id| x(id) < x(a).min(x(b)) - EPSILON);
-            let hi = candidates.partition_point(|&id| x(id) <= x(a).max(x(b)) + EPSILON);
+            let lo = candidates.partition_point(|&id| x(id) < x(a).min(x(b)) - tol);
+            let hi = candidates.partition_point(|&id| x(id) <= x(a).max(x(b)) + tol);
             let ab = v3_sub(&vertices[b as usize], &vertices[a as usize]);
             let len2 = v3_dot(&ab, &ab);
             let mut splits = Vec::new();
@@ -209,7 +209,7 @@ fn stitch_t_junctions(vertices: &[V3], faces: Vec<Tri>) -> Vec<Tri> {
                     continue;
                 }
                 let offset = v3_sub(&aw, &v3_scale(&ab, t));
-                if v3_dot(&offset, &offset) <= EPSILON * EPSILON {
+                if v3_dot(&offset, &offset) <= tol * tol {
                     splits.push((t, id));
                 }
             }
@@ -243,7 +243,19 @@ fn stitch_t_junctions(vertices: &[V3], faces: Vec<Tri>) -> Vec<Tri> {
 }
 
 pub fn polygons_to_arrays(polygons: &[Polygon]) -> (Vec<V3>, Vec<Tri>) {
-    let inv_eps = 1.0 / EPSILON;
+    // Scale-aware seam tolerance: coincident seam vertices computed along
+    // different clipping paths drift by a few f32 ulps of the model scale,
+    // beyond a fixed 1e-5 weld/stitch tolerance — leaving boundary edges
+    // along seams. 1e-6 of the bbox diagonal; small models keep the
+    // EPSILON floor so sub-EPSILON features are never merged. (A weld at
+    // the full observed drift of ~2.5e-4 of the diagonal was tried and
+    // rejected: it merges genuinely distinct split vertices along seams.)
+    // The larger drift is handled below by merging only the endpoints of
+    // short *boundary* edges, which are already unmatched.
+    let diag = bbox_diagonal(polygons);
+    let seam_tol = (diag * 1e-6).max(EPSILON);
+    let stitch_tol = seam_tol;
+    let inv_eps = 1.0 / seam_tol;
     // Neighbor-aware weld: coincident seam vertices produced by independent
     // clipping passes differ by a few 1e-6 (accumulated lerp rounding), so a
     // single rounding cell splits them into distinct ids whenever the pair
@@ -266,7 +278,7 @@ pub fn polygons_to_arrays(polygons: &[Polygon]) -> (Vec<V3>, Vec<Tri>) {
                     if let Some(ids) = grid.get(&(cell.0 + dx, cell.1 + dy, cell.2 + dz)) {
                         for &idx in ids {
                             let d = v3_sub(v, &vertices[idx as usize]);
-                            if v3_dot(&d, &d) <= EPSILON * EPSILON {
+                            if v3_dot(&d, &d) <= seam_tol * seam_tol {
                                 return idx;
                             }
                         }
@@ -287,7 +299,7 @@ pub fn polygons_to_arrays(polygons: &[Polygon]) -> (Vec<V3>, Vec<Tri>) {
             faces.push([a, b, c]);
         }
     }
-    let faces = stitch_t_junctions(&vertices, faces);
+    let faces = stitch_t_junctions(&vertices, faces, stitch_tol);
     // Collapse sliver pairs: triangles that still fail the area filter carry
     // a near-duplicate vertex pair (the same rim intersection computed along
     // different clipping paths, drifting by up to ~1e-2). Dropping such a
@@ -301,7 +313,12 @@ pub fn polygons_to_arrays(polygons: &[Polygon]) -> (Vec<V3>, Vec<Tri>) {
     // of being returned directly. Only pairs inside a failing triangle are
     // merged, so genuine small features are untouched.
     const SLIVER_AREA: f32 = EPSILON * 10.0;
-    const SLIVER_PAIR_MAX: f32 = 1e-2;
+    // Scale-aware pair cap: seam points computed along different clipping
+    // paths drift by up to ~2.5e-4 of the model diagonal (observed 0.015–
+    // 0.025 on the ~100-unit four-cylinder plate), beyond a fixed 1e-2 cap;
+    // unmerged, the sliver between them is dropped and leaves a hole.
+    // Only pairs inside a failing sliver triangle are ever merged.
+    let sliver_pair_max = (diag * 2.5e-4).max(1e-2);
     const MAX_SLIVER_ROUNDS: usize = 8;
     fn tri_area2(vertices: &[V3], f: &Tri) -> f32 {
         let a = &vertices[f[0] as usize];
@@ -310,6 +327,30 @@ pub fn polygons_to_arrays(polygons: &[Polygon]) -> (Vec<V3>, Vec<Tri>) {
         let n = v3_cross(&v3_sub(b, a), &v3_sub(c, a));
         v3_dot(&n, &n).sqrt()
     }
+    // Scale the doubled-area floor with the square of the model size.
+    // A fixed floor drops real corners on small steps. Keep the existing
+    // ceiling for large models so scaling up cannot erase more detail.
+    let area_floor = EPSILON.min((diag * 1e-4).powi(2));
+    let is_degenerate = |vertices: &[V3], f: &Tri| -> bool {
+        let area2 = tri_area2(vertices, f);
+        if area2 == 0.0 || area2 < area_floor {
+            return true;
+        }
+        if area2 >= SLIVER_AREA {
+            return false;
+        }
+        // A long thin triangle can span a real wall at its short end.
+        // Above the area floor, only discard near-collinear stitch debris
+        // when there is no short edge that would collapse the wall.
+        let lengths2 = [0, 1, 2].map(|i| {
+            let d = v3_sub(&vertices[f[(i + 1) % 3] as usize], &vertices[f[i] as usize]);
+            v3_dot(&d, &d)
+        });
+        lengths2
+            .iter()
+            .all(|&l| l > sliver_pair_max * sliver_pair_max)
+            && area2 <= seam_tol * lengths2.into_iter().fold(0.0, f32::max).sqrt()
+    };
     fn find(parent: &mut [u32], mut x: u32) -> u32 {
         while parent[x as usize] != x {
             let p = parent[x as usize];
@@ -324,13 +365,13 @@ pub fn polygons_to_arrays(polygons: &[Polygon]) -> (Vec<V3>, Vec<Tri>) {
         // One shortest eligible pair per sliver triangle.
         let mut pairs: Vec<(f32, u32, u32)> = Vec::new();
         for f in &faces {
-            if tri_area2(&vertices, f) < SLIVER_AREA {
+            if is_degenerate(&vertices, f) {
                 let mut best: Option<(f32, u32, u32)> = None;
                 for i in 0..3 {
                     let (a, b) = (f[i], f[(i + 1) % 3]);
                     let d = v3_sub(&vertices[b as usize], &vertices[a as usize]);
                     let len = v3_dot(&d, &d).sqrt();
-                    if len <= SLIVER_PAIR_MAX && best.is_none_or(|(bl, _, _)| len < bl) {
+                    if len <= sliver_pair_max && best.is_none_or(|(bl, _, _)| len < bl) {
                         best = Some((len, a, b));
                     }
                 }
@@ -371,23 +412,83 @@ pub fn polygons_to_arrays(polygons: &[Polygon]) -> (Vec<V3>, Vec<Tri>) {
             if t[0] == t[1] || t[1] == t[2] || t[0] == t[2] {
                 continue;
             }
-            if tri_area2(&out_vertices, &t) >= SLIVER_AREA {
+            if !is_degenerate(&out_vertices, &t) {
                 out_faces.push(t);
             }
         }
         vertices = out_vertices;
-        faces = stitch_t_junctions(&vertices, out_faces);
+        faces = stitch_t_junctions(&vertices, out_faces, stitch_tol);
     }
-    // Final area filter: covers slivers without an eligible pair and any
-    // triangle a stitch pass left below threshold after the last round.
-    let faces: Vec<Tri> = faces
+    // Final degeneracy filter: covers slivers without an eligible pair and
+    // any triangle a stitch pass left near-degenerate after the last round.
+    let mut faces: Vec<Tri> = faces
         .into_iter()
-        .filter(|f| tri_area2(&vertices, f) >= SLIVER_AREA)
+        .filter(|f| !is_degenerate(&vertices, f))
         .collect();
+    // Fill micro-holes along seams: where the same seam point was computed
+    // along several clipping paths, the copies drift beyond the weld
+    // tolerance but stay within sliver_pair_max of each other, leaving a
+    // tiny hole ringed by three short boundary edges (the triangle that
+    // should cover it was never generated, or was dropped as a sliver
+    // above). Filling a 3-edge boundary loop whose edges are all within
+    // sliver_pair_max closes exactly that hole; larger holes are left for
+    // mesh repair. Repeat (bounded) as a fill cannot create new boundary
+    // edges, but a dropped sliver adjacent to a filled hole can expose
+    // the next micro-loop in the same pass order.
+    for _ in 0..4 {
+        let mut counts: HashMap<(u32, u32), usize> = HashMap::new();
+        for f in &faces {
+            for i in 0..3 {
+                let (a, b) = (f[i], f[(i + 1) % 3]);
+                *counts.entry((a.min(b), a.max(b))).or_insert(0) += 1;
+            }
+        }
+        // Sorted boundary list: HashSet iteration order varies per process,
+        // which would make fill order (and thus vertex indices in the
+        // returned mesh) nondeterministic across runs.
+        let mut boundary: Vec<(u32, u32)> = faces
+            .iter()
+            .flat_map(|f| (0..3).map(move |i| (f[i], f[(i + 1) % 3])))
+            .filter(|&(a, b)| counts[&(a.min(b), a.max(b))] == 1)
+            .collect();
+        boundary.sort_unstable();
+        boundary.dedup();
+        let boundary_set: HashSet<(u32, u32)> = boundary.iter().copied().collect();
+        let short = |a: u32, b: u32| {
+            let d = v3_sub(&vertices[b as usize], &vertices[a as usize]);
+            v3_dot(&d, &d) <= sliver_pair_max * sliver_pair_max
+        };
+        let mut fills: Vec<Tri> = Vec::new();
+        let mut seen: HashSet<(u32, u32, u32)> = HashSet::new();
+        for &(a, b) in &boundary {
+            // Walk the directed boundary loop a->b->c->a.
+            for &(b2, c) in &boundary {
+                if b2 != b || c == a || c == b || !boundary_set.contains(&(c, a)) {
+                    continue;
+                }
+                if !short(a, b) || !short(b, c) || !short(c, a) {
+                    continue;
+                }
+                let mut key = [a, b, c];
+                key.sort_unstable();
+                if !seen.insert((key[0], key[1], key[2])) {
+                    continue;
+                }
+                // Opposite winding to the boundary edges that ring the hole.
+                fills.push([a, c, b]);
+            }
+        }
+        if fills.is_empty() {
+            break;
+        }
+        // Deterministic output order regardless of discovery order.
+        fills.sort_unstable();
+        faces.extend(fills);
+    }
     (vertices, faces)
 }
 
-fn arrays_to_polygons(vertices: &[V3], faces: &[Tri]) -> Vec<Polygon> {
+pub(super) fn arrays_to_polygons(vertices: &[V3], faces: &[Tri]) -> Vec<Polygon> {
     faces
         .iter()
         .map(|f| {
@@ -536,10 +637,7 @@ fn clip_inside_solid(polygons: &[Polygon], clipper: &[Polygon]) -> Vec<Polygon> 
     }
 }
 
-/// The single cutter plane crossing the source, if any. Used for planar
-/// truncations (e.g. flattening the coat-rack hub with one box face),
-/// where the other cutter planes clear the source entirely.
-fn bbox_diagonal(polygons: &[Polygon]) -> f32 {
+fn bounds(polygons: &[Polygon]) -> (V3, V3) {
     let mut lo = [f32::INFINITY; 3];
     let mut hi = [f32::NEG_INFINITY; 3];
     for poly in polygons {
@@ -550,6 +648,11 @@ fn bbox_diagonal(polygons: &[Polygon]) -> f32 {
             }
         }
     }
+    (lo, hi)
+}
+
+fn bbox_diagonal(polygons: &[Polygon]) -> f32 {
+    let (lo, hi) = bounds(polygons);
     if lo.iter().any(|x| !x.is_finite()) {
         return 1.0;
     }
@@ -562,6 +665,9 @@ fn bbox_diagonal(polygons: &[Polygon]) -> f32 {
     }
 }
 
+/// The single cutter plane crossing the source, if any. Used for planar
+/// truncations (e.g. flattening the coat-rack hub with one box face),
+/// where the other cutter planes clear the source entirely.
 fn single_crossing_plane(source: &[Polygon], cutter: &[Polygon]) -> Option<Plane> {
     // Plane-dedup tolerance scaled to the cutter (same face computed from
     // different triangles agrees to f32 rounding at the model's scale).
@@ -574,27 +680,22 @@ fn single_crossing_plane(source: &[Polygon], cutter: &[Polygon]) -> Option<Plane
             planes.push(poly.plane);
         }
     }
-    let crossing: Vec<Plane> = planes
-        .iter()
-        .copied()
-        .filter(|plane| {
-            let (mut front, mut back) = (false, false);
-            for poly in source {
-                for v in &poly.vertices {
-                    match classify_point(v, plane) {
-                        Side::Front => front = true,
-                        Side::Back => back = true,
-                        Side::Coplanar => {}
-                    }
-                }
+    let mut crossing = planes.into_iter().filter(|plane| {
+        let (mut front, mut back) = (false, false);
+        for v in source.iter().flat_map(|p| &p.vertices) {
+            match classify_point(v, plane) {
+                Side::Front => front = true,
+                Side::Back => back = true,
+                Side::Coplanar => continue,
             }
-            front && back
-        })
-        .collect();
-    match crossing.len() {
-        1 => Some(crossing[0]),
-        _ => None,
-    }
+            if front && back {
+                return true;
+            }
+        }
+        false
+    });
+    let plane = crossing.next()?;
+    crossing.next().is_none().then_some(plane)
 }
 
 /// Insert `points` into triangle edges lying on `plane` whenever a point
@@ -611,6 +712,28 @@ fn insert_points_on_edges(
     tol: f32,
     plane_tol: f32,
 ) -> Vec<Polygon> {
+    // Only boundary edges of the triangulation represent the polyline that
+    // the inserted points lie on. Interior triangulation diagonals can run
+    // within `tol` of a boundary vertex on a tiny feature; inserting there
+    // too splits the same vertex across overlapping fans and leaves a
+    // non-manifold seam (e.g. three cap triangles sharing one tiny edge).
+    let vkey = |v: &V3| [v[0].to_bits(), v[1].to_bits(), v[2].to_bits()];
+    let edge_key = |a: &V3, b: &V3| {
+        let (ka, kb) = (vkey(a), vkey(b));
+        if ka <= kb {
+            (ka, kb)
+        } else {
+            (kb, ka)
+        }
+    };
+    let mut edge_counts: HashMap<([u32; 3], [u32; 3]), usize> = HashMap::new();
+    for poly in &polys {
+        for i in 0..3 {
+            *edge_counts
+                .entry(edge_key(&poly.vertices[i], &poly.vertices[(i + 1) % 3]))
+                .or_insert(0) += 1;
+        }
+    }
     let mut out = Vec::with_capacity(polys.len());
     for tri in polys {
         let orig_edges = [
@@ -622,6 +745,7 @@ fn insert_points_on_edges(
         for (ea, eb) in orig_edges {
             if point_plane_dist(&ea, plane).abs() > plane_tol
                 || point_plane_dist(&eb, plane).abs() > plane_tol
+                || edge_counts.get(&edge_key(&ea, &eb)).copied() != Some(1)
             {
                 continue;
             }
@@ -700,16 +824,17 @@ fn insert_points_on_edges(
 fn planar_truncation_cap(
     retained: &mut Vec<Polygon>,
     source: &[Polygon],
-    cutter: &[Polygon],
+    plane: Plane,
+    cap_opposite_cutter_normal: bool,
 ) -> Option<Vec<Polygon>> {
-    let plane = single_crossing_plane(source, cutter)?;
     // Scale-aware tolerances from the source bounding-box diagonal:
-    // cluster/insertion at 1e-4 of the diagonal (about 0.014 mm for the
-    // 140 mm hub, whose near-duplicate on-plane points differ by up to
-    // ~5e-4), on-plane membership at 1e-6. Fixed millimetre tolerances
-    // would collapse features in small models.
+    // cluster/insertion at 1e-5 of the diagonal, on-plane membership at 1e-6.
+    // The cluster tolerance must stay well below genuine thin features (a
+    // 1e-4 coefficient merged distinct on-plane vertices of a 2e-4-of-diagonal
+    // face step, collapsing faces and leaving the retained surface open);
+    // fixed millimetre tolerances would collapse features in small models.
     let diag = bbox_diagonal(source);
-    let tol = (diag * 1e-4).max(EPSILON);
+    let tol = (diag * 1e-5).max(EPSILON);
     let plane_tol = (diag * 1e-6).max(EPSILON * 0.1);
     let tol2 = tol * tol;
     let inv_tol = 1.0 / tol;
@@ -797,10 +922,19 @@ fn planar_truncation_cap(
     if adjacency.is_empty() || adjacency.values().any(|n| n.len() != 2) {
         return None;
     }
+    // Deterministic loop walking: HashMap iteration order varies per
+    // process, which rotated loops differently between runs and made
+    // downstream ear-clipping/welding occasionally leave the cap seam
+    // open. Sort neighbors and iterate starts in rep-id order.
+    for neighbors in adjacency.values_mut() {
+        neighbors.sort_unstable();
+    }
+    let mut starts: Vec<usize> = adjacency.keys().copied().collect();
+    starts.sort_unstable();
     // Walk each loop.
     let mut loops: Vec<Vec<usize>> = Vec::new();
     let mut visited: HashSet<usize> = HashSet::new();
-    for &start in adjacency.keys() {
+    for &start in &starts {
         if !visited.insert(start) {
             continue;
         }
@@ -828,7 +962,13 @@ fn planar_truncation_cap(
         loops.push(loop_ids);
     }
     // Project to 2D basis (u, v) with u x v = desired cap normal.
-    let desired = v3_scale(&plane.0, -1.0);
+    // Difference: cap outward normal opposes the cutter face normal.
+    // Intersection: cap is the cutter face itself, so it keeps that normal.
+    let desired = if cap_opposite_cutter_normal {
+        v3_scale(&plane.0, -1.0)
+    } else {
+        plane.0
+    };
     let helper: V3 = if desired[1].abs() < 0.9 {
         [0.0, 1.0, 0.0]
     } else {
@@ -952,7 +1092,7 @@ fn planar_truncation_cap(
             merged = next_merged;
         }
         let pts2d: Vec<P2> = merged.iter().map(|&id| project(&reps[id])).collect();
-        let tris = ear_clip_polygon(&pts2d, diag)?;
+        let tris = ear_clip_polygon(&pts2d, diag, plane_tol)?;
         cap.extend(
             tris.into_iter()
                 .map(|(a, b, c)| Polygon::new(reps[merged[a]], reps[merged[b]], reps[merged[c]])),
@@ -1035,15 +1175,65 @@ fn segment_visible(m: P2, p: P2, poly: &[P2], holes: &[Vec<P2>], e: f32) -> bool
 }
 
 /// Ear clipping for a CCW simple polygon (weakly simple after bridging).
-/// Returns index triples into `pts`. `None` if it stalls.
-fn ear_clip_polygon(pts: &[P2], diag: f32) -> Option<Vec<(usize, usize, usize)>> {
+/// Returns index triples into `pts`. `None` if it stalls. `tol` is the
+/// on-plane length tolerance: vertices whose perpendicular offset from the
+/// segment between their neighbours is within `tol` are collinear (seam
+/// noise otherwise leaves near-collinear corners that produce overlapping
+/// sliver ears after boundary subdivision).
+fn ear_clip_polygon(pts: &[P2], diag: f32, tol: f32) -> Option<Vec<(usize, usize, usize)>> {
     // Orientations (areas) scale with the square of the model size.
     let e_area = (diag * diag * 1e-12).max(1e-20);
+    let collinear_between = |a: P2, b: P2, c: P2| -> bool {
+        let ac = (c.0 - a.0, c.1 - a.1);
+        let ab = (b.0 - a.0, b.1 - a.1);
+        let len2 = ac.0 * ac.0 + ac.1 * ac.1;
+        if len2 <= 0.0 {
+            return ab.0 * ab.0 + ab.1 * ab.1 <= tol * tol;
+        }
+        let len = len2.sqrt();
+        let t = (ab.0 * ac.0 + ab.1 * ac.1) / len2;
+        if t < -tol / len || t > 1.0 + tol / len {
+            return false;
+        }
+        let off = (ab.0 - ac.0 * t, ab.1 - ac.1 * t);
+        off.0 * off.0 + off.1 * off.1 <= tol * tol
+    };
     let n = pts.len();
     if n < 3 {
         return None;
     }
     let mut alive: Vec<usize> = (0..n).collect();
+    // Pre-remove collinear vertices lying strictly between their neighbours
+    // (e.g. a box edge midpoint on a cap boundary side). Left in place,
+    // ear clipping can reduce the polygon to a final triple containing a
+    // collinear point — a zero-area "triangle" the caller's area filter
+    // drops, leaving a 3-edge boundary hole. The retained surface has
+    // already subdivided its on-plane edges at these points
+    // (insert_points_on_edges), so the cap chord spanning the removed
+    // point is stitched back at that vertex by T-junction stitching.
+    loop {
+        let m = alive.len();
+        if m <= 3 {
+            break;
+        }
+        let mut removed = false;
+        for pos in 0..m {
+            let a = pts[alive[(pos + m - 1) % m]];
+            let b = pts[alive[pos]];
+            let c = pts[alive[(pos + 1) % m]];
+            if b == a || b == c || a == c {
+                continue;
+            }
+            if collinear_between(a, b, c) {
+                alive.remove(pos);
+                removed = true;
+                break;
+            }
+        }
+        if !removed {
+            break;
+        }
+    }
     let mut tris = Vec::new();
     let point_in_tri = |q: P2, a: P2, b: P2, c: P2| -> bool {
         let d1 = orient2(a, b, q);
@@ -1085,9 +1275,7 @@ fn ear_clip_polygon(pts: &[P2], diag: f32) -> Option<Vec<(usize, usize, usize)>>
                 let iprev = alive[(pos + m - 1) % m];
                 let icur = alive[pos];
                 let inext = alive[(pos + 1) % m];
-                if orient2(pts[iprev], pts[icur], pts[inext]).abs() <= e_area
-                    && point_on_segment(pts[icur], pts[iprev], pts[inext])
-                {
+                if collinear_between(pts[iprev], pts[icur], pts[inext]) {
                     alive.remove(pos);
                     removed = true;
                     break;
@@ -1097,6 +1285,12 @@ fn ear_clip_polygon(pts: &[P2], diag: f32) -> Option<Vec<(usize, usize, usize)>>
                 return None;
             }
         }
+    }
+    // Final triple must be a genuine ear: a collinear/degenerate final
+    // triangle would be dropped by the caller's area filter and leave a
+    // 3-edge hole, so reject (-> generic fallback) instead of emitting it.
+    if orient2(pts[alive[0]], pts[alive[1]], pts[alive[2]]) <= e_area {
+        return None;
     }
     tris.push((alive[0], alive[1], alive[2]));
     Some(tris)
@@ -1146,12 +1340,42 @@ fn split_into_components(polygons: &[Polygon]) -> Vec<Vec<Polygon>> {
         let root = dsu_find(&mut parent, fi);
         groups.entry(root).or_default().push(poly.clone());
     }
-    groups.into_values().collect()
-}
-
-/// Public version for debug logging (same logic)
-pub fn arrays_to_polygons_debug(vertices: &[V3], faces: &[Tri]) -> Vec<Polygon> {
-    arrays_to_polygons(vertices, faces)
+    // HashMap iteration order varies per process, which made the
+    // sequential decomposed difference nondeterministic. Order components
+    // by geometry (lexicographic minimum vertex, then centroid, then size)
+    // so equivalent cutter orders produce identical clipping sequences.
+    let mut components: Vec<Vec<Polygon>> = groups.into_values().collect();
+    let cmp3 = |a: &V3, b: &V3| {
+        a[0].total_cmp(&b[0])
+            .then(a[1].total_cmp(&b[1]))
+            .then(a[2].total_cmp(&b[2]))
+    };
+    let component_key = |comp: &[Polygon]| {
+        let mut min_v = [f32::INFINITY; 3];
+        let mut sum = [0.0f32; 3];
+        let mut count = 0f32;
+        for poly in comp {
+            for v in &poly.vertices {
+                if cmp3(v, &min_v) == std::cmp::Ordering::Less {
+                    min_v = *v;
+                }
+                for i in 0..3 {
+                    sum[i] += v[i];
+                }
+                count += 1.0;
+            }
+        }
+        let centroid = [sum[0] / count, sum[1] / count, sum[2] / count];
+        (min_v, centroid, comp.len())
+    };
+    components.sort_by(|a, b| {
+        let (amin, acent, alen) = component_key(a);
+        let (bmin, bcent, blen) = component_key(b);
+        cmp3(&amin, &bmin)
+            .then(cmp3(&acent, &bcent))
+            .then(alen.cmp(&blen))
+    });
+    components
 }
 
 // ── BSP Node ──
@@ -1324,6 +1548,70 @@ pub fn csg_union(va: &[V3], fa: &[Tri], vb: &[V3], fb: &[Tri]) -> (Vec<V3>, Vec<
     polygons_to_arrays(&result)
 }
 
+/// True when `faces` form a closed, manifold, consistently oriented
+/// surface with no duplicate (same or opposite winding) triangles:
+/// every directed edge occurs exactly once with its reverse exactly
+/// once. Used to validate derived-cap results before trusting them —
+/// a cap defect (e.g. a legitimately tiny cap triangle dropped by the
+/// area filter in `polygons_to_arrays`, or a duplicated cap fan) shows
+/// up here as unmatched/duplicated directed edges.
+fn faces_are_closed_manifold(faces: &[Tri]) -> bool {
+    let mut directed: HashMap<(u32, u32), usize> = HashMap::new();
+    let mut seen_faces: HashSet<[u32; 3]> = HashSet::new();
+    for f in faces {
+        let mut key = *f;
+        key.sort_unstable();
+        if !seen_faces.insert(key) {
+            return false; // duplicate triangle (same or opposite winding)
+        }
+        for i in 0..3 {
+            *directed.entry((f[i], f[(i + 1) % 3])).or_insert(0) += 1;
+        }
+    }
+    directed
+        .iter()
+        .all(|(&(a, b), &count)| count == 1 && directed.get(&(b, a)).copied() == Some(1))
+}
+
+// Validate after welding and stitching, which can change topology.
+fn closed_mesh(polygons: &[Polygon]) -> Option<(Vec<V3>, Vec<Tri>)> {
+    let mesh = polygons_to_arrays(polygons);
+    faces_are_closed_manifold(&mesh.1).then_some(mesh)
+}
+
+/// Intersection of a (possibly non-convex) `source` with a convex
+/// `clipper` whose boundary has exactly one plane crossing the source
+/// (e.g. a keep-box clipping only the underside tip of a socketed hub):
+/// derive the cap from the retained surface's own on-plane boundary —
+/// as in the difference planar truncation — instead of clipping the
+/// clipper's cap face independently, whose chords across faceted socket
+/// curves mismatch the retained boundary and leave it open. Returns
+/// `None` (generic fallback) unless every non-coplanar clipper face lies
+/// wholly outside the source, so the derived cap plus retained surface
+/// is the whole intersection boundary — and the converted result
+/// validates as closed/manifold (see `faces_are_closed_manifold`).
+fn planar_intersection(source: &[Polygon], clipper: &[Polygon]) -> Option<(Vec<V3>, Vec<Tri>)> {
+    let plane = single_crossing_plane(source, clipper)?;
+    let mut retained = clip_inside_convex(source, clipper, true);
+    let cap = planar_truncation_cap(&mut retained, source, plane, false)?;
+    // Only overlapping, off-plane faces need the BSP inside test.
+    let (lo, hi) = bounds(source);
+    let overlapping: Vec<_> = clipper
+        .iter()
+        .filter(|p| !is_coplanar_with(p, &plane))
+        .filter(|p| {
+            let (min, max) = bounds(std::slice::from_ref(*p));
+            (0..3).all(|i| max[i] >= lo[i] - EPSILON && min[i] <= hi[i] + EPSILON)
+        })
+        .cloned()
+        .collect();
+    if !overlapping.is_empty() && !clip_inside_solid(&overlapping, source).is_empty() {
+        return None;
+    }
+    retained.extend(cap);
+    closed_mesh(&retained)
+}
+
 pub fn csg_intersection(va: &[V3], fa: &[Tri], vb: &[V3], fb: &[Tri]) -> (Vec<V3>, Vec<Tri>) {
     let polys_a = arrays_to_polygons(va, fa);
     let polys_b = arrays_to_polygons(vb, fb);
@@ -1331,7 +1619,9 @@ pub fn csg_intersection(va: &[V3], fa: &[Tri], vb: &[V3], fb: &[Tri]) -> (Vec<V3
     if polys_a.is_empty() || polys_b.is_empty() {
         return (Vec::new(), Vec::new());
     }
-    if is_convex_polys(&polys_a) && is_convex_polys(&polys_b) {
+    let convex_a = is_convex_polys(&polys_a);
+    let convex_b = is_convex_polys(&polys_b);
+    if convex_a && convex_b {
         // Convex operands: keep each surface inside the other solid.
         // A's coincident (same-normal) boundary is retained — this is what
         // supplies the closed faces of a coplanar partial overlap; B's is
@@ -1339,6 +1629,18 @@ pub fn csg_intersection(va: &[V3], fa: &[Tri], vb: &[V3], fb: &[Tri]) -> (Vec<V3
         let mut result = clip_inside_convex(&polys_a, &polys_b, true);
         result.extend(clip_inside_convex(&polys_b, &polys_a, false));
         return polygons_to_arrays(&result);
+    }
+    // One convex operand with a single plane crossing the other:
+    // derived-cap path (see planar_intersection).
+    if convex_b {
+        if let Some(result) = planar_intersection(&polys_a, &polys_b) {
+            return result;
+        }
+    }
+    if convex_a {
+        if let Some(result) = planar_intersection(&polys_b, &polys_a) {
+            return result;
+        }
     }
     let tree_b = BspNode::build(polys_b.clone());
     let tree_a = BspNode::build(polys_a.clone());
@@ -1353,9 +1655,6 @@ pub fn csg_intersection(va: &[V3], fa: &[Tri], vb: &[V3], fb: &[Tri]) -> (Vec<V3
 }
 
 pub fn csg_difference(va: &[V3], fa: &[Tri], vb: &[V3], fb: &[Tri]) -> (Vec<V3>, Vec<Tri>) {
-    #[cfg(not(target_arch = "wasm32"))]
-    eprintln!("csg_difference: A={}polys B={}polys", fa.len(), fb.len());
-
     let polys_a = arrays_to_polygons(va, fa);
     let polys_b = arrays_to_polygons(vb, fb);
 
@@ -1374,32 +1673,39 @@ pub fn csg_difference(va: &[V3], fa: &[Tri], vb: &[V3], fb: &[Tri]) -> (Vec<V3>,
         // are boundary of the result already via the A side, and emitting
         // them flipped would resurrect the removed interior block.
         let mut result = clip_outside_convex(&polys_a, &polys_b, Boundary::Opposite);
-        // Single-plane truncation: derive the cap from the retained
-        // surface's own on-plane boundary so the edges match exactly.
-        // planar_truncation_cap snaps/subdivides `result` in place; on
-        // failure restore the unmutated retained surface so it pairs
-        // consistently with the generic cap below.
-        let retained_backup = result.clone();
-        match planar_truncation_cap(&mut result, &polys_a, &polys_b) {
-            Some(cap) => result.extend(cap),
-            None => {
-                result = retained_backup;
-                result.extend(
-                    clip_inside_solid(&polys_b, &polys_a)
-                        .into_iter()
-                        .map(|p| p.flip()),
-                );
+        // Cap construction mutates the retained surface. Keep the original
+        // for the generic fallback, copying only for single-plane cuts.
+        if let Some(plane) = single_crossing_plane(&polys_a, &polys_b) {
+            let mut retained = result.clone();
+            if let Some(cap) = planar_truncation_cap(&mut retained, &polys_a, plane, true) {
+                retained.extend(cap);
+                if let Some(mesh) = closed_mesh(&retained) {
+                    return mesh;
+                }
             }
         }
-        #[cfg(not(target_arch = "wasm32"))]
-        eprintln!("  convex difference: {} polys", result.len());
-        return polygons_to_arrays(&result);
+        result.extend(
+            clip_inside_solid(&polys_b, &polys_a)
+                .into_iter()
+                .map(|p| p.flip()),
+        );
+        if let Some(mesh) = closed_mesh(&result) {
+            return mesh;
+        }
+        // Neither convex cap path is closed/manifold for this source; let
+        // the generic BSP difference below handle it.
     }
 
     // Non-convex cutter — try decomposing into connected components
     let components = split_into_components(&polys_b);
     if components.len() > 1 {
         // A \ (B1 ∪ B2 ∪ ...) = (...(A \ B1) \ B2) \ ...
+        // Components are geometrically ordered (split_into_components), so
+        // this sequence — and therefore the result — is deterministic.
+        // (A fully sequential variant that added each component's walls
+        // against the intermediate solid was measured and rejected: it
+        // produced more faces and no fewer boundary edges, because the
+        // wall clip against a holed solid goes through the BSP tree.)
         let mut remaining_a = polys_a.clone();
         for comp in &components {
             if is_convex_polys(comp) {
@@ -1413,7 +1719,9 @@ pub fn csg_difference(va: &[V3], fa: &[Tri], vb: &[V3], fb: &[Tri]) -> (Vec<V3>,
                 }
             }
         }
-        // Add hole walls (clip cutter inside remaining A, flip)
+        // Add hole walls (clip cutter inside original A, flip). Rim seams
+        // against the retained surface are closed by the scale-aware
+        // weld/T-junction stitch in polygons_to_arrays.
         let tree_a = BspNode::build(polys_a.clone());
         for comp in &components {
             if is_convex_polys(comp) {
@@ -1431,12 +1739,6 @@ pub fn csg_difference(va: &[V3], fa: &[Tri], vb: &[V3], fb: &[Tri]) -> (Vec<V3>,
                 );
             }
         }
-        #[cfg(not(target_arch = "wasm32"))]
-        eprintln!(
-            "  decomposed difference ({} components): {} polys",
-            components.len(),
-            remaining_a.len()
-        );
         return polygons_to_arrays(&remaining_a);
     }
 
@@ -1444,20 +1746,9 @@ pub fn csg_difference(va: &[V3], fa: &[Tri], vb: &[V3], fb: &[Tri]) -> (Vec<V3>,
     let tree_b = BspNode::build(polys_b.clone());
     let tree_a = BspNode::build(polys_a.clone());
 
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        eprintln!(
-            "  BSP difference: tree_b={} tree_a={}",
-            tree_b.is_some(),
-            tree_a.is_some()
-        );
-    }
-
     let mut result = Vec::new();
     if let Some(ref bsp_b) = tree_b {
         result.extend(bsp_b.clip_polygons(&polys_a, false, Boundary::Opposite));
-        #[cfg(not(target_arch = "wasm32"))]
-        eprintln!("  after clip A outside B: {} polys", result.len());
     } else {
         result.extend(polys_a);
     }
@@ -1468,8 +1759,6 @@ pub fn csg_difference(va: &[V3], fa: &[Tri], vb: &[V3], fb: &[Tri]) -> (Vec<V3>,
                 .into_iter()
                 .map(|p| p.flip()),
         );
-        #[cfg(not(target_arch = "wasm32"))]
-        eprintln!("  after clip B inside A + flip: {} polys", result.len());
     }
     polygons_to_arrays(&result)
 }
@@ -1814,8 +2103,8 @@ pub fn convex_hull(vertices: &[V3]) -> (Vec<V3>, Vec<Tri>) {
 // ── Diagnostics ──
 
 /// Inspect a CSG result for degenerate faces and classify them by plane normal.
-#[allow(dead_code)]
-pub fn diagnose_result(name: &str, vertices: &[V3], faces: &[Tri]) {
+#[cfg(test)]
+fn diagnose_result(name: &str, vertices: &[V3], faces: &[Tri]) {
     let inv_eps = 1.0 / EPSILON;
     eprintln!(
         "\n=== DIAGNOSE {}: {} vertices, {} faces ===",
@@ -2429,71 +2718,35 @@ mod tests {
         );
         assert!(bore_is_open(&rv, &rf), "through bore must remain open");
     }
-    /// P1 regression: a genuine narrow wall (1e-2 thick — at SLIVER_PAIR_MAX,
-    /// with triangles well above the area filter) must survive subtraction
-    /// intact: only the shortest pair per *sliver* may merge, never every
-    /// short edge of a narrow triangle. Box 20³ minus a centered box hole
-    /// leaves a 1e-2-thick frame wall on each side. (Thinner walls, ≤8e-3,
-    /// currently fail on coplanar clipper classification noise unrelated to
-    /// sliver collapsing — degenerate=0 throughout the probe — so 1e-2 is
-    /// the narrowest clean width.)
+    /// The frame around a through-hole must survive on both sides of
+    /// the former 0.008 wall thickness threshold.
     #[test]
     fn subtract_narrow_wall_preserved() {
         let (bv, bf) = reference_box();
-        // Cutter: 19.98 × 19.98 × 30 box — walls 1e-2 thick at x/y = ±10.
-        let h = 9.99f32;
-        let cv = vec![
-            [-h, -h, -15.0],
-            [h, -h, -15.0],
-            [h, h, -15.0],
-            [-h, h, -15.0],
-            [-h, -h, 15.0],
-            [h, -h, 15.0],
-            [h, h, 15.0],
-            [-h, h, 15.0],
-        ];
-        let cf = cube_faces();
-        let (rv, rf) = csg_difference(&bv, &bf, &cv, &cf);
-        let vol = signed_volume(&rv, &rf);
-        let analytic = 8000.0f32 - 19.98f32 * 19.98 * 20.0;
-        eprintln!(
-            "narrow-wall: {}v/{}f volume={} analytic={}",
-            rv.len(),
-            rf.len(),
-            vol,
-            analytic
-        );
-        let (degenerate, bad_edges) = topology_report(&rv, &rf);
-        assert_eq!(degenerate, 0, "degenerate triangles in narrow-wall result");
-        assert_eq!(bad_edges, 0, "bad edges in narrow-wall result");
-        assert!(
-            (vol - analytic).abs() < analytic * 0.05,
-            "volume {vol} within 5% of analytic {analytic} (wall erased?)"
-        );
-        // The wall faces at x=±9.99 / y=±9.99 must still exist.
-        let mut wall_faces = 0usize;
-        for f in &rf {
-            let a = rv[f[0] as usize];
-            let b = rv[f[1] as usize];
-            let c = rv[f[2] as usize];
-            let n = v3_cross(&v3_sub(&b, &a), &v3_sub(&c, &a));
-            let len = v3_dot(&n, &n).sqrt();
-            if len > 0.0 {
-                let n = [n[0] / len, n[1] / len, n[2] / len];
-                if (n[0].abs() - 1.0).abs() < 1e-3
-                    && (a[0] - 9.99).abs() < 1e-4
-                    && (b[0] - 9.99).abs() < 1e-4
-                {
-                    wall_faces += 1;
+        for h in [9.99f32, 9.991, 9.992, 9.995] {
+            let (cv, cf) = box_mesh_for_tests([-h, -h, -15.0], [h, h, 15.0]);
+            let (rv, rf) = csg_difference(&bv, &bf, &cv, &cf);
+            let vol = signed_volume(&rv, &rf);
+            let analytic = 8000.0f32 - (2.0 * h).powi(2) * 20.0;
+            let (degenerate, bad_edges) = topology_report(&rv, &rf);
+            assert_eq!(degenerate, 0, "degenerate triangles in narrow-wall result");
+            assert_eq!(bad_edges, 0, "bad edges in narrow-wall result");
+            assert!(
+                (vol - analytic).abs() < analytic * 0.001,
+                "volume {vol} within 0.1% of analytic {analytic} (wall erased?)"
+            );
+            for axis in [0, 1] {
+                for side in [-h, h] {
+                    assert!(
+                        rf.iter().any(|face| face
+                            .iter()
+                            .all(|&i| (rv[i as usize][axis] - side).abs() < 1e-4)),
+                        "missing inner wall on axis {axis} at {side}"
+                    );
                 }
             }
+            assert_closed_manifold(&rv, &rf);
         }
-        assert!(
-            wall_faces > 0,
-            "inner wall faces at x=9.99 erased ({} found)",
-            wall_faces
-        );
-        assert_closed_manifold(&rv, &rf);
     }
 
     /// P2 regression: a vertex lying EPSILON-off a long edge makes the first
@@ -2527,6 +2780,56 @@ mod tests {
             "cap triangles lost: {} faces",
             faces.len()
         );
+    }
+
+    /// Round-1 P2: micro-hole fills must be appended in deterministic
+    /// (sorted) order — HashSet iteration order varies per process and
+    /// previously made the returned face order nondeterministic.
+    #[test]
+    fn polygons_to_arrays_micro_hole_fill_is_deterministic() {
+        // Three triangles ring a tiny central hole (edges ~0.005, below the
+        // 0.01 sliver-pair cap); conversion must fill it with a 4th face
+        // traversing the hole edges in the opposite winding.
+        let p0: V3 = [0.0, 0.0, 0.0];
+        let p1: V3 = [0.005, 0.0, 0.0];
+        let p2: V3 = [0.0, 0.005, 0.0];
+        let polys = vec![
+            Polygon::new(p0, p1, [0.005, -1.0, 0.0]),
+            Polygon::new(p1, p2, [1.0, 0.005, 0.0]),
+            Polygon::new(p2, p0, [-1.0, 0.005, 0.0]),
+        ];
+        let (verts0, faces0) = polygons_to_arrays(&polys);
+        assert_eq!(faces0.len(), 4, "micro-hole was not filled: {faces0:?}");
+        // Fill is appended last (sorted fills after the input faces).
+        let fill: Vec<V3> = faces0[3].iter().map(|&i| verts0[i as usize]).collect();
+        let mut sorted = fill.clone();
+        sorted.sort_by(|a, b| {
+            a.iter()
+                .zip(b.iter())
+                .map(|(x, y)| x.total_cmp(y))
+                .fold(std::cmp::Ordering::Equal, std::cmp::Ordering::then)
+        });
+        assert_eq!(
+            sorted,
+            {
+                let mut h = vec![p0, p1, p2];
+                h.sort_by(|a, b| {
+                    a.iter()
+                        .zip(b.iter())
+                        .map(|(x, y)| x.total_cmp(y))
+                        .fold(std::cmp::Ordering::Equal, std::cmp::Ordering::then)
+                });
+                h
+            },
+            "fill face does not span the hole vertices"
+        );
+        // Repeated conversion (fresh HashMaps each time) must produce
+        // byte-identical vertex and face order.
+        for _ in 0..16 {
+            let (verts, faces) = polygons_to_arrays(&polys);
+            assert_eq!(verts, verts0, "vertex order nondeterministic");
+            assert_eq!(faces, faces0, "face order nondeterministic");
+        }
     }
 
     // ── Convex hull geometric checks ──
@@ -3404,20 +3707,47 @@ mod tests {
             "  edges: boundary(1-face)={}, manifold(2-face)={}, non-manifold(3+-face)={}",
             edges_1, edges_2, edges_3plus
         );
-        // Tracked follow-up (docs/missing.md): this disconnected-cutter case
-        // still leaves boundary edges in the decomposed-difference path.
-        // Counts are nondeterministic per process (HashMap iteration order
-        // in component decomposition — observed boundary 9–27, non-manifold
-        // 0–3, face counts 8k–17k on identical input), so both are bounded
-        // by loose regression ceilings rather than asserted exact; tighten
-        // to 0 when the decomposed path is made watertight and deterministic.
-        assert!(
-            edges_1 <= 64,
-            "plate-minus-4-hard boundary edges regressed: {edges_1} (ceiling 64)"
+        // fix-boolean-closure-regressions: the disconnected-cutter result
+        // must be watertight and deterministic (component order is sorted
+        // geometrically in split_into_components; seam micro-holes are
+        // closed in polygons_to_arrays). Strict zero, no ceilings.
+        assert_eq!(
+            edges_1, 0,
+            "plate-minus-4-cylinders must be closed (boundary edges)"
         );
+        assert_eq!(
+            edges_3plus, 0,
+            "plate-minus-4-cylinders must be manifold (non-manifold edges)"
+        );
+        // Every directed edge exactly once, with its opposite exactly once.
+        {
+            let mut directed: std::collections::HashMap<(u32, u32), u32> =
+                std::collections::HashMap::new();
+            for f in &rf {
+                for i in 0..3 {
+                    *directed.entry((f[i], f[(i + 1) % 3])).or_insert(0) += 1;
+                }
+            }
+            for (&(a, b), &c) in &directed {
+                assert_eq!(c, 1, "directed edge {a}->{b} count");
+                assert_eq!(
+                    directed.get(&(b, a)),
+                    Some(&1),
+                    "opposite directed edge {b}->{a} missing"
+                );
+            }
+        }
+        // Analytic volume: plate minus four 26-gon prism holes.
+        let poly_area = 0.5
+            * segments as f32
+            * hole_r
+            * hole_r
+            * (2.0 * std::f32::consts::PI / segments as f32).sin();
+        let expected_vol = 80.0 * 60.0 * 3.0 - 4.0 * poly_area * 3.0;
+        let vol = signed_volume(&rv, &rf);
         assert!(
-            edges_3plus <= 16,
-            "plate-minus-4-holes non-manifold edges regressed: {edges_3plus} (ceiling 16)"
+            (vol - expected_vol).abs() < 1.0,
+            "plate-minus-4-cylinders volume {vol} vs analytic {expected_vol}"
         );
         for ((v1, v2), c) in &non_manifold_examples {
             let a = &rv[*v1 as usize];
@@ -3461,7 +3791,109 @@ mod tests {
                 degens += 1;
             }
         }
-        assert!(degens <= 8, "Too many degenerate faces: {}", degens);
+        assert_eq!(degens, 0, "degenerate faces in plate-minus-4-holes");
+
+        // Determinism across cutter component order: present the same
+        // disconnected cutter with its four components concatenated in
+        // reverse order (no intermediate unions), subtract again, and
+        // require the same closed result with the same canonical
+        // (rounded) vertex set and volume. The first subtraction used
+        // the pairwise-union cutter; both are the same disconnected
+        // union of the four cylinders.
+        let concat = |parts: [(&Vec<V3>, &Vec<Tri>); 4]| {
+            let mut v: Vec<V3> = Vec::new();
+            let mut f: Vec<Tri> = Vec::new();
+            for (pv, pf) in parts {
+                let off = v.len() as u32;
+                v.extend(pv.iter().copied());
+                f.extend(pf.iter().map(|t| [t[0] + off, t[1] + off, t[2] + off]));
+            }
+            (v, f)
+        };
+        let (rev_holes_v, rev_holes_f) = concat([
+            (&c4_v, &c4_f),
+            (&c3_v, &c3_f),
+            (&c2_v, &c2_f),
+            (&c1_v, &c1_f),
+        ]);
+        let (rv2, rf2) = csg_difference(&plate_v, &plate_f, &rev_holes_v, &rev_holes_f);
+        let mut counts2: std::collections::HashMap<(u32, u32), u32> =
+            std::collections::HashMap::new();
+        for f in &rf2 {
+            for i in 0..3 {
+                let v1 = f[i].min(f[(i + 1) % 3]);
+                let v2 = f[i].max(f[(i + 1) % 3]);
+                *counts2.entry((v1, v2)).or_insert(0) += 1;
+            }
+        }
+        assert!(
+            counts2.values().all(|&c| c == 2),
+            "reversed-order plate-minus-4-cylinders must be closed/manifold"
+        );
+        let canonical = |verts: &[V3], faces: &[Tri]| {
+            let mut used = std::collections::BTreeSet::new();
+            for f in faces {
+                for &vi in f {
+                    used.insert(vi);
+                }
+            }
+            used.iter()
+                .map(|&vi| {
+                    let v = &verts[vi as usize];
+                    (
+                        (v[0] * 1000.0).round() as i64,
+                        (v[1] * 1000.0).round() as i64,
+                        (v[2] * 1000.0).round() as i64,
+                    )
+                })
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        // Forward-order concatenation as the comparison baseline: the
+        // pairwise-union cutter above goes through union preprocessing,
+        // so its internal split vertices legitimately differ; component
+        // order determinism is asserted between the two concatenations.
+        let (fwd_holes_v, fwd_holes_f) = concat([
+            (&c1_v, &c1_f),
+            (&c2_v, &c2_f),
+            (&c3_v, &c3_f),
+            (&c4_v, &c4_f),
+        ]);
+        let (rv3, rf3) = csg_difference(&plate_v, &plate_f, &fwd_holes_v, &fwd_holes_f);
+        let mut counts3: std::collections::HashMap<(u32, u32), u32> =
+            std::collections::HashMap::new();
+        for f in &rf3 {
+            for i in 0..3 {
+                let v1 = f[i].min(f[(i + 1) % 3]);
+                let v2 = f[i].max(f[(i + 1) % 3]);
+                *counts3.entry((v1, v2)).or_insert(0) += 1;
+            }
+        }
+        assert!(
+            counts3.values().all(|&c| c == 2),
+            "forward-order plate-minus-4-cylinders must be closed/manifold"
+        );
+        let (canon1, canon2) = (canonical(&rv3, &rf3), canonical(&rv2, &rf2));
+        let symdiff = canon1.symmetric_difference(&canon2).count();
+        assert_eq!(
+            symdiff,
+            0,
+            "cutter component order changed canonical geometry: {} vs {} vertices, {} differing",
+            canon1.len(),
+            canon2.len(),
+            symdiff
+        );
+        let vol2 = signed_volume(&rv2, &rf2);
+        assert!(
+            (vol2 - vol).abs() < 1.0,
+            "reversed-order volume {vol2} vs {vol}"
+        );
+        eprintln!(
+            "  plate-minus-4-cyl: {} faces, reversed-order {} faces, vol {:.3} vs {:.3}",
+            rf.len(),
+            rf2.len(),
+            vol,
+            vol2
+        );
     }
 
     /// Subtract two translated (non-coincident) cylinders from a plate.
@@ -4260,6 +4692,182 @@ mod tests {
         (v, cube_faces())
     }
 
+    /// fix-boolean-closure-regressions (native hub analogue): intersecting
+    /// a socketed solid with a keep-box that clips only its bottom tip
+    /// returns a closed mesh with the socket preserved and the planar
+    /// cut face on the box plane.
+    #[test]
+    fn intersect_socketed_block_with_tip_box_is_closed() {
+        let (block_v, block_f) = box_mesh_for_tests([-10.0; 3], [10.0; 3]);
+        let (socket_v, socket_f) = box_mesh_for_tests([-3.0, -3.0, 2.0], [3.0, 3.0, 12.0]);
+        let (socketed_v, socketed_f) = csg_difference(&block_v, &block_f, &socket_v, &socket_f);
+        assert_closed_manifold(&socketed_v, &socketed_f);
+
+        let (keep_v, keep_f) = box_mesh_for_tests([-20.0, -20.0, -9.0], [20.0, 20.0, 20.0]);
+        let (rv, rf) = csg_intersection(&socketed_v, &socketed_f, &keep_v, &keep_f);
+        assert_closed_manifold(&rv, &rf);
+
+        // Cut face on the keep-box bottom plane, nothing below it.
+        assert!(
+            rv.iter().all(|v| v[2] >= -9.0 - 1e-3),
+            "vertex below cut plane"
+        );
+        let mut cap_area = 0.0f32;
+        for f in &rf {
+            let a = &rv[f[0] as usize];
+            let b = &rv[f[1] as usize];
+            let c = &rv[f[2] as usize];
+            if (a[2] + 9.0).abs() < 1e-3 && (b[2] + 9.0).abs() < 1e-3 && (c[2] + 9.0).abs() < 1e-3 {
+                let n = v3_cross(&v3_sub(b, a), &v3_sub(c, a));
+                cap_area += 0.5 * v3_dot(&n, &n).sqrt();
+            }
+        }
+        assert!(cap_area > 1.0, "planar cut face area {cap_area}");
+        assert!(
+            rv.iter().any(|v| (v[2] + 9.0).abs() < 1e-3),
+            "no vertex on cut plane"
+        );
+
+        // Socket preserved: mouth corner on the top face and cavity-floor
+        // corner still present.
+        let near = |p: V3| {
+            rv.iter().any(|v| {
+                let d = v3_sub(v, &p);
+                v3_dot(&d, &d) <= 1e-6
+            })
+        };
+        assert!(near([3.0, 3.0, 10.0]), "socket mouth corner lost");
+        assert!(near([3.0, 3.0, 2.0]), "socket floor corner lost");
+
+        // Analytic volume: 20^3 block − 6×6×8 socket − 20×20×1 bottom slice.
+        let vol = signed_volume(&rv, &rf);
+        assert!(
+            (vol - 7312.0).abs() < 1.0,
+            "socketed intersection volume {vol} vs analytic 7312"
+        );
+    }
+
+    /// Round-1 P1 counterexample: a non-convex union of two overlapping
+    /// boxes intersected with a keep-box whose only crossing plane
+    /// (z = 0.05) splits a side face. The derived cap boundary contains a
+    /// collinear vertex; ear clipping formerly reduced to a zero-area
+    /// final triangle that the area filter dropped, leaving 3 unmatched
+    /// edges at z ≈ 0.05 even though the volume was right.
+    #[test]
+    fn intersect_box_union_with_single_plane_keep_box_is_closed() {
+        let (a_v, a_f) = box_mesh_for_tests([-1.5, -1.5, -1.5], [1.3, 1.5, 0.0]);
+        let (b_v, b_f) = box_mesh_for_tests([-1.2, -1.2, -1.0], [0.5, 0.4, 1.3]);
+        let (u_v, u_f) = csg_union(&a_v, &a_f, &b_v, &b_f);
+        assert_closed_manifold(&u_v, &u_f);
+
+        let (keep_v, keep_f) = box_mesh_for_tests([-100.0, -100.0, 0.05], [100.0, 100.0, 100.0]);
+        // Repeat: cap loop walking must be deterministic and closed every run.
+        for _ in 0..8 {
+            let (rv, rf) = csg_intersection(&u_v, &u_f, &keep_v, &keep_f);
+            assert_closed_manifold(&rv, &rf);
+            assert!(
+                rv.iter().all(|v| v[2] >= 0.05 - 1e-3),
+                "vertex below cut plane z=0.05"
+            );
+            assert!(
+                rv.iter().any(|v| (v[2] - 0.05).abs() < 1e-3),
+                "no vertex on cut plane z=0.05"
+            );
+            assert!(signed_volume(&rv, &rf) > 0.0, "positive volume expected");
+        }
+    }
+
+    /// Round-2 P1 fuzz counterexamples (200-case fuzz, 2 failures): valid
+    /// non-convex single-plane intersections where the derived cap went
+    /// wrong — (1) a legitimately tiny cap triangle (area2 ≈ 8.3e-5)
+    /// dropped by the absolute area filter, leaving a 3-edge hole the
+    /// micro-fill cannot close; (2) a duplicated cap fan producing
+    /// opposite duplicate triangles and non-manifold edges. The derived
+    /// result now validates as closed/manifold before being trusted and
+    /// falls back to the BSP path (which handles both) when it does not.
+    #[test]
+    fn intersect_box_union_fuzz_counterexamples_are_closed() {
+        // (1) Tiny dropped cap triangle on the cut plane.
+        let (a_v, a_f) = box_mesh_for_tests([-1.5, -1.5, -1.5], [0.81824756, 1.592237, 0.0]);
+        let (b_v, b_f) = box_mesh_for_tests([-1.0396237, -1.0, -1.0], [0.3, 1.0295058, 1.8489244]);
+        let (u_v, u_f) = csg_union(&a_v, &a_f, &b_v, &b_f);
+        assert_closed_manifold(&u_v, &u_f);
+        let (keep_v, keep_f) = box_mesh_for_tests([-10.0, -10.0, 1.711415], [10.0, 10.0, 10.0]);
+        for _ in 0..4 {
+            let (rv, rf) = csg_intersection(&u_v, &u_f, &keep_v, &keep_f);
+            assert_closed_manifold(&rv, &rf);
+            assert!(
+                rv.iter().all(|v| v[2] >= 1.711415 - 1e-3),
+                "vertex below cut plane z=1.711415"
+            );
+            assert!(signed_volume(&rv, &rf) > 0.0, "positive volume expected");
+        }
+
+        // (2) Duplicated cap fan / non-manifold edges on the cut plane.
+        let (a_v, a_f) = box_mesh_for_tests([-1.5, -1.5, -1.5], [2.3541136, 0.7115688, 0.0]);
+        let (b_v, b_f) = box_mesh_for_tests([-0.92704934, -1.0, -1.0], [0.3, 1.329119, 0.8222865]);
+        let (u_v, u_f) = csg_union(&a_v, &a_f, &b_v, &b_f);
+        assert_closed_manifold(&u_v, &u_f);
+        let (keep_v, keep_f) = box_mesh_for_tests([-10.0, -10.0, -0.985024], [10.0, 10.0, 10.0]);
+        for _ in 0..4 {
+            let (rv, rf) = csg_intersection(&u_v, &u_f, &keep_v, &keep_f);
+            assert_closed_manifold(&rv, &rf);
+            assert!(
+                rv.iter().all(|v| v[2] >= -0.985024 - 1e-3),
+                "vertex below cut plane z=-0.985024"
+            );
+            assert!(signed_volume(&rv, &rf) > 0.0, "positive volume expected");
+        }
+    }
+
+    /// Round-3 P1 fuzz counterexamples (200-case re-fuzz, 2 failures): valid
+    /// non-convex sources with a convex planar-truncation difference whose
+    /// derived cap went wrong (4 bad directed edges on case 1, 3 on case 2).
+    /// The derived result now validates as closed/manifold before being
+    /// trusted and falls back to the generic cap / BSP path otherwise.
+    #[test]
+    fn difference_box_union_fuzz_counterexamples_are_closed() {
+        // (1) Derived cap leaves 4 bad directed edges.
+        let (a_v, a_f) = box_mesh_for_tests([-1.5, -1.5, -1.5], [1.4587324, 0.39609963, 0.0]);
+        let (b_v, b_f) = box_mesh_for_tests([-1.0845693, -1.0, -1.0], [0.3, 0.8501533, 1.5762656]);
+        let (u_v, u_f) = csg_union(&a_v, &a_f, &b_v, &b_f);
+        assert_closed_manifold(&u_v, &u_f);
+        let (cut_v, cut_f) = box_mesh_for_tests([-10.0, -10.0, -0.883997], [10.0, 10.0, 10.0]);
+        for _ in 0..4 {
+            let (rv, rf) = csg_difference(&u_v, &u_f, &cut_v, &cut_f);
+            assert_closed_manifold(&rv, &rf);
+            assert!(
+                rv.iter().all(|v| v[2] <= -0.883997 + 1e-3),
+                "vertex above cut plane z=-0.883997"
+            );
+            assert!(
+                rv.iter().any(|v| (v[2] + 0.883997).abs() < 1e-3),
+                "no vertex on cut plane z=-0.883997"
+            );
+            assert!(signed_volume(&rv, &rf) > 0.0, "positive volume expected");
+        }
+
+        // (2) Derived cap leaves 3 bad directed edges.
+        let (a_v, a_f) = box_mesh_for_tests([-1.5, -1.5, -1.5], [1.7245889, 1.2438345, 0.0]);
+        let (b_v, b_f) = box_mesh_for_tests([-1.1750631, -1.0, -1.0], [0.3, 1.2553849, 1.3324882]);
+        let (u_v, u_f) = csg_union(&a_v, &a_f, &b_v, &b_f);
+        assert_closed_manifold(&u_v, &u_f);
+        let (cut_v, cut_f) = box_mesh_for_tests([-10.0, -10.0, -0.752325], [10.0, 10.0, 10.0]);
+        for _ in 0..4 {
+            let (rv, rf) = csg_difference(&u_v, &u_f, &cut_v, &cut_f);
+            assert_closed_manifold(&rv, &rf);
+            assert!(
+                rv.iter().all(|v| v[2] <= -0.752325 + 1e-3),
+                "vertex above cut plane z=-0.752325"
+            );
+            assert!(
+                rv.iter().any(|v| (v[2] + 0.752325).abs() < 1e-3),
+                "no vertex on cut plane z=-0.752325"
+            );
+            assert!(signed_volume(&rv, &rf) > 0.0, "positive volume expected");
+        }
+    }
+
     /// Assert every undirected edge is shared by exactly two triangles
     /// traversing it in opposite directions.
     fn assert_closed_manifold(vertices: &[V3], faces: &[Tri]) {
@@ -4391,6 +4999,77 @@ mod tests {
             }
         }
         (vertices, faces)
+    }
+
+    /// Solid-intersection regression: union of overlapping boxes intersected
+    /// with a keep box whose single crossing plane clips a thin slab must be
+    /// closed. The derived cap was previously rejected and the generic BSP
+    /// fallback left unmatched edges.
+    #[test]
+    fn intersect_box_union_with_single_crossing_plane_is_closed() {
+        let (a_v, a_f) = box_mesh_for_tests([-1.5, -1.5, -1.5], [2.113157, 1.3524271, 0.0]);
+        let (b_v, b_f) =
+            box_mesh_for_tests([-0.55302805, -1.0, -1.0], [0.3, 0.7565102, 0.67502445]);
+        let (u_v, u_f) = csg_union(&a_v, &a_f, &b_v, &b_f);
+        assert_closed_manifold(&u_v, &u_f);
+        let cut = -0.002966f32;
+        let (keep_v, keep_f) = box_mesh_for_tests([-100.0, -100.0, cut], [100.0, 100.0, 100.0]);
+        let (rv, rf) = csg_intersection(&u_v, &u_f, &keep_v, &keep_f);
+        assert_closed_manifold(&rv, &rf);
+        assert!(
+            rv.iter().all(|v| v[2] >= cut - 1e-4),
+            "no vertex below the keep-box cut plane"
+        );
+    }
+
+    /// Box-union regressions cover a narrow step in the source union,
+    /// a thin retained slab, and a boundary vertex near a cap diagonal.
+    #[test]
+    fn intersect_box_union_cap_seams_are_closed() {
+        let cases: [([V3; 2], [V3; 2], f32); 3] = [
+            (
+                [
+                    [0.33595484, -1.4494715, -0.94400644],
+                    [1.2460959, -0.36670965, 1.962543],
+                ],
+                [
+                    [-0.87776446, -2.8840404, 1.3635254],
+                    [1.2453043, -0.1032877, 1.9827161],
+                ],
+                1.6074283,
+            ),
+            (
+                [
+                    [-2.3097, -2.1539557, 0.58413124],
+                    [-1.3589612, 0.24092746, 3.0035539],
+                ],
+                [
+                    [0.027038455, -2.3491683, -0.86566466],
+                    [1.5493966, -0.84095514, 0.78162736],
+                ],
+                0.7793091,
+            ),
+            (
+                [
+                    [-0.65256476, -0.6454647, 0.5251143],
+                    [1.8241103, 1.2945554, 1.8689902],
+                ],
+                [
+                    [-0.51944196, 0.41893983, 0.37674928],
+                    [1.825621, 3.2568204, 3.033169],
+                ],
+                1.226228,
+            ),
+        ];
+        for ([lo_a, hi_a], [lo_b, hi_b], cut) in cases {
+            let (a_v, a_f) = box_mesh_for_tests(lo_a, hi_a);
+            let (b_v, b_f) = box_mesh_for_tests(lo_b, hi_b);
+            let (u_v, u_f) = csg_union(&a_v, &a_f, &b_v, &b_f);
+            assert_closed_manifold(&u_v, &u_f);
+            let (keep_v, keep_f) = box_mesh_for_tests([-100.0, -100.0, cut], [100.0, 100.0, 100.0]);
+            let (rv, rf) = csg_intersection(&u_v, &u_f, &keep_v, &keep_f);
+            assert_closed_manifold(&rv, &rf);
+        }
     }
 
     #[test]

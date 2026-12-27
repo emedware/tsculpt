@@ -5,6 +5,7 @@ import tsCsg from '../algorithms/ts-csg'
 import { box, cylinder } from '../core/geometries'
 import type { AMesh } from '../core/types'
 import { v3 } from '../core/types/builders'
+import { Mesh } from '../core/types/mesh'
 import { bounds, signedVolume } from './helpers'
 
 // Analytic fixtures: two unit boxes (half-extent 1) offset by 1 along X.
@@ -316,6 +317,148 @@ describe('real ts-csg WASM booleans (fake op3.tester must not serve)', () => {
 		expect(capArea).toBeLessThan(triArea)
 		expect(capArea).toBeGreaterThan(triArea * 0.5)
 		// Footprint preserved: the hub's 44 mm outer radius survives the cut.
+		expect(Math.max(Math.abs(bnd.minX), Math.abs(bnd.maxX))).toBeCloseTo(44, 3)
+	})
+
+	// fix-boolean-closure-regressions: intersecting the (already socketed)
+	// hub with a keep-box that clips only its underside tip — bottom plane
+	// 1 mm above the sole plane — must return a closed mesh whose cut face
+	// lies on the box plane and whose sockets survive. The BSP/clip
+	// intersection formerly left hundreds of boundary edges along the
+	// faceted socket curves where the independently clipped cap disagreed
+	// with the retained surface; the single-crossing-plane intersection
+	// now derives the cap from the retained surface's own boundary.
+	// fix-boolean-closure-regressions (real WASM four-cylinder fixture,
+	// mirroring the native bsp.rs regression): a plate cut by the union of
+	// four separated through-cylinders must be closed and deterministic
+	// across cutter component orders, with the analytic volume.
+	it('plate minus four-cylinder disconnected cutter is closed and order-deterministic (WASM)', async () => {
+		const plate = () => box([v3(-40, -30, -1.5), v3(40, 30, 1.5)])
+		const centers = [
+			[-30, -20],
+			[30, -20],
+			[-30, 20],
+			[30, 20],
+		] as const
+		const holeAt = (x: number, y: number) =>
+			cylinder({ radius: 2, height: 3.2, segments: 26, center: v3(x, y, 0) })
+		const build = async (order: readonly number[]): Promise<AMesh> => {
+			const [fx, fy] = centers[order[0]]
+			let cutter: AMesh = holeAt(fx, fy)
+			for (const i of order.slice(1)) {
+				const [x, y] = centers[i]
+				cutter = await tsCsg.union3!(cutter, holeAt(x, y))
+			}
+			return tsCsg.subtract3!(plate(), cutter)
+		}
+		const canonical = (mesh: AMesh) => {
+			const used = new Set<number>()
+			for (const f of mesh.faces) for (const vi of f) used.add(vi)
+			return [...used]
+				.map((vi) => mesh.vectors[vi])
+				.map((v) => `${Math.round(v.x * 1000)},${Math.round(v.y * 1000)},${Math.round(v.z * 1000)}`)
+				.sort()
+		}
+		const polyArea = 0.5 * 26 * 2 * 2 * Math.sin((2 * Math.PI) / 26)
+		const expectedVol = 80 * 60 * 3 - 4 * polyArea * 3
+
+		// Raw concatenation cutter (no intermediate unions): component
+		// order is purely the concatenation order, mirroring the native
+		// determinism fixture.
+		const concatCutter = (order: readonly number[]): AMesh => {
+			const parts = order.map((i) => {
+				const [x, y] = centers[i]
+				return holeAt(x, y)
+			})
+			const vectors = parts.flatMap((p) => p.vectors)
+			const faces: [number, number, number][] = []
+			let off = 0
+			for (const p of parts) {
+				for (const f of p.faces) faces.push([f[0] + off, f[1] + off, f[2] + off])
+				off += p.vectors.length
+			}
+			return new Mesh(faces, vectors)
+		}
+		const fwd = await build([0, 1, 2, 3])
+		const fwd2 = await build([0, 1, 2, 3])
+		const rev = await build([3, 2, 1, 0])
+		const fwdCat = await tsCsg.subtract3!(plate(), concatCutter([0, 1, 2, 3]))
+		const revCat = await tsCsg.subtract3!(plate(), concatCutter([3, 2, 1, 0]))
+
+		for (const mesh of [fwd, fwd2, rev, fwdCat, revCat]) {
+			expect(mesh.constructor.name).toBe('CsgResultMesh')
+			expectClosedHull(mesh)
+			expect(Math.abs(signedVolume(mesh) - expectedVol)).toBeLessThan(1)
+			// Bores clear: no vertex inside any hole well within the rim
+			// (rim chord midpoints sit at r≈1.985; wall vertices at r=2).
+			for (const v of mesh.vectors) {
+				for (const [cx, cy] of centers) {
+					const d = Math.hypot(v.x - cx, v.y - cy)
+					if (Math.abs(v.z) <= 1.5) expect(d).toBeGreaterThanOrEqual(1.8)
+				}
+			}
+		}
+		// Determinism: identical construction is byte-stable. Reversed
+		// union order is closed with the same analytic volume (above);
+		// reversed raw concatenation order yields exactly the same
+		// canonical vertex geometry (mirrors the native fixture, where
+		// intermediate union preprocessing legitimately differs).
+		expect(canonical(fwd2)).toEqual(canonical(fwd))
+		expect(canonical(revCat)).toEqual(canonical(fwdCat))
+	})
+
+	it('hub intersected with box clipping only the underside tip is closed', async () => {
+		const depth = 25
+		const footDegrees = 32
+		const tilt = (footDegrees * Math.PI) / 180
+		const flatZ = 7 + depth * Math.cos(tilt) + 13 * Math.sin(tilt)
+		const cutZ = -flatZ + 1
+		const produced = hangerHub({})
+		const mesh = (await (produced as unknown as { compute(): Promise<AMesh> }).compute()) as AMesh
+		const keep = box([v3(-100, -100, cutZ), v3(100, 100, 100)])
+		const result = await tsCsg.intersect3!(mesh, keep)
+		expect(result.constructor.name).toBe('CsgResultMesh')
+		expectClosedHull(result)
+		expect(signedVolume(result)).toBeGreaterThan(0)
+		const bnd = bounds(result)
+		// Nothing below the keep-box bottom plane; the cut face lies on it.
+		expect(bnd.minZ).toBeCloseTo(cutZ, 3)
+		let capArea = 0
+		for (const f of result.faces) {
+			const [a, b, c] = f.map((i) => result.vectors[i])
+			if (
+				Math.abs(a.z - cutZ) < 1e-3 &&
+				Math.abs(b.z - cutZ) < 1e-3 &&
+				Math.abs(c.z - cutZ) < 1e-3
+			) {
+				const ab = [b.x - a.x, b.y - a.y]
+				const ac = [c.x - a.x, c.y - a.y]
+				capArea += Math.abs(ab[0] * ac[1] - ab[1] * ac[0]) / 2
+			}
+		}
+		expect(capArea).toBeGreaterThan(0)
+		// Sockets preserved: every blind stop, and every rim point the tip
+		// clip does not reach, is still present as a mesh vertex.
+		const { frames } = hubSocketFrames(depth, footDegrees)
+		for (const f of frames) {
+			const stop = socketPoint(f.azimuth, f.tilt, f.down, f.r, f.z, 0, 0, -depth)
+			expect(minVertexDistance(result, stop), `blind stop ${JSON.stringify(stop)}`).toBeLessThan(
+				0.02
+			)
+			for (const [x, y] of [
+				[11, 0],
+				[-11, 0],
+				[0, 11],
+				[0, -11],
+			] as const) {
+				const rim = socketPoint(f.azimuth, f.tilt, f.down, f.r, f.z, x, y, 0)
+				if (rim.z <= cutZ) continue // legitimately clipped by the tip cut
+				expect(minVertexDistance(result, rim), `mouth rim ${JSON.stringify(rim)}`).toBeLessThan(
+					0.02
+				)
+			}
+		}
+		// Footprint preserved above the cut.
 		expect(Math.max(Math.abs(bnd.minX), Math.abs(bnd.maxX))).toBeCloseTo(44, 3)
 	})
 

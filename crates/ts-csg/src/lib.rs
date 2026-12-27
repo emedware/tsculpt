@@ -90,8 +90,8 @@ pub fn debug_csg_union(
         fb.len()
     );
 
-    let polys_a = bsp::arrays_to_polygons_debug(&va, &fa);
-    let polys_b = bsp::arrays_to_polygons_debug(&vb, &fb);
+    let polys_a = bsp::arrays_to_polygons(&va, &fa);
+    let polys_b = bsp::arrays_to_polygons(&vb, &fb);
 
     let _ = writeln!(log, "  polys_a={} polys_b={}", polys_a.len(), polys_b.len());
 
@@ -168,8 +168,8 @@ pub fn debug_csg_subtract(
         b_vertices.len() / 3, b_faces.len() / 3, vb.len(), fb.len()
     );
 
-    let polys_a = bsp::arrays_to_polygons_debug(&va, &fa);
-    let polys_b = bsp::arrays_to_polygons_debug(&vb, &fb);
+    let polys_a = bsp::arrays_to_polygons(&va, &fa);
+    let polys_b = bsp::arrays_to_polygons(&vb, &fb);
     let _ = writeln!(log, "  polys_a={} polys_b={}", polys_a.len(), polys_b.len());
 
     let tree_b = bsp::BspNode::build_with_log(polys_b.clone(), &mut log);
@@ -261,8 +261,6 @@ fn build_deduplicated(
 
     // Build deduplicated vertices
     let mut old_to_new: Vec<u32> = vec![0; raw_vertex_count];
-    #[cfg(not(target_arch = "wasm32"))]
-    let mut dupes = 0u32;
     for i in 0..raw_vertex_count {
         let x = raw_vertices[i * 3];
         let y = raw_vertices[i * 3 + 1];
@@ -274,10 +272,6 @@ fn build_deduplicated(
         );
         if let Some(&idx) = vertex_map.get(&key) {
             old_to_new[i] = idx;
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                dupes += 1;
-            }
         } else {
             let idx = vertices.len() as u32;
             vertex_map.insert(key, idx);
@@ -287,33 +281,13 @@ fn build_deduplicated(
     }
 
     // Map faces
-    #[cfg(not(target_arch = "wasm32"))]
-    let mut dropped = 0u32;
     for i in 0..raw_face_count {
         let a = old_to_new[raw_faces[i * 3] as usize];
         let b = old_to_new[raw_faces[i * 3 + 1] as usize];
         let c = old_to_new[raw_faces[i * 3 + 2] as usize];
         if a != b && b != c && a != c {
             faces.push([a, b, c]);
-        } else {
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                dropped += 1;
-            }
         }
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    if dupes > 0 || dropped > 0 {
-        eprintln!(
-            "  build_deduplicated: {}→{} verts ({} dupes), {}→{} faces ({} dropped degenerate)",
-            raw_vertex_count,
-            vertices.len(),
-            dupes,
-            raw_face_count,
-            faces.len(),
-            dropped
-        );
     }
 
     (vertices, faces)
@@ -338,19 +312,6 @@ pub fn csg_union(
 ) -> MeshResult {
     let (va, fa) = build_deduplicated(a_vertices, a_faces, 1e-5);
     let (vb, fb) = build_deduplicated(b_vertices, b_faces, 1e-5);
-
-    #[cfg(not(target_arch = "wasm32"))]
-    eprintln!(
-        "csg_union: A raw={}v/{}f → dedup={}v/{}f, B raw={}v/{}f → dedup={}v/{}f",
-        a_vertices.len() / 3,
-        a_faces.len() / 3,
-        va.len(),
-        fa.len(),
-        b_vertices.len() / 3,
-        b_faces.len() / 3,
-        vb.len(),
-        fb.len()
-    );
 
     let result = bsp::csg_union(&va, &fa, &vb, &fb);
     flatten_result(&result.0, &result.1)
@@ -381,19 +342,6 @@ pub fn csg_subtract(
 ) -> MeshResult {
     let (va, fa) = build_deduplicated(a_vertices, a_faces, 1e-5);
     let (vb, fb) = build_deduplicated(b_vertices, b_faces, 1e-5);
-
-    #[cfg(not(target_arch = "wasm32"))]
-    eprintln!(
-        "csg_subtract: A raw={}v/{}f → dedup={}v/{}f, B raw={}v/{}f → dedup={}v/{}f",
-        a_vertices.len() / 3,
-        a_faces.len() / 3,
-        va.len(),
-        fa.len(),
-        b_vertices.len() / 3,
-        b_faces.len() / 3,
-        vb.len(),
-        fb.len()
-    );
 
     let result = bsp::csg_difference(&va, &fa, &vb, &fb);
     flatten_result(&result.0, &result.1)

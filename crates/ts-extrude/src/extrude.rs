@@ -406,16 +406,15 @@ mod tests {
         assert_eq!(r.vertices.len() / 3, 8, "8 corners, got {:?}", r.vertices);
         assert_eq!(r.faces.len() / 3, 12, "12 triangles");
         // Every corner of the analytic cube is present exactly once.
-        let mut corners: Vec<[f32; 3]> = r
-            .vertices
-            .chunks(3)
-            .map(|v| [v[0], v[1], v[2]])
-            .collect();
+        let mut corners: Vec<[f32; 3]> = r.vertices.chunks(3).map(|v| [v[0], v[1], v[2]]).collect();
         corners.sort_by(|a, b| a.partial_cmp(b).unwrap());
         for x in [-0.5f32, 0.5] {
             for y in [-0.5f32, 0.5] {
                 for z in [0.0f32, 1.0] {
-                    assert!(corners.iter().any(|v| *v == [x, y, z]), "missing [{x},{y},{z}]");
+                    assert!(
+                        corners.iter().any(|v| *v == [x, y, z]),
+                        "missing [{x},{y},{z}]"
+                    );
                 }
             }
         }
@@ -463,7 +462,10 @@ mod tests {
     #[test]
     fn fan_triangulation_counts() {
         assert_eq!(triangulate_index_fan(&[0, 1, 2], false), vec![0, 1, 2]);
-        assert_eq!(triangulate_index_fan(&[0, 1, 2, 3], false), vec![0, 1, 2, 0, 2, 3]);
+        assert_eq!(
+            triangulate_index_fan(&[0, 1, 2, 3], false),
+            vec![0, 1, 2, 0, 2, 3]
+        );
         assert_eq!(triangulate_index_fan(&[0, 1], false), Vec::<u32>::new());
     }
 }

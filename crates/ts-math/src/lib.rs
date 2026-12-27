@@ -97,10 +97,19 @@ mod tests {
 
     #[test]
     fn cross_product_axes() {
-        assert_eq!(cross_product(1.0, 0.0, 0.0, 0.0, 1.0, 0.0), vec![0.0, 0.0, 1.0]);
-        assert_eq!(cross_product(0.0, 1.0, 0.0, 0.0, 0.0, 1.0), vec![1.0, 0.0, 0.0]);
+        assert_eq!(
+            cross_product(1.0, 0.0, 0.0, 0.0, 1.0, 0.0),
+            vec![0.0, 0.0, 1.0]
+        );
+        assert_eq!(
+            cross_product(0.0, 1.0, 0.0, 0.0, 0.0, 1.0),
+            vec![1.0, 0.0, 0.0]
+        );
         // Anti-commutative.
-        assert_eq!(cross_product(0.0, 1.0, 0.0, 1.0, 0.0, 0.0), vec![0.0, 0.0, -1.0]);
+        assert_eq!(
+            cross_product(0.0, 1.0, 0.0, 1.0, 0.0, 0.0),
+            vec![0.0, 0.0, -1.0]
+        );
     }
 
     #[test]
