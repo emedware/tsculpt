@@ -6,6 +6,8 @@ interface Props {
 	min: number
 	max: number
 	step?: number
+	offAtEnd?: boolean
+	inputLimit?: number
 	// Optional mapping functions between slider and actual value
 	sliderToValue?: (slider: number) => number
 	valueToSlider?: (value: number) => number
@@ -87,14 +89,15 @@ function onSlideEnd() {
 }
 
 // Computed min/max for the input in value space
-const inputMin = computed(() => props.sliderToValue(props.min))
-const inputMax = computed(() => props.sliderToValue(props.max))
+const inputMin = computed(() => (props.offAtEnd ? 0 : props.sliderToValue(props.min)))
+const inputMax = computed(() => props.inputLimit ?? props.sliderToValue(props.max))
 </script>
 
 <template>
 	<div class="input-group" @pointerdown="onPointerDown">
 		<Slider
 			v-model="sliderValue"
+			:aria-valuetext="offAtEnd ? String(value || 'Off') : undefined"
 			:min="min"
 			:max="max"
 			:step="step"
@@ -103,7 +106,9 @@ const inputMax = computed(() => props.sliderToValue(props.max))
 			class="slider"
 		/>
 		<InputNumber
-			v-model="value"
+			:model-value="offAtEnd && !value ? null : value"
+			@update:model-value="next => value = offAtEnd ? (next ?? 0) : next"
+			:placeholder="offAtEnd ? 'Off' : undefined"
 			:min="inputMin"
 			:max="inputMax"
 			:step="inputStep"

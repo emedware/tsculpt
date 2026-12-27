@@ -1,4 +1,5 @@
 import { generation } from './globals'
+import { activeControl } from './tessellation'
 import { Vector2, v2 } from './types'
 import { Contour } from './types/contour'
 
@@ -69,6 +70,91 @@ function defaultSegments(pts: Pt[], closed: boolean, fn: string): number {
 	return Math.max(2, Math.ceil(polygonLength(pts, closed) / grain))
 }
 
+export const MAX_CURVE_SEGMENTS = 65536
+
+/**
+ * Refine a curve segment count for the global tolerance / angleTolerance
+ * controls by repeatedly doubling until every coarse span's true midpoint
+ * (taken from a twice-denser sampling) lies within `tolerance` of the
+ * chord midpoint and consecutive chord angles lie within
+ * `angleTolerance`, then cap by `minEdgeLength` down to the structural
+ * minimum. With all controls disabled this returns `initial` unchanged.
+ */
+function refineCurveSegments(
+	initial: number,
+	sample: (total: number) => Pt[],
+	closed: boolean,
+	structuralMinimum: number
+): number {
+	const tolerance = activeControl(generation.tolerance)
+	const angleTolerance = activeControl(generation.angleTolerance)
+	let total = initial
+	if (tolerance > 0 || angleTolerance > 0) {
+		while (total < MAX_CURVE_SEGMENTS) {
+			const coarse = sample(total)
+			const fine = sample(total * 2)
+			const coarseSegs = closed ? coarse.length : coarse.length - 1
+			const fineSegs = closed ? fine.length : fine.length - 1
+			if (coarseSegs < 1 || fineSegs < 1) break
+			let ok = true
+			if (tolerance > 0) {
+				for (let i = 0; i < coarseSegs && ok; i++) {
+					const a = coarse[i]
+					const b = coarse[(i + 1) % coarse.length]
+					const fineIndex = Math.round(((i + 0.5) * fineSegs) / coarseSegs)
+					const mid = fine[fineIndex % fine.length]
+					const deviation = Math.hypot(mid.x - (a.x + b.x) / 2, mid.y - (a.y + b.y) / 2)
+					if (deviation > tolerance) ok = false
+				}
+			}
+			if (ok && angleTolerance > 0) {
+				for (let i = 0; i < coarseSegs; i++) {
+					const a = coarse[i]
+					const b = coarse[(i + 1) % coarse.length]
+					const c = coarse[(i + 2) % coarse.length]
+					if (closed || i + 2 < coarse.length) {
+						const v1x = b.x - a.x
+						const v1y = b.y - a.y
+						const v2x = c.x - b.x
+						const v2y = c.y - b.y
+						const l1 = Math.hypot(v1x, v1y)
+						const l2 = Math.hypot(v2x, v2y)
+						if (l1 > 0 && l2 > 0) {
+							const cos = Math.min(1, Math.max(-1, (v1x * v2x + v1y * v2y) / (l1 * l2)))
+							if (Math.acos(cos) > angleTolerance) {
+								ok = false
+								break
+							}
+						}
+					}
+				}
+			}
+			if (ok) break
+			total *= 2
+		}
+	}
+	// minEdgeLength cap, enforced per chord (not on average):
+	// repeatedly estimate the reduced count from the current shortest
+	// sampled chord (chord length scales ~1/total) and verify against the
+	// actual sampled chords, down to the structural minimum.
+	const minEdge = activeControl(generation.minEdgeLength)
+	if (minEdge > 0) {
+		for (let guard = 0; guard < 1000 && total > structuralMinimum; guard++) {
+			const pts = sample(total)
+			let shortest = Number.POSITIVE_INFINITY
+			const n = closed ? pts.length : pts.length - 1
+			for (let i = 0; i < n; i++) {
+				shortest = Math.min(shortest, dist(pts[i], pts[(i + 1) % pts.length]))
+			}
+			if (shortest >= minEdge) break
+			let next = Math.floor((total * shortest) / minEdge)
+			if (next >= total) next = total - 1
+			total = Math.max(structuralMinimum, next)
+		}
+	}
+	return total
+}
+
 /**
  * Distribute `total` segment steps as evenly as possible across `spans`
  * spans, at least one per span. Callers guarantee `total >= spans` (e.g.
@@ -133,9 +219,14 @@ export function bezier(controlPoints: readonly CurvePoint[], options: CurveOptio
 	if (pts.length !== 4) {
 		throw new Error(`${fn} requires exactly 4 control points, received ${pts.length}`)
 	}
-	const total = validateSegments(options.segments, fn) ?? defaultSegments(pts, false, fn)
-	const sampled: Pt[] = []
-	for (let i = 0; i <= total; i++) sampled.push(cubicBezierAt(pts, i / total))
+	const requested = validateSegments(options.segments, fn)
+	const sample = (tot: number): Pt[] => {
+		const out: Pt[] = []
+		for (let i = 0; i <= tot; i++) out.push(cubicBezierAt(pts, i / tot))
+		return out
+	}
+	const total = requested ?? refineCurveSegments(defaultSegments(pts, false, fn), sample, false, 2)
+	const sampled = sample(total)
 	return toContour(dedupeConsecutive(sampled, false))
 }
 
@@ -199,8 +290,6 @@ export function catmullRom(points: readonly CurvePoint[], options: CurveOptions 
 		throw new Error(
 			`${fn}: segments must be at least ${spans} (one per span) for ${pts.length} control points, received ${requested}`
 		)
-	const total = requested ?? Math.max(spans, defaultSegments(pts, closed, fn))
-
 	let ext: Pt[]
 	if (closed) {
 		ext = pts
@@ -212,19 +301,31 @@ export function catmullRom(points: readonly CurvePoint[], options: CurveOptions 
 		const lastPhantom = { x: 2 * last.x - prev.x, y: 2 * last.y - prev.y }
 		ext = [firstPhantom, ...pts, lastPhantom]
 	}
-	const steps = distribute(total, spans)
-	const get = (i: number): Pt => {
-		if (closed) return ext[((i % spans) + spans) % spans]
-		return ext[i + 1] // ext offset by phantom; span i uses ext[i..i+3], handled below
+	const sample = (tot: number): Pt[] => {
+		const steps = distribute(tot, spans)
+		const get = (i: number): Pt => {
+			if (closed) return ext[((i % spans) + spans) % spans]
+			return ext[i + 1] // ext offset by phantom; span i uses ext[i..i+3], handled below
+		}
+		const out: Pt[] = []
+		for (let sIdx = 0; sIdx < spans; sIdx++) {
+			const [p0, p1, p2, p3] = closed
+				? [get(sIdx - 1), get(sIdx), get(sIdx + 1), get(sIdx + 2)]
+				: [ext[sIdx], ext[sIdx + 1], ext[sIdx + 2], ext[sIdx + 3]]
+			for (let j = 0; j < steps[sIdx]; j++) out.push(catmullRomAt(p0, p1, p2, p3, j / steps[sIdx]))
+		}
+		if (!closed) out.push({ ...pts[pts.length - 1] })
+		return out
 	}
-	const sampled: Pt[] = []
-	for (let s = 0; s < spans; s++) {
-		const [p0, p1, p2, p3] = closed
-			? [get(s - 1), get(s), get(s + 1), get(s + 2)]
-			: [ext[s], ext[s + 1], ext[s + 2], ext[s + 3]]
-		for (let j = 0; j < steps[s]; j++) sampled.push(catmullRomAt(p0, p1, p2, p3, j / steps[s]))
-	}
-	if (!closed) sampled.push({ ...pts[pts.length - 1] })
+	const total =
+		requested ??
+		refineCurveSegments(
+			Math.max(spans, defaultSegments(pts, closed, fn)),
+			sample,
+			closed,
+			Math.max(2, spans)
+		)
+	const sampled = sample(total)
 	return toContour(dedupeConsecutive(sampled, closed))
 }
 
@@ -305,32 +406,52 @@ export function bspline(points: readonly CurvePoint[], options: CurveOptions = {
 	if (closed) {
 		checkConsecutiveDuplicates(pts, fn, true)
 		const spans = pts.length
-		const total = requested ?? Math.max(spans, defaultSegments(pts, true, fn))
-		const sampled: Pt[] = []
-		for (let i = 0; i < total; i++) {
-			const u = (i * spans) / total
-			const span = Math.floor(u)
-			sampled.push(periodicBsplineAt(pts, span, u - span))
+		const sample = (tot: number): Pt[] => {
+			const out: Pt[] = []
+			for (let i = 0; i < tot; i++) {
+				const u = (i * spans) / tot
+				const span = Math.floor(u)
+				out.push(periodicBsplineAt(pts, span, u - span))
+			}
+			return out
 		}
-		return toContour(dedupeConsecutive(sampled, true))
+		const total =
+			requested ??
+			refineCurveSegments(
+				Math.max(spans, defaultSegments(pts, true, fn)),
+				sample,
+				true,
+				Math.max(2, spans)
+			)
+		return toContour(dedupeConsecutive(sample(total), true))
 	}
 
 	const knots = clampedKnots(pts.length)
 	const spans = pts.length - 3
 	const domainMax = spans // last knot value
-	const total = requested ?? Math.max(spans, defaultSegments(pts, false, fn))
-	const sampled: Pt[] = []
-	for (let i = 0; i <= total; i++) {
-		if (i === 0) {
-			sampled.push({ ...pts[0] })
-			continue
+	const sample = (tot: number): Pt[] => {
+		const out: Pt[] = []
+		for (let i = 0; i <= tot; i++) {
+			if (i === 0) {
+				out.push({ ...pts[0] })
+				continue
+			}
+			if (i === tot) {
+				out.push({ ...pts[pts.length - 1] })
+				continue
+			}
+			const u = Math.min((i * domainMax) / tot, domainMax)
+			out.push(deBoor(pts, knots, 3, u))
 		}
-		if (i === total) {
-			sampled.push({ ...pts[pts.length - 1] })
-			continue
-		}
-		const u = Math.min((i * domainMax) / total, domainMax)
-		sampled.push(deBoor(pts, knots, 3, u))
+		return out
 	}
-	return toContour(dedupeConsecutive(sampled, false))
+	const total =
+		requested ??
+		refineCurveSegments(
+			Math.max(spans, defaultSegments(pts, false, fn)),
+			sample,
+			false,
+			Math.max(2, spans)
+		)
+	return toContour(dedupeConsecutive(sample(total), false))
 }

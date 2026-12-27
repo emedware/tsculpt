@@ -1,5 +1,6 @@
 import { markComputedMethod } from '../computed/decorators'
 import { generation } from '../globals'
+import { resolveSegmentCount } from '../tessellation'
 import { MaybePromise, maybeAwait } from '../ts/async'
 import { assert } from '../ts/debug'
 import { cache, cached } from '../ts/decorators'
@@ -468,7 +469,15 @@ export abstract class APolygon extends ArraySim<Vector2>() {
 			while (delta > Math.PI) delta -= 2 * Math.PI
 			while (delta <= -Math.PI) delta += 2 * Math.PI
 			const sweep = Math.abs(delta)
-			const steps = segmentCount ?? Math.max(1, Math.ceil((arcRadius * sweep) / generation.grain))
+			const steps = resolveSegmentCount({
+				explicit: segmentCount,
+				grainEstimate: Math.max(1, Math.ceil((arcRadius * sweep) / generation.grain)),
+				structuralMinimum: 1,
+				sweepAngle: sweep,
+				curvatureRadius: arcRadius,
+				referenceLength: arcRadius * sweep,
+				minChordRadius: arcRadius,
+			})
 			for (let s = 0; s <= steps; s++) {
 				// Emit the exact tangent points at arc ends (avoids trig drift
 				// putting endpoints a hair outside the edge segment).

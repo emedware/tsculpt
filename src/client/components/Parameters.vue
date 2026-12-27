@@ -1,32 +1,34 @@
 <template>
-	<Accordion :multiple="true" v-model:value="shown" ref="accordionRef">
-		<AccordionPanel value="parameters" v-if="allParametersConfig">
+	<Accordion :multiple="true" v-model:value="shown">
+		<AccordionPanel v-for="section in sections" :key="section.id" :value="section.id">
 			<AccordionHeader>
-				Parameters
+				{{ section.label }}
 				<Button
-					v-if="parametersTabExpanded"
+					v-if="shown.includes(section.id)"
 					icon="pi pi-refresh"
 					class="p-button-text p-button-sm right-button"
-					@click.stop="resetAllToDefaults"
-					:disabled="!hasChanges"
-					:tooltip="'Reset all to defaults'"
+					@click.stop="resetSection(section.config)"
+					:disabled="!hasChanges(section.config)"
+					:aria-label="`Reset ${section.label.toLowerCase()} to defaults`"
+					:title="`Reset ${section.label.toLowerCase()} to defaults`"
 				/>
 			</AccordionHeader>
 			<AccordionContent>
-				<template v-for="(group, idx) in groupedParams" :key="group.name ?? `_${idx}`">
+				<template v-for="(group, idx) in section.groups" :key="idx">
 					<div v-if="group.name" class="param-group-header">{{ group.name }}</div>
 					<Parameter
 						v-for="({ config, name }) in group.params"
 						:key="name"
 						:name="name"
 						:config="config"
+						:is-global="section.id === 'globals'"
 						:model-value="parameters[name] ?? config.default"
 						@update:model-value="value => updateParameter(name, value)"
 					/>
 				</template>
 			</AccordionContent>
 		</AccordionPanel>
-		<AccordionPanel value="parameters" v-else>
+		<AccordionPanel value="parameters" v-if="parametersConfig === false">
 			<AccordionHeader>Parameters</AccordionHeader>
 			<AccordionContent>
 				<h2>No Parameters Available</h2>
@@ -78,7 +80,7 @@ import type {
 	RepairReport,
 } from '@tsculpt'
 import { globalsConfig } from '@tsculpt/globals'
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
 import { AcceptedWaitable, awaited, hasResult } from './Await.vue'
 import Parameter from './Parameter.vue'
 
@@ -210,24 +212,13 @@ const meshRepairable = computed(() => {
 	return viewed.analyze().printability !== 'printable'
 })
 
-const accordionRef = ref()
-
-const allParametersConfig = computed(() => {
-	return props.parametersConfig === false
-		? false
-		: ({ ...globalsConfig, ...props.parametersConfig } as ParametersConfig)
-})
-
 interface ParamGroup {
 	name: string | null
 	params: { config: ParameterConfig; name: string }[]
 }
 
 /** Group consecutive parameters sharing the same `group` field */
-const groupedParams = computed(() => {
-	const cfg = allParametersConfig.value
-	if (!cfg) return []
-
+function groupParams(cfg: ParametersConfig) {
 	const groups: ParamGroup[] = []
 	let current: ParamGroup = { name: null, params: [] }
 
@@ -242,14 +233,22 @@ const groupedParams = computed(() => {
 	if (current.params.length > 0) groups.push(current)
 
 	return groups
-})
+}
 
-// Check if parameters tab is expanded by looking for the active class
-const parametersTabExpanded = computed(() => {
-	if (!accordionRef.value) return true
-	const panels = accordionRef.value.$el?.querySelectorAll('.p-accordion-panel')
-	if (!panels || panels.length === 0) return true
-	return panels[0]?.classList.contains('p-accordionpanel-active')
+const sections = computed(() => {
+	const model = props.parametersConfig
+	if (!model) return []
+
+	// Model declarations take precedence over globals with the same name.
+	const globals = Object.fromEntries(
+		Object.entries(globalsConfig).filter(([name]) => !(name in model))
+	)
+	return [
+		{ id: 'parameters', label: 'Model parameters', config: model },
+		{ id: 'globals', label: 'Global parameters', config: globals },
+	]
+		.map((section) => ({ ...section, groups: groupParams(section.config) }))
+		.filter((section) => section.groups.length > 0)
 })
 
 const updateParameter = (name: string, value: any) => {
@@ -282,31 +281,20 @@ const ensureDefaults = () => {
 	}
 }
 
-// Reset all parameters to their defaults
-const resetAllToDefaults = () => {
-	if (!props.parametersConfig) return
-
-	const defaults = {} as GenerationParameters
-	for (const [name, config] of Object.entries(allParametersConfig.value)) {
-		defaults[name] = Array.isArray(config.default) ? [...config.default] : config.default
+function resetSection(config: ParametersConfig) {
+	const next = { ...props.parameters }
+	for (const [name, param] of Object.entries(config)) {
+		next[name] = Array.isArray(param.default) ? [...param.default] : param.default
 	}
-
-	emit('update:parameters', defaults)
+	emit('update:parameters', next)
 }
 
-// Check if any parameter differs from its default
-const hasChanges = computed(() => {
-	if (!props.parametersConfig) return false
-	return Object.entries(allParametersConfig.value).some(([name, config]) => {
+function hasChanges(config: ParametersConfig) {
+	return Object.entries(config).some(([name, param]) => {
 		const current = props.parameters[name]
-		const def = config.default
-
-		if (Array.isArray(current) && Array.isArray(def)) {
-			return current.some((v, i) => v !== def[i])
-		}
-		return current !== undefined && current !== def
+		return current !== undefined && !deepEqual(current, param.default)
 	})
-})
+}
 
 // Initialize defaults on mount
 ensureDefaults()

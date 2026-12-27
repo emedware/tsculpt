@@ -96,3 +96,30 @@ describe('control parameters (maxEdgeLength)', () => {
 		expect(generation).toEqual(previous)
 	})
 })
+
+describe('control parameters (tessellation controls)', () => {
+	it('exposes tolerance, angleTolerance and minEdgeLength with default 0 and non-negative bounds', () => {
+		expect(globalsConfig.tolerance).toEqual({ default: 0, type: 'Decimal', args: [0, 1] })
+		expect(globalsConfig.angleTolerance).toEqual({ default: 0, type: 'Decimal', args: [0, 3.14] })
+		expect(globalsConfig.minEdgeLength).toEqual({ default: 0, type: 'Decimal', args: [0, 100] })
+		expect(defaultGlobals.tolerance).toBe(0)
+		expect(defaultGlobals.angleTolerance).toBe(0)
+		expect(defaultGlobals.minEdgeLength).toBe(0)
+	})
+
+	it('scopes the three controls through withGlobals and restores them', async () => {
+		const previous = { ...generation }
+		const inside = await withGlobals(
+			() => ({
+				tolerance: generation.tolerance,
+				angleTolerance: generation.angleTolerance,
+				minEdgeLength: generation.minEdgeLength,
+			}),
+			{ tolerance: 0.05, angleTolerance: 0.1, minEdgeLength: 1 }
+		)
+		expect(inside).toEqual({ tolerance: 0.05, angleTolerance: 0.1, minEdgeLength: 1 })
+		expect(generation.tolerance).toBe(previous.tolerance)
+		expect(generation.angleTolerance).toBe(previous.angleTolerance)
+		expect(generation.minEdgeLength).toBe(previous.minEdgeLength)
+	})
+})

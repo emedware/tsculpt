@@ -35,7 +35,7 @@ Modeling additions should help human authors and coding agents express design in
 
 | Gap | Status |
 |---|---|
-| Chordal deviation (`tolerance`), angular tolerance (`angleTolerance`), and minimum sampled edge length (`minEdgeLength`). | [Planned](../openspec/changes/add-tessellation-controls/proposal.md) |
+| Chordal deviation (`tolerance`), angular tolerance (`angleTolerance`), and minimum sampled edge length (`minEdgeLength`). | Delivered: global generation controls (default `0`, disabled) resolved through one shared tessellation rule in `src/core/tessellation.ts` for shapes, curves, curved primitives, fillet arcs and twist/rotation extrusion sampling. |
 | Apply `maxEdgeLength` to automatically sampled curved primitives and contours. | [Planned](../openspec/changes/extend-maximum-edge-length-sampling/proposal.md) |
 
 ## Performance

@@ -1,4 +1,5 @@
 import { generation } from './globals'
+import { resolveSegmentCount } from './tessellation'
 import { Vector2, scale, v2 } from './types'
 import { Contour, Polygon, Shape } from './types/contour'
 
@@ -41,7 +42,24 @@ export function ellipse({
 	const r = typeof radius === 'number' ? v2(radius, radius) : radius
 	const { grain } = generation
 	const approxPerimeter = 2 * Math.PI * Math.max(r.x, r.y)
-	const segs = segments ?? Math.max(8, Math.ceil(approxPerimeter / grain))
+	const grainEstimate = Math.max(8, Math.ceil(approxPerimeter / grain))
+	const curvatureRadius =
+		r.x > 0 && r.y > 0 ? Math.max(r.x, r.y) ** 2 / Math.min(r.x, r.y) : Math.max(r.x, r.y)
+	const minAxis = Math.min(r.x, r.y)
+	const maxAxis = Math.max(r.x, r.y)
+	const segs = resolveSegmentCount({
+		explicit: segments,
+		grainEstimate,
+		structuralMinimum: 8,
+		sweepAngle: 2 * Math.PI,
+		curvatureRadius,
+		referenceLength: approxPerimeter,
+		// Shortest sampled edges occur at the minor-axis ends, where the
+		// parameter speed is minAxis; the tangent also turns fastest there
+		// (worst rate maxAxis/minAxis per radian), hence the turn factor.
+		minChordRadius: minAxis > 0 ? minAxis : undefined,
+		angleTurnFactor: minAxis > 0 ? 1.25 * (maxAxis / minAxis) : undefined,
+	})
 	const cosR = Math.cos(rotation)
 	const sinR = Math.sin(rotation)
 	const vertices: Vector2[] = []
@@ -68,7 +86,16 @@ export function annulus({ inner, outer, center = v2(0, 0), segments }: AnnulusSp
 	if (inner <= 0 || outer <= 0) throw new Error('Annulus radii must be positive')
 	if (inner >= outer) throw new Error('Annulus requires inner < outer')
 	const { grain } = generation
-	const segs = segments ?? Math.max(8, Math.ceil((2 * Math.PI * outer) / grain))
+	const grainEstimate = Math.max(8, Math.ceil((2 * Math.PI * outer) / grain))
+	const segs = resolveSegmentCount({
+		explicit: segments,
+		grainEstimate,
+		structuralMinimum: 8,
+		sweepAngle: 2 * Math.PI,
+		curvatureRadius: outer,
+		referenceLength: 2 * Math.PI * outer,
+		minChordRadius: inner,
+	})
 	const outerVertices: Vector2[] = []
 	const innerVertices: Vector2[] = []
 	for (let i = 0; i < segs; i++) {
@@ -93,7 +120,16 @@ export function sector({ radius, start, end, center = v2(0, 0), segments }: Sect
 	const sweep = Math.abs(end - start)
 	const { grain } = generation
 	const arcLength = sweep * radius
-	const segs = segments ?? Math.max(2, Math.ceil(arcLength / grain))
+	const grainEstimate = Math.max(2, Math.ceil(arcLength / grain))
+	const segs = resolveSegmentCount({
+		explicit: segments,
+		grainEstimate,
+		structuralMinimum: 2,
+		sweepAngle: sweep,
+		curvatureRadius: radius,
+		referenceLength: arcLength,
+		minChordRadius: radius,
+	})
 	const vertices: Vector2[] = [center]
 	for (let i = 0; i <= segs; i++) {
 		const t = i / segs
@@ -126,7 +162,16 @@ export function ringSector({
 	const sweep = Math.abs(end - start)
 	const { grain } = generation
 	const arcLength = sweep * outer
-	const segs = segments ?? Math.max(3, Math.ceil(arcLength / grain))
+	const grainEstimate = Math.max(3, Math.ceil(arcLength / grain))
+	const segs = resolveSegmentCount({
+		explicit: segments,
+		grainEstimate,
+		structuralMinimum: 3,
+		sweepAngle: sweep,
+		curvatureRadius: outer,
+		referenceLength: arcLength,
+		minChordRadius: inner,
+	})
 	const vertexes: Vector2[] = []
 	// outer arc CCW from start to end
 	for (let i = 0; i <= segs; i++) {
@@ -170,7 +215,19 @@ export function roundedRectangle({
 	const rBL = Math.min(toNum(uniformR ? radius : ((radius as any).bl ?? 0)), half.x, half.y)
 	const { grain } = generation
 	const perimeter = 2 * (w + h)
-	const seg = segments ?? Math.max(1, Math.ceil(perimeter / 4 / grain))
+	const grainEstimate = Math.max(1, Math.ceil(perimeter / 4 / grain))
+	const maxCornerRadius = Math.max(rTL, rTR, rBR, rBL)
+	const positiveCorners = [rTL, rTR, rBR, rBL].filter((r) => r > 0)
+	const minCornerRadius = positiveCorners.length ? Math.min(...positiveCorners) : undefined
+	const seg = resolveSegmentCount({
+		explicit: segments,
+		grainEstimate,
+		structuralMinimum: 1,
+		sweepAngle: Math.PI / 2,
+		curvatureRadius: maxCornerRadius,
+		referenceLength: maxCornerRadius > 0 ? (Math.PI / 2) * maxCornerRadius : perimeter / 4,
+		minChordRadius: minCornerRadius,
+	})
 	const vertexes: Vector2[] = []
 	// helper to push arc from start to end angle inclusive
 	function pushArc(cx: number, cy: number, r: number, a0: number, a1: number) {
@@ -218,7 +275,18 @@ export function capsule({ width, height, center = v2(0, 0), segments }: CapsuleS
 	const long = Math.max(width, height) - 2 * r
 	if (long < 0) return circle({ radius: Math.min(width, height) / 2, center, segments })
 	const horizontal = width >= height
-	const seg = segments ?? Math.max(8, Math.ceil((Math.PI * r + long) / grain))
+	const grainEstimate = Math.max(8, Math.ceil((Math.PI * r + long) / grain))
+	const seg = resolveSegmentCount({
+		explicit: segments,
+		grainEstimate,
+		structuralMinimum: 8,
+		sweepAngle: Math.PI,
+		curvatureRadius: r,
+		referenceLength: Math.PI * r + long,
+		// `seg` steps span one semicircle only, so the governed run is
+		// the semicircular arc (length πr), not πr+long.
+		minChordRadius: r,
+	})
 	const vertexes: Vector2[] = []
 	// start at rightmost point, go CCW
 	for (let i = 0; i <= seg; i++) {

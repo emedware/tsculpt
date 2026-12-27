@@ -1,4 +1,5 @@
 import { generation } from './globals'
+import { resolveSegmentCount, resolveSubdivisions } from './tessellation'
 import { Vector3, v3 } from './types'
 import { Mesh } from './types/mesh'
 
@@ -141,7 +142,13 @@ export function sphere(spec: BoxSpec = {}): Mesh {
 	// Calculate required subdivisions based on grain size
 	// Initial edge length is approximately 1.051 × radius for icosahedron
 	const calcRadius = typeof radius === 'number' ? radius : Math.max(...radius)
-	const subdivisions = Math.ceil(Math.log2((1.051 * calcRadius) / grain))
+	const minPositiveAxis =
+		typeof radius === 'number' ? radius : Math.min(...radius.filter((c) => c > 0))
+	const subdivisions = resolveSubdivisions({
+		grainEstimate: Math.ceil(Math.log2((1.051 * calcRadius) / grain)),
+		radius: calcRadius,
+		minEdgeRadius: Number.isFinite(minPositiveAxis) ? minPositiveAxis : undefined,
+	})
 	return geodesicSphere({ radius, subdivisions, center })
 }
 
@@ -164,7 +171,15 @@ function cylinderSpec(spec: CylinderSpec): {
 	// Calculate segments based on grain size if not provided
 	const calcRadius = typeof radius === 'number' ? radius : Math.max(...radius)
 	const circumference = 2 * Math.PI * calcRadius
-	const calculatedSegments = segments ?? Math.max(8, Math.ceil(circumference / grain))
+	const calculatedSegments = resolveSegmentCount({
+		explicit: segments,
+		grainEstimate: Math.max(8, Math.ceil(circumference / grain)),
+		structuralMinimum: 8,
+		sweepAngle: 2 * Math.PI,
+		curvatureRadius: calcRadius,
+		referenceLength: circumference,
+		minChordRadius: typeof radius === 'number' ? radius : radius[0],
+	})
 
 	return {
 		radius: typeof radius === 'number' ? radius : radius[0],
@@ -255,7 +270,15 @@ function coneSpec(spec: ConeSpec): {
 
 	// Calculate segments based on grain size if not provided
 	const circumference = 2 * Math.PI * radius
-	const calculatedSegments = segments ?? Math.max(8, Math.ceil(circumference / grain))
+	const calculatedSegments = resolveSegmentCount({
+		explicit: segments,
+		grainEstimate: Math.max(8, Math.ceil(circumference / grain)),
+		structuralMinimum: 8,
+		sweepAngle: 2 * Math.PI,
+		curvatureRadius: radius,
+		referenceLength: circumference,
+		minChordRadius: radius,
+	})
 
 	return { radius, height, center, segments: calculatedSegments }
 }
@@ -326,8 +349,36 @@ function torusSpec(spec: TorusSpec): {
 	// Calculate segments based on grain size if not provided
 	const outerCircumference = 2 * Math.PI * radius
 	const innerCircumference = 2 * Math.PI * thickness
-	const calculatedSegments = segments ?? Math.max(8, Math.ceil(outerCircumference / grain))
-	const calculatedRingSegments = ringSegments ?? Math.max(6, Math.ceil(innerCircumference / grain))
+	const calculatedRingSegments = resolveSegmentCount({
+		explicit: ringSegments,
+		grainEstimate: Math.max(6, Math.ceil(innerCircumference / grain)),
+		structuralMinimum: 6,
+		sweepAngle: 2 * Math.PI,
+		curvatureRadius: thickness,
+		referenceLength: innerCircumference,
+		minChordRadius: thickness,
+	})
+	// Shortest main-ring edges lie at the smallest sampled radial distance
+	// |radius + thickness·cos(phi)| over the ring vertices. For
+	// radius > thickness that is the inner equator (radius - thickness);
+	// for radius <= thickness the sampled minimum positive distance is
+	// used (the structural minimum then wins when it is tiny).
+	let minRadialDistance = radius - thickness
+	if (!(minRadialDistance > 0)) {
+		const positive = Array.from({ length: calculatedRingSegments }, (_, j) =>
+			Math.abs(radius + thickness * Math.cos((2 * Math.PI * j) / calculatedRingSegments))
+		).filter((d) => d > 0)
+		minRadialDistance = positive.length ? Math.min(...positive) : radius + thickness
+	}
+	const calculatedSegments = resolveSegmentCount({
+		explicit: segments,
+		grainEstimate: Math.max(8, Math.ceil(outerCircumference / grain)),
+		structuralMinimum: 8,
+		sweepAngle: 2 * Math.PI,
+		curvatureRadius: radius + thickness,
+		referenceLength: 2 * Math.PI * (radius + thickness),
+		minChordRadius: minRadialDistance,
+	})
 
 	return {
 		radius,
@@ -403,7 +454,16 @@ export function frustum(spec: FrustumSpec = {}): Mesh {
 	const { bottomRadius = 1, topRadius = 0.5, height = 2, center = v3(0, 0, 0), segments } = spec
 	const { grain } = generation
 	const circumference = 2 * Math.PI * Math.max(bottomRadius, topRadius)
-	const segs = segments ?? Math.max(8, Math.ceil(circumference / grain))
+	const minEndRadius = Math.min(...[bottomRadius, topRadius].filter((r) => r > 0))
+	const segs = resolveSegmentCount({
+		explicit: segments,
+		grainEstimate: Math.max(8, Math.ceil(circumference / grain)),
+		structuralMinimum: 8,
+		sweepAngle: 2 * Math.PI,
+		curvatureRadius: Math.max(bottomRadius, topRadius),
+		referenceLength: circumference,
+		minChordRadius: Number.isFinite(minEndRadius) ? minEndRadius : undefined,
+	})
 	const bottom: Vector3[] = []
 	const top: Vector3[] = []
 	for (let i = 0; i < segs; i++) {
@@ -453,7 +513,15 @@ export function tube(spec: TubeSpec): Mesh {
 	if (!(inner > 0 && outer > 0 && inner < outer)) throw new Error('tube requires 0 < inner < outer')
 	const { grain } = generation
 	const circumference = 2 * Math.PI * outer
-	const segs = segments ?? Math.max(8, Math.ceil(circumference / grain))
+	const segs = resolveSegmentCount({
+		explicit: segments,
+		grainEstimate: Math.max(8, Math.ceil(circumference / grain)),
+		structuralMinimum: 8,
+		sweepAngle: 2 * Math.PI,
+		curvatureRadius: outer,
+		referenceLength: circumference,
+		minChordRadius: inner,
+	})
 	const bo: Vector3[] = [] // bottom outer
 	const bi: Vector3[] = [] // bottom inner
 	const to: Vector3[] = [] // top outer
@@ -503,7 +571,14 @@ export function ellipsoid(spec: EllipsoidSpec = {}): Mesh {
 	const { grain } = generation
 	const calcR = typeof radius === 'number' ? radius : Math.max(...radius)
 	const defaultSubdivisions = Math.max(0, Math.ceil(Math.log2((1.051 * calcR) / grain)))
-	const subs = subdivisions ?? defaultSubdivisions
+	const minPositiveAxis =
+		typeof radius === 'number' ? radius : Math.min(...radius.filter((c) => c > 0))
+	const subs = resolveSubdivisions({
+		explicit: subdivisions,
+		grainEstimate: defaultSubdivisions,
+		radius: calcR,
+		minEdgeRadius: Number.isFinite(minPositiveAxis) ? minPositiveAxis : undefined,
+	})
 	const base = geodesicSphere({ radius: 1, subdivisions: subs, center: v3(0, 0, 0) })
 	const rVec = typeof radius === 'number' ? v3(radius, radius, radius) : radius
 	return new Mesh(
@@ -601,8 +676,24 @@ export function capsule3D({
 	rings,
 }: CapsuleSpec = {}): Mesh {
 	const { grain } = generation
-	const segs = segments ?? Math.max(12, Math.ceil((2 * Math.PI * radius) / grain))
-	const ringCount = rings ?? Math.max(4, Math.ceil((Math.PI * radius) / (2 * grain)))
+	const segs = resolveSegmentCount({
+		explicit: segments,
+		grainEstimate: Math.max(12, Math.ceil((2 * Math.PI * radius) / grain)),
+		structuralMinimum: 12,
+		sweepAngle: 2 * Math.PI,
+		curvatureRadius: radius,
+		referenceLength: 2 * Math.PI * radius,
+		minChordRadius: radius,
+	})
+	const ringCount = resolveSegmentCount({
+		explicit: rings,
+		grainEstimate: Math.max(4, Math.ceil((Math.PI * radius) / (2 * grain))),
+		structuralMinimum: 4,
+		sweepAngle: Math.PI / 2,
+		curvatureRadius: radius,
+		referenceLength: (Math.PI * radius) / 2,
+		minChordRadius: radius,
+	})
 	const cyl = Math.max(0, height - 2 * radius)
 	if (cyl <= 0) return sphere({ radius, center })
 	// build vertices
@@ -693,8 +784,24 @@ export function hemisphere({
 	rings,
 }: HemisphereSpec = {}): Mesh {
 	const { grain } = generation
-	const segs = segments ?? Math.max(12, Math.ceil((2 * Math.PI * radius) / grain))
-	const ringCount = rings ?? Math.max(4, Math.ceil((Math.PI * radius) / (2 * grain)))
+	const segs = resolveSegmentCount({
+		explicit: segments,
+		grainEstimate: Math.max(12, Math.ceil((2 * Math.PI * radius) / grain)),
+		structuralMinimum: 12,
+		sweepAngle: 2 * Math.PI,
+		curvatureRadius: radius,
+		referenceLength: 2 * Math.PI * radius,
+		minChordRadius: radius,
+	})
+	const ringCount = resolveSegmentCount({
+		explicit: rings,
+		grainEstimate: Math.max(4, Math.ceil((Math.PI * radius) / (2 * grain))),
+		structuralMinimum: 4,
+		sweepAngle: Math.PI / 2,
+		curvatureRadius: radius,
+		referenceLength: (Math.PI * radius) / 2,
+		minChordRadius: radius,
+	})
 	const ringsVertexes: Vector3[][] = []
 	// equator ring at z=0
 	for (let j = 1; j <= ringCount; j++) {

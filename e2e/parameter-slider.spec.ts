@@ -65,3 +65,67 @@ test.describe('parameter slider commits', () => {
 		await expect.poll(() => readDimensions(page), { timeout: 15_000 }).not.toBe(before)
 	})
 })
+
+test('model and global parameters expand and reset independently', async ({ page }) => {
+	await page.goto('/module/coat-rack')
+	const depth = socketDepthControl(page).getByRole('slider')
+	const grain = page.locator('.parameter', { hasText: 'Grain' }).getByRole('slider')
+	await expect(depth).toBeVisible()
+	await expect(grain).toBeHidden()
+	await page.getByText('Global parameters', { exact: true }).click()
+	await expect(grain).toBeVisible()
+	await depth.press('ArrowRight')
+	await grain.press('ArrowRight')
+	const resetModel = page.getByLabel('Reset model parameters to defaults', { exact: true })
+	const resetGlobals = page.getByLabel('Reset global parameters to defaults', { exact: true })
+	await expect(resetGlobals).toBeEnabled()
+	await resetModel.click()
+	await expect(resetModel).toBeDisabled()
+	await expect(resetGlobals).toBeEnabled()
+	await resetGlobals.click()
+	await expect(resetGlobals).toBeDisabled()
+	await page.reload()
+	await expect(grain).toBeVisible()
+})
+
+test('surface tolerance steps by decade and ends at Off', async ({ page }) => {
+	await page.goto('/module/contour-example#simpleCircle')
+	await page.getByText('Global parameters', { exact: true }).click()
+	const control = page.locator('.parameter', { hasText: 'Surface tolerance' })
+	const slider = control.getByRole('slider')
+	const input = control.getByRole('spinbutton')
+	await expect(input).toHaveAttribute('placeholder', 'Off')
+	await expect(input).toHaveValue('')
+	await slider.press('ArrowLeft')
+	await expect(input).toHaveValue('1')
+	await slider.press('Home')
+	await expect(input).toHaveValue('0.001')
+	await slider.press('ArrowRight')
+	await expect(input).toHaveValue('0.002')
+	await input.fill('0.025')
+	await input.press('Enter')
+	await expect(input).toHaveValue('0.025')
+	await slider.press('End')
+	await expect(input).toHaveValue('')
+})
+
+for (const [label, first, second] of [
+	['Angle tolerance', '3.14', '2'],
+	['Maximum path step', '100', '50'],
+	['Minimum edge length', '0.001', '0.002'],
+]) {
+	test(`${label} tightens to the left and resets to Off`, async ({ page }) => {
+		await page.goto('/module/contour-example#simpleCircle')
+		await page.getByText('Global parameters', { exact: true }).click()
+		const control = page.locator('.parameter', { hasText: label })
+		const slider = control.getByRole('slider')
+		const input = control.getByRole('spinbutton')
+		await expect(input).toHaveAttribute('placeholder', 'Off')
+		await slider.press('ArrowLeft')
+		await expect(input).toHaveValue(first)
+		await slider.press('ArrowLeft')
+		await expect(input).toHaveValue(second)
+		await control.getByRole('button').click()
+		await expect(input).toHaveValue('')
+	})
+}

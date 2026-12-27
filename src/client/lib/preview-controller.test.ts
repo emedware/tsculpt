@@ -25,7 +25,13 @@ function deferred<T>() {
 const tick = () => Promise.resolve()
 
 describe('mergePreviewParameters (single initial render gate)', () => {
-	const globals = { grain: 0.5, maxEdgeLength: 0 }
+	const globals = {
+		grain: 0.5,
+		maxEdgeLength: 0,
+		tolerance: 0,
+		angleTolerance: 0,
+		minEdgeLength: 0,
+	}
 	const config = {
 		Width: { default: 10, type: 'Decimal', args: [] },
 		Tags: { default: ['a'], type: 'Decimal', args: [] },
@@ -33,7 +39,15 @@ describe('mergePreviewParameters (single initial render gate)', () => {
 
 	it('resolves defaults + entry defaults + saved overrides in one object', () => {
 		const merged = mergePreviewParameters(globals, config, { Width: 26 })
-		expect(merged).toEqual({ grain: 0.5, maxEdgeLength: 0, Width: 26, Tags: ['a'] })
+		expect(merged).toEqual({
+			grain: 0.5,
+			maxEdgeLength: 0,
+			tolerance: 0,
+			angleTolerance: 0,
+			minEdgeLength: 0,
+			Width: 26,
+			Tags: ['a'],
+		})
 	})
 
 	it('parameterless entry still yields the globals (one render, no waiting on config)', () => {
@@ -539,7 +553,13 @@ describe('PreviewSession deferred statistics / export / repair', () => {
 })
 
 describe('wirePreviewDispatch (mount/initial-render counts)', () => {
-	const globals = { grain: 0.5, maxEdgeLength: 0 }
+	const globals = {
+		grain: 0.5,
+		maxEdgeLength: 0,
+		tolerance: 0,
+		angleTolerance: 0,
+		minEdgeLength: 0,
+	}
 	const configWith = (widthDefault: number, extra: Record<string, unknown> = {}) => ({
 		Width: { default: widthDefault, type: 'Decimal', args: [] },
 		...extra,
@@ -561,7 +581,16 @@ describe('wirePreviewDispatch (mount/initial-render counts)', () => {
 		await nextTick()
 		// Parameters.vue's ensureDefaults is a no-op here (all defaults present),
 		// so still exactly one submission after mount settling.
-		expect(submissions).toEqual([{ grain: 0.5, maxEdgeLength: 0, Width: 10 }])
+		expect(submissions).toEqual([
+			{
+				grain: 0.5,
+				maxEdgeLength: 0,
+				tolerance: 0,
+				angleTolerance: 0,
+				minEdgeLength: 0,
+				Width: 10,
+			},
+		])
 		expect(invalidations.count).toBe(0)
 	})
 
@@ -578,7 +607,9 @@ describe('wirePreviewDispatch (mount/initial-render counts)', () => {
 			invalidate: () => {},
 		})
 		await nextTick()
-		expect(submissions).toEqual([{ grain: 0.5, maxEdgeLength: 0 }])
+		expect(submissions).toEqual([
+			{ grain: 0.5, maxEdgeLength: 0, tolerance: 0, angleTolerance: 0, minEdgeLength: 0 },
+		])
 	})
 
 	it('entry switch preserves overrides over the new entry defaults, submitting once', async () => {
@@ -616,6 +647,14 @@ describe('wirePreviewDispatch (mount/initial-render counts)', () => {
 		expect(invalidations).toBe(1)
 		expect(resets).toBe(1)
 		expect(submissions).toHaveLength(3)
-		expect(submissions[2]).toEqual({ grain: 0.5, maxEdgeLength: 0, Width: 26, Height: 5 })
+		expect(submissions[2]).toEqual({
+			grain: 0.5,
+			maxEdgeLength: 0,
+			tolerance: 0,
+			angleTolerance: 0,
+			minEdgeLength: 0,
+			Width: 26,
+			Height: 5,
+		})
 	})
 })

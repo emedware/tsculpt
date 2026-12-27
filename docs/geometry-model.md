@@ -14,12 +14,20 @@ A useful analogy is the difference between editing a raster image and editing a 
 
 Every curve and curved primitive chooses its vertex count at construction:
 
-- `circle`, `ellipse`, `annulus`, `sector`, `ringSector`, `roundedRectangle`, `capsule`, `slot`, `star`, and `fillet`/`chamfer` arcs: `generation.grain` or explicit `segments` ([`src/core/shapes.ts`](../src/core/shapes.ts), [`src/core/types/contour.ts`](../src/core/types/contour.ts)).
-- `bezier`, `catmullRom`, `bspline`: `options.segments` or a `generation.grain` based estimate ([`src/core/curves.ts`](../src/core/curves.ts)).
-- Curved 3D primitives (`sphere`, `cylinder`, `cone`, `torus`, `frustum`, ...): `generation.grain` or explicit `segments` ([`src/core/geometries.ts`](../src/core/geometries.ts)).
+- `circle`, `ellipse`, `annulus`, `sector`, `ringSector`, `roundedRectangle`, `capsule`, `slot`, `star`, and `fillet`/`chamfer` arcs: `generation.grain`, the tessellation controls below, or explicit `segments` ([`src/core/shapes.ts`](../src/core/shapes.ts), [`src/core/types/contour.ts`](../src/core/types/contour.ts)).
+- `bezier`, `catmullRom`, `bspline`: `options.segments`, a `generation.grain` based estimate refined by the tessellation controls ([`src/core/curves.ts`](../src/core/curves.ts)).
+- Curved 3D primitives (`sphere`, `cylinder`, `cone`, `torus`, `frustum`, ...): `generation.grain`, the tessellation controls below, or explicit `segments` ([`src/core/geometries.ts`](../src/core/geometries.ts)).
 - Extrusion path sampling: `sampling.maxSegmentLength`, positive `generation.maxEdgeLength`, or `generation.grain` ([`src/core/types/extrusion.ts`](../src/core/types/extrusion.ts)).
 
-`generation.grain` (default `0.5`) is the chordal tolerance control: constructors derive segment counts so that consecutive vertices are roughly this far apart, subject to per-shape minimums (for example eight segments for a circle). `generation.maxEdgeLength` (default `0`, disabled) caps adaptive extrusion path sample spacing, and a per-constructor `segments` option overrides the grain estimate for that call. Both globals are documented with the parameter definitions in [`src/core/globals.ts`](../src/core/globals.ts) and appear in the parameters panel.
+`generation.grain` (default `0.5`) is the chordal tolerance control: constructors derive segment counts so that consecutive vertices are roughly this far apart, subject to per-shape minimums (for example eight segments for a circle). `generation.maxEdgeLength` (default `0`, disabled) caps adaptive extrusion path sample spacing, and a per-constructor `segments` option overrides the grain estimate for that call. All globals are documented with the parameter definitions in [`src/core/globals.ts`](../src/core/globals.ts) and appear in the parameters panel.
+
+Three further generation controls (all default `0`, disabled; non-positive or non-finite values behave as disabled) express precision intent directly, resolved by one shared rule in [`src/core/tessellation.ts`](../src/core/tessellation.ts):
+
+- `generation.tolerance` — chordal deviation (sagitta) bound: segment counts are raised so each straight segment stays within this distance of the arc/curve it approximates. For non-circular shapes the largest curvature radius is used (conservative). For sampled curves the count is doubled until span midpoints lie within `tolerance` of their chords (hard ceiling in `src/core/curves.ts`).
+- `generation.angleTolerance` — maximum angle (radians) between adjacent facets/segments around a curved direction, e.g. `angleTolerance: Math.PI / 8` gives a circle at least 16 segments, and a twist of `Math.PI / 2` with `angleTolerance: Math.PI / 16` is sampled in at least 8 steps.
+- `generation.minEdgeLength` — minimum sampled edge length: segment counts are capped so sampled edges are not shorter than this, except that each constructor's structural minimum always wins (a radius-`0.2` circle with `minEdgeLength: 5` still builds with 8 segments, while a radius-`10` circle with `minEdgeLength: 2` has at most 31 segments).
+
+Precedence: an explicit per-constructor `segments` overrides every global tessellation control. Otherwise the count is the largest requirement from `grain`, `tolerance` and `angleTolerance`, capped by `minEdgeLength` down to the structural minimum. With all three controls at `0`, geometry is unchanged from the legacy grain-only sampling. Changing a control after construction does not re-tessellate existing geometry; reconstruct with the new values.
 
 ## What operations consume
 

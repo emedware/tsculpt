@@ -6,6 +6,7 @@ import SlidParameter from './SlidParameter.vue'
 
 const props = defineProps<{
 	name: string
+	isGlobal?: boolean
 	config: ParameterConfig
 	modelValue: any
 }>()
@@ -45,6 +46,41 @@ function sliderToValue(sliderVal: number) {
 function valueToSlider(val: number) {
 	if (props.config.type !== 'Exponential') return val
 	return Math.log(val)
+}
+
+// Order each scale from the strongest constraint to the weakest, then Off.
+const limits: Record<string, { label: string; hint: string; steps: number[] }> = {
+	tolerance: {
+		label: 'Surface tolerance',
+		hint: 'Maximum curve deviation in model units. Smaller values give finer detail.',
+		steps: [0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1],
+	},
+	angleTolerance: {
+		label: 'Angle tolerance',
+		hint: 'Maximum turn per segment in radians. Smaller angles give smoother curves.',
+		steps: [0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 3.14],
+	},
+	maxEdgeLength: {
+		label: 'Maximum path step',
+		hint: 'Maximum sample spacing along adaptive extrusion paths, in model units.',
+		steps: [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100],
+	},
+	minEdgeLength: {
+		label: 'Minimum edge length',
+		hint: 'Limits short sampled edges in model units. Larger values can override tolerances.',
+		steps: [100, 50, 20, 10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01, 0.005, 0.002, 0.001],
+	},
+}
+const limit = computed(() => (props.isGlobal ? limits[props.name] : undefined))
+
+function limitPosition(value: number) {
+	const steps = limit.value!.steps
+	if (value <= 0) return steps.length
+	return steps.reduce(
+		(best, step, index) =>
+			Math.abs(Math.log(step / value)) < Math.abs(Math.log(steps[best] / value)) ? index : best,
+		0
+	)
 }
 
 // For Vector types
@@ -94,7 +130,7 @@ const resetToDefault = () => {
 <template>
 	<div class="parameter">
 		<div class="parameter-header">
-			<label>{{ name }}</label>
+			<label>{{ limit?.label ?? name }}</label>
 			<Button
 				icon="pi pi-refresh"
 				class="p-button-text p-button-sm"
@@ -105,7 +141,21 @@ const resetToDefault = () => {
 		</div>
 
 		<!-- Decimal type with debounced slider -->
-		<div v-if="config.type === 'Decimal'">
+		<template v-if="limit">
+			<SlidParameter
+				v-model="value"
+				:min="0"
+				:max="limit.steps.length"
+				:step="1"
+				:input-step="0.001"
+				:slider-to-value="position => limit?.steps[position] ?? 0"
+				:value-to-slider="limitPosition"
+				:off-at-end="true"
+				:input-limit="max"
+			/>
+			<small>{{ limit.hint }}</small>
+		</template>
+		<div v-else-if="config.type === 'Decimal'">
 			<SlidParameter
 				v-model="value"
 				:min="min"

@@ -4,6 +4,7 @@ import './facades'
 import { createDerivedComputation } from './computed/base'
 import { computedRegistry } from './computed/registry'
 import type { Computable, Computed } from './computed/types'
+import { activeControl, capByMinEdgeLength, resolveSegmentCount } from './tessellation'
 import { MaybePromise } from './ts/async'
 import { Vector2, Vector3, v2, v3 } from './types'
 import { Contour, ContourBase, Polygon, PolygonBase } from './types/contour'
@@ -67,10 +68,34 @@ export function linearExtrudeBase(
 		})
 	}
 
-	// Calculate segments based on height and grain (matching original behavior)
+	// Calculate segments based on height and grain (matching original behavior),
+	// raised by tolerance/angleTolerance around the twist and capped by minEdgeLength.
 	const heightSegments = Math.max(1, Math.ceil(height / grain))
 	const twistSegments = Math.max(1, Math.ceil(Math.abs(twist) / (Math.PI / 8)))
-	const segments = Math.max(heightSegments, twistSegments)
+	const grainEstimate = Math.max(heightSegments, twistSegments)
+	const contourRadii = contour.flatPolygons.flatMap((polygon) =>
+		polygon.map((v) => Math.hypot(v.x, v.y))
+	)
+	const maxRadius = Math.max(0, ...contourRadii)
+	const minPositiveRadius = Math.min(...contourRadii.filter((r) => r > 0))
+	const hasAxisVertex = contourRadii.some((r) => r === 0)
+	let segments = resolveSegmentCount({
+		grainEstimate,
+		structuralMinimum: 1,
+		sweepAngle: Math.abs(twist),
+		curvatureRadius: maxRadius,
+		referenceLength: Math.max(Math.abs(height), Math.abs(twist) * maxRadius),
+		// A contour point at radius ρ traces a twist chord
+		// 2ρ·sin(|twist|/2n) per step (plus the height step); the smallest
+		// positive radius governs the minEdgeLength cap.
+		minChordRadius: Number.isFinite(minPositiveRadius) ? minPositiveRadius : undefined,
+	})
+	// A vertex on the twist axis (radius 0) traces no twist arc, so its edge
+	// between consecutive rings is purely vertical, of length |height|/n.
+	// Cap by that step as well when the contour touches the axis.
+	if (hasAxisVertex) {
+		segments = capByMinEdgeLength(segments, Math.abs(height), generation.minEdgeLength, 1)
+	}
 
 	// Use the generic extrusion engine
 	return extrude({
@@ -112,11 +137,40 @@ export function rotateExtrudeBase(
 	// Calculate segments based on angle and grain
 	// For rotation, we need enough segments so that the arc length between segments is <= grain
 	// Find the maximum radius from all polygon vertices in the contour
-	const maxRadius = Math.max(
-		...contour.flatPolygons.flatMap((polygon) => polygon.map((v) => Math.abs(v.x)))
-	)
+	// Normalize the explicit segment request once (legacy semantics: a
+	// falsy value such as 0 or NaN means "not provided") and use the same
+	// normalized value for resolution and for the samples conversion below.
+	const requestedSegments = segments || undefined
+	const absValues = contour.flatPolygons.flatMap((polygon) => polygon.map((v) => Math.abs(v.x)))
+	const maxRadius = Math.max(...absValues)
+	// A contour point at x traces a circle of radius |x|; the smallest
+	// positive |x| governs the minEdgeLength chord cap.
+	const minPositiveAbsX = Math.min(...absValues.filter((v) => v > 0))
 	const arcLength = Math.abs(angle) * maxRadius
-	const calculatedSegments = segments || Math.max(9, Math.ceil(arcLength / grain))
+	const trueMaxRadius = Math.max(
+		0,
+		...contour.flatPolygons.flatMap((polygon) => polygon.map((v) => Math.hypot(v.x, v.y)))
+	)
+	const calculatedSegments = resolveSegmentCount({
+		explicit: requestedSegments,
+		grainEstimate: Math.max(9, Math.ceil(arcLength / grain)),
+		structuralMinimum: 9,
+		sweepAngle: Math.abs(angle),
+		curvatureRadius: trueMaxRadius,
+		referenceLength: arcLength,
+		minChordRadius: Number.isFinite(minPositiveAbsX) ? minPositiveAbsX : undefined,
+	})
+	// `extrude` count sampling takes a point count (facets = samples − 1).
+	// Legacy behavior passes the segment count as the sample count; when a
+	// tessellation control is active we instead convert segments to points
+	// (+1) so the resolved count is the actual facet count and the
+	// angle/tolerance bounds hold per facet. Default-0 output is unchanged.
+	const tessellationActive =
+		requestedSegments === undefined &&
+		(activeControl(generation.tolerance) > 0 ||
+			activeControl(generation.angleTolerance) > 0 ||
+			activeControl(generation.minEdgeLength) > 0)
+	const sampleCount = tessellationActive ? calculatedSegments + 1 : calculatedSegments
 
 	// For rotation extrusion, we need to create a circular path and use Frenet orientation
 	const path: PathFn = (t: number) => {
@@ -132,7 +186,7 @@ export function rotateExtrudeBase(
 	const mesh = extrude({
 		path,
 		contour,
-		sampling: { type: 'count', samples: calculatedSegments },
+		sampling: { type: 'count', samples: sampleCount },
 		caps: Math.abs(angle - 2 * Math.PI) > 0.001, // Cap for partial rotations
 	})
 

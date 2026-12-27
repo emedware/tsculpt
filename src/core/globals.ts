@@ -15,6 +15,28 @@ export type GenerationParameters = {
 	 * @default 0
 	 */
 	maxEdgeLength: number
+	/**
+	 * Chordal deviation (sagitta) bound for tessellation.
+	 * Positive finite values raise segment counts so straight segments stay
+	 * within this distance of the curve/surface approximated; 0 (or
+	 * non-positive/non-finite) disables the control.
+	 * @default 0
+	 */
+	tolerance: number
+	/**
+	 * Maximum angle (radians) between adjacent facets/segments around a
+	 * curved direction. Positive finite values raise segment counts;
+	 * 0 (or non-positive/non-finite) disables the control.
+	 * @default 0
+	 */
+	angleTolerance: number
+	/**
+	 * Minimum sampled edge length. Positive finite values cap segment counts
+	 * so sampled edges are not shorter than this, down to each constructor's
+	 * structural minimum; 0 (or non-positive/non-finite) disables the control.
+	 * @default 0
+	 */
+	minEdgeLength: number
 	[key: string]: any
 }
 
@@ -29,11 +51,29 @@ export const globalsConfig: ParametersConfig = {
 		type: 'Decimal',
 		args: [0, 100],
 	},
+	tolerance: {
+		default: 0,
+		type: 'Decimal',
+		args: [0, 1],
+	},
+	angleTolerance: {
+		default: 0,
+		type: 'Decimal',
+		args: [0, 3.14],
+	},
+	minEdgeLength: {
+		default: 0,
+		type: 'Decimal',
+		args: [0, 100],
+	},
 }
 
 export const defaultGlobals: GenerationParameters = {
 	grain: 0.5,
 	maxEdgeLength: 0,
+	tolerance: 0,
+	angleTolerance: 0,
+	minEdgeLength: 0,
 }
 const generationTarget: GenerationParameters = { ...defaultGlobals }
 
