@@ -4,7 +4,16 @@ import { generation } from '../globals'
 import { circle, square } from '../shapes'
 import { v2 } from './builders'
 import { Vector2 } from './bunches'
-import { APolygon, Contour, ContourBase, Polygon, PolygonBase, Shape, ShapeBase } from './contour'
+import {
+	APolygon,
+	Contour,
+	ContourBase,
+	Polygon,
+	PolygonBase,
+	Shape,
+	ShapeBase,
+	ringsOverlapInterior2,
+} from './contour'
 
 describe('Contour', () => {
 	it('should expose base aliases for the computed migration', () => {
@@ -1105,5 +1114,39 @@ describe('Contour transformations', () => {
 		expect(transformed[0].holes.length).toBe(1)
 		expect(transformed[0].polygon[0]).toEqual(v2(1, -1))
 		expect(transformed[0].holes[0][0]).toEqual(v2(2, 0))
+	})
+})
+
+describe('Contour integrity overlap checks', () => {
+	const ring = (x0: number, y0: number, x1: number, y1: number) => [
+		{ x: x0, y: y0 },
+		{ x: x1, y: y0 },
+		{ x: x1, y: y1 },
+		{ x: x0, y: y1 },
+	]
+
+	it('flags collinearly aligned overlapping rings with no vertex strictly inside', () => {
+		// Blocked integrity regression: [0,2]x[0,2] and [1,3]x[0,2] only meet
+		// through shared collinear top/bottom edges and boundary vertices.
+		const a = ring(0, 0, 2, 2)
+		const b = ring(1, 0, 3, 2)
+		expect(ringsOverlapInterior2(a, b)).toBe(true)
+		expect(ringsOverlapInterior2(a, [...b].reverse())).toBe(true)
+	})
+
+	it('flags identical shapes and holes regardless of rotation or winding', () => {
+		const a = ring(0, 0, 2, 2)
+		expect(ringsOverlapInterior2(a, ring(0, 0, 2, 2))).toBe(true)
+		expect(ringsOverlapInterior2(a, [...a].reverse())).toBe(true)
+		expect(ringsOverlapInterior2(a, [...a.slice(1), a[0]])).toBe(true)
+	})
+
+	it('flags nested rings but not touching rings', () => {
+		expect(ringsOverlapInterior2(ring(0, 0, 4, 4), ring(1, 1, 2, 2))).toBe(true)
+		// Shared edge with disjoint interiors: touching is allowed.
+		expect(ringsOverlapInterior2(ring(0, 0, 2, 2), ring(2, 0, 4, 2))).toBe(false)
+		expect(ringsOverlapInterior2(ring(0, 0, 2, 2), ring(0, 2, 2, 4))).toBe(false)
+		// Shared corner point only.
+		expect(ringsOverlapInterior2(ring(0, 0, 2, 2), ring(2, 2, 4, 4))).toBe(false)
 	})
 })

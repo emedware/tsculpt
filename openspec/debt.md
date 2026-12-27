@@ -1,0 +1,2 @@
+- [ ] src/core/text.ts | med | Glyph flattening honours only generation.grain and ignores the active tessellation controls (maxEdgeLength, minEdgeLength, tolerance, angleTolerance) that curves.ts consumes.
+- [ ] src/core/ts/debug.ts | med | @assert.integrity runs checks in an unawaited async IIFE, so failures surface as unhandled rejections (nondeterministic in tests) instead of construction errors.

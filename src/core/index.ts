@@ -34,7 +34,10 @@ export {
 	bezier,
 	catmullRom,
 	bspline,
+	textContour,
 } from './public'
+export type { TextContourOptions } from './text'
+export { textContourBase } from './text'
 export type { CurveOptions, CurvePoint } from './curves'
 export {
 	linearExtrude,

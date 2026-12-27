@@ -94,10 +94,19 @@ class Clipper2Contour extends IntermediateContour {
 				}
 			}
 
+			// Assign the backing array instead of spreading: very large
+			// contours (e.g. finely flattened text at large sizes) can
+			// exceed spread-argument limits.
+			const main = new Polygon()
+			main.array = [...mainPolygon]
 			shapes.push(
 				new Shape(
-					new Polygon(...mainPolygon),
-					associatedHoles.map((hole) => new Polygon(...hole))
+					main,
+					associatedHoles.map((hole) => {
+						const holePolygon = new Polygon()
+						holePolygon.array = [...hole]
+						return holePolygon
+					})
 				)
 			)
 		}

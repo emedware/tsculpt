@@ -8,17 +8,7 @@ import di from '../ts/di'
 import { Indexable } from '../ts/indexable'
 import { Matrix3, Vector2 } from './bunches'
 
-const {
-	vectorIntersect,
-	inPolygon,
-	distinctPolygons,
-	union2,
-	intersect2,
-	hull2,
-	subtract2,
-	offset2,
-	triangulate,
-} = di()
+const { union2, intersect2, hull2, subtract2, offset2, triangulate } = di()
 export type Surface = [Vector2, Vector2, Vector2][]
 
 export interface ContourCircularArrayOptions {
@@ -87,6 +77,280 @@ function holeInsidePolygon(hole: APolygon, outer: APolygon): boolean {
 			return false
 	}
 	return true
+}
+
+// --- Integrity-check helpers -------------------------------------------------
+// The integrity checks below run on every Polygon/Shape/Contour construction
+// (fire-and-forget, see ts/debug.ts). They must stay near-linear: the naive
+// all-pairs / per-vertex-backend versions explode (and starve the event
+// loop) on the tens-of-thousands-of-vertices polygons that fine grain or
+// large text produce. These local synchronous helpers use a uniform grid
+// for edge-intersection queries and sampled vertices for very large
+// containment checks, so construction stays fast at any tessellation.
+
+type Pt2 = { x: number; y: number }
+
+function cross2(a: Pt2, b: Pt2, c: Pt2): number {
+	return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+}
+
+// Proper crossing only: segments meet at a point interior to both.
+function segmentsProperlyCross2(a1: Pt2, a2: Pt2, b1: Pt2, b2: Pt2): boolean {
+	const d1 = cross2(b1, b2, a1)
+	const d2 = cross2(b1, b2, a2)
+	const d3 = cross2(a1, a2, b1)
+	const d4 = cross2(a1, a2, b2)
+	return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))
+}
+
+interface Edge2 {
+	a: Pt2
+	b: Pt2
+}
+
+function edgesOf2(pts: readonly Pt2[]): Edge2[] {
+	return pts.map((point, i) => ({ a: point, b: pts[(i + 1) % pts.length] }))
+}
+
+// Any pair of edges matched by `intersects`, accelerated with a uniform
+// grid over `bEdges` (roughly one edge per cell). With `self`, the two sets
+// are the same ring's edges and adjacent pairs are skipped.
+function anyEdgePair2(
+	aEdges: readonly Edge2[],
+	bEdges: readonly Edge2[],
+	self: boolean,
+	intersects: (a: Edge2, b: Edge2) => boolean
+): boolean {
+	if (aEdges.length === 0 || bEdges.length === 0) return false
+	let minX = Number.POSITIVE_INFINITY
+	let minY = Number.POSITIVE_INFINITY
+	let maxX = Number.NEGATIVE_INFINITY
+	let maxY = Number.NEGATIVE_INFINITY
+	for (const e of bEdges) {
+		minX = Math.min(minX, e.a.x, e.b.x)
+		minY = Math.min(minY, e.a.y, e.b.y)
+		maxX = Math.max(maxX, e.a.x, e.b.x)
+		maxY = Math.max(maxY, e.a.y, e.b.y)
+	}
+	const span = Math.max(maxX - minX, maxY - minY)
+	const cell = span > 0 ? span / Math.max(1, Math.ceil(Math.sqrt(bEdges.length))) : 1
+	const rangeOf = (e: Edge2) => ({
+		x0: Math.floor((Math.min(e.a.x, e.b.x) - minX) / cell),
+		x1: Math.floor((Math.max(e.a.x, e.b.x) - minX) / cell),
+		y0: Math.floor((Math.min(e.a.y, e.b.y) - minY) / cell),
+		y1: Math.floor((Math.max(e.a.y, e.b.y) - minY) / cell),
+	})
+	const grid = new Map<string, number[]>()
+	const large: number[] = []
+	bEdges.forEach((e, j) => {
+		const r = rangeOf(e)
+		if ((r.x1 - r.x0 + 1) * (r.y1 - r.y0 + 1) > 256) {
+			large.push(j)
+			return
+		}
+		for (let x = r.x0; x <= r.x1; x++)
+			for (let y = r.y0; y <= r.y1; y++) {
+				const key = `${x},${y}`
+				const bucket = grid.get(key)
+				if (bucket) bucket.push(j)
+				else grid.set(key, [j])
+			}
+	})
+	const n = bEdges.length
+	for (let i = 0; i < aEdges.length; i++) {
+		const segA = aEdges[i]
+		const candidates = new Set<number>(large)
+		const r = rangeOf(segA)
+		if ((r.x1 - r.x0 + 1) * (r.y1 - r.y0 + 1) > 256) {
+			for (let j = 0; j < n; j++) candidates.add(j)
+		} else {
+			for (let x = r.x0; x <= r.x1; x++)
+				for (let y = r.y0; y <= r.y1; y++)
+					for (const j of grid.get(`${x},${y}`) ?? []) candidates.add(j)
+		}
+		for (const j of candidates) {
+			if (self) {
+				if (j <= i) continue
+				if (j === i + 1 || (i === 0 && j === n - 1)) continue
+			}
+			const segB = bEdges[j]
+			if (intersects(segA, segB)) return true
+		}
+	}
+	return false
+}
+
+function anyProperCrossing2(
+	aEdges: readonly Edge2[],
+	bEdges: readonly Edge2[],
+	self = false
+): boolean {
+	return anyEdgePair2(aEdges, bEdges, self, (a, b) => segmentsProperlyCross2(a.a, a.b, b.a, b.b))
+}
+
+// Signed area sign (or 0) of a ring; used to determine which side of a
+// shared collinear edge the polygon interior lies on.
+function ringSignedArea2(pts: readonly Pt2[]): number {
+	let twice = 0
+	for (let i = 0; i < pts.length; i++) {
+		const a = pts[i]
+		const b = pts[(i + 1) % pts.length]
+		twice += a.x * b.y - b.x * a.y
+	}
+	return twice / 2
+}
+
+// Two collinear edges overlapping along a positive-length segment whose
+// polygons lie on the same side of that segment: their interiors overlap
+// locally. Same-edge contact with polygons on opposite sides is just
+// touching and returns false.
+function collinearEdgesOverlapInterior2(
+	a: Edge2,
+	b: Edge2,
+	areaSignA: number,
+	areaSignB: number
+): boolean {
+	const ax = a.b.x - a.a.x
+	const ay = a.b.y - a.a.y
+	const bx = b.b.x - b.a.x
+	const by = b.b.y - b.a.y
+	const aDegenerate = ax === 0 && ay === 0
+	const bDegenerate = bx === 0 && by === 0
+	if (aDegenerate || bDegenerate) return false
+	if (cross2(a.a, a.b, b.a) !== 0 || cross2(a.a, a.b, b.b) !== 0) return false
+	const useX = Math.abs(ax) >= Math.abs(ay)
+	const a0 = useX ? Math.min(a.a.x, a.b.x) : Math.min(a.a.y, a.b.y)
+	const a1 = useX ? Math.max(a.a.x, a.b.x) : Math.max(a.a.y, a.b.y)
+	const b0 = useX ? Math.min(b.a.x, b.b.x) : Math.min(b.a.y, b.b.y)
+	const b1 = useX ? Math.max(b.a.x, b.b.x) : Math.max(b.a.y, b.b.y)
+	const lo = Math.max(a0, b0)
+	const hi = Math.min(a1, b1)
+	// Point contact only (or disjoint): interiors cannot overlap here.
+	if (!(lo < hi)) return false
+	if (areaSignA === 0 || areaSignB === 0) return false
+	// Canonical tangent T points along the positive dominant axis. The
+	// interior of a CCW ring lies to the left of its edge, CW to the right.
+	const directionA = useX ? Math.sign(ax) : Math.sign(ay)
+	const directionB = useX ? Math.sign(bx) : Math.sign(by)
+	return areaSignA * directionA === areaSignB * directionB
+}
+
+function boundingBox2(pts: readonly Pt2[]) {
+	let minX = Number.POSITIVE_INFINITY
+	let minY = Number.POSITIVE_INFINITY
+	let maxX = Number.NEGATIVE_INFINITY
+	let maxY = Number.NEGATIVE_INFINITY
+	for (const p of pts) {
+		minX = Math.min(minX, p.x)
+		minY = Math.min(minY, p.y)
+		maxX = Math.max(maxX, p.x)
+		maxY = Math.max(maxY, p.y)
+	}
+	return { minX, minY, maxX, maxY }
+}
+
+// Evenly sample at most `max` points (all of them when already <= max).
+function samplePoints2(pts: readonly Pt2[], max: number): Pt2[] {
+	if (pts.length <= max) return [...pts]
+	const step = pts.length / max
+	const out: Pt2[] = []
+	for (let i = 0; i < max; i++) out.push(pts[Math.floor(i * step)])
+	return out
+}
+
+// Probe points for overlap checks: vertices and edge midpoints (all of them
+// when <= max, otherwise evenly sampled pairs). Midpoints catch overlaps
+// where every vertex sits on the other ring's boundary, e.g. aligned
+// rectangles sharing collinear top/bottom edges.
+function ringProbePoints2(pts: readonly Pt2[], max: number): Pt2[] {
+	const n = pts.length
+	if (n === 0) return []
+	const midOf = (i: number): Pt2 => {
+		const a = pts[i]
+		const b = pts[(i + 1) % n]
+		return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
+	}
+	if (n * 2 <= max) {
+		const out: Pt2[] = []
+		for (let i = 0; i < n; i++) out.push(pts[i], midOf(i))
+		return out
+	}
+	const count = Math.max(1, Math.floor(max / 2))
+	const step = n / count
+	const out: Pt2[] = []
+	for (let k = 0; k < count; k++) {
+		const i = Math.floor(k * step) % n
+		out.push(pts[i], midOf(i))
+	}
+	return out
+}
+
+function pointOnAnyEdge2(point: Pt2, pts: readonly Pt2[]): boolean {
+	for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+		const a = pts[i]
+		const b = pts[j]
+		if (
+			cross2(b, a, point) === 0 &&
+			point.x >= Math.min(a.x, b.x) &&
+			point.x <= Math.max(a.x, b.x) &&
+			point.y >= Math.min(a.y, b.y) &&
+			point.y <= Math.max(a.y, b.y)
+		)
+			return true
+	}
+	return false
+}
+
+// Every (sampled, for very large rings) vertex of `inner` inside-or-on
+// `outer`. Boundary contact counts as inside, matching the previous
+// backend inPolygon(edge=true) check.
+function ringInsideOrOn2(inner: readonly Pt2[], outer: readonly Pt2[]): boolean {
+	if (inner.length === 0) return true
+	const verts = inner.length * outer.length <= 4_000_000 ? inner : samplePoints2(inner, 512)
+	return verts.every((p) => pointInOrOnPolygon2(p, outer) || pointOnAnyEdge2(p, outer))
+}
+
+function pointInOrOnPolygon2(point: Pt2, polygon: readonly Pt2[]): boolean {
+	let inside = false
+	for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+		const a = polygon[i]
+		const b = polygon[j]
+		if (a.y > point.y !== b.y > point.y) {
+			const x = ((b.x - a.x) * (point.y - a.y)) / (b.y - a.y) + a.x
+			if (point.x < x) inside = !inside
+		}
+	}
+	return inside
+}
+
+// Interior overlap between two rings: proper edge crossings, collinear
+// overlapping edges with interiors on the same side (including coincident
+// rings), or a sampled vertex/edge-midpoint of either strictly inside the
+// other. Touching at boundaries, points or shared opposite-side edges does
+// not count. Exported for integrity regression tests.
+export function ringsOverlapInterior2(a: readonly Pt2[], b: readonly Pt2[]): boolean {
+	if (a.length === 0 || b.length === 0) return false
+	const ba = boundingBox2(a)
+	const bb = boundingBox2(b)
+	if (ba.maxX < bb.minX || bb.maxX < ba.minX || ba.maxY < bb.minY || bb.maxY < ba.minY) return false
+	const areaSignA = Math.sign(ringSignedArea2(a))
+	const areaSignB = Math.sign(ringSignedArea2(b))
+	const edgesA = edgesOf2(a)
+	const edgesB = edgesOf2(b)
+	if (
+		anyEdgePair2(edgesA, edgesB, false, (ea, eb) => {
+			if (segmentsProperlyCross2(ea.a, ea.b, eb.a, eb.b)) return true
+			return collinearEdgesOverlapInterior2(ea, eb, areaSignA, areaSignB)
+		})
+	)
+		return true
+	const aProbes =
+		a.length * b.length <= 4_000_000 ? ringProbePoints2(a, a.length * 2) : ringProbePoints2(a, 512)
+	if (aProbes.some((p) => pointStrictlyInsidePolygon(p as Vector2, b as unknown as APolygon)))
+		return true
+	const bProbes =
+		b.length * a.length <= 4_000_000 ? ringProbePoints2(b, b.length * 2) : ringProbePoints2(b, 512)
+	return bProbes.some((p) => pointStrictlyInsidePolygon(p as Vector2, a as unknown as APolygon))
 }
 
 // Apply `transformRing` to each ring of `shape`, accepting the result only
@@ -502,17 +766,11 @@ export abstract class APolygon extends ArraySim<Vector2>() {
 // Concrete Polygon implementation
 @assert.integrity({
 	async 'No intersections'() {
-		for (let i = 0; i < this.length - 1; i++) {
-			for (let j = i + 2; j < this.length; j++) {
-				const a = [i, i + 1]
-				const b = [j, (j + 1) % this.length]
-				if (a[0] === b[0] || a[0] === b[1] || a[1] === b[0] || a[1] === b[1]) continue
-
-				if (await vectorIntersect([this[a[0]], this[a[1]]], [this[b[0]], this[b[1]]], false)) {
-					return { i, j }
-				}
-			}
-		}
+		// Grid-accelerated proper-crossing check (see helpers above) instead
+		// of an awaited all-pairs backend loop, which starves the event loop
+		// on very large polygons. Touching edges do not count.
+		const edges = edgesOf2(this.array)
+		if (anyProperCrossing2(edges, edges, true)) return false
 	},
 })
 export class Polygon extends APolygon {
@@ -573,16 +831,16 @@ export abstract class AShape {
 // Concrete Shape implementation
 @assert.integrity({
 	async 'All holes in polygon'() {
-		return this.holes
-			.map(async (hole) =>
-				(await Promise.all(hole.map((v) => inPolygon(v, this.polygon)))).every((x) => x)
-			)
-			.every((x) => x)
+		const outer = [...this.polygon]
+		return this.holes.every((hole) => ringInsideOrOn2([...hole], outer))
 	},
 	async 'Distinct holes'() {
 		// Holes may touch each other at a boundary point; only overlapping
 		// interiors are invalid.
-		return await distinctPolygons(this.holes, false)
+		for (let i = 0; i < this.holes.length; i++)
+			for (let j = i + 1; j < this.holes.length; j++)
+				if (ringsOverlapInterior2([...this.holes[i]], [...this.holes[j]])) return false
+		return true
 	},
 })
 export class Shape extends AShape {
@@ -874,10 +1132,11 @@ export abstract class AContour extends ArraySim<Shape>() {
 	'Distinct shapes': function () {
 		// Shapes may touch at a boundary point (e.g. two touching solids
 		// sectioned by a plane); only overlapping interiors are invalid.
-		return distinctPolygons(
-			this.map((s) => s.polygon),
-			false
-		)
+		const polygons = this.map((s) => [...s.polygon])
+		for (let i = 0; i < polygons.length; i++)
+			for (let j = i + 1; j < polygons.length; j++)
+				if (ringsOverlapInterior2(polygons[i], polygons[j])) return false
+		return true
 	},
 })
 export class Contour extends AContour {

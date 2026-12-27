@@ -35,6 +35,7 @@ import {
 	star as starBase,
 } from './shapes'
 import { loftSolidBase, type LoftSection, type LoftSolidOptions } from './solid-loft'
+import { textContourBase } from './text'
 import type { ContourBase, MeshBase } from './types'
 
 export const rect = lift(rectBase, { name: 'rect', previewEligible: true })
@@ -55,6 +56,7 @@ export const regularPolygon = lift(regularPolygonBase, {
 export const capsule = lift(capsuleBase, { name: 'capsule', previewEligible: true })
 export const slot = lift(slotBase, { name: 'slot', previewEligible: true })
 export const star = lift(starBase, { name: 'star', previewEligible: true })
+export const textContour = lift(textContourBase, { name: 'textContour', previewEligible: true })
 export const bezier = lift(bezierBase, { name: 'bezier', previewEligible: true })
 export const catmullRom = lift(catmullRomBase, { name: 'catmullRom', previewEligible: true })
 export const bspline = lift(bsplineBase, { name: 'bspline', previewEligible: true })
