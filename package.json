@@ -83,6 +83,7 @@
 		"test:cli-packaged": "node scripts/test-cli-packaged.mjs",
 		"test:coverage": "vitest run --coverage",
 		"benchmark": "node scripts/benchmark.mjs",
+		"benchmark:backends": "node scripts/benchmark-backend-optimizations.mjs",
 		"test:ui": "vitest --ui",
 		"test:csg:rust": "cd crates/ts-csg && cargo test",
 		"test:csg:rust:verbose": "cd crates/ts-csg && cargo test -- --nocapture",

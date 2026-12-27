@@ -90,6 +90,12 @@ sample into stages: `evaluateMs`/`computeMs` (construction + CSG compute),
 }
 ```
 
+Backend/storage optimization candidates (VectorMap keys, batched ts-math
+WASM, extrusion fallback) are evaluated separately, with measured
+adopt/reject decisions, in
+[geometry-backend-optimizations.md](geometry-backend-optimizations.md)
+(`npm run benchmark:backends`).
+
 ## Preview-update latency (Chromium, streamline-preview-updates)
 
 Interactive preview timings are wall-clock and machine-dependent; treat them

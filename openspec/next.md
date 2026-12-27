@@ -1,4 +1,3 @@
-9. evaluate-geometry-backend-optimizations
 10. accelerate-planar-boolean-cuts
 11. add-tessellation-controls
 12. extend-maximum-edge-length-sampling

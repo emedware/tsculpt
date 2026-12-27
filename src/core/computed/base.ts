@@ -612,7 +612,6 @@ export abstract class AbstractComputation<T> implements Computation<T> {
 export class RuntimeComputation<T> extends AbstractComputation<T> {
 	readonly #computer: () => MaybeAsync<T>
 	readonly #dependencies: readonly Computation<unknown>[]
-	readonly #dependencySubscriptions: readonly (() => void)[]
 	readonly #listeners = new Set<InvalidationListener>()
 	readonly previewEligible: boolean
 	readonly #previewInputKey: (() => string) | undefined
@@ -638,11 +637,10 @@ export class RuntimeComputation<T> extends AbstractComputation<T> {
 		this.#previewInputKey = options.previewInputKey
 		this.#previewReconcileInputKey = options.previewReconcileInputKey
 		this.#dependencies = uniqueComputations(dependencies)
-		this.#dependencySubscriptions = this.#dependencies.map((dependency) =>
-			dependency.onInvalidate(() => {
-				this.invalidate()
-			})
-		)
+		// Dependencies are fixed for the lifetime of this computation.
+		for (const dependency of this.#dependencies) {
+			dependency.onInvalidate(() => this.invalidate())
+		}
 	}
 
 	/** Generation reads recorded by the last successful run, if any. */
@@ -943,10 +941,6 @@ export class RuntimeComputation<T> extends AbstractComputation<T> {
 		return () => {
 			this.#listeners.delete(listener)
 		}
-	}
-
-	public get dependencySubscriptions(): readonly (() => void)[] {
-		return this.#dependencySubscriptions
 	}
 
 	/** The computations this node was created from (used for subtree invalidation). */

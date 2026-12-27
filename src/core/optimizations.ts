@@ -2,7 +2,13 @@ import { epsilon } from './math'
 import type { Vector } from './types/bunches'
 import { Vector3 } from './types/bunches'
 export class VectorMap<V extends Vector> {
-	private mapped = new Map<string, number>()
+	// Nested numeric maps keyed by the quantized coordinates (qx -> qy -> qz).
+	// Collision-safe wherever q = round(coord/epsilon) is finite (no packing
+	// range limit; beyond |coord| ≳ 1.8e302 q overflows to ±Infinity and
+	// distinct coordinates collapse, exactly as the retired string key did).
+	// See docs/geometry-backend-optimizations.md for the measurement that
+	// retired the string key and the single-number packed prototype.
+	private mapped = new Map<number, Map<number, Map<number, number>>>()
 	public readonly vectors = [] as V[]
 
 	// Helper to get vector components from either tuple or object format
@@ -16,29 +22,42 @@ export class VectorMap<V extends Vector> {
 		return [v[0] ?? 0, v[1] ?? 0, v[2] ?? 0]
 	}
 
-	// Quantize coordinates to a grid of size epsilon.
-	// Uses string key to avoid JavaScript 32-bit bitwise truncation.
-	private key(v: V): string {
+	// Quantized grid coordinates: round(coord / epsilon) per axis. Nested
+	// numeric keys keep full double precision (no 32-bit truncation, no
+	// string formatting), and Map's SameValueZero makes -0 and 0 coincide
+	// exactly as the old string key did.
+	private quantized(v: V): [number, number, number] {
 		const [x, y, z] = this.getComponents(v)
-		const qx = Math.round(x / epsilon)
-		const qy = Math.round(y / epsilon)
-		const qz = Math.round(z / epsilon)
-		return `${qx},${qy},${qz}`
+		return [Math.round(x / epsilon), Math.round(y / epsilon), Math.round(z / epsilon)]
+	}
+
+	private lookup(qx: number, qy: number, qz: number): number | undefined {
+		return this.mapped.get(qx)?.get(qy)?.get(qz)
+	}
+
+	private store(qx: number, qy: number, qz: number, index: number): void {
+		let byY = this.mapped.get(qx)
+		if (!byY) {
+			byY = new Map()
+			this.mapped.set(qx, byY)
+		}
+		let byZ = byY.get(qy)
+		if (!byZ) {
+			byZ = new Map()
+			byY.set(qy, byZ)
+		}
+		byZ.set(qz, index)
 	}
 
 	index(v: V): number {
-		const k = this.key(v)
-		if (!this.mapped.has(k)) {
-			this.mapped.set(k, this.vectors.length)
-			const [x, y, z] = this.getComponents(v)
-			const qx = Math.round(x / epsilon) * epsilon
-			const qy = Math.round(y / epsilon) * epsilon
-			const qz = Math.round(z / epsilon) * epsilon
-
-			// Always create a new Vector3 instance (supports both [i] and .x/.y/.z access)
-			this.vectors.push(new Vector3(qx, qy, qz) as unknown as V)
-		}
-		return this.mapped.get(k)!
+		const [qx, qy, qz] = this.quantized(v)
+		const existing = this.lookup(qx, qy, qz)
+		if (existing !== undefined) return existing
+		const index = this.vectors.length
+		this.store(qx, qy, qz, index)
+		// Always create a new Vector3 instance (supports both [i] and .x/.y/.z access)
+		this.vectors.push(new Vector3(qx * epsilon, qy * epsilon, qz * epsilon) as unknown as V)
+		return index
 	}
 	/**
 	 * Register vectors that are already stored verbatim, without quantization
@@ -51,8 +70,9 @@ export class VectorMap<V extends Vector> {
 	 */
 	adopt(vectors: readonly V[]): void {
 		for (const vector of vectors) {
-			const k = this.key(vector)
-			if (!this.mapped.has(k)) this.mapped.set(k, this.vectors.length)
+			const index = this.vectors.length
+			const [qx, qy, qz] = this.quantized(vector)
+			if (this.lookup(qx, qy, qz) === undefined) this.store(qx, qy, qz, index)
 			this.vectors.push(vector)
 		}
 	}

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { withGlobals } from '../globals'
 import { lerp } from '../math'
 import { circle, square } from '../shapes'
@@ -459,5 +459,28 @@ describe('Extrusion Orientation', () => {
 		// Verify the mesh is properly formed
 		expect(mesh.vectors.length).toBeGreaterThan(0)
 		expect(mesh.faces.length).toBeGreaterThan(0)
+	})
+
+	it('falls back to the JS sweep when the WASM extruder is unavailable (fast suite)', async () => {
+		// The fast facade suite registers only the fake test algorithms, so
+		// di().extrudeWasm throws and extrude() must take its JS fallback,
+		// visibly (console.warn) and with the same unit-cube result the real
+		// WASM backend produces in the integration suite. This is the
+		// failure path recorded by evaluate-geometry-backend-optimizations:
+		// the fallback is retained, and exercised here on every run.
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+		try {
+			const mesh = await extrude({
+				path: linearPath,
+				contour: squareContour,
+				sampling: { type: 'count', samples: 2 },
+				caps: true,
+			})
+			expect(warn.mock.calls.flat().join(' ')).toContain('falling back to JS')
+			expect(mesh.vectors).toHaveLength(8)
+			expect(mesh.faces).toHaveLength(12)
+		} finally {
+			warn.mockRestore()
+		}
 	})
 })
