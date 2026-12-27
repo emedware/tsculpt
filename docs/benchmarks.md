@@ -202,3 +202,9 @@ dispatch is enabled in `subtract3` for proven spanning-box cuts only
 partial coverage, coplanar/ambiguous contact, impostor boxes and any
 cut failing the closed-topology check fall back to general CSG, and the
 frozen reference baseline keeps bound to `generalSubtract3`.
+
+## Parity protocol
+
+Keep the current direct coat-rack as a frozen benchmark. At integration, express the hub, foot and rod preview through public operations without per-triangle construction or model-specific kernel branches. Exercise default and extreme depth and tilt, both preview states and the independent fixture for each change. Match sampling and compare dimensions, cross sections, volume and topology against the reference before comparing speed. Require closed printable solids and exact intended boundaries on open patches.
+
+Run paired alternating trials on the same machine and backend, at least 30 pairs per workload. Report cold and warm median and p95 separately, plus triangle counts and Boolean calls. Target parity or better. Investigate any slowdown and block completion if a paired 95% bootstrap interval for the median difference lies entirely above zero. Repeat noisy results with more trials. Keep wall-clock measurements out of cross-machine CI assertions.

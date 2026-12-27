@@ -6,7 +6,7 @@ The initial convex trihedral algorithm excludes ordinary rims, recesses and junc
 
 ## What Changes
 
-- After add-solid-fillet-chamfer archives, replace global qualification. Extend both methods with selection by position, angle, connected chain or loop and explicit edge sets. Support all feature edges by default.
+- Replace the archived base rejection threshold with default feature selection and retain post-validation. Extend both methods with selection by position, angle, connected chain or loop and explicit edge sets. Support all feature edges by default.
 - Require a direct mesh path and benchmark it against hand-built geometry for a flanged pipe with a recessed boss.
 
 ## Capabilities

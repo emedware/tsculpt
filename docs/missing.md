@@ -15,6 +15,8 @@ Modeling additions should help human authors and coding agents express design in
 
 ## Modeling
 
+Archive each base change before applying its extension. The loft and edge treatment extensions supersede the corresponding base restrictions. Frames precede spatial faces, and both precede hole features.
+
 | Operation | Scope | Priority | Status |
 |---|---|---|---|
 | Local coordinate frames | Place, compose, invert and reflect parts using an origin, axis and optional orientation hint. Preserve winding. | High | [Planned](../openspec/changes/add-local-coordinate-frames/proposal.md) |
@@ -23,19 +25,19 @@ Modeling additions should help human authors and coding agents express design in
 | Shell and hollow | Hollow a solid to a specified wall thickness. | High | [Planned](../openspec/changes/add-shell-hollow/proposal.md) |
 | Multi-section solid loft | Connect placed profiles with optional caps. Extend indexed matching to unequal sample counts, automatic alignment, seam anchors and persistent through holes. | High | [Planned base](../openspec/changes/add-solid-loft/proposal.md) and [extension](../openspec/changes/extend-solid-loft-correspondence/proposal.md) |
 | Hole features | Cut single or batched blind, through, tapered, countersunk and counterbored holes in local frames. Rebuild shared faces once for disjoint planar cuts. | High | [Planned](../openspec/changes/add-hole-features/proposal.md) |
-| Generic surface stitching and sewing | Join independently generated surfaces into watertight solids without Boolean operations. Reconcile boundary subdivisions within an explicit tolerance and report gaps, overlaps and ambiguous joins. Preserve intentional clearances. | Very high | Unplanned |
-| Persistent face, edge and vertex selection | Name faces, edges and vertices in sculpt code. Track them across parameter edits and report lost or ambiguous references after splits or merges. | Very high | Unplanned |
-| Advanced sweep | Vary sections along a path with guide rails, controlled twist, stable orientation through inflections and seam closure on loops. | Very high | Unplanned |
-| Generic surface patches | Build ruled surfaces, boundary patches and smooth transitions between arbitrary contours, with optional tangent continuity to adjacent surfaces and shared edge samples. | Very high | Unplanned |
-| Draft and taper | For molds, housings and mechanical parts, tilt selected walls about a neutral plane along a pull direction while preserving mating dimensions. | High | Unplanned |
-| Variable-radius fillets | Interpolate radius along selected chains, handle junctions and locate infeasible blends. | High | Unplanned |
-| Loft with topology changes | Specify splits, merges and hole starts or ends explicitly, including branching ducts. | High | Unplanned |
-| Extrude to face / until intersection | Stop at a selected face or first intersection, with signed offset and diagnostics for missed or ambiguous targets. | High | Unplanned |
-| Generic feature patterns | Extend [linear, grid and circular arrays](../openspec/specs/geometry-patterns/spec.md) to repeat operations along curves, across faces and at arbitrary frames with orientation and exclusions. | High | Unplanned |
-| Local mesh modification | Rebuild only affected regions when editing a feature. Preserve untouched boundaries and selections, and measure work as unrelated geometry grows. | High | Unplanned |
-| NURBS and freeform surfaces | Sample weighted spline curves and freeform surface patches into contours and meshes for industrial and organic forms. | Medium | Unplanned |
-| Bend, twist and deformation | Parametrically deform complete solids with nonlinear bends, twists and other deformation fields. | Medium | Unplanned |
-| Geometric constraints | Maintain dimensional relationships, alignment, concentricity, tangency and perpendicularity through edits. Report conflicting and underconstrained relationships. | Medium | Unplanned |
+| Generic surface stitching and sewing | Join independently generated surfaces into watertight solids without Boolean operations. Reconcile boundary subdivisions within an explicit tolerance and report gaps, overlaps and ambiguous joins. Preserve intentional clearances. | Very high | [Planned](../openspec/changes/add-surface-sewing/proposal.md) |
+| Persistent face, edge and vertex selection | Name faces, edges and vertices in sculpt code. Track them across parameter edits and report lost or ambiguous references after splits or merges. | Very high | [Planned](../openspec/changes/add-persistent-selection/proposal.md) |
+| Advanced sweep | Vary sections along a path with guide rails, controlled twist, stable orientation through inflections and seam closure on loops. | Very high | [Planned](../openspec/changes/add-guided-sweep/proposal.md) |
+| Generic surface patches | Build ruled surfaces, boundary patches and smooth transitions between arbitrary contours, with optional tangent continuity to adjacent surfaces and shared edge samples. | Very high | [Planned](../openspec/changes/add-surface-patches/proposal.md) |
+| Draft and taper | For molds, housings and mechanical parts, tilt selected walls about a neutral plane along a pull direction while preserving mating dimensions. | High | [Planned](../openspec/changes/add-wall-draft/proposal.md) |
+| Variable-radius fillets | Interpolate radius along selected chains, handle junctions and locate infeasible blends. | High | [Planned](../openspec/changes/add-variable-fillets/proposal.md) |
+| Loft with topology changes | Specify splits, merges and hole starts or ends explicitly, including branching ducts. | High | [Planned](../openspec/changes/add-branching-lofts/proposal.md) |
+| Extrude to face / until intersection | Stop at a selected face or first intersection, with signed offset and diagnostics for missed or ambiguous targets. | High | [Planned](../openspec/changes/add-target-extrusion/proposal.md) |
+| Generic feature patterns | Extend [linear, grid and circular arrays](../openspec/specs/geometry-patterns/spec.md) to repeat operations along curves, across faces and at arbitrary frames with orientation and exclusions. | High | [Planned](../openspec/changes/add-feature-patterns/proposal.md) |
+| Local mesh modification | Rebuild only affected regions when editing a feature. Preserve untouched boundaries and selections, and measure work as unrelated geometry grows. | High | [Planned](../openspec/changes/add-local-mesh-edits/proposal.md) |
+| NURBS and freeform surfaces | Sample weighted spline curves and freeform surface patches into contours and meshes for industrial and organic forms. | Medium | [Planned](../openspec/changes/add-nurbs-surfaces/proposal.md) |
+| Bend, twist and deformation | Parametrically deform complete solids with nonlinear bends, twists and other deformation fields. | Medium | [Planned](../openspec/changes/add-solid-deformation/proposal.md) |
+| Geometric constraints | Maintain dimensional relationships, alignment, concentricity, tangency and perpendicularity through edits. Report conflicting and underconstrained relationships. | Medium | [Planned](../openspec/changes/add-geometric-constraints/proposal.md) |
 | Text-to-contour | Turn glyph outlines into 2D contours. | High | [Planned](../openspec/changes/add-text-to-contour/proposal.md) |
 | Projection | Project a mesh onto a plane as a 2D contour. | Medium | [Planned](../openspec/changes/add-mesh-projection-and-thickening/proposal.md) |
 | Thicken | Give a planar open surface a specified thickness. | Medium | [Planned](../openspec/changes/add-mesh-projection-and-thickening/proposal.md) |
@@ -47,16 +49,16 @@ Modeling additions should help human authors and coding agents express design in
 
 ## 3D printing and mechanical assemblies
 
-All items in this section are **unplanned**. The first three form a useful end-to-end workflow. Design a mating pair, calibrate it on the target process and verify the assembled result. Existing [mesh validation](../openspec/specs/mesh-validation/spec.md) checks geometry. A `printable` mesh can still bind, have thin walls or need supports.
+Each capability links to its OpenSpec plan. The first three form a useful end-to-end workflow. Design a mating pair, calibrate it on the target process and verify the assembled result. Existing [mesh validation](../openspec/specs/mesh-validation/spec.md) checks geometry. A `printable` mesh can still bind, have thin walls or need supports.
 
 ### Fit and clearance
 
 | Capability | Expected behavior | Priority |
 |---|---|---|
-| Mating profiles | Derive both parts from one nominal interface, including asymmetric, round, keyed, polygonal and tapered profiles. Specify signed normal clearance per side and independent axial end play. Keep either part nominal or distribute the allowance between them. Report collapsed offsets and lost details. | Very high |
-| Calibration coupons and profiles | Generate labeled test pairs over a range of gaps in the intended print orientation. Save measured corrections by printer, material, process, orientation and feature type. Keep fit presets such as sliding, snug and press user-calibrated. | Very high |
-| Assembly checks | Measure minimum gap and locate interference along insertion, sliding or rotation paths. Check tolerance extremes, distinguish intentional interference from collisions and report sampling resolution. | Very high |
-| Dimensional compensation | Apply opt-in XY and Z shrinkage corrections, internal hole compensation and first-layer relief for elephant foot in print coordinates. Show nominal and compensated dimensions and flag duplicate slicer compensation. | High |
+| [Mating profiles](../openspec/changes/add-mating-fits/proposal.md) | Derive both parts from one nominal interface, including asymmetric, round, keyed, polygonal and tapered profiles. Specify signed normal clearance per side and independent axial end play. Keep either part nominal or distribute the allowance between them. Report collapsed offsets and lost details. | Very high |
+| [Calibration coupons and profiles](../openspec/changes/add-manufacturing-profiles/proposal.md) | Generate labeled test pairs over a range of gaps in the intended print orientation. Save measured corrections by printer, material, process, orientation and feature type. Keep fit presets such as sliding, snug and press user-calibrated. | Very high |
+| [Assembly checks](../openspec/changes/add-assembly-checks/proposal.md) | Measure minimum gap and locate interference along insertion, sliding or rotation paths. Check tolerance extremes, distinguish intentional interference from collisions and report sampling resolution. | Very high |
+| [Dimensional compensation](../openspec/changes/add-manufacturing-profiles/proposal.md) | Apply opt-in XY and Z shrinkage corrections, internal hole compensation and first-layer relief for elephant foot in print coordinates. Show nominal and compensated dimensions and flag duplicate slicer compensation. | High |
 
 **Clearance convention.** For a round pin and bore, per-side clearance is `(boreDiameter - pinDiameter) / 2`. Holding a 10.00 mm pin fixed and requesting +0.15 mm per side gives a 10.30 mm bore. Zero means nominal contact and negative values mean designed interference. This example illustrates units only. Keep the requested clearance separate from manufacturing variation, mesh tessellation tolerance and numerical welding tolerance. For tapered interfaces, measure at the specified seating depth. Check the sampled geometry as well as the nominal dimensions.
 
@@ -88,15 +90,15 @@ const joint = matingPair(profile, {
 
 | Capability | Expected behavior | Priority |
 |---|---|---|
-| Assembly joints | Generate matched pins, keyed sockets, dovetails, tongue-and-groove joints and snap fits with lead-ins, stops, root relief and accessible assembly paths. | High |
-| Fasteners | Build screw bosses, pilot holes, nut traps, captive fastener pockets and heat-set insert seats from editable hardware dimensions. Check remaining wall thickness and tool access. | High |
-| Threads | Generate matching internal and external threads from pitch, profile, handedness, starts, engagement length, lead-in and flank clearance. | High |
-| Print-in-place mechanisms | Preserve separate moving bodies in hinges, sliders and captive joints. Check gaps through travel and flag inaccessible supports or fused first layers. | High |
-| Wall and feature analysis | Highlight thin walls, weak pin sections, narrow slots and undersized embossed or engraved details against a selected process profile. Report measured values and locations. | Very high |
-| Orientation and supports | Compare build directions for bed contact, overhangs, bridges, unsupported islands and critical fit surfaces. Offer self-supporting hole profiles and removable support geometry. | High |
-| Build-volume splitting | Split oversized parts into printable pieces with registration keys, assembly clearance, glue relief and individually oriented exports. | High |
-| Hollow-part drainage | Detect enclosed cavities and trapped material by orientation. Place drain and vent openings and recheck shell thickness and connectivity. | High |
-| Multi-part export | Preserve independent bodies, names, units, assembly placement and print transforms in a 3MF project or separate part files. | Medium |
+| [Assembly joints](../openspec/changes/add-print-joints/proposal.md) | Generate matched pins, keyed sockets, dovetails, tongue-and-groove joints and snap fits with lead-ins, stops, root relief and accessible assembly paths. | High |
+| [Fasteners](../openspec/changes/add-fastener-seats/proposal.md) | Build screw bosses, pilot holes, nut traps, captive fastener pockets and heat-set insert seats from editable hardware dimensions. Check remaining wall thickness and tool access. | High |
+| [Threads](../openspec/changes/add-printable-threads/proposal.md) | Generate matching internal and external threads from pitch, profile, handedness, starts, engagement length, lead-in and flank clearance. | High |
+| [Print-in-place mechanisms](../openspec/changes/add-captive-mechanisms/proposal.md) | Preserve separate moving bodies in hinges, sliders and captive joints. Check gaps through travel and flag inaccessible supports or fused first layers. | High |
+| [Wall and feature analysis](../openspec/changes/add-print-feature-analysis/proposal.md) | Highlight thin walls, weak pin sections, narrow slots and undersized embossed or engraved details against a selected process profile. Report measured values and locations. | Very high |
+| [Orientation and supports](../openspec/changes/add-build-orientation/proposal.md) | Compare build directions for bed contact, overhangs, bridges, unsupported islands and critical fit surfaces. Offer self-supporting hole profiles and removable support geometry. | High |
+| [Build-volume splitting](../openspec/changes/add-build-volume-splitting/proposal.md) | Split oversized parts into printable pieces with registration keys, assembly clearance, glue relief and individually oriented exports. | High |
+| [Hollow-part drainage](../openspec/changes/add-cavity-drainage/proposal.md) | Detect enclosed cavities and trapped material by orientation. Place drain and vent openings and recheck shell thickness and connectivity. | High |
+| [Multi-part export](../openspec/changes/add-multipart-export/proposal.md) | Preserve independent bodies, names, units, assembly placement and print transforms in a 3MF project or separate part files. | Medium |
 
 ## Tessellation controls
 
@@ -107,7 +109,7 @@ const joint = matingPair(profile, {
 
 ## Performance
 
-Readable sculpt code and direct mesh performance are joint acceptance criteria. Follow the [parity protocol](../openspec/next.md#parity-protocol) for the five new operations and extensions. Compare equivalent geometry on both the coat-rack and independent fixtures. Keep manual triangle loops in benchmark references and library internals. Verify topology and dimensions before comparing cold and warm timings.
+Readable sculpt code and direct mesh performance are joint acceptance criteria. Follow the [parity protocol](benchmarks.md#parity-protocol) for the five new operations and extensions. Compare equivalent geometry on both the coat-rack and independent fixtures. Keep manual triangle loops in benchmark references and library internals. Verify topology and dimensions before comparing cold and warm timings.
 
 | Gap | Status |
 |---|---|
@@ -119,7 +121,7 @@ Readable sculpt code and direct mesh performance are joint acceptance criteria. 
 
 ## Import and export
 
-Unplanned formats include STEP (AP203/AP214), IGES, 3MF, glTF/GLB, Collada (DAE), and PLY.
+[Multi-part 3MF export](../openspec/changes/add-multipart-export/proposal.md) is planned. Unplanned formats include STEP (AP203/AP214), IGES, glTF/GLB, Collada (DAE), and PLY.
 
 ## Workflow and UX
 
@@ -131,11 +133,20 @@ Unplanned formats include STEP (AP203/AP214), IGES, 3MF, glTF/GLB, Collada (DAE)
 | Snapping | Grid, endpoint, midpoint, center, intersection, tangent, and perpendicular snapping. | Unplanned |
 | Selection | Viewport picking for objects, faces, edges, and vertices, with multi-select and filters. | Unplanned |
 | Model organization | Layers, named objects, groups, components, and transform hierarchies. | Unplanned |
-| Parameter editor | [Shared labels, nested controls, presets and parameter files](#parameter-buckets-and-configurations). | Unplanned |
+| Parameter editor | [Shared labels, nested controls, presets and parameter files](#parameter-buckets-and-configurations). | Planned |
 
 ## Parameter buckets and configurations
 
-**Unplanned design.** Keep labeled function parameters as the source of model controls. Use the same discovery, validation, editing and persistence mechanism for three bucket sources. Avoid a separate global/local switch and a second file-level declaration such as `export const parameters` or `export const config`.
+**Planned changes in dependency order**
+
+- [Shared labels and nested function arguments](../openspec/changes/add-parameter-buckets/proposal.md)
+- [Viewer discovery and dependency tracking](../openspec/changes/add-parameter-workspace/proposal.md)
+- [YAML and JSON parameter files](../openspec/changes/add-parameter-files/proposal.md)
+- [Presets, inheritance and batch variants](../openspec/changes/add-configuration-presets/proposal.md)
+- [Optional manufacturing profiles](../openspec/changes/add-manufacturing-profiles/proposal.md)
+- [Mating fits and clearances](../openspec/changes/add-mating-fits/proposal.md)
+
+Keep labeled function parameters as the source of model controls. Use the same discovery, validation, editing and persistence mechanism for three bucket sources. Avoid a separate global/local switch and a second file-level declaration such as `export const parameters` or `export const config`.
 
 | Source | Discovery and grouping |
 |---|---|

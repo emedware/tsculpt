@@ -13,4 +13,4 @@
 - [ ] 2.1 Export through src/core/index.ts and wire the computed facade. Change a parameter twice and check equality with eager evaluation and cache invalidation.
 - [ ] 2.2 Publish a runnable example for a perforated electronics panel in docs/geometry-model.md. Exercise perforated socket facets in a coat-rack integration fixture without manual triangle loops.
 - [ ] 2.3 Extend npm run benchmark with paired direct and public versions at equal sampling. Check dimensions, area or volume, winding, boundary and non-manifold counts before timing. Record triangle counts and Boolean calls.
-- [ ] 2.4 Compare cold builds and warmed parameter edits against the direct fixture under the parity protocol in openspec/next.md. Profile and resolve regressions before acceptance. Run npm test, npm run check:type and npm run test:integration.
+- [ ] 2.4 Compare cold builds and warmed parameter edits against the direct fixture under the parity protocol in docs/benchmarks.md (Parity protocol). Profile and resolve regressions before acceptance. Run npm test, npm run check:type and npm run test:integration.

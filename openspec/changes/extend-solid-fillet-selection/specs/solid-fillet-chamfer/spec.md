@@ -16,6 +16,11 @@ On a qualifying solid, `AMesh.chamfer(distance)` SHALL replace selected feature 
 - **WHEN** a convex straight-sided prism has a shortest edge of length 4 and is chamfered with distance 5
 - **THEN** the distance is clamped to 2 and the operation succeeds
 
+#### Scenario: Room-bounded clamping
+
+- **WHEN** a tetrahedron is chamfered with a distance far larger than its edges
+- **THEN** the effective size is clamped to the available in-plane room (so inset/tangent segments keep non-negative length; this bound can be smaller than half the shortest edge) and the operation succeeds with a `printable` result
+
 #### Scenario: Zero distance
 
 - **WHEN** `distance` is 0
@@ -42,7 +47,7 @@ On a qualifying solid, `AMesh.fillet(radius, segments?)` SHALL replace selected 
 
 ### Requirement: Qualification and rejection
 
-Both operations SHALL accept closed oriented manifold solids including curved tessellations, concave edges and arbitrary vertex valence. Selection SHALL support position, angle, connected chains, loops and explicit edge sets. Default selection SHALL include all feature edges and exclude smooth seams and coplanar diagonals. Unselected edges SHALL remain sharp outside junction trims. Rim size SHALL be independent of sampling chord length. Computed inputs SHALL resolve with the same semantics as concrete inputs.
+Both operations SHALL accept closed oriented manifold solids including curved tessellations, concave edges and arbitrary vertex valence. Selection SHALL support position, angle, connected chains, loops and explicit edge sets. Default selection SHALL include all feature edges and exclude smooth seams and coplanar diagonals. Unselected edges SHALL remain sharp outside junction trims. Rim size SHALL be independent of sampling chord length.
 
 #### Scenario: Circular rim
 - **WHEN** a radius 3 fillet or distance 3 bevel targets only the upper loop of a 96-sided diameter 50 cylinder of height 8
@@ -56,3 +61,46 @@ Both operations SHALL accept closed oriented manifold solids including curved te
 - **WHEN** the caller supplies open or nonmanifold input, an unknown edge or colliding trims after size resolution
 - **THEN** the operation SHALL identify the offending input and return no partial geometry
 
+
+#### Scenario: Interior and straight vertices are ignored
+
+- **WHEN** the operation is called on a prism whose caps have fan-centre vertices, or on a cube whose edges are midpoint-subdivided
+- **THEN** the operation succeeds and matches the result for the same solid without those vertices
+
+#### Scenario: Invalid indices are rejected descriptively
+
+- **WHEN** the operation is called on a mesh whose faces reference out-of-range vertices
+- **THEN** an error states that a closed manifold solid is required
+
+## REMOVED Requirements
+
+### Requirement: Curved tessellation threshold
+
+**Reason**: Rejecting an entire solid for shallow facet angles or concavity prevents treatment of rims and recessed edges.
+**Migration**: Use feature edge classification for both methods. Keep the existing default call forms and post-validation.
+
+## ADDED Requirements
+
+### Requirement: Feature edge classification
+
+Both methods SHALL use the 30° threshold with the existing coordinate tolerance to exclude shallow tessellation seams from default selection while retaining sharper edges. Explicit selection SHALL allow shallow creases. Computed and concrete inputs SHALL agree. Results SHALL pass post-validation.
+
+#### Scenario: Fine cylinder and smooth sphere
+
+- **WHEN** default selection examines a finely tessellated cylinder or a sphere with no qualifying creases
+- **THEN** the cylinder rims qualify without side seams and the sphere returns an unchanged copy
+
+#### Scenario: Coarse prismatic cylinder and dodecagonal prism qualify
+
+- **WHEN** either operation runs with feasible size on a 10-segment cylinder or 12-sided prism
+- **THEN** the 36° and 30° turns qualify and the result is printable
+
+#### Scenario: Post-validation failure throws
+
+- **WHEN** the built result fails post-build validation
+- **THEN** the operation throws an error stating that the result failed validation and returns no geometry
+
+#### Scenario: Open or non-manifold input is rejected
+
+- **WHEN** the operation is called on a mesh with a missing face or an edge shared by more than two faces
+- **THEN** an error states that a closed manifold solid is required

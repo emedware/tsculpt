@@ -1,0 +1,20 @@
+# Tasks
+
+## 1. Integration
+
+- [ ] 1.1 Confirm prerequisites (add-persistent-selection and add-parameter-buckets) and add a failing test in which a constrained shaft changes diameter inside a concentric sleeve.
+- [ ] 1.2 Represent named constraints as residuals in consistent units. Solve connected groups independently with deterministic seeds and explicit linear and angular tolerances.
+- [ ] 1.3 Use rank and residual checks to distinguish free degrees of freedom from incompatible constraints. Commit only converged solutions.
+- [ ] 1.4 Compare a parameter edit against direct mesh construction at equal sampling using docs/benchmarks.md. Verify boundary incidence, winding and expected dimensions before timing.
+
+## 2. Verification
+
+- [ ] 2.1 Test geometric constraints. When a constrained shaft changes diameter inside a concentric sleeve, verify that the center and prescribed gap remain within tolerance and tangent contacts persist.
+- [ ] 2.2 Test invalid or unresolved inputs. When two dimensions force incompatible lengths, verify that the operation can report the conflicting constraints and keep the last valid solution.
+
+- [ ] 2.3 Verify that when a constrained planar point is free along one line, one remaining degree of freedom is reported.
+
+## 3. Delivery
+
+- [ ] 3.1 Document defaults, failure behavior and a runnable example for geometric constraints. Update docs/missing.md.
+- [ ] 3.2 Run npm run check:type, npm test and npm run test:integration. Exercise the public workflow in src/core public and computed geometry APIs and record results.

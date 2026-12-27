@@ -1,0 +1,20 @@
+# Tasks
+
+## 1. Integration
+
+- [ ] 1.1 Confirm prerequisites (add-persistent-selection and add-local-coordinate-frames) and add a failing test in which six hole sites follow a curved panel with site three excluded.
+- [ ] 1.2 Sample frames by curve distance, face coordinates or caller placements. Apply orientation rules and stable exclusions before invoking each feature.
+- [ ] 1.3 Batch independent edits and preserve input order for overlapping operations. Retain the existing geometry array APIs.
+- [ ] 1.4 Compare a parameter edit against direct mesh construction at equal sampling using docs/benchmarks.md. Verify boundary incidence, winding and expected dimensions before timing.
+
+## 2. Verification
+
+- [ ] 2.1 Test generic feature patterns. When six hole sites follow a curved panel with site three excluded, verify that five cuts align to their local normals and keep their site identities after edits.
+- [ ] 2.2 Test invalid or unresolved inputs. When a site leaves the host surface, verify that the operation can report that site without committing a partial pattern.
+
+- [ ] 2.3 Verify that when a pattern uses explicit frames on unrelated faces, site order and exclusions survive face resampling.
+
+## 3. Delivery
+
+- [ ] 3.1 Document defaults, failure behavior and a runnable example for generic feature patterns. Update docs/missing.md.
+- [ ] 3.2 Run npm run check:type, npm test and npm run test:integration. Exercise the public workflow in src/core public and computed geometry APIs and record results.

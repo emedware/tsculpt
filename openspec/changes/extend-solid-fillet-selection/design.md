@@ -2,7 +2,7 @@
 
 ## Context
 
-The initial convex trihedral algorithm excludes ordinary rims, recesses and junctions. After add-solid-fillet-chamfer archives, replace global qualification. Extend both methods with selection by position, angle, connected chain or loop and explicit edge sets. Support all feature edges by default.
+The initial convex trihedral algorithm excludes ordinary rims, recesses and junctions. Replace the archived base rejection threshold with default feature selection and retain post-validation. Extend both methods with selection by position, angle, connected chain or loop and explicit edge sets. Support all feature edges by default.
 
 ## Goals / Non-Goals
 
@@ -20,4 +20,4 @@ Near-degenerate inputs can change topology under rounding. Test at multiple scal
 
 ## Migration Plan
 
-After add-solid-fillet-chamfer archives, replace global qualification. Extend both methods with selection by position, angle, connected chain or loop and explicit edge sets. Support all feature edges by default. Keep direct reference fixtures until parity is verified. Roll back the public integration independently if geometry or timing regresses.
+Replace the archived base rejection threshold with default feature selection and retain post-validation. Extend both methods with selection by position, angle, connected chain or loop and explicit edge sets. Support all feature edges by default. Keep direct reference fixtures until parity is verified. Roll back the public integration independently if geometry or timing regresses.

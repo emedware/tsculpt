@@ -1,0 +1,20 @@
+# Tasks
+
+## 1. Integration
+
+- [ ] 1.1 Confirm prerequisites (extend-solid-loft-correspondence and add-surface-patches) and add a failing test in which one inlet branches to two hollow outlets.
+- [ ] 1.2 Accept explicit split, merge, hole-start and hole-stop events keyed by loop IDs between stations. Build trimmed junction patches with shared seams.
+- [ ] 1.3 Reverse inner strips and verify closed links around each junction, component connectivity and passage continuity.
+- [ ] 1.4 Compare a parameter edit against direct mesh construction at equal sampling using docs/benchmarks.md. Verify boundary incidence, winding and expected dimensions before timing.
+
+## 2. Verification
+
+- [ ] 2.1 Test loft with topology changes. When one inlet branches to two hollow outlets, verify that both paths remain connected, wall boundaries close and the solid is manifold.
+- [ ] 2.2 Test invalid or unresolved inputs. When a branch has no assigned parent, verify that the operation can report the event and unmatched loop before meshing.
+
+- [ ] 2.3 Verify that when a hole terminates inside a loft then another starts later, each termination is sealed without a spurious connecting tunnel.
+
+## 3. Delivery
+
+- [ ] 3.1 Document defaults, failure behavior and a runnable example for loft with topology changes. Update docs/missing.md.
+- [ ] 3.2 Run npm run check:type, npm test and npm run test:integration. Exercise the public workflow in src/core public and computed geometry APIs and record results.
