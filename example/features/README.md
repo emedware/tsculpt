@@ -35,3 +35,8 @@ node bin/tsculpt.cjs compile example/features/mesh-resolution.sculpt.ts --export
 The open loft intentionally has two boundary loops. The [text example](./text.sculpt.ts) uses a [licensed local font](./OFL-LiberationSansNarrow-subset.txt). Its 2D contours and extruded meshes preserve all three openings as two disconnected closed solids: B has two counters and O has one.
 
 Run `npm run test:integration -- feature-demos` for the [CLI and contour checks](../../src/integration/feature-demos.integration.test.ts) and `npx playwright test -c e2e/playwright.config.ts feature-demos` for the [viewer checks](../../e2e/feature-demos.spec.ts).
+
+## Frames and planar faces
+
+- [Frames](frames.sculpt.ts) places two copies of a bracket with composed local frames and mirrors one copy. Change tilt to compare orientation while the total solid volume stays fixed.
+- [Perforated panel](perforated-panel.sculpt.ts) builds an inclined, open face with a concave outline and two holes. Change the opening width to vary its area. The mesh intentionally has 15 boundary edges, including a split along the straight bottom edge.

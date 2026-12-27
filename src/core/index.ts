@@ -25,6 +25,7 @@ export {
 	capsule3D,
 	hemisphere,
 	loftSolid,
+	planarFace,
 	rect,
 	square,
 	ellipse,
@@ -78,6 +79,11 @@ export {
 } from './mesh-subdivision-decimation'
 export { projectMesh, thickenMesh } from './mesh-projection-thickening'
 export { loftSolidBase, type LoftSection, type LoftSolidOptions } from './solid-loft'
+export {
+	planarFaceBase,
+	type PlanarFaceOptions,
+} from './planar-face'
+export type { ComputablePlanarFaceOptions } from './public'
 
 export * from './algorithms'
 export {

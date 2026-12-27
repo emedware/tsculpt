@@ -32,6 +32,7 @@ import {
 	torus as torusBase,
 	tube as tubeBase,
 } from './geometries'
+import { type PlanarFaceOptions, planarFaceBase } from './planar-face'
 import {
 	annulus as annulusBase,
 	capsule as capsuleBase,
@@ -129,6 +130,78 @@ export function frame(
 			{ previewEligible: true }
 		)
 	) as Computed<LocalFrameBase>
+}
+
+/** `planarFace` options whose fields (or whole object) may be computed. */
+export interface ComputablePlanarFaceOptions {
+	outer: Computable<PlanarFaceOptions['outer']>
+	holes?:
+		| Computable<NonNullable<PlanarFaceOptions['holes']>>
+		| readonly Computable<NonNullable<PlanarFaceOptions['holes']>[number]>[]
+	normal?: Computable<Vec3Input>
+}
+
+/**
+ * Computed `planarFace({ outer, holes, normal })`: the options object, the
+ * outer loop, each hole loop, or the normal may be computed; they resolve
+ * with the same semantics as concrete `planarFaceBase` inputs.
+ */
+export function planarFace(
+	options: ComputablePlanarFaceOptions | Computable<PlanarFaceOptions>
+): Computed<MeshBase> {
+	if (isComputation(options) || isPromiseLike(options)) {
+		return computedRegistry.wrap(
+			createDerivedComputation(
+				[options],
+				([resolved]) => planarFaceBase(resolved as PlanarFaceOptions),
+				{
+					previewEligible: true,
+				}
+			)
+		) as Computed<MeshBase>
+	}
+	const opts = options as ComputablePlanarFaceOptions
+	if (!opts || typeof opts !== 'object' || Array.isArray(opts))
+		throw new Error('planarFace: options must be an object { outer, holes, normal }')
+	const holesIsComputed =
+		opts.holes !== undefined && (isComputation(opts.holes) || isPromiseLike(opts.holes))
+	// Validate raw holes upfront like the concrete form: a non-array holes
+	// value, or a non-array non-computed hole loop, must not be silently
+	// dropped. Computed holes/elements resolve later and are validated by
+	// planarFaceBase on resolution.
+	if (opts.holes !== undefined && !holesIsComputed) {
+		if (!Array.isArray(opts.holes)) throw new Error('planarFace: holes must be an array of loops')
+		;(opts.holes as readonly unknown[]).forEach((h, i) => {
+			if (!Array.isArray(h) && !isComputation(h) && !isPromiseLike(h))
+				throw new Error(
+					`planarFace: holes must be an array of loops; hole loop ${i + 1} must be an array of 3D points`
+				)
+		})
+	}
+	const holeLoops: readonly unknown[] | undefined = Array.isArray(opts.holes)
+		? (opts.holes as readonly unknown[])
+		: undefined
+	const deps: unknown[] = [opts.outer, opts.normal]
+	if (holesIsComputed) deps.push(opts.holes)
+	else if (holeLoops) deps.push(...holeLoops)
+	return computedRegistry.wrap(
+		createDerivedComputation(
+			deps,
+			(resolved) => {
+				const outer = resolved[0] as PlanarFaceOptions['outer']
+				const normal = resolved[1] as Vec3Input | undefined
+				let holes: PlanarFaceOptions['holes']
+				if (holesIsComputed) holes = resolved[2] as PlanarFaceOptions['holes']
+				else if (holeLoops) holes = resolved.slice(2) as PlanarFaceOptions['holes']
+				return planarFaceBase({
+					outer,
+					...(holes === undefined ? {} : { holes }),
+					...(normal === undefined ? {} : { normal }),
+				})
+			},
+			{ previewEligible: true }
+		)
+	) as Computed<MeshBase>
 }
 
 type ComputableLoftSection = Omit<LoftSection, 'contour'> & { contour: Computable<ContourBase> }

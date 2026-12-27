@@ -70,3 +70,23 @@ for (const [file, control, variant, variantControl] of [
 		if (file === 'text') expect(external).toEqual([])
 	})
 }
+
+for (const file of ['frames', 'perforated-panel']) {
+	test(`features/${file} updates when tilted`, async ({ page }) => {
+		await page.goto(`/module/features/${file}`)
+		await expect(page.locator('canvas')).toBeVisible()
+		const table = page.locator('.statistics-table')
+		if (!(await table.isVisible())) await page.getByText('Status', { exact: true }).click()
+		const dimensions = table.getByText('dimensions', { exact: true }).locator('xpath=../td')
+		await expect(dimensions).toHaveText(/\d/)
+		const before = await dimensions.innerText()
+		await page
+			.locator('.parameter')
+			.filter({
+				has: page.getByText('Tilt (degrees)', { exact: true }),
+			})
+			.getByRole('slider')
+			.press('End')
+		await expect(dimensions).not.toHaveText(before)
+	})
+}

@@ -380,3 +380,29 @@ function checkCounters(mesh: MeshBase) {
 		.sort((a, b) => a.minX - b.minX)
 	expect(components.map((component) => component.genus)).toEqual([2, 1])
 }
+
+it('preserves mirrored bracket volume and winding across the tilt range', () => {
+	for (const tilt of [0, 25, 60]) {
+		const stats = compile('frames', 'default', { 'Tilt (degrees)': tilt }).analyze()
+		expect(stats.printability).toBe('printable')
+		expect(Math.abs(stats.volume - 576)).toBeLessThan(0.1)
+	}
+})
+
+it('preserves the panel area and every boundary segment while tilted', () => {
+	for (const [tilt, width] of [
+		[0, 2],
+		[25, 4],
+		[60, 6],
+	]) {
+		const mesh = compile('perforated-panel', 'default', {
+			'Tilt (degrees)': tilt,
+			'Opening width': width,
+		})
+		const stats = mesh.analyze()
+		expect(stats.boundaryEdges).toBe(15)
+		expect(stats.nonManifoldEdges).toBe(0)
+		expect(stats.isConsistentOrientation).toBe(true)
+		expect(Math.abs(stats.surfaceArea - (480 - 4 * width))).toBeLessThan(0.1)
+	}
+})

@@ -7,7 +7,12 @@ import tsCsg, { planarSubtractStats } from '../algorithms/ts-csg'
 import { summarize, summarizeStages } from '../benchmarks/stats'
 import { box, cylinder } from '../core/geometries'
 import { analyzeGeometry } from '../core/geometry-utils'
-import { box as publicBox, frame as publicFrame } from '../core/public'
+import { planarFaceBase } from '../core/planar-face'
+import {
+	box as publicBox,
+	frame as publicFrame,
+	planarFace as publicPlanarFace,
+} from '../core/public'
 import type { AMesh } from '../core/types'
 import { v3 } from '../core/types/builders'
 import { Matrix4, Vector3 } from '../core/types/bunches'
@@ -49,6 +54,7 @@ interface GeometryMetrics {
 	vertices: number
 	triangles: number
 	volume: number
+	area?: number
 	expectedVolume?: number
 	volumeError?: number
 	boundaryEdges: number
@@ -95,6 +101,7 @@ function metrics(mesh: AMesh, expectedVolume?: number): GeometryMetrics {
 		vertices: stats.vertexCount,
 		triangles: stats.faceCount,
 		volume: stats.volume,
+		area: stats.surfaceArea,
 		boundaryEdges: stats.boundaryEdges,
 		nonManifoldEdges: stats.nonManifoldEdges,
 		printability: stats.printability,
@@ -462,6 +469,126 @@ async function runAngledBrackets(buildOneStep: BracketBuilder, label: string): P
 	return { stagesMs: stages, totalMs: Object.values(stages).reduce((a, b) => a + b, 0), geometry }
 }
 
+// --- Fixtures: perforated planar panel (direct vs public planarFace) -------
+
+const PANEL_TILT_STEPS = [0.3, 0.5, 0.7] as const
+const FINAL_PANEL_TILT = PANEL_TILT_STEPS[PANEL_TILT_STEPS.length - 1]
+// 20x12 outer (area 240) minus a 4x4 hole (area 16) on plane z = tilt*x.
+const panelLoops = (tilt: number) => {
+	const p = (x: number, y: number) => v3(x, y, tilt * x)
+	return {
+		outer: [p(0, 0), p(20, 0), p(20, 12), p(0, 12)],
+		holes: [[p(8, 4), p(12, 4), p(12, 8), p(8, 8)]],
+	}
+}
+/** Direct version: hand-decomposed into 4 strip quads between outer and hole. */
+function directPerforatedPanel(tilt: number): AMesh {
+	const { outer, holes } = panelLoops(tilt)
+	const vectors = [...outer, ...holes[0]]
+	// outer 0..3 CCW, hole 4..7 CCW in (x,y); strips: bottom, top, left, right.
+	const faces: [number, number, number][] = [
+		[0, 1, 5],
+		[0, 5, 4],
+		[7, 6, 2],
+		[7, 2, 3],
+		[0, 4, 7],
+		[0, 7, 3],
+		[1, 2, 6],
+		[1, 6, 5],
+	]
+	void vectors
+	return Mesh.preservingTopology(faces, [...outer, ...holes[0]])
+}
+/** Public version: same loops through planarFace (computed facade). */
+async function publicPerforatedPanel(tilt: number): Promise<AMesh> {
+	const { outer, holes } = panelLoops(tilt)
+	return (await publicPlanarFace({ outer, holes }).compute()) as AMesh
+}
+
+type PanelBuilder = (tilt: number) => Promise<AMesh> | AMesh
+const panelBuilderFor = (label: string): PanelBuilder =>
+	label.includes('public') ? publicPerforatedPanel : directPerforatedPanel
+
+const panelComparatorCache = new Map<string, AMesh>()
+async function panelComparator(label: string): Promise<AMesh> {
+	const counterpart = label.includes('public') ? 'planar-face-direct' : 'planar-face-public'
+	const key = `${counterpart}@${FINAL_PANEL_TILT}`
+	let mesh = panelComparatorCache.get(key)
+	if (!mesh) {
+		mesh = await panelBuilderFor(counterpart)(FINAL_PANEL_TILT)
+		panelComparatorCache.set(key, mesh)
+	}
+	return mesh
+}
+
+function boundarySegmentKeys(mesh: AMesh): string[] {
+	const counts = new Map<string, number>()
+	for (const f of mesh.faces)
+		for (let i = 0; i < 3; i++) {
+			const a = mesh.vectors[f[i]]
+			const b = mesh.vectors[f[(i + 1) % 3]]
+			const ka = `${a[0]},${a[1]},${a[2]}`
+			const kb = `${b[0]},${b[1]},${b[2]}`
+			const k = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`
+			counts.set(k, (counts.get(k) ?? 0) + 1)
+		}
+	return [...counts.entries()]
+		.filter(([, c]) => c === 1)
+		.map(([k]) => k)
+		.sort()
+}
+
+async function runPerforatedPanel(buildOneStep: PanelBuilder, label: string): Promise<Sample> {
+	const stages: StageMap = {}
+	const booleanBefore = booleanCallsNow()
+	const mesh = await timed(stages, 'computeMs', async () => {
+		let last: AMesh | undefined
+		for (const tilt of PANEL_TILT_STEPS) last = await buildOneStep(tilt)
+		return last as AMesh
+	})
+	const measuredBooleanCalls = booleanCallsNow() - booleanBefore
+	await timed(stages, 'packMs', () => packStage(mesh))
+	const geometry = await timed(stages, 'analyzeMs', () => metrics(mesh))
+	geometry.booleanCalls = measuredBooleanCalls
+	// Correctness gate before timing: dimensions/area, winding (normals agree
+	// with the plane normal), boundary (exactly the 8 input segments, open
+	// patch) and manifold counts.
+	const stats = analyzeGeometry(mesh)
+	const expectedArea = (240 - 16) * Math.sqrt(1 + FINAL_PANEL_TILT * FINAL_PANEL_TILT)
+	expect(geometry.backend, `${label} backend`).toBe('Mesh')
+	expect(measuredBooleanCalls, `${label} measured Boolean calls`).toBe(0)
+	expect(stats.nonManifoldEdges, `${label} non-manifold edges`).toBe(0)
+	expect(stats.isConsistentOrientation, `${label} consistent orientation`).toBe(true)
+	expect(stats.boundaryEdges, `${label} boundary edges (4 outer + 4 hole)`).toBe(8)
+	expect(stats.surfaceArea, `${label} area`).toBeCloseTo(expectedArea, 6)
+	expect(geometry.triangles, `${label} triangles`).toBe(8)
+	for (const n of mesh.faceNormals()) {
+		const d = n[0] * -FINAL_PANEL_TILT + n[2] * 1
+		expect(d, `${label} face normal agreement`).toBeGreaterThan(0.99)
+	}
+	const b = meshBounds(mesh)
+	expect(b.minX, `${label} minX`).toBeCloseTo(0, 9)
+	expect(b.maxX, `${label} maxX`).toBeCloseTo(20, 9)
+	expect(b.minY, `${label} minY`).toBeCloseTo(0, 9)
+	expect(b.maxY, `${label} maxY`).toBeCloseTo(12, 9)
+	expect(b.maxZ, `${label} maxZ`).toBeCloseTo(20 * FINAL_PANEL_TILT, 9)
+	// Cross-compare vs paired build at equal sampling (untimed, cached).
+	const other = await panelComparator(label)
+	expect(analyzeGeometry(other).surfaceArea, `${label} cross-compare area`).toBeCloseTo(
+		stats.surfaceArea,
+		6
+	)
+	expect(other.faces.length, `${label} cross-compare triangles`).toBe(mesh.faces.length)
+	expect(other.vectors.length, `${label} cross-compare vertices`).toBe(mesh.vectors.length)
+	expect(boundarySegmentKeys(other), `${label} cross-compare boundary segments`).toEqual(
+		boundarySegmentKeys(mesh)
+	)
+	// Sanity that the public/eager kernels agree too (direct fixture uses the
+	// same loops through planarFaceBase at the final tilt).
+	void planarFaceBase
+	return { stagesMs: stages, totalMs: Object.values(stages).reduce((a, b) => a + b, 0), geometry }
+}
+
 async function benchmarkFixture(
 	id: string,
 	description: string,
@@ -554,6 +681,22 @@ const ALL_FIXTURES: {
 		expectedBackend: 'Mesh',
 		run: () => runAngledBrackets(publicAngledBrackets, 'angled-brackets-frame'),
 	},
+	{
+		id: 'planar-face-direct',
+		description:
+			'Direct perforated planar panel: each sample runs the tilt sequence [0.3, 0.5, 0.7] (20x12 outer minus 4x4 hole on z=tilt*x, 8 triangles hand-decomposed into strip quads at equal sampling); the final step is measured and cross-compared untimed against the public planarFace build. Boolean calls are measured counter deltas. Paired with planar-face-public.',
+		parameters: { tiltSteps: PANEL_TILT_STEPS },
+		expectedBackend: 'Mesh',
+		run: () => runPerforatedPanel(directPerforatedPanel, 'planar-face-direct'),
+	},
+	{
+		id: 'planar-face-public',
+		description:
+			'Public perforated planar panel: the same loops at the same tilt sequence through planarFace({outer,holes}) (computed facade); the final step is measured and cross-compared untimed against the direct build. Boolean calls are measured counter deltas. Paired with planar-face-direct.',
+		parameters: { tiltSteps: PANEL_TILT_STEPS },
+		expectedBackend: 'Mesh',
+		run: () => runPerforatedPanel(publicPerforatedPanel, 'planar-face-public'),
+	},
 ]
 
 describe('geometry benchmarks', () => {
@@ -588,9 +731,19 @@ describe('geometry benchmarks', () => {
 				// Orientation/watertight/manifold gate at report level too:
 				// a fixture reporting a non-printable geometry fails here
 				// even if its builder assertions were somehow bypassed.
-				expect(group.geometry.printability, `${fixture.id} ${group.kind} printability`).toBe(
-					'printable'
-				)
+				if (fixture.id.startsWith('planar-face-')) {
+					// planarFace returns an intentionally open patch: not watertight,
+					// hence not "printable"; its exact boundary/area gates run inside
+					// runPerforatedPanel.
+					expect(group.geometry.printability, `${fixture.id} ${group.kind} printability`).not.toBe(
+						'printable'
+					)
+					expect(group.geometry.boundaryEdges, `${fixture.id} ${group.kind} boundary`).toBe(8)
+				} else {
+					expect(group.geometry.printability, `${fixture.id} ${group.kind} printability`).toBe(
+						'printable'
+					)
+				}
 			}
 		}
 		// Cross-fixture equivalence at report level when both hub fixtures

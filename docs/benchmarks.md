@@ -69,6 +69,24 @@ runs all fixtures in one process (diagnostic mode only).
   versions. Cold/warmed samples otherwise follow the parity protocol
   below.
 
+- **`planar-face-direct`** / **`planar-face-public`** — a paired
+  direct/public fixture (`add-planar-face-with-holes`): each sample runs the
+  tilt sequence `[0.3, 0.5, 0.7]` for a 20×12 panel with a 4×4 cutout on the
+  plane `z = tilt·x` (a perforated electronics panel). The direct version
+  hand-decomposes the panel into 4 strip quads (8 triangles); the public
+  version builds the same loops through `planarFace({ outer, holes })` at
+  equal sampling. Before timing is interpreted, each build must pass the
+  dimensions/area (`224·√(1+tilt²)`), winding (face normals agree with the
+  plane normal), boundary (exactly the 8 input segments, open patch) and
+  non-manifold gates, and is cross-compared (untimed, cached) against the
+  paired build's area, bounds, triangle/vertex counts and boundary-segment
+  set by coordinates. The report records triangle counts (8) and
+  `booleanCalls` as the *measured* delta of the Boolean-subtraction counters,
+  expected 0. These fixtures are intentionally open patches, so they are
+  exempt from the blanket `printable` report gate below (their exact
+  boundary is 8 edges). Cold/warmed samples follow the parity protocol
+  below.
+
 For each fixture the report separates **cold** samples (first run in that
 fixture's own benchmark process, DI/WASM init still in flight) from
 **warmed** repeats, and breaks each
@@ -98,7 +116,7 @@ sample into stages: `evaluateMs`/`computeMs` (construction + CSG compute),
           "stagesMs": { "evaluateMs": { /* same summary shape */ } },
           "geometry": {
             "backend": "ts-csg-wasm",   // per-fixture label: ts-csg-wasm (reference/four-cylinder) or Mesh (direct hub)
-            "vertices": 0, "triangles": 0, "volume": 0,
+            "vertices": 0, "triangles": 0, "volume": 0, "area": 0,
             "expectedVolume": 0, "volumeError": 0,          // four-cylinder only
             "boundaryEdges": 0, "nonManifoldEdges": 0,      // open/non-manifold edges
             "printability": "printable"
@@ -163,17 +181,25 @@ path. Timings are machine-dependent.
 ## Correctness gate
 
 The benchmark asserts correctness before reporting, so a faster invalid
-result cannot be mistaken for an improvement: every fixture must have
-0 boundary (open) edges and 0 non-manifold edges (the hub gate applies to
-**every** parameter state in the sequence, not just the last, for both the
-reference and direct hub fixtures), the hub volume must be positive at every
-state, the four-cylinder volume must be within 1 mm³ of the analytic value
-for the 26-gon bores, and each fixture/group must report its expected
+result cannot be mistaken for an improvement: every **closed-solid**
+fixture must have 0 boundary (open) edges and 0 non-manifold edges (the
+hub gate applies to **every** parameter state in the sequence, not just
+the last, for both the reference and direct hub fixtures), the hub volume
+must be positive at every state, the four-cylinder volume must be within
+1 mm³ of the analytic value for the 26-gon bores, and each fixture/group
+must report its expected
 backend label — `ts-csg-wasm` for the reference hub and four-cylinder
 control (no JSCAD fallback, and a future accelerated adapter must not mask
 the baseline by relabelling the reference), `Mesh` for the direct hub
 (proving no Boolean ran). Geometry counts must also be identical between
 the cold and warmed groups.
+
+The `planar-face-direct` / `planar-face-public` fixtures are exempt from
+the 0-boundary gate because they build **open** planar patches by design:
+their exact gate is 8 boundary edges (4 outer + 4 hole segments), 0
+non-manifold edges, and `area` (reported per group in the schema above)
+matching the analytic outer-minus-hole area, cross-compared between the
+direct and public builds.
 
 Direct-vs-reference equivalence is asserted in
 `src/integration/csg.integration.test.ts` ('direct hub matches reference

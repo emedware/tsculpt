@@ -57,6 +57,27 @@ const mesh = loftSolid([
 ])
 ```
 
+### Planar face with holes
+
+`planarFace({ outer, holes, normal? })` (also `planarFaceBase` for the direct form) builds an oriented open mesh patch from coplanar 3D loops — for example a perforated electronics panel fitted to neighbouring surfaces, without hand-assembling triangles. `outer` and each entry of `holes` (default none) are arrays of 3D points (`Vector3`, `[x, y, z]`, or `{x, y, z}`). The plane is derived from the outer loop's area vector; without `normal` the outer winding sets the orientation, and an optional `normal` must be parallel to that plane and then orients the faces. Hole winding may be either direction and is normalized internally. Loops are projected through a local frame, validated (simple, coplanar, holes strictly inside the outer loop, holes disjoint and non-touching, scale-aware tolerances), and triangulated via the 2D contour triangulation; every input boundary segment — including subdivided collinear splits along a straight edge — occurs exactly once in the result, and the returned vertices are the input points in input order (outer first, then holes), so neighbouring walls can reuse those indices/vertices to stitch a closed solid with no welding or Boolean. Degenerate, self-intersecting, non-coplanar, touching or nested loops, and a non-parallel normal, reject with an error naming the offending loop/vertex and produce no geometry; inputs are never mutated. The computed facade accepts a computed options object, outer loop, hole loops, or normal with the same semantics.
+
+```ts
+// Perforated electronics panel on a tilted plane (socket cutouts stay open).
+// Plane z = (9x + 8y)/60 = 0.15x + (2/15)y, so every point is exactly coplanar.
+const onPanel = (x: number, y: number) => v3(x, y, (9 * x + 8 * y) / 60)
+const panel = planarFace({
+  outer: [onPanel(0, 0), onPanel(40, 0), onPanel(40, 30), onPanel(0, 30)], // tilted quad
+  holes: [
+    [onPanel(8, 8), onPanel(16, 8), onPanel(16, 14), onPanel(8, 14)], // socket cutout
+    [onPanel(24, 18), onPanel(32, 18), onPanel(32, 24), onPanel(24, 24)], // second cutout
+  ],
+})
+// `panel` is computed geometry; resolve it (as in sculpt expressions, where
+// it can be used directly) to the open patch: area = outer area - cutouts,
+// all boundary segments occur once. Thicken the resolved patch for a plate:
+const solid = (await panel.compute()).thicken(2)
+```
+
 ### Mesh projection and thickening
 
 `mesh.project(normal, origin?)` (also `projectMesh`) orthographically projects the mesh onto the plane through `origin` (default `(0, 0, 0)`) with the given `normal`, returning the union of the projected triangles as a 2D contour in the same deterministic plane frame as `section` (`u` is the axis least parallel to the normalized normal projected into the plane, `v = n × u`, points map to `((p − origin)·u, (p − origin)·v)`). Overlapping projections are unioned with no duplicate regions and holes in the footprint appear as contour holes; triangles that collapse in projection are skipped. A zero/non-finite normal or a non-finite origin throws. Because contour union uses the active 2D backend, `project` returns the same `MaybePromise` form as contour booleans (await it, or use it through the computed facade). For example, `box({ radius: 1 }).project(v3(0, 0, 1))` is the 2×2 square footprint of area 4; projecting along `v3(1, 1, 0)` gives the oblique footprint of area 4√2.

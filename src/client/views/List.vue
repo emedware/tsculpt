@@ -6,7 +6,7 @@
 				<p>No sculpt files found</p>
 				<p class="hint">Place tsculpt source files in this directory or reconfigure.</p>
 			</div>
-			<Tree v-else :value="files" selectionMode="single" class="file-tree" toggleable>
+			<Tree v-else :value="files" selectionMode="single" class="file-tree" toggleable scrollHeight="flex">
 				<template #default="{ node }">
 					<span v-if="node.children" :class="{ 'file-node': true, 'is-file': !node.children }">
 						<i class="pi pi-folder" />
@@ -96,7 +96,8 @@ onUnmounted(removeModulesChangedListener)
 
 <style lang="sass">
 .list-container
-	height: 100vh
+	height: 100%
+	min-height: 0
 	width: 100vw
 	display: flex
 	justify-content: center
@@ -107,6 +108,7 @@ onUnmounted(removeModulesChangedListener)
 	width: 100%
 	max-width: 600px
 	height: 100%
+	min-height: 0
 	.file-node
 		display: flex
 		align-items: center
