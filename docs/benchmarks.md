@@ -29,16 +29,25 @@ fresh process (so each fixture's cold group is genuinely process-cold),
 then merges the partial reports. It exits non-zero if a run or the
 report schema/backend check fails, forwarding the child's stdout/stderr
 to stderr in that case. Running the integration file directly instead
-runs both fixtures in one process (diagnostic mode only).
+runs all fixtures in one process (diagnostic mode only).
 
 ## Fixtures
 
-- **`coat-rack-hub-parameter-sequence`** — the default export of
-  `example/coat-rack.sculpt.ts` (`hangerHub`) at the fixed parameter
-  sequence `{'Socket depth', 'Foot angle from vertical'}` =
+- **`coat-rack-hub-parameter-sequence`** — the **reference** (original)
+  hub workload, kept under its original ID: the frozen pointed hub in
+  `src/integration/coat-rack-reference.ts` flattened by the explicit ts-csg
+  box subtraction at the sole plane (backend `ts-csg-wasm`), at the fixed
+  parameter sequence `{'Socket depth', 'Foot angle from vertical'}` =
   (20, 25), (25, 32), (30, 35). One sample runs the whole sequence.
+- **`coat-rack-hub-direct-parameter-sequence`** — the **direct** hub
+  workload: the current default export of `example/coat-rack.sculpt.ts`
+  (`hangerHub`), which builds the printable sole directly (ridge outline +
+  cap, no subtraction; backend `Mesh`) at the same fixed parameter
+  sequence. Reporting both fixtures side by side separates the direct
+  construction from the original Boolean workload for the same inputs.
 - **`four-cylinder-cut`** — an 80×60×3 plate minus the union of four
-  disconnected through-cylinders (r=2, h=3.2, 26 segments at (±30, ±20)).
+  disconnected through-cylinders (r=2, h=3.2, 26 segments at (±30, ±20));
+  the ts-csg control fixture.
 
 For each fixture the report separates **cold** samples (first run in that
 fixture's own benchmark process, DI/WASM init still in flight) from
@@ -54,8 +63,8 @@ sample into stages: `evaluateMs`/`computeMs` (construction + CSG compute),
   "schemaVersion": 1,
   "generatedAt": "<ISO timestamp>",
   "environment": { "node": "...", "platform": "...", "arch": "...", "cpus": 0 },
-  "backend": "ts-csg-wasm",
-  "backends": ["ts-csg-wasm"],
+  "backend": "ts-csg-wasm",   // first (reference) fixture's backend, kept for schema-1 compat
+  "backends": ["Mesh", "ts-csg-wasm"],   // every fixture backend actually used
   "fixtures": [
     {
       "id": "coat-rack-hub-parameter-sequence",
@@ -68,7 +77,7 @@ sample into stages: `evaluateMs`/`computeMs` (construction + CSG compute),
           "totalMs": { "count": 0, "minMs": 0, "maxMs": 0, "meanMs": 0, "medianMs": 0, "p95Ms": 0 },
           "stagesMs": { "evaluateMs": { /* same summary shape */ } },
           "geometry": {
-            "backend": "ts-csg-wasm",
+            "backend": "ts-csg-wasm",   // per-fixture label: ts-csg-wasm (reference/four-cylinder) or Mesh (direct hub)
             "vertices": 0, "triangles": 0, "volume": 0,
             "expectedVolume": 0, "volumeError": 0,          // four-cylinder only
             "boundaryEdges": 0, "nonManifoldEdges": 0,      // open/non-manifold edges
@@ -113,13 +122,47 @@ with **no cog mark** (settled before the 100 ms delay). Hub-scale numbers
 depend on geometry cost; the queue/cog/frame separation above is what to
 compare on larger entries.
 
+Direct-sole hub check (construct-coat-rack-sole-directly, Chromium trace
+over 30 warmed depth/angle edits on `/module/coat-rack`, marks paired
+sequentially queued→geometry→frame; n=29 paired edits, repeat runs similar):
+edit-to-updated-frame (queued→frame) **median ≈46 ms, p95 ≈57 ms** — under
+the sub-50 ms median target. Breakdown: queued→geometry median ≈15 ms
+(worker construction for the direct hub; the ts-csg box subtraction that
+previously dominated this stage is gone), geometry→frame median ≈33 ms.
+No cog mark appeared. The remaining delay is frame presentation — the
+double-rAF after geometry delivery (≈2×16.7 ms at 60 fps) plus render —
+not geometry or Boolean work; statistics are already deferred off this
+path. Timings are machine-dependent.
+
 ## Correctness gate
 
 The benchmark asserts correctness before reporting, so a faster invalid
-result cannot be mistaken for an improvement: both fixtures must have
+result cannot be mistaken for an improvement: every fixture must have
 0 boundary (open) edges and 0 non-manifold edges (the hub gate applies to
-**every** parameter state in the sequence, not just the last), the hub
-volume must be positive at every state, the four-cylinder volume must be
-within 1 mm³ of the analytic value for the 26-gon bores, and every
-fixture/group must report backend `ts-csg-wasm` (no JSCAD fallback).
-Geometry counts must also be identical between the cold and warmed groups.
+**every** parameter state in the sequence, not just the last, for both the
+reference and direct hub fixtures), the hub volume must be positive at every
+state, the four-cylinder volume must be within 1 mm³ of the analytic value
+for the 26-gon bores, and each fixture/group must report its expected
+backend label — `ts-csg-wasm` for the reference hub and four-cylinder
+control (no JSCAD fallback, and a future accelerated adapter must not mask
+the baseline by relabelling the reference), `Mesh` for the direct hub
+(proving no Boolean ran). Geometry counts must also be identical between
+the cold and warmed groups.
+
+Direct-vs-reference equivalence is asserted in
+`src/integration/csg.integration.test.ts` ('direct hub matches reference
+sole construction'): zero Boolean calls (subtract/union/intersect spies),
+closed oriented edge incidences (every directed edge exactly once with its
+opposite — independent of triangle order), sole plane, blind socket stops
+and mouth rims, bounds within 0.05 mm and volume within 0.1%. Observed
+agreement is tighter: identical volume to 2 d.p. at all three states —
+default 313,433.02 mm³, min (20, 25) 261,582.74 mm³, max (30, 35)
+366,813.36 mm³. The frozen reference regression ('hub box truncation
+(reference ts-csg) is closed') still runs the real subtraction and must
+report the `CsgResultMesh` backend.
+
+Representative warmed timings from the same run (machine-dependent;
+whole 3-state sequence per sample): reference `evaluateMs` median ≈927 ms
+vs direct ≈24 ms, i.e. the box subtraction dominated the original hub edit
+cost; the direct total (evaluate+pack+analyze) median was ≈50 ms per
+3-edit sequence.

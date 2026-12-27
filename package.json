@@ -87,7 +87,7 @@
 		"test:csg:rust": "cd crates/ts-csg && cargo test",
 		"test:csg:rust:verbose": "cd crates/ts-csg && cargo test -- --nocapture",
 		"e2e": "playwright test --config=e2e/playwright.config.ts",
-		"example:pack": "rm -rf example/.tsculpt-packs && mkdir -p example/.tsculpt-packs && npm pack --pack-destination example/.tsculpt-packs",
+		"example:pack": "rm -rf example/.tsculpt-packs && mkdir -p example/.tsculpt-packs && npm pack --pack-destination example/.tsculpt-packs && mv example/.tsculpt-packs/tsculpt-*.tgz example/.tsculpt-packs/tsculpt.tgz",
 		"example:install": "npm run example:pack && rm -rf example/node_modules/tsculpt example/package-lock.json && npm install --prefix example --force",
 		"example:typecheck": "npm run example:install && npm --prefix example run typecheck",
 		"example:dev": "npm run example:install && npm --prefix example run dev"

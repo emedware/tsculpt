@@ -5,7 +5,13 @@ import tsCsg from '../algorithms/ts-csg'
 import { box, cylinder } from '../core/geometries'
 import type { AMesh } from '../core/types'
 import { v3 } from '../core/types/builders'
-import { Mesh } from '../core/types/mesh'
+import { AMesh as AMeshClass, Mesh } from '../core/types/mesh'
+import {
+	coatRackBlindStops,
+	coatRackFlatZ,
+	generalSubtractStats,
+	referenceCoatRackHub,
+} from './coat-rack-reference'
 import { bounds, signedVolume } from './helpers'
 
 // Analytic fixtures: two unit boxes (half-extent 1) offset by 1 along X.
@@ -231,21 +237,28 @@ describe('real ts-csg WASM booleans (fake op3.tester must not serve)', () => {
 		}
 	})
 
-	// fix-solid-cut-closure: the coat-rack hub is built pointed and flattened
-	// by subtracting one oversized box whose top face is the sole plane.
-	// The result must be closed (no open edges), lie on/above the cut plane,
-	// and keep its socket geometry, at defaults and parameter extremes.
+	// fix-solid-cut-closure / construct-coat-rack-sole-directly: the frozen
+	// reference hub (coat-rack-reference.ts) is still built pointed and
+	// flattened by subtracting one oversized box whose top face is the sole
+	// plane. That original ts-csg regression must keep running a real
+	// subtraction: closed (no open edges), on/above the cut plane, sockets
+	// intact, at defaults and parameter extremes.
 	it.each([
 		['default', {}],
 		['min angle/depth', { 'Foot angle from vertical': 25, 'Socket depth': 20 }],
 		['max angle/depth', { 'Foot angle from vertical': 35, 'Socket depth': 30 }],
-	])('hub box truncation is closed (%s)', async (_label, params) => {
+	])('hub box truncation (reference ts-csg) is closed (%s)', async (_label, params) => {
 		const depth = (params as Record<string, number>)['Socket depth'] ?? 25
 		const footDegrees = (params as Record<string, number>)['Foot angle from vertical'] ?? 32
 		const tilt = (footDegrees * Math.PI) / 180
 		const flatZ = 7 + depth * Math.cos(tilt) + 13 * Math.sin(tilt)
-		const produced = hangerHub(params as Parameters<typeof hangerHub>[0])
-		const mesh = (await (produced as unknown as { compute(): Promise<AMesh> }).compute()) as AMesh
+		const generalBefore = generalSubtractStats.calls
+		const produced = referenceCoatRackHub(params as Record<string, number>)
+		const mesh = (await produced) as unknown as AMesh
+		// Real subtraction, not a fallback: the WASM backend owns the result,
+		// and the raw general kernel (not any accelerated dispatch) ran.
+		expect(generalSubtractStats.calls, 'general subtract invocations').toBe(generalBefore + 1)
+		expect(mesh.constructor.name).toBe('CsgResultMesh')
 		expectClosedHull(mesh)
 		expect(signedVolume(mesh)).toBeGreaterThan(0)
 		const bnd = bounds(mesh)
@@ -318,6 +331,97 @@ describe('real ts-csg WASM booleans (fake op3.tester must not serve)', () => {
 		expect(capArea).toBeGreaterThan(triArea * 0.5)
 		// Footprint preserved: the hub's 44 mm outer radius survives the cut.
 		expect(Math.max(Math.abs(bnd.minX), Math.abs(bnd.maxX))).toBeCloseTo(44, 3)
+	})
+
+	// construct-coat-rack-sole-directly: the printable hub builds its sole
+	// directly (shared ridge outline + cap, no Boolean) and must match the
+	// frozen ts-csg reference above — closed topology, sole plane, sockets,
+	// bounds, and volume within the documented tolerances below.
+	it.each([
+		['default', {}],
+		['min angle/depth', { 'Foot angle from vertical': 25, 'Socket depth': 20 }],
+		['max angle/depth', { 'Foot angle from vertical': 35, 'Socket depth': 30 }],
+	])('direct hub matches reference sole construction (%s)', async (_label, params) => {
+		const depth = (params as Record<string, number>)['Socket depth'] ?? 25
+		const footDegrees = (params as Record<string, number>)['Foot angle from vertical'] ?? 32
+		const flatZ = coatRackFlatZ({ 'Socket depth': depth, 'Foot angle from vertical': footDegrees })
+
+		const spies = (['subtract', 'union', 'intersect'] as const).map((op) =>
+			vi.spyOn(AMeshClass.prototype, op)
+		)
+		let direct: AMesh
+		let booleanCalls: number[] = []
+		try {
+			const produced = hangerHub(params as Parameters<typeof hangerHub>[0])
+			direct = (await (produced as unknown as { compute(): Promise<AMesh> }).compute()) as AMesh
+			// Capture counts BEFORE restore: mockRestore() clears mock.calls,
+			// so asserting on the spies afterwards would be vacuous.
+			booleanCalls = spies.map((spy) => spy.mock.calls.length)
+			for (const count of booleanCalls) expect(count).toBe(0)
+		} finally {
+			for (const spy of spies) spy.mockRestore()
+		}
+		// Zero Boolean calls (captured above), and no WASM backend owned it.
+		expect(booleanCalls).toEqual([0, 0, 0])
+		expect(direct.constructor.name).not.toBe('CsgResultMesh')
+		expectClosedHull(direct)
+		const directVolume = signedVolume(direct)
+		expect(directVolume).toBeGreaterThan(0)
+		const db = bounds(direct)
+		expect(db.minZ).toBeCloseTo(-flatZ, 3)
+
+		const generalBefore = generalSubtractStats.calls
+		const reference = (await referenceCoatRackHub(
+			params as Record<string, number>
+		)) as unknown as AMesh
+		// The reference baseline ran the raw general kernel exactly once.
+		expect(generalSubtractStats.calls).toBe(generalBefore + 1)
+		expect(reference.constructor.name).toBe('CsgResultMesh')
+		expectClosedHull(reference)
+		const referenceVolume = signedVolume(reference)
+		const rb = bounds(reference)
+		// Documented tolerances: bounds within 0.05 mm, volume within 0.1%
+		// (observed agreement is far tighter — identical to 2 d.p. at all
+		// three parameter states; see docs/benchmarks.md).
+		for (const key of ['minX', 'maxX', 'minY', 'maxY', 'minZ', 'maxZ'] as const) {
+			expect(Math.abs(db[key] - rb[key]), `bounds ${key}`).toBeLessThan(0.05)
+		}
+		const relError = Math.abs(directVolume - referenceVolume) / referenceVolume
+		console.info(
+			`[construct-coat-rack-sole-directly] ${_label}: direct=${directVolume.toFixed(2)} reference=${referenceVolume.toFixed(2)} relError=${(relError * 100).toFixed(3)}% flatZ=${flatZ.toFixed(3)}`
+		)
+		expect(relError).toBeLessThan(0.001)
+
+		// Socket sections preserved exactly as in the reference regression:
+		// every blind stop and mouth rim vertex present in the direct mesh.
+		const { frames } = hubSocketFrames(depth, footDegrees)
+		// The shared helper used by the benchmark gate agrees with these frames.
+		const helperStops = coatRackBlindStops({
+			'Socket depth': depth,
+			'Foot angle from vertical': footDegrees,
+		} as Record<string, number>)
+		for (const f of frames) {
+			const stop = socketPoint(f.azimuth, f.tilt, f.down, f.r, f.z, 0, 0, -depth)
+			expect(
+				helperStops.some((p) => Math.hypot(p.x - stop.x, p.y - stop.y, p.z - stop.z) < 1e-9),
+				`helper blind stop ${JSON.stringify(stop)}`
+			).toBe(true)
+		}
+		for (const f of frames) {
+			const stop = socketPoint(f.azimuth, f.tilt, f.down, f.r, f.z, 0, 0, -depth)
+			expect(minVertexDistance(direct, stop), `blind stop ${JSON.stringify(stop)}`).toBeLessThan(
+				0.02
+			)
+			for (const [x, y] of [
+				[11, 0],
+				[0, 11],
+			] as const) {
+				const rim = socketPoint(f.azimuth, f.tilt, f.down, f.r, f.z, x, y, 0)
+				expect(minVertexDistance(direct, rim), `mouth rim ${JSON.stringify(rim)}`).toBeLessThan(
+					0.02
+				)
+			}
+		}
 	})
 
 	// fix-boolean-closure-regressions: intersecting the (already socketed)

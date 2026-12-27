@@ -9,6 +9,12 @@ import { box, cylinder } from '../core/geometries'
 import { analyzeGeometry } from '../core/geometry-utils'
 import type { AMesh } from '../core/types'
 import { v3 } from '../core/types/builders'
+import {
+	coatRackBlindStops,
+	coatRackFlatZ,
+	generalSubtractStats,
+	referenceCoatRackHub,
+} from './coat-rack-reference'
 
 // add-geometry-benchmarks: repeatable geometry benchmark reports.
 //
@@ -123,25 +129,128 @@ const HUB_PARAMETER_SEQUENCE = [
 	{ 'Socket depth': 30, 'Foot angle from vertical': 35 },
 ] as const
 
-async function runHubSequence(): Promise<Sample> {
+type HubBuilder = (params: (typeof HUB_PARAMETER_SEQUENCE)[number]) => unknown
+
+async function materialiseHub(produced: unknown): Promise<AMesh> {
+	if (
+		produced !== null &&
+		typeof produced === 'object' &&
+		'compute' in produced &&
+		typeof (produced as { compute: unknown }).compute === 'function'
+	) {
+		return (produced as { compute(): Promise<AMesh> }).compute()
+	}
+	return produced as AMesh
+}
+
+function meshBounds(mesh: AMesh) {
+	const b = {
+		minX: Number.POSITIVE_INFINITY,
+		maxX: Number.NEGATIVE_INFINITY,
+		minY: Number.POSITIVE_INFINITY,
+		maxY: Number.NEGATIVE_INFINITY,
+		minZ: Number.POSITIVE_INFINITY,
+		maxZ: Number.NEGATIVE_INFINITY,
+	}
+	for (const v of mesh.vectors) {
+		b.minX = Math.min(b.minX, v.x)
+		b.maxX = Math.max(b.maxX, v.x)
+		b.minY = Math.min(b.minY, v.y)
+		b.maxY = Math.max(b.maxY, v.y)
+		b.minZ = Math.min(b.minZ, v.z)
+		b.maxZ = Math.max(b.maxZ, v.z)
+	}
+	return b
+}
+
+function minVertexDistance(mesh: AMesh, p: { x: number; y: number; z: number }): number {
+	let best = Number.POSITIVE_INFINITY
+	for (const v of mesh.vectors) best = Math.min(best, Math.hypot(v.x - p.x, v.y - p.y, v.z - p.z))
+	return best
+}
+
+// Cross-fixture equivalence counterparts, built once per parameter state
+// per process and reused across cold/warm samples (deterministic builds).
+// Built untimed, after the timed stages, so they never pollute timings.
+const comparatorCache = new Map<string, AMesh>()
+async function comparatorMesh(
+	key: string,
+	build: HubBuilder,
+	params: (typeof HUB_PARAMETER_SEQUENCE)[number]
+): Promise<AMesh> {
+	let mesh = comparatorCache.get(key)
+	if (!mesh) {
+		mesh = await materialiseHub(build(params))
+		comparatorCache.set(key, mesh)
+	}
+	return mesh
+}
+
+async function runHubSequence(
+	build: HubBuilder,
+	expectedBackend: string,
+	compareBuild?: HubBuilder
+): Promise<Sample> {
 	const stages: StageMap = {}
 	let geometry: GeometryMetrics | undefined
 	for (const params of HUB_PARAMETER_SEQUENCE) {
 		const t0 = performance.now()
-		const produced = hangerHub(params as Parameters<typeof hangerHub>[0])
-		const mesh = (await (produced as unknown as { compute(): Promise<AMesh> }).compute()) as AMesh
+		const generalBefore = generalSubtractStats.calls
+		const mesh = await materialiseHub(build(params))
+		// Reference fixture must run the raw general kernel exactly once per
+		// build; the direct fixture must run no subtraction at all here.
+		if (expectedBackend === 'ts-csg-wasm') {
+			expect(generalSubtractStats.calls, 'hub general subtract calls').toBe(generalBefore + 1)
+		} else {
+			expect(generalSubtractStats.calls, 'hub general subtract calls').toBe(generalBefore)
+		}
 		stages.evaluateMs = (stages.evaluateMs ?? 0) + (performance.now() - t0)
 		await timed(stages, 'packMs', () => packStage(mesh))
-		// Statistics stage is timed inside metrics(); the analyze call here is
-		// what the report's geometry snapshot is built from.
+		// Statistics stage is timed inside metrics(); the report's geometry
+		// snapshot is built from this call.
 		geometry = await timed(stages, 'analyzeMs', () => metrics(mesh))
-		// Correctness gate per parameter state, not just the last one: a
-		// faster invalid result must not read as an improvement.
+		// Correctness/equivalence gate per parameter state, not just the
+		// last one: a faster invalid result must not read as an improvement.
+		// `printable` from analyzeGeometry requires consistent winding (no
+		// winding conflicts, positive signed volume), manifold and
+		// watertight topology — on top of the explicit edge counts below.
 		const where = `hub at ${JSON.stringify(params)}`
-		expect(geometry.backend, `${where} backend`).toBe('ts-csg-wasm')
+		expect(geometry.backend, `${where} backend`).toBe(expectedBackend)
 		expect(geometry.boundaryEdges, `${where} boundary (open) edges`).toBe(0)
 		expect(geometry.nonManifoldEdges, `${where} non-manifold edges`).toBe(0)
+		expect(geometry.printability, `${where} printability/orientation`).toBe('printable')
 		expect(geometry.volume, `${where} volume`).toBeGreaterThan(0)
+		// Sole height: flat sole sits exactly at -coatRackFlatZ(params).
+		const flatZ = coatRackFlatZ(params)
+		const b = meshBounds(mesh)
+		expect(b.minZ, `${where} sole minZ`).toBeCloseTo(-flatZ, 2)
+		// Blind sockets: every socket stop centre is a mesh vertex.
+		for (const stop of coatRackBlindStops(params)) {
+			expect(
+				minVertexDistance(mesh, stop),
+				`${where} blind stop ${JSON.stringify(stop)}`
+			).toBeLessThan(0.02)
+		}
+		// Cross-fixture equivalence (same parameters, other construction):
+		// printable, bounds within 0.05 mm, volume within 0.1% — the
+		// documented tolerances from the CSG equivalence test.
+		if (compareBuild) {
+			const other = await comparatorMesh(
+				`${expectedBackend}:${JSON.stringify(params)}`,
+				compareBuild,
+				params
+			)
+			const otherStats = analyzeGeometry(other)
+			expect(otherStats.printability, `${where} counterpart printability`).toBe('printable')
+			expect(otherStats.boundaryEdges, `${where} counterpart boundary`).toBe(0)
+			expect(otherStats.nonManifoldEdges, `${where} counterpart non-manifold`).toBe(0)
+			const relError = Math.abs(geometry.volume - otherStats.volume) / otherStats.volume
+			expect(relError, `${where} cross-fixture volume relError`).toBeLessThan(0.001)
+			const ob = meshBounds(other)
+			for (const key of ['minX', 'maxX', 'minY', 'maxY', 'minZ', 'maxZ'] as const) {
+				expect(Math.abs(b[key] - ob[key]), `${where} bounds ${key}`).toBeLessThan(0.05)
+			}
+		}
 	}
 	return {
 		stagesMs: stages,
@@ -149,6 +258,18 @@ async function runHubSequence(): Promise<Sample> {
 		geometry: geometry as GeometryMetrics,
 	}
 }
+
+const directHubBuilder: HubBuilder = (params) =>
+	hangerHub(params as Parameters<typeof hangerHub>[0])
+const referenceHubBuilder: HubBuilder = (params) => referenceCoatRackHub(params)
+
+/** Original workload: frozen pointed hub + raw general ts-csg box subtraction. */
+const runReferenceHubSequence = (): Promise<Sample> =>
+	runHubSequence(referenceHubBuilder, 'ts-csg-wasm', directHubBuilder)
+
+/** Direct workload: printable example hub, no Boolean (plain Mesh). */
+const runDirectHubSequence = (): Promise<Sample> =>
+	runHubSequence(directHubBuilder, 'Mesh', referenceHubBuilder)
 
 // --- Fixture 2: four-cylinder disconnected cutter --------------------------
 
@@ -185,6 +306,7 @@ async function runFourCylinderCut(): Promise<Sample> {
 	expect(geometry.backend, 'four-cylinder backend').toBe('ts-csg-wasm')
 	expect(geometry.boundaryEdges, 'four-cylinder boundary (open) edges').toBe(0)
 	expect(geometry.nonManifoldEdges, 'four-cylinder non-manifold edges').toBe(0)
+	expect(geometry.printability, 'four-cylinder printability/orientation').toBe('printable')
 	expect(geometry.volumeError).toBeLessThan(1)
 	return {
 		stagesMs: stages,
@@ -220,16 +342,31 @@ const ALL_FIXTURES: {
 	id: string
 	description: string
 	parameters: Record<string, unknown>
+	expectedBackend: string
 	run: () => Promise<Sample>
 }[] = [
 	{
 		id: 'coat-rack-hub-parameter-sequence',
 		description:
-			'example/coat-rack.sculpt.ts default export (hangerHub) at the fixed parameter sequence; ' +
+			'Reference (original) hub workload: frozen pointed hub from src/integration/coat-rack-reference.ts ' +
+			'minus the explicit ts-csg box subtraction at the sole plane, at the fixed parameter sequence; ' +
 			'evaluate = construct + compute (incl. the box subtraction), pack = materialise vertex/face arrays, ' +
-			'analyze = geometry statistics. One sample runs the whole sequence.',
+			'analyze = geometry statistics. One sample runs the whole sequence. Kept under the original ID so ' +
+			'the direct fixture below is directly comparable against this baseline.',
 		parameters: { sequence: HUB_PARAMETER_SEQUENCE },
-		run: runHubSequence,
+		expectedBackend: 'ts-csg-wasm',
+		run: runReferenceHubSequence,
+	},
+	{
+		id: 'coat-rack-hub-direct-parameter-sequence',
+		description:
+			'Direct hub workload: the current example/coat-rack.sculpt.ts default export (hangerHub), which ' +
+			'builds the sole directly (ridge outline + cap, no subtraction), at the same fixed parameter ' +
+			'sequence as the reference fixture; evaluate = construct + compute (no Boolean), pack = materialise ' +
+			'vertex/face arrays, analyze = geometry statistics. One sample runs the whole sequence.',
+		parameters: { sequence: HUB_PARAMETER_SEQUENCE },
+		expectedBackend: 'Mesh',
+		run: runDirectHubSequence,
 	},
 	{
 		id: 'four-cylinder-cut',
@@ -245,6 +382,7 @@ const ALL_FIXTURES: {
 				segments: FOUR_CYLINDER_SEGMENTS,
 			})),
 		},
+		expectedBackend: 'ts-csg-wasm',
 		run: runFourCylinderCut,
 	},
 ]
@@ -266,12 +404,37 @@ describe('geometry benchmarks', () => {
 				await benchmarkFixture(fixture.id, fixture.description, fixture.parameters, fixture.run)
 			)
 		}
-		// The report must not be produced by a JSCAD/fallback backend: every
-		// fixture/group geometry must come from the real ts-csg WASM backend.
+		// Per-fixture backend labels (construct-coat-rack-sole-directly): the
+		// reference and four-cylinder fixtures must come from the real ts-csg
+		// WASM backend (never a JSCAD/ecc fallback), while the direct hub
+		// fixture must be a plain Mesh — proving no Boolean ran at all. A
+		// future accelerated adapter must not mask this baseline by silently
+		// relabelling the reference fixture.
+		const expectedById = new Map(selected.map((f) => [f.id, f.expectedBackend]))
 		for (const fixture of fixtures) {
 			for (const group of fixture.groups) {
-				expect(group.geometry.backend, `${fixture.id} ${group.kind} backend`).toBe('ts-csg-wasm')
+				expect(group.geometry.backend, `${fixture.id} ${group.kind} backend`).toBe(
+					expectedById.get(fixture.id)
+				)
+				// Orientation/watertight/manifold gate at report level too:
+				// a fixture reporting a non-printable geometry fails here
+				// even if its builder assertions were somehow bypassed.
+				expect(group.geometry.printability, `${fixture.id} ${group.kind} printability`).toBe(
+					'printable'
+				)
 			}
+		}
+		// Cross-fixture equivalence at report level when both hub fixtures
+		// ran in this process (diagnostic single-process mode): same final
+		// parameter state, volume within the documented 0.1%. In the
+		// per-fixture processes used by `npm run benchmark` this is covered
+		// per-parameter-state by the comparator gate in runHubSequence.
+		const refFixture = fixtures.find((f) => f.id === 'coat-rack-hub-parameter-sequence')
+		const directFixture = fixtures.find((f) => f.id === 'coat-rack-hub-direct-parameter-sequence')
+		if (refFixture && directFixture) {
+			const rv = refFixture.groups[1].geometry.volume
+			const dv = directFixture.groups[1].geometry.volume
+			expect(Math.abs(dv - rv) / rv, 'cross-fixture report volume relError').toBeLessThan(0.001)
 		}
 
 		const report = {

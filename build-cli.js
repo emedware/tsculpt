@@ -67,13 +67,12 @@ try {
 	// Copy the Vite dev-server app sources that are not emitted by tsc, especially Vue SFCs.
 	cpSync(join(__dirname, 'src', 'client'), join(distDir, 'client'), {
 		recursive: true,
-		filter: (source) => !source.endsWith('.test.ts'),
+		filter: (source) => !source.endsWith('.ts'),
 	})
-	cpSync(join(__dirname, 'src', 'worker'), join(distDir, 'worker'), { recursive: true })
 
 	const indexHtml = readFileSync(join(__dirname, 'index.html'), 'utf-8').replace(
 		'/src/client/main.ts',
-		'/client/main.ts'
+		'/client/main.js'
 	)
 	writeFileSync(join(distDir, 'index.html'), indexHtml)
 

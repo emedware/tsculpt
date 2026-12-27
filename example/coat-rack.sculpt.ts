@@ -1,4 +1,4 @@
-import { type Decimal, Mesh, type Vector3, box, v3 } from 'tsculpt'
+import { type Decimal, Mesh, type Vector3, v3 } from 'tsculpt'
 
 // All lengths in mm. Z is vertical. Radii below locate the centres of the blind ends.
 export default function hangerHub({
@@ -105,15 +105,15 @@ export default function hangerHub({
 		upper.push(polar(outerRadius, i * step, topZ + (topR - x) * Math.tan(hangerTilt)))
 		lower.push(polar(outerRadius, i * step, -bottomZ - (bottomR - y) * Math.tan(footTilt)))
 	}
-	// The three lower sockets meet at the apex, on the hub's hidden underside.
-	// The tip is cut off below (see the box subtraction) 2 mm outside their
-	// 11 mm mouth rims so the hub stands on a flat triangle instead of a
-	// point when printed.
+	// The three lower sockets would meet at the apex, on the hub's hidden
+	// underside. Instead the printable sole is built directly: 2 mm outside
+	// their 11 mm mouth rims the apex edges cross the sole plane at the
+	// ridge points, which outline the lower sockets and bound the flat
+	// sole triangle below — so printing stands on a flat triangle instead
+	// of a point, with no Boolean truncation. With rods shown the same
+	// ridge outline keeps the preview truncation from shortening the rods,
+	// which pass through that plane.
 	const flatZ = bottomZ + 13 * Math.sin(footTilt)
-	// Preview-only truncation: with rods shown, the lower sockets are
-	// outlined from the ridge points on the sole plane (and capped by the
-	// sole triangle below) so the box cut used for printing cannot
-	// shorten the rods, which pass through that plane.
 	const ridge = [0, 1, 2].map((i) => {
 		const rim = lower[(4 * i + 2) % 12]
 		const t = (-flatZ - apex.z) / (rim.z - apex.z)
@@ -130,9 +130,7 @@ export default function hangerHub({
 			topZ
 		)
 		socket(
-			showRods
-				? [ridge[(i + 2) % 3], ...arc(lower, 4 * i + 10), ridge[i]]
-				: [apex, ...arc(lower, 4 * i + 10)],
+			[ridge[(i + 2) % 3], ...arc(lower, 4 * i + 10), ridge[i]],
 			4 * i * step,
 			footTilt,
 			true,
@@ -140,19 +138,18 @@ export default function hangerHub({
 			bottomZ
 		)
 	}
-	if (showRods) faces.push([ridge[0], ridge[2], ridge[1]])
+	// Flat sole cap on the ridge triangle (shared by rods preview and print).
+	faces.push([ridge[0], ridge[2], ridge[1]])
 	for (let i = 0; i < 12; i++) {
 		const j = (i + 1) % 12
 		faces.push([lower[i], lower[j], upper[j]], [lower[i], upper[j], upper[i]])
 	}
 	const hub = new Mesh(faces)
-	// Show the assembly upright in the viewer's default front view. The
-	// preview hub is already truncated at the sole plane (ridge outline
-	// above), so no subtraction touches its rods.
+	// Show the assembly upright in the viewer's default front view. Both
+	// modes already end at the sole plane (ridge outline + cap above), so
+	// no subtraction ever touches the hub or its rods.
 	if (showRods) return hub.rotateZ(Math.PI / 10).rotateX(-Math.PI / 2)
-	// Flatten the pointed underside with one box cut at the sole plane.
-	// Oversize the box so only its top plane crosses the hub body.
-	return hub.subtract(box([v3(-100, -100, -100), v3(100, 100, -flatZ)]))
+	return hub
 }
 
 // Print three copies. The flat sole lies on Z=0 and the socket points toward

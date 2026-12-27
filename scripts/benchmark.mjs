@@ -58,7 +58,19 @@ function parseArgs(argv) {
 
 const opts = parseArgs(process.argv.slice(2))
 const outPath = resolve(process.cwd(), opts.out)
-const FIXTURE_IDS = ['coat-rack-hub-parameter-sequence', 'four-cylinder-cut']
+const FIXTURE_IDS = [
+	'coat-rack-hub-parameter-sequence',
+	'coat-rack-hub-direct-parameter-sequence',
+	'four-cylinder-cut',
+]
+// Per-fixture backend labels: the reference hub (original ID) and the
+// four-cylinder control run the real ts-csg WASM backend; the direct hub
+// fixture must be a plain Mesh with no Boolean at all.
+const EXPECTED_BACKENDS = {
+	'coat-rack-hub-parameter-sequence': 'ts-csg-wasm',
+	'coat-rack-hub-direct-parameter-sequence': 'Mesh',
+	'four-cylinder-cut': 'ts-csg-wasm',
+}
 const isWindows = process.platform === 'win32'
 // npm is a .cmd shim on Windows, which Node cannot exec without a shell.
 // In shell mode Node joins an args array into one unescaped command line and
@@ -127,16 +139,23 @@ function runFixture(id, partialPath) {
 const partialReports = FIXTURE_IDS.map((id, i) => runFixture(id, partials[i]))
 const fixtures = partialReports.flatMap((r) => r.fixtures ?? [])
 const backends = [...new Set(fixtures.flatMap((f) => f.groups.map((g) => g.geometry.backend)))].sort()
+const backendMismatches = fixtures.flatMap((f) =>
+	f.groups.flatMap((g) =>
+		g.geometry.backend === EXPECTED_BACKENDS[f.id]
+			? []
+			: [`${f.id}/${g.kind}=${g.geometry.backend} (expected ${EXPECTED_BACKENDS[f.id]})`]
+	)
+)
 if (
 	partialReports.some((r) => r.schemaVersion !== 1) ||
 	fixtures.length !== FIXTURE_IDS.length ||
 	JSON.stringify(fixtures.map((f) => f.id)) !== JSON.stringify(FIXTURE_IDS) ||
-	backends.length !== 1 ||
-	backends[0] !== 'ts-csg-wasm'
+	backendMismatches.length > 0
 ) {
 	fail(
 		`[benchmark] merged report failed schema/backend check ` +
-			`(fixtures=${fixtures.map((f) => f.id).join(',')}; backends=${backends.join(',')})`
+			`(fixtures=${fixtures.map((f) => f.id).join(',')}; backends=${backends.join(',')}; ` +
+			`mismatches=${backendMismatches.join(',')})`
 	)
 }
 
@@ -144,7 +163,9 @@ const report = {
 	schemaVersion: 1,
 	generatedAt: new Date().toISOString(),
 	environment: partialReports[0].environment,
-	backend: backends[0],
+	// Kept for schema-1 compatibility: the first (reference) fixture's backend.
+	// `backends` lists every fixture backend actually used.
+	backend: fixtures[0].groups[0].geometry.backend,
 	backends,
 	fixtures,
 }

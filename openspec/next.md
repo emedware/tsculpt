@@ -1,4 +1,3 @@
-7. construct-coat-rack-sole-directly
 8. cache-preview-computations-across-parameters
 9. evaluate-geometry-backend-optimizations
 10. accelerate-planar-boolean-cuts

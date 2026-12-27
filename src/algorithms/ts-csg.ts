@@ -393,7 +393,24 @@ async function intersect3(mesh1: AMesh, ...meshes: AMesh[]): Promise<AMesh> {
 	return booleanReduce([mesh1, ...meshes], mod.csg_intersect)
 }
 
-async function subtract3(mesh1: AMesh, mesh2: AMesh): Promise<AMesh> {
+/**
+ * Invocation counter for the raw general subtraction path below. Test
+ * support (the frozen coat-rack reference) asserts this increments so the
+ * recorded baseline provably runs general CSG, never a future shortcut.
+ */
+export const generalSubtractStats = { calls: 0 }
+
+/**
+ * Raw general ts-csg subtraction: always the full WASM `csg_subtract`
+ * kernel (JSCAD only on WASM init failure, as in `subtract3`). This is the
+ * direct route to general CSG kept separate from `subtract3` so that a
+ * future accelerated dispatch in `subtract3` (e.g. accelerate-planar-
+ * boolean-cuts intercepting verified box truncations) cannot silently mask
+ * baselines that bind to this entry point instead of `subtract3`/mesh
+ * `.subtract()`.
+ */
+async function generalSubtract3(mesh1: AMesh, mesh2: AMesh): Promise<AMesh> {
+	generalSubtractStats.calls++
 	const mod = await ensureInitialized()
 	if (mod === null) return jscad.subtract3(mesh1, mesh2)
 	const a = ameshToArrays(mesh1)
@@ -421,6 +438,10 @@ async function subtract3(mesh1: AMesh, mesh2: AMesh): Promise<AMesh> {
 	}
 
 	return toResultMesh(result.vertices, result.faces)
+}
+
+async function subtract3(mesh1: AMesh, mesh2: AMesh): Promise<AMesh> {
+	return generalSubtract3(mesh1, mesh2)
 }
 
 async function hull3(mesh1: AMesh, ...meshes: AMesh[]): Promise<AMesh> {
@@ -454,3 +475,9 @@ export default {
 	subtract3,
 	hull3,
 } satisfies Partial<Algorithms>
+
+// Explicit raw/general subtraction entry point (see generalSubtract3):
+// deliberately NOT part of the registered `subtract3` dispatch, so test
+// baselines can bind to the general kernel even if `subtract3` later gains
+// an accelerated planar-cut shortcut.
+export { generalSubtract3 }

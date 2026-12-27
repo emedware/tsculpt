@@ -122,6 +122,15 @@ try {
 	write('package.json', '{"private":true,"type":"module"}')
 	run('npm', ['install', '--no-audit', '--no-fund', '--prefer-offline', './' + archive])
 
+	const dist = join(cwd, 'node_modules', 'tsculpt', 'dist')
+	for (const file of readdirSync(dist, { recursive: true })) {
+		assert.doesNotMatch(file, /\.(test|spec)\.|(?<!\.d)\.ts$/, 'Unexpected packaged file: ' + file)
+	}
+	assert.match(readFileSync(join(dist, 'index.html'), 'utf8'), /src="\/client\/main\.js"/)
+	for (const file of ['client/main.js', 'client/App.vue', 'worker/vite.worker.js']) {
+		assert.ok(existsSync(join(dist, file)), 'Missing packaged dev asset: ' + file)
+	}
+
 	write(
 		'package-exports.ts',
 		"import { box } from 'tsculpt'\nimport { box as coreBox } from 'tsculpt/core'\nexport const models = [box({ radius: 5 }), coreBox({ radius: 5 })]\n"

@@ -8,7 +8,7 @@
 		"typecheck": "tsc --noEmit"
 	},
 	"dependencies": {
-		"tsculpt": "file:.tsculpt-packs/tsculpt-0.1.0.tgz"
+		"tsculpt": "file:.tsculpt-packs/tsculpt.tgz"
 	},
 	"devDependencies": {
 		"typescript": "^5.2.2"
