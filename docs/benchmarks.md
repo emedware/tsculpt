@@ -103,6 +103,8 @@ runs all fixtures in one process (diagnostic mode only).
   Boolean-subtraction counters, expected 0 for both. Cold/warmed samples
   follow the parity protocol below.
 
+- **`solid-fillet-rim-direct`** / **`solid-fillet-rim-public`** — a paired direct/public fixture (`extend-solid-fillet-selection`): each sample runs the rim-radius sequence `[1, 2, 3]` (final step measured), filleting only the upper rim loop of a 96-segment diameter-50, height-8 cylinder at equal sampling (`segments: 4`, position seed plus connected-loop expansion), either through the `filletMesh` helper on a concrete cylinder or through the computed facade. Before timing, each build must pass the rim-setback (3 at the final step), bounds, volume (below the straight cylinder), winding, boundary (0) and non-manifold (0) gates, and is cross-compared untimed against the paired build. The report records triangle counts and Boolean calls (measured counter deltas, expected 0). Cold/warmed samples otherwise follow the parity protocol below.
+
 For each fixture the report separates **cold** samples (first run in that
 fixture's own benchmark process, DI/WASM init still in flight) from
 **warmed** repeats, and breaks each

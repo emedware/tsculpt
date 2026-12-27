@@ -27,3 +27,20 @@ describe('post-build validation', () => {
 		expect(() => src.fillet(1, 4)).toThrow(/fillet result failed validation/)
 	})
 })
+
+describe('post-validation failure with selection', () => {
+	it('throws instead of clamping to a sliver when a selected-edge build fails validation', async () => {
+		const { selectSolidEdges } = await import('./solid-fillet-chamfer')
+		const src = box({ radius: 5 })
+		const edge = selectSolidEdges(src)[0]
+		expect(edge).toBeDefined()
+		// The mocked analyzeGeometry fails every built result; the clamp
+		// must not swallow this by shrinking the size toward zero.
+		expect(() => src.chamfer(1, { edges: [edge.endpoints] })).toThrow(
+			/chamfer result failed validation/
+		)
+		expect(() => src.fillet(1, { segments: 2, edges: [edge.endpoints] })).toThrow(
+			/fillet result failed validation/
+		)
+	})
+})

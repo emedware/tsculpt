@@ -64,9 +64,17 @@ export {
 	analyzeSolidFacets,
 	chamferMesh,
 	filletMesh,
+	selectSolidEdges,
+	type FilletOptions,
+	type SolidChamferOptions,
+	type SolidEdgeInfo,
+	type SolidEdgeRef,
+	type SolidEdgeSelectionOptions,
+	type SolidEdgeSelectionPredicate,
 	type SolidFacet,
 	type SolidFacetAnalysis,
 	type SolidFacetEdge,
+	type SolidFilletOptions,
 } from './solid-fillet-chamfer'
 export { shellMesh } from './shell'
 export {

@@ -102,6 +102,18 @@ const variants = [
 		{ 'Edge size': 4, 'Arc segments': 10 },
 	],
 	['fillet-chamfer', 'narrow', { Bevel: 0 }, { Bevel: 5 }],
+	[
+		'fillet-chamfer',
+		'selected',
+		{ 'Rim radius': 0, 'Arc segments': 1 },
+		{ 'Rim radius': 3, 'Arc segments': 8 },
+	],
+	[
+		'fillet-chamfer',
+		'recessed',
+		{ 'Edge radius': 0, 'Arc segments': 1 },
+		{ 'Edge radius': 0.5, 'Arc segments': 3 },
+	],
 	['shell', 'default', { Wall: 1 }, { Wall: 4 }],
 	['shell', 'complete', { Wall: 1 }, { Wall: 4 }],
 	[
@@ -263,6 +275,34 @@ it.each(variants)('compiles %s#%s with defaults and range limits', (file, name, 
 			const clamped = compile(file, name, { Bevel: 2 })
 			expect(high.faces).toEqual(clamped.faces)
 			expect(high.vectors).toEqual(clamped.vectors)
+		} else if (name === 'selected') {
+			// Only the upper rim (z = 4 plane) is rounded with setback
+			// `Rim radius`; the lower rim (z = -4) stays at full radius 25.
+			for (const [mesh, radius] of [
+				[low, 0],
+				[high, 3],
+			] as const) {
+				expect(mesh.analyze().printability).toBe('printable')
+				expect(mesh.analyze().boundaryEdges).toBe(0)
+				const topRadii = mesh.vectors
+					.filter((v) => Math.abs(v.z - 4) < 0.01)
+					.map((v) => Math.hypot(v.x, v.y))
+					.filter((r) => r > 1)
+				for (const r of topRadii) expect(Math.abs(25 - r - radius)).toBeLessThan(0.05)
+				const bottomRadii = mesh.vectors
+					.filter((v) => Math.abs(v.z + 4) < 0.01)
+					.map((v) => Math.hypot(v.x, v.y))
+				expect(Math.max(...bottomRadii)).toBeCloseTo(25, 1)
+			}
+			expect(high.faces.length).toBeGreaterThan(low.faces.length)
+		} else if (name === 'recessed') {
+			// Concave notch fillet adds material: high volume exceeds the
+			// straight L-bracket volume, both printable and watertight.
+			expect(low.analyze().printability).toBe('printable')
+			expect(high.analyze().printability).toBe('printable')
+			expect(high.analyze().boundaryEdges).toBe(0)
+			expect(high.analyze().volume).toBeGreaterThan(low.analyze().volume)
+			expect(high.faces.length).toBeGreaterThan(low.faces.length)
 		} else {
 			expect(low.faces).toHaveLength(36)
 			expect(high.faces.length).toBeGreaterThan(

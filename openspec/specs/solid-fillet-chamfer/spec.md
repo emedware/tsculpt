@@ -8,7 +8,7 @@ Bevel or round every edge of a qualifying planar-faceted solid with a uniform si
 
 ### Requirement: Solid chamfer
 
-On a qualifying solid, `AMesh.chamfer(distance)` SHALL replace every edge with a planar band and every corner vertex with a corner triangle joining the three incident bands, returning a closed, manifold, consistently oriented mesh with positive volume smaller than the source and `analyze()` reporting `printable`.
+On a qualifying solid, `AMesh.chamfer(distance)` SHALL replace selected feature edges with planar bevel bands and close all affected junctions into a printable solid.
 
 #### Scenario: Chamfer a cube
 
@@ -17,8 +17,8 @@ On a qualifying solid, `AMesh.chamfer(distance)` SHALL replace every edge with a
 
 #### Scenario: Distance clamping
 
-- **WHEN** a solid has a shortest facet edge of length 4 and is chamfered with distance 5
-- **THEN** the effective distance is clamped to at most half the shortest facet edge (2 for this solid, where that also satisfies the room bound below) and the operation succeeds
+- **WHEN** a convex straight-sided prism has a shortest edge of length 4 and is chamfered with distance 5
+- **THEN** the distance is clamped to 2 and the operation succeeds
 
 #### Scenario: Room-bounded clamping
 
@@ -32,7 +32,7 @@ On a qualifying solid, `AMesh.chamfer(distance)` SHALL replace every edge with a
 
 ### Requirement: Solid fillet
 
-On a qualifying solid, `AMesh.fillet(radius, segments?)` SHALL replace every edge with a tangent circular arc surface sampled into `segments` strips (defaulting to a grain-derived positive count) and every corner vertex with a spherical corner patch, returning a closed, manifold, consistently oriented printable mesh.
+On a qualifying solid, `AMesh.fillet(radius, segments?)` SHALL replace selected feature edges with tangent arc strips with explicit or grain-derived sampling and close all affected junctions into a printable solid.
 
 #### Scenario: Fillet a cube
 
@@ -51,7 +51,19 @@ On a qualifying solid, `AMesh.fillet(radius, segments?)` SHALL replace every edg
 
 ### Requirement: Qualification and rejection
 
-The operations SHALL apply only to closed, consistently oriented, manifold solids whose facets have every macro edge shared by exactly two facets, every corner joining exactly three facets, and every edge convex. Interior (one-facet) and straight (two-facet, collinear) vertices are ignored. Otherwise they SHALL throw a descriptive error naming the unmet condition and return no geometry.
+Both operations SHALL accept closed oriented manifold solids including curved tessellations, concave edges and arbitrary vertex valence. Selection SHALL support position, angle, connected chains, loops and explicit edge sets. Default selection SHALL include all feature edges and exclude smooth seams and coplanar diagonals. Unselected edges SHALL remain sharp outside junction trims. Rim size SHALL be independent of sampling chord length.
+
+#### Scenario: Circular rim
+- **WHEN** a radius 3 fillet or distance 3 bevel targets only the upper loop of a 96-sided diameter 50 cylinder of height 8
+- **THEN** the lower rim stays sharp, the upper setback is 3 within sampling tolerance and the solid remains printable
+
+#### Scenario: Mixed junctions
+- **WHEN** both operations run separately on an L recess and a four-edge pyramid apex
+- **THEN** concave bands add material where appropriate, junctions close and no internal triangulation diagonal becomes a crease
+
+#### Scenario: Invalid geometry
+- **WHEN** the caller supplies open or nonmanifold input, an unknown edge or colliding trims after size resolution
+- **THEN** the operation SHALL identify the offending input and return no partial geometry
 
 #### Scenario: Interior and straight vertices are ignored
 
@@ -61,35 +73,6 @@ The operations SHALL apply only to closed, consistently oriented, manifold solid
 #### Scenario: Invalid indices are rejected descriptively
 
 - **WHEN** the operation is called on a mesh whose faces reference out-of-range vertices
-- **THEN** an error states that a closed manifold solid is required
-
-### Requirement: Curved tessellation threshold
-
-Adjacent facets turning less than 30° (within a scale-aware coordinate-precision tolerance for epsilon-quantized mesh coordinates) SHALL be treated as a curved tessellation and rejected, purely by facet angle regardless of the primitive that produced the mesh. Results SHALL be post-validated, throwing instead of returning geometry that fails validation.
-
-#### Scenario: Curved-face mesh is rejected
-
-- **WHEN** `chamfer` or `fillet` is called on a many-segment cylinder mesh (facet turn under 30°) or a sphere mesh (vertices joining more than three facets)
-- **THEN** an error states that curved surfaces are not supported (shallow facet angle) or that every vertex must join exactly three planar facets, as applicable
-
-#### Scenario: Coarse prismatic cylinder and dodecagonal prism qualify
-
-- **WHEN** `chamfer` or `fillet` is called on a 10-segment cylinder (36° facet turn) or a 12-sided prism (30° facet turn, within coordinate-precision tolerance)
-- **THEN** the operation succeeds with a `printable` result; the curved rule is purely by facet angle (turn under 30°, allowing the scale-aware coordinate-precision tolerance), regardless of the producing primitive, so prismatic solids at or above the threshold qualify and finer tessellations of the same nominal shape do not
-
-#### Scenario: Post-validation failure throws
-
-- **WHEN** the built result fails post-build validation
-- **THEN** the operation throws an error stating that the result failed validation and returns no geometry
-
-#### Scenario: Concave edge is rejected
-
-- **WHEN** the operation is called on an extruded L-shaped profile
-- **THEN** an error states that concave edges are not supported
-
-#### Scenario: Open or non-manifold input is rejected
-
-- **WHEN** the operation is called on a mesh with a missing face or an edge shared by more than two faces
 - **THEN** an error states that a closed manifold solid is required
 
 ### Requirement: Chamfer and fillet input validation
@@ -114,3 +97,27 @@ The computed `Mesh` facade SHALL expose `chamfer` and `fillet` with the same beh
 
 - **WHEN** `box({}).chamfer(0.1)` is called on a public constructor result
 - **THEN** the result is computed geometry that resolves to the chamfered mesh
+
+### Requirement: Feature edge classification
+
+Both methods SHALL use the 30° threshold with the existing coordinate tolerance to exclude shallow tessellation seams from default selection while retaining sharper edges. Explicit selection SHALL allow shallow creases. Computed and concrete inputs SHALL agree. Results SHALL pass post-validation.
+
+#### Scenario: Fine cylinder and smooth sphere
+
+- **WHEN** default selection examines a finely tessellated cylinder or a sphere with no qualifying creases
+- **THEN** the cylinder rims qualify without side seams and the sphere returns an unchanged copy
+
+#### Scenario: Coarse prismatic cylinder and dodecagonal prism qualify
+
+- **WHEN** either operation runs with feasible size on a 10-segment cylinder or 12-sided prism
+- **THEN** the 36° and 30° turns qualify and the result is printable
+
+#### Scenario: Post-validation failure throws
+
+- **WHEN** the built result fails post-build validation
+- **THEN** the operation throws an error stating that the result failed validation and returns no geometry
+
+#### Scenario: Open or non-manifold input is rejected
+
+- **WHEN** the operation is called on a mesh with a missing face or an edge shared by more than two faces
+- **THEN** an error states that a closed manifold solid is required

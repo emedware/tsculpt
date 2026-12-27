@@ -6,7 +6,7 @@ The initial convex trihedral algorithm excludes ordinary rims, recesses and junc
 
 ## Goals / Non-Goals
 
-Support a flanged pipe with a recessed boss and unrelated parameterized parts through the same public operations. Keep model code free of triangle assembly. Exact analytic surface retention is outside this change.
+Support parameterized parts (including flanged-pipe-style rims and recessed bosses) through the same public operations. Keep model code free of triangle assembly. Exact analytic surface retention is outside this change. (A runnable flanged-pipe example/benchmark is scoped out — see task 2.2; the shipped demos and benchmark cover selected rims and a recessed edge.)
 
 ## Decisions
 

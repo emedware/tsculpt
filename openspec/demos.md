@@ -19,7 +19,6 @@ The [feature demo specification](specs/feature-demos/spec.md) records shipped fe
 
 | Demo artifact | OpenSpec change | What to demonstrate and verify |
 |---|---|---|
-| `features/fillet-chamfer.sculpt.ts` | `extend-solid-fillet-selection` | Select one cylinder rim and a recessed edge. Keep unselected edges sharp. |
 | `features/holes.sculpt.ts` | `add-hole-features` | Compare blind, tapered, through, countersunk and counterbored cuts on one plate, including a batch. |
 | `parameters/shared-parameters.sculpt.ts` | `add-parameter-buckets` | Change one labeled diameter across pin and socket exports with different nested groups and local names. |
 | `parameters/controls.sculpt.ts` | `add-parameter-workspace` | Toggle a curved branch, switch exports and inspect active, conditional and disabled controls, derived units and validation. |

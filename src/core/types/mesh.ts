@@ -21,7 +21,12 @@ import {
 } from '../mesh-subdivision-decimation'
 import { VectorMap } from '../optimizations'
 import { shellMesh } from '../shell'
-import { chamferMesh, filletMesh } from '../solid-fillet-chamfer'
+import {
+	type SolidChamferOptions,
+	type SolidFilletOptions,
+	chamferMesh,
+	filletMesh,
+} from '../solid-fillet-chamfer'
 import { MaybePromise } from '../ts/async'
 import { cached } from '../ts/decorators'
 import di from '../ts/di'
@@ -491,8 +496,8 @@ export abstract class AMesh {
 	 * unchanged copy; negative/non-finite sizes throw, as do non-qualifying
 	 * meshes, with an error naming the unmet condition.
 	 */
-	chamfer(distance: number): Mesh {
-		return chamferMesh(this, distance)
+	chamfer(distance: number, options?: SolidChamferOptions): Mesh {
+		return chamferMesh(this, distance, options)
 	}
 
 	/**
@@ -503,7 +508,7 @@ export abstract class AMesh {
 	 * edge and to the available in-plane room; 0 returns an unchanged copy;
 	 * invalid sizes/segments throw.
 	 */
-	fillet(radius: number, segments?: number | { segments?: number }): Mesh {
+	fillet(radius: number, segments?: SolidFilletOptions): Mesh {
 		return filletMesh(this, radius, segments)
 	}
 

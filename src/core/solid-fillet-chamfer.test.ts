@@ -135,18 +135,26 @@ describe('solid fillet', () => {
 })
 
 describe('qualification', () => {
-	it('rejects curved meshes naming the three-facets condition', () => {
-		expect(() => cylinder({ radius: 2, height: 4 }).chamfer(1)).toThrow(
-			/every vertex must join exactly three planar facets/
+	it('accepts curved tessellations by selecting only feature edges (rims), sphere unchanged', () => {
+		// Many-segment cylinder: side seams are below the 30° turn threshold
+		// and stay sharp; only the two rims are treated.
+		expect(cylinder({ radius: 2, height: 4 }).chamfer(0.5).analyze().printability).toBe(
+			'printable'
 		)
-		expect(() => sphere({ radius: 2 }).fillet(1)).toThrow(
-			/every vertex must join exactly three planar facets/
+		expect(cylinder({ radius: 2, height: 4 }).fillet(0.5, 2).analyze().printability).toBe(
+			'printable'
 		)
+		// Sphere has no qualifying creases: unchanged copy.
+		const sphereMesh = sphere({ radius: 2 })
+		const out = sphereMesh.fillet(0.5)
+		expect(out.analyze().printability).toBe('printable')
+		expect(out.faces).toHaveLength(sphereMesh.faces.length)
+		expect(out.analyze().volume).toBeCloseTo(sphereMesh.analyze().volume, 6)
 	})
 
-	it('rejects concave edges', () => {
-		expect(() => lPrism().chamfer(0.5)).toThrow(/concave edges are not supported/)
-		expect(() => lPrism().fillet(0.5)).toThrow(/concave edges are not supported/)
+	it('treats concave edges (adds material in the recess)', () => {
+		expect(lPrism().chamfer(0.2).analyze().printability).toBe('printable')
+		expect(lPrism().fillet(0.2, 3).analyze().printability).toBe('printable')
 	})
 
 	it('rejects open and non-manifold input as requiring a closed manifold solid', () => {
@@ -186,13 +194,18 @@ describe('qualification', () => {
 			expect(solid.chamfer(0.05).analyze().printability).toBe('printable')
 			expect(solid.fillet(0.05, 2).analyze().printability).toBe('printable')
 		}
-		// 13-sided prism => 27.7° turn: still rejected as curved.
-		expect(() => prism({ sides: 13, radius: 1 }).chamfer(0.05)).toThrow(/curved surfaces/)
-		expect(() => prism({ sides: 13, radius: 2, height: 4 }).fillet(0.05, 2)).toThrow(
-			/curved surfaces/
+		// 13-sided prism => 27.7° side turns are below the feature
+		// threshold: only the cap rims are treated and the result is printable.
+		expect(prism({ sides: 13, radius: 1 }).chamfer(0.05).analyze().printability).toBe(
+			'printable'
 		)
-		// Many-segment cylinder => shallow turns: rejected as curved.
-		expect(() => cylinder({ radius: 2, height: 4 }).chamfer(1)).toThrow(/curved surfaces/)
+		expect(
+			prism({ sides: 13, radius: 2, height: 4 }).fillet(0.05, 2).analyze().printability
+		).toBe('printable')
+		// Many-segment cylinder => rim-only treatment succeeds.
+		expect(cylinder({ radius: 2, height: 4 }).chamfer(0.5).analyze().printability).toBe(
+			'printable'
+		)
 	})
 })
 

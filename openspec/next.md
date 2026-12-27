@@ -1,4 +1,3 @@
-23. extend-solid-fillet-selection
 24. add-hole-features
 25. add-parameter-buckets
 26. add-parameter-workspace

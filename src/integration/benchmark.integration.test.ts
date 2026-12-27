@@ -8,8 +8,10 @@ import { summarize, summarizeStages } from '../benchmarks/stats'
 import { box, cylinder } from '../core/geometries'
 import { analyzeGeometry } from '../core/geometry-utils'
 import { planarFaceBase } from '../core/planar-face'
+import { filletMesh } from '../core/solid-fillet-chamfer'
 import {
 	box as publicBox,
+	cylinder as publicCylinder,
 	frame as publicFrame,
 	loftSolid as publicLoftSolid,
 	planarFace as publicPlanarFace,
@@ -804,6 +806,85 @@ async function benchmarkFixture(
 	}
 }
 
+// --- Fixtures: selected solid fillet rim (direct vs public) ----------------
+
+const RIM_RADIUS_STEPS = [1, 2, 3] as const
+const FINAL_RIM_RADIUS = RIM_RADIUS_STEPS[RIM_RADIUS_STEPS.length - 1]
+const RIM_SELECTION = {
+	segments: 4,
+	at: [25, 0, 4] as [number, number, number],
+	tolerance: 2,
+	connected: true,
+}
+/** Direct version: concrete cylinder plus the filletMesh helper. */
+function directRimFillet(radius: number): AMesh {
+	return filletMesh(cylinder({ radius: 25, height: 8, segments: 96 }), radius, RIM_SELECTION)
+}
+/** Public version: computed cylinder through the Mesh facade. */
+async function publicRimFillet(radius: number): Promise<AMesh> {
+	return (await publicCylinder({ radius: 25, height: 8, segments: 96 })
+		.fillet(radius, RIM_SELECTION)
+		.compute()) as AMesh
+}
+type RimBuilder = (radius: number) => Promise<AMesh> | AMesh
+const rimBuilderFor = (label: string): RimBuilder =>
+	label.includes('public') ? publicRimFillet : directRimFillet
+const rimComparatorCache = new Map<string, AMesh>()
+async function rimComparator(label: string): Promise<AMesh> {
+	const counterpart = label.includes('public') ? 'solid-fillet-rim-direct' : 'solid-fillet-rim-public'
+	const key = `${counterpart}@${FINAL_RIM_RADIUS}`
+	let mesh = rimComparatorCache.get(key)
+	if (!mesh) {
+		mesh = await rimBuilderFor(counterpart)(FINAL_RIM_RADIUS)
+		rimComparatorCache.set(key, mesh)
+	}
+	return mesh
+}
+
+async function runRimFillet(buildOneStep: RimBuilder, label: string): Promise<Sample> {
+	const stages: StageMap = {}
+	const booleanBefore = booleanCallsNow()
+	const mesh = await timed(stages, 'computeMs', async () => {
+		let last: AMesh | undefined
+		for (const radius of RIM_RADIUS_STEPS) last = await buildOneStep(radius)
+		return last as AMesh
+	})
+	const measuredBooleanCalls = booleanCallsNow() - booleanBefore
+	await timed(stages, 'packMs', () => packStage(mesh))
+	const geometry = await timed(stages, 'analyzeMs', () => metrics(mesh))
+	geometry.booleanCalls = measuredBooleanCalls
+	// Correctness gate before timing: dimensions (bounds and rim setback),
+	// winding, boundary and non-manifold counts.
+	const stats = analyzeGeometry(mesh)
+	const straight = cylinder({ radius: 25, height: 8, segments: 96 })
+	expect(geometry.backend, `${label} backend`).toBe('Mesh')
+	expect(measuredBooleanCalls, `${label} measured Boolean calls`).toBe(0)
+	expect(stats.printability, `${label} printability`).toBe('printable')
+	expect(stats.boundaryEdges, `${label} boundary edges`).toBe(0)
+	expect(stats.nonManifoldEdges, `${label} non-manifold edges`).toBe(0)
+	expect(stats.isConsistentOrientation, `${label} consistent orientation`).toBe(true)
+	expect(stats.volume, `${label} volume below straight cylinder`).toBeLessThan(straight.analyze().volume)
+	expect(geometry.triangles, `${label} triangles recorded`).toBeGreaterThan(0)
+	const topRadii = mesh.vectors
+		.filter((v) => Math.abs(v[2] - 4) < 1e-6)
+		.map((v) => Math.hypot(v[0], v[1]))
+	expect(topRadii.length, `${label} top-plane vertices`).toBeGreaterThan(0)
+	for (const r of topRadii)
+		expect(Math.abs(25 - r - FINAL_RIM_RADIUS), `${label} rim setback`).toBeLessThan(0.05)
+	const bottomRadii = mesh.vectors
+		.filter((v) => Math.abs(v[2] + 4) < 1e-6)
+		.map((v) => Math.hypot(v[0], v[1]))
+	expect(Math.max(...bottomRadii), `${label} lower rim sharp`).toBeCloseTo(25, 4)
+	// Cross-compare vs paired build at equal sampling (untimed, cached).
+	const other = await rimComparator(label)
+	const otherStats = analyzeGeometry(other)
+	expect(otherStats.volume, `${label} cross-compare volume`).toBeCloseTo(stats.volume, 6)
+	expect(other.faces.length, `${label} cross-compare triangles`).toBe(mesh.faces.length)
+	expect(otherStats.boundaryEdges, `${label} cross-compare boundary`).toBe(0)
+	expect(otherStats.nonManifoldEdges, `${label} cross-compare non-manifold`).toBe(0)
+	return { stagesMs: stages, totalMs: Object.values(stages).reduce((a, b) => a + b, 0), geometry }
+}
+
 const ALL_FIXTURES: {
 	id: string
 	description: string
@@ -904,6 +985,21 @@ const ALL_FIXTURES: {
 		parameters: { holeSizeSteps: DUCT_STEPS },
 		expectedBackend: 'Mesh',
 		run: () => runDuctReducer(publicDuct, 'solid-loft-duct-public'),
+	},	{
+		id: 'solid-fillet-rim-direct',
+		description:
+			'Direct selected rim fillet: concrete 96-segment cylinder (diameter 50, height 8) through filletMesh with the upper rim loop selected by position seed plus connected expansion (segments 4); each sample runs the rim-radius sequence [1, 2, 3] and the final step is measured and cross-compared untimed against the public build at equal sampling. Dimensions, volume, winding, boundary and non-manifold counts are gated before timing; triangle counts and measured Boolean calls (expected 0) are recorded. Paired with solid-fillet-rim-public.',
+		parameters: { rimRadiusSteps: RIM_RADIUS_STEPS },
+		expectedBackend: 'Mesh',
+		run: () => runRimFillet(directRimFillet, 'solid-fillet-rim-direct'),
+	},
+	{
+		id: 'solid-fillet-rim-public',
+		description:
+			'Public selected rim fillet: the same 96-segment cylinder and upper-rim selection through the computed Mesh facade (cylinder(...).fillet(radius, {segments: 4, at, tolerance, connected})); each sample runs the rim-radius sequence [1, 2, 3] and the final step is measured and cross-compared untimed against the direct build at equal sampling. Dimensions, volume, winding, boundary and non-manifold counts are gated before timing; triangle counts and measured Boolean calls (expected 0) are recorded. Paired with solid-fillet-rim-direct.',
+		parameters: { rimRadiusSteps: RIM_RADIUS_STEPS },
+		expectedBackend: 'Mesh',
+		run: () => runRimFillet(publicRimFillet, 'solid-fillet-rim-public'),
 	},
 ]
 
