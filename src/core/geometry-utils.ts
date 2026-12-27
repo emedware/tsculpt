@@ -1044,6 +1044,701 @@ export function sectionMesh(
 }
 
 // ---------------------------------------------------------------------------
+// Mesh plane clipping (capped cut)
+// ---------------------------------------------------------------------------
+
+/** Deterministic plane frame shared with `sectionMesh`: u least-parallel axis projected, v = n × u. */
+function planeFrame(n: readonly [number, number, number]): {
+	u: [number, number, number]
+	v: [number, number, number]
+} {
+	const axes: [number, number, number][] = [
+		[1, 0, 0],
+		[0, 1, 0],
+		[0, 0, 1],
+	]
+	let ref = axes[0]
+	let refDot = Math.abs(n[0])
+	for (let i = 1; i < 3; i++) {
+		const dot = Math.abs(n[i])
+		if (dot < refDot) {
+			refDot = dot
+			ref = axes[i]
+		}
+	}
+	const along = ref[0] * n[0] + ref[1] * n[1] + ref[2] * n[2]
+	const uRaw: [number, number, number] = [
+		ref[0] - along * n[0],
+		ref[1] - along * n[1],
+		ref[2] - along * n[2],
+	]
+	const len = Math.hypot(...uRaw)
+	const u: [number, number, number] = uRaw.map((c) => c / len) as [number, number, number]
+	const v: [number, number, number] = [
+		n[1] * u[2] - n[2] * u[1],
+		n[2] * u[0] - n[0] * u[2],
+		n[0] * u[1] - n[1] * u[0],
+	]
+	return { u, v }
+}
+
+/**
+ * Clip a mesh to the closed positive half-space of the plane through
+ * `origin` (default origin) with the given `normal`, retaining the side
+ * the normal points into (signed distance ≥ 0, boundary included) and
+ * capping the cut with faces oriented toward the negative normal.
+ * Triangle clipping is indexed: intersections are cached per undirected
+ * edge so neighbouring faces share seam vertices, and cap loops are
+ * chained from the clipped boundary edges (preserving collinear seam
+ * vertices) and triangulated with the section nesting rules (even-depth
+ * loops are outers, odd-depth loops are holes). A zero or non-finite
+ * normal, or a non-finite origin, throws. When the mesh lies strictly on
+ * the negative side the result is empty; when it lies entirely on the
+ * positive side (boundary included) it is returned unchanged; when no
+ * vertex is strictly positive only the coplanar faces are retained.
+ */
+export function cutMeshByPlane(
+	mesh: AMesh,
+	normal: Vector3,
+	origin: Vector3 = new Vector3(0, 0, 0)
+): MeshBase {
+	if (![...normal].every(Number.isFinite))
+		throw new Error('cutByPlane normal must have finite components')
+	if (![...origin].every(Number.isFinite))
+		throw new Error('cutByPlane origin must have finite components')
+	const normalScale = Math.max(Math.abs(normal[0]), Math.abs(normal[1]), Math.abs(normal[2]))
+	if (normalScale === 0) throw new Error('cutByPlane normal must be a non-zero vector')
+	const scaledNormal = [normal[0] / normalScale, normal[1] / normalScale, normal[2] / normalScale]
+	const normalLength = Math.hypot(...scaledNormal)
+	const n: [number, number, number] = scaledNormal.map((c) => c / normalLength) as [
+		number,
+		number,
+		number,
+	]
+
+	const faces = mesh.faces
+	const vectors = mesh.vectors
+	if (faces.length === 0 || vectors.length === 0) return MeshBase.preservingTopology([], [])
+
+	let minX = Number.POSITIVE_INFINITY
+	let minY = Number.POSITIVE_INFINITY
+	let minZ = Number.POSITIVE_INFINITY
+	let maxX = Number.NEGATIVE_INFINITY
+	let maxY = Number.NEGATIVE_INFINITY
+	let maxZ = Number.NEGATIVE_INFINITY
+	for (const p of vectors) {
+		if (!Number.isFinite(p[0]) || !Number.isFinite(p[1]) || !Number.isFinite(p[2])) continue
+		minX = Math.min(minX, p[0])
+		minY = Math.min(minY, p[1])
+		minZ = Math.min(minZ, p[2])
+		maxX = Math.max(maxX, p[0])
+		maxY = Math.max(maxY, p[1])
+		maxZ = Math.max(maxZ, p[2])
+	}
+	if (!Number.isFinite(minX)) return MeshBase.preservingTopology([], [])
+	const diagonal = Math.hypot(maxX - minX, maxY - minY, maxZ - minZ)
+	const eps = (diagonal > 0 ? diagonal : 1) * 1e-9
+	const weldTol = (diagonal > 0 ? diagonal : 1) * 1e-7
+
+	// Local plane reference: project the bounding-box centre onto the plane.
+	// All signed distances and 2D frame coordinates are computed from this
+	// mesh-local point instead of the caller's origin, so a far-away finite
+	// origin (e.g. x = 1e20) cannot collapse mesh-scale separations through
+	// cancellation in `(p - origin) · n` / `(p - origin) · u`.
+	const centre: [number, number, number] = [(minX + maxX) / 2, (minY + maxY) / 2, (minZ + maxZ) / 2]
+	const centreDistance =
+		(centre[0] - origin[0]) * n[0] + (centre[1] - origin[1]) * n[1] + (centre[2] - origin[2]) * n[2]
+	const localOrigin: [number, number, number] = [
+		centre[0] - centreDistance * n[0],
+		centre[1] - centreDistance * n[1],
+		centre[2] - centreDistance * n[2],
+	]
+
+	const rawDistances = vectors.map((p) => {
+		if (!Number.isFinite(p[0]) || !Number.isFinite(p[1]) || !Number.isFinite(p[2]))
+			return Number.NaN
+		return (
+			(p[0] - localOrigin[0]) * n[0] +
+			(p[1] - localOrigin[1]) * n[1] +
+			(p[2] - localOrigin[2]) * n[2]
+		)
+	})
+	const distances = rawDistances.map((d) => (Number.isFinite(d) && Math.abs(d) <= eps ? 0 : d))
+	const validVertex = distances.map((d) => Number.isFinite(d))
+
+	if (distances.every((d) => !Number.isFinite(d) || d >= 0)) {
+		// Entirely in the retained half-space (boundary included).
+		return MeshBase.preservingTopology(
+			faces.map((f) => [f[0], f[1], f[2]] as Numbers3),
+			vectors.map((p) => new Vector3(p[0], p[1], p[2]))
+		)
+	}
+	if (distances.every((d) => !Number.isFinite(d) || d < 0)) {
+		return MeshBase.preservingTopology([], [])
+	}
+	if (distances.every((d) => !Number.isFinite(d) || d <= 0)) {
+		// No strictly-positive vertex: only coplanar faces survive, uncapped.
+		const kept: Numbers3[] = []
+		for (const face of faces) {
+			if (!face.every((i) => Number.isInteger(i) && i >= 0 && i < vectors.length)) continue
+			if (face.every((i) => validVertex[i] && distances[i] === 0))
+				kept.push([face[0], face[1], face[2]])
+		}
+		return MeshBase.preservingTopology(
+			kept,
+			vectors.map((p) => new Vector3(p[0], p[1], p[2]))
+		)
+	}
+
+	const outVectors: Vector3[] = vectors.map((p) => new Vector3(p[0], p[1], p[2]))
+	const intersectionCache = new Map<string, number>()
+	const intersectionIndex = (a: number, b: number): number => {
+		const key = a < b ? `${a}:${b}` : `${b}:${a}`
+		const cached = intersectionCache.get(key)
+		if (cached !== undefined) return cached
+		const da = rawDistances[a]
+		const db = rawDistances[b]
+		let index: number
+		if (Math.abs(da) <= eps) index = a
+		else if (Math.abs(db) <= eps) index = b
+		else {
+			const t = da / (da - db)
+			const pa = vectors[a]
+			const pb = vectors[b]
+			index = outVectors.length
+			outVectors.push(
+				new Vector3(
+					pa[0] + t * (pb[0] - pa[0]),
+					pa[1] + t * (pb[1] - pa[1]),
+					pa[2] + t * (pb[2] - pa[2])
+				)
+			)
+		}
+		intersectionCache.set(key, index)
+		return index
+	}
+
+	const isDegenerate3D = (a: number, b: number, c: number): boolean => {
+		const pa = outVectors[a]
+		const pb = outVectors[b]
+		const pc = outVectors[c]
+		const e1: [number, number, number] = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]]
+		const e2: [number, number, number] = [pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]]
+		const cross: [number, number, number] = [
+			e1[1] * e2[2] - e1[2] * e2[1],
+			e1[2] * e2[0] - e1[0] * e2[2],
+			e1[0] * e2[1] - e1[1] * e2[0],
+		]
+		return !(Math.hypot(...cross) > 0)
+	}
+
+	const clippedFaces: Numbers3[] = []
+	const retainedCoplanarFaces: Numbers3[] = []
+	for (const face of faces) {
+		const indices = [face[0], face[1], face[2]]
+		if (!indices.every((i) => Number.isInteger(i) && i >= 0 && i < vectors.length)) continue
+		if (!indices.every((i) => validVertex[i])) continue
+		// Entirely coplanar faces need care when the plane coincides with
+		// an existing face while cutting elsewhere (e.g. a prism step face
+		// in the cut plane): they must not sit alongside a full section
+		// cap, which would double-cover that region with a mirrored
+		// membrane. Retain a coplanar face only when it bounds retained
+		// material — its outward (winding) normal points toward the
+		// negative side, opposite the retained half-space normal. The cap
+		// then fills exactly the clipped boundary loops, which exclude
+		// areas already covered by retained coplanar faces and exclude
+		// step faces belonging to the discarded side.
+		if (indices.every((i) => distances[i] === 0)) {
+			const [pa, pb, pc] = indices.map((i) => vectors[i])
+			const e1: [number, number, number] = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]]
+			const e2: [number, number, number] = [pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]]
+			const faceNormal: [number, number, number] = [
+				e1[1] * e2[2] - e1[2] * e2[1],
+				e1[2] * e2[0] - e1[0] * e2[2],
+				e1[0] * e2[1] - e1[1] * e2[0],
+			]
+			const dot = faceNormal[0] * n[0] + faceNormal[1] * n[1] + faceNormal[2] * n[2]
+			if (dot < 0 && !isDegenerate3D(indices[0], indices[1], indices[2])) {
+				clippedFaces.push([indices[0], indices[1], indices[2]])
+				retainedCoplanarFaces.push([indices[0], indices[1], indices[2]])
+			}
+			continue
+		}
+		// Sutherland–Hodgman against the positive half-space, in index space.
+		let polygon: number[] = [...indices]
+		for (let edge = 0; edge < 1; edge++) {
+			const input = polygon
+			polygon = []
+			for (let i = 0; i < input.length; i++) {
+				const prev = input[(i + input.length - 1) % input.length]
+				const curr = input[i]
+				const prevIn = distances[prev] >= 0
+				const currIn = distances[curr] >= 0
+				const prevOrig = prev < vectors.length ? prev : -1
+				const currOrig = curr < vectors.length ? curr : -1
+				if (currIn) {
+					if (!prevIn) polygon.push(intersectionIndex(prevOrig, currOrig))
+					polygon.push(curr)
+				} else if (prevIn) {
+					polygon.push(intersectionIndex(prevOrig, currOrig))
+				}
+			}
+		}
+		// Drop consecutive duplicates (including the wrap-around pair).
+		const deduped: number[] = []
+		for (const idx of polygon) {
+			if (deduped[deduped.length - 1] !== idx) deduped.push(idx)
+		}
+		if (deduped.length > 1 && deduped[0] === deduped[deduped.length - 1]) deduped.pop()
+		if (deduped.length < 3) continue
+		for (let i = 1; i + 1 < deduped.length; i++) {
+			const tri: Numbers3 = [deduped[0], deduped[i], deduped[i + 1]]
+			if (tri[0] === tri[1] || tri[1] === tri[2] || tri[0] === tri[2]) continue
+			if (isDegenerate3D(tri[0], tri[1], tri[2])) continue
+			clippedFaces.push(tri)
+		}
+	}
+
+	// Seam vertices are the endpoints of the clipped surface's directed
+	// boundary edges (edges occurring once); they index the cap loops and
+	// are re-inserted below where earcut drops collinear points.
+	const { u, v } = planeFrame(n)
+	const to2D = (idx: number): [number, number] => {
+		const p = outVectors[idx]
+		const dx = p[0] - localOrigin[0]
+		const dy = p[1] - localOrigin[1]
+		const dz = p[2] - localOrigin[2]
+		return [dx * u[0] + dy * u[1] + dz * u[2], dx * v[0] + dy * v[1] + dz * v[2]]
+	}
+	const points2D: [number, number][] = outVectors.map((_, idx) => to2D(idx))
+	const undirectedCounts = new Map<string, number>()
+	const directedEdges: [number, number][] = []
+	for (const face of clippedFaces) {
+		for (let i = 0; i < 3; i++) {
+			const a = face[i]
+			const b = face[(i + 1) % 3]
+			directedEdges.push([a, b])
+			const key = a < b ? `${a}:${b}` : `${b}:${a}`
+			undirectedCounts.set(key, (undirectedCounts.get(key) ?? 0) + 1)
+		}
+	}
+	const seamVertexSet = new Set<number>()
+	for (const [a, b] of directedEdges) {
+		const key = a < b ? `${a}:${b}` : `${b}:${a}`
+		if (undirectedCounts.get(key) === 1) {
+			seamVertexSet.add(a)
+			seamVertexSet.add(b)
+		}
+	}
+	const patchCrossingPoints: number[] = []
+	const capFaces: Numbers3[] = []
+	{
+		interface CapLoop {
+			indices: number[]
+			points: [number, number][]
+			area: number
+		}
+		// Cap regions from the section of the *clipped* mesh at the plane:
+		// loops disentangle touching loops, and areas already covered by
+		// retained coplanar faces are removed from the cap triangulation
+		// below (patch-constraint insertion), so no double membrane forms.
+		const grid = new Map<string, number[]>()
+		const cellOf = (c: number) => Math.floor(c / weldTol)
+		// Grid over every on-plane vertex (not only boundary seam vertices):
+		// section loops of the clipped mesh can pass through retained
+		// coplanar corners that are interior to the clipped surface.
+		const onPlaneVertices: number[] = []
+		for (let idx = 0; idx < outVectors.length; idx++) {
+			const p = outVectors[idx]
+			const d =
+				(p[0] - localOrigin[0]) * n[0] +
+				(p[1] - localOrigin[1]) * n[1] +
+				(p[2] - localOrigin[2]) * n[2]
+			if (Math.abs(d) <= weldTol) onPlaneVertices.push(idx)
+		}
+		for (const idx of onPlaneVertices) {
+			const [x, y] = points2D[idx]
+			const key = `${cellOf(x)}:${cellOf(y)}`
+			const cell = grid.get(key)
+			if (cell) cell.push(idx)
+			else grid.set(key, [idx])
+		}
+		const findSeamIndex = (point: readonly [number, number]): number => {
+			const cx = cellOf(point[0])
+			const cy = cellOf(point[1])
+			let best = -1
+			let bestDist = weldTol
+			for (let ox = -1; ox <= 1; ox++)
+				for (let oy = -1; oy <= 1; oy++)
+					for (const idx of grid.get(`${cx + ox}:${cy + oy}`) ?? []) {
+						const [x, y] = points2D[idx]
+						const d = Math.hypot(x - point[0], y - point[1])
+						if (d <= bestDist) {
+							bestDist = d
+							best = idx
+						}
+					}
+			return best
+		}
+		const toCapLoop = (polygon: Iterable<{ x: number; y: number }>): CapLoop | null => {
+			const indices: number[] = []
+			for (const pt of polygon) {
+				const idx = findSeamIndex([pt.x, pt.y])
+				if (idx >= 0 && indices[indices.length - 1] !== idx) indices.push(idx)
+			}
+			if (indices.length > 1 && indices[0] === indices[indices.length - 1]) indices.pop()
+			if (indices.length < 3 || new Set(indices).size !== indices.length) return null
+			const points = indices.map((idx) => points2D[idx])
+			const area = polygonSignedArea2D(points)
+			if (!(Math.abs(area) > eps * eps)) return null
+			return { indices, points, area }
+		}
+		const regions: [CapLoop, CapLoop[]][] = []
+		let section: ReturnType<typeof sectionMesh> | null = null
+		try {
+			const clippedMesh = MeshBase.preservingTopology(clippedFaces, outVectors)
+			section = sectionMesh(
+				clippedMesh,
+				new Vector3(n[0], n[1], n[2]),
+				new Vector3(localOrigin[0], localOrigin[1], localOrigin[2])
+			)
+		} catch {
+			section = null
+		}
+		if (section) {
+			for (let si = 0; si < section.length; si++) {
+				const shape = section[si]
+				const outer = toCapLoop(shape.polygon)
+				if (!outer) continue
+				const holes: CapLoop[] = []
+				for (const hole of shape.holes) {
+					const mapped = toCapLoop(hole)
+					if (mapped) holes.push(mapped)
+				}
+				regions.push([outer, holes])
+			}
+		}
+
+		const crossDotN = (a: number, b: number, c: number): number => {
+			const pa = outVectors[a]
+			const pb = outVectors[b]
+			const pc = outVectors[c]
+			const e1: [number, number, number] = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]]
+			const e2: [number, number, number] = [pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]]
+			return (
+				(e1[1] * e2[2] - e1[2] * e2[1]) * n[0] +
+				(e1[2] * e2[0] - e1[0] * e2[2]) * n[1] +
+				(e1[0] * e2[1] - e1[1] * e2[0]) * n[2]
+			)
+		}
+		for (const [outer, holes] of regions) {
+			// Cap faces point toward −n: ((u,v) CCW) is +n, so outers are
+			// wound CW and holes CCW before earcut; each triangle is then
+			// forced to −n explicitly below.
+			const orient = (l: CapLoop, wantCcw: boolean): CapLoop =>
+				l.area > 0 === wantCcw
+					? l
+					: {
+							...l,
+							indices: [...l.indices].reverse(),
+							points: [...l.points].reverse(),
+							area: -l.area,
+						}
+			const capOuter = orient(outer, false)
+			const capHoles = holes.map((h) => orient(h, true))
+			const combined: number[] = [...capOuter.indices]
+			const flat: number[] = []
+			for (const l of [capOuter, ...capHoles]) for (const p of l.points) flat.push(p[0], p[1])
+			const holeStarts: number[] = []
+			let offset = capOuter.indices.length
+			for (const h of capHoles) {
+				holeStarts.push(offset)
+				combined.push(...h.indices)
+				offset += h.indices.length
+			}
+			let triangulated: number[]
+			try {
+				triangulated = earcut(flat, holeStarts)
+			} catch {
+				continue
+			}
+			let regionTris: Numbers3[] = []
+			for (let t = 0; t + 2 < triangulated.length; t += 3) {
+				const a = combined[triangulated[t]]
+				const b = combined[triangulated[t + 1]]
+				const c = combined[triangulated[t + 2]]
+				if (a === b || b === c || a === c) continue
+				if (isDegenerate3D(a, b, c)) continue
+				regionTris.push(crossDotN(a, b, c) > 0 ? [a, c, b] : [a, b, c])
+			}
+			// Subtract retained-coplanar coverage: insert patch vertices
+			// and patch-edge/cap-edge crossings into the triangulation
+			// (splitting triangles on edges or interiors), then drop
+			// triangles whose centroid lies in a retained coplanar face.
+			// The remaining boundary follows patch edges exactly.
+			if (retainedCoplanarFaces.length > 0 && regionTris.length > 0) {
+				const patchEdges: [number, number][] = []
+				const patchEdgeKeys = new Set<string>()
+				const patchVertexSet = new Set<number>()
+				for (const tri of retainedCoplanarFaces) {
+					for (const idx of tri) patchVertexSet.add(idx)
+					for (let e = 0; e < 3; e++) {
+						const a = tri[e]
+						const b = tri[(e + 1) % 3]
+						const key = a < b ? `${a}:${b}` : `${b}:${a}`
+						if (!patchEdgeKeys.has(key)) {
+							patchEdgeKeys.add(key)
+							patchEdges.push([a, b])
+						}
+					}
+				}
+				const cross2 = (
+					o: readonly [number, number],
+					a: readonly [number, number],
+					b: readonly [number, number]
+				) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+				const insertPool: number[] = [...patchVertexSet]
+				const processedCapEdges = new Set<string>()
+				const addCrossings = (): boolean => {
+					let added = false
+					const capEdgeKeys = new Set<string>()
+					for (const tri of regionTris)
+						for (let e = 0; e < 3; e++) {
+							const a = tri[e]
+							const b = tri[(e + 1) % 3]
+							capEdgeKeys.add(a < b ? `${a}:${b}` : `${b}:${a}`)
+						}
+					for (const key of capEdgeKeys) {
+						if (processedCapEdges.has(key)) continue
+						processedCapEdges.add(key)
+						const [a, b] = key.split(':').map(Number)
+						const pa = points2D[a]
+						const pb = points2D[b]
+						const d1x = pb[0] - pa[0]
+						const d1y = pb[1] - pa[1]
+						for (const [c, d] of patchEdges) {
+							const pc = points2D[c]
+							const pd = points2D[d]
+							const d2x = pd[0] - pc[0]
+							const d2y = pd[1] - pc[1]
+							const denom = d1x * d2y - d1y * d2x
+							if (denom === 0) continue
+							const t = ((pc[0] - pa[0]) * d2y - (pc[1] - pa[1]) * d2x) / denom
+							const s = ((pc[0] - pa[0]) * d1y - (pc[1] - pa[1]) * d1x) / denom
+							if (!(t > 1e-9 && t < 1 - 1e-9 && s > 1e-9 && s < 1 - 1e-9)) continue
+							const va = outVectors[a]
+							const vb = outVectors[b]
+							const idx = outVectors.length
+							outVectors.push(
+								new Vector3(
+									va[0] + t * (vb[0] - va[0]),
+									va[1] + t * (vb[1] - va[1]),
+									va[2] + t * (vb[2] - va[2])
+								)
+							)
+							points2D.push(to2D(idx))
+							insertPool.push(idx)
+							patchCrossingPoints.push(idx)
+							added = true
+						}
+					}
+					return added
+				}
+				const onSegmentT = (p: number, a: number, b: number): boolean => {
+					const [px, py] = points2D[p]
+					const [ax, ay] = points2D[a]
+					const [bx, by] = points2D[b]
+					const dx = bx - ax
+					const dy = by - ay
+					const lenSq = dx * dx + dy * dy
+					if (!(lenSq > 0)) return false
+					const t = ((px - ax) * dx + (py - ay) * dy) / lenSq
+					if (!(t > 1e-9 && t < 1 - 1e-9)) return false
+					return Math.abs((px - ax) * dy - (py - ay) * dx) / Math.sqrt(lenSq) <= weldTol
+				}
+				const strictlyInsideTri = (p: number, tri: Numbers3): boolean => {
+					const pp = points2D[p]
+					const pts = tri.map((idx) => points2D[idx])
+					const orient = Math.sign(cross2(pts[0], pts[1], pts[2])) || 1
+					for (let e = 0; e < 3; e++) {
+						const a = pts[e]
+						const b = pts[(e + 1) % 3]
+						const len = Math.hypot(b[0] - a[0], b[1] - a[1])
+						if (!(len > 0)) return false
+						if ((orient * cross2(a, b, pp)) / len <= weldTol) return false
+					}
+					return true
+				}
+				let insertGuard = 10000
+				let progressed = true
+				while (progressed && insertGuard-- > 0) {
+					progressed = addCrossings()
+					outerInsert: for (let ti = 0; ti < regionTris.length; ti++) {
+						const tri = regionTris[ti]
+						for (const p of insertPool) {
+							if (tri.includes(p)) continue
+							let handled = false
+							for (let e = 0; e < 3; e++) {
+								const a = tri[e]
+								const b = tri[(e + 1) % 3]
+								const c = tri[(e + 2) % 3]
+								if (onSegmentT(p, a, b)) {
+									regionTris.splice(ti, 1, [a, p, c], [p, b, c])
+									handled = true
+									break
+								}
+							}
+							if (!handled && strictlyInsideTri(p, tri)) {
+								regionTris.splice(
+									ti,
+									1,
+									[tri[0], tri[1], p],
+									[tri[1], tri[2], p],
+									[tri[2], tri[0], p]
+								)
+								handled = true
+							}
+							if (handled) {
+								progressed = true
+								break outerInsert
+							}
+						}
+					}
+				}
+				const centroidInPatch = (tri: Numbers3): boolean => {
+					const pts = tri.map((idx) => points2D[idx])
+					const centroid: [number, number] = [
+						(pts[0][0] + pts[1][0] + pts[2][0]) / 3,
+						(pts[0][1] + pts[1][1] + pts[2][1]) / 3,
+					]
+					for (const patch of retainedCoplanarFaces) {
+						const pp = patch.map((idx) => points2D[idx])
+						const orient = Math.sign(cross2(pp[0], pp[1], pp[2]))
+						if (orient === 0) continue
+						let inside = true
+						for (let e = 0; e < 3; e++) {
+							const a = pp[e]
+							const b = pp[(e + 1) % 3]
+							const len = Math.hypot(b[0] - a[0], b[1] - a[1])
+							if ((orient * cross2(a, b, centroid)) / Math.max(len, 1e-300) < -weldTol) {
+								inside = false
+								break
+							}
+						}
+						if (inside) return true
+					}
+					return false
+				}
+				regionTris = regionTris.filter((tri) => !centroidInPatch(tri))
+			}
+			// Earcut may skip collinear seam vertices, leaving a long cap
+			// edge where the clipped faces have two short edges. Split any
+			// triangle at a seam point lying on its edge so every seam
+			// vertex is preserved and cap edges match clipped edges exactly.
+			const seamPoints = [...seamVertexSet]
+			const pointOnSegment2D = (p: number, a: number, b: number): boolean => {
+				if (p === a || p === b) return false
+				const [px, py] = points2D[p]
+				const [ax, ay] = points2D[a]
+				const [bx, by] = points2D[b]
+				const dx = bx - ax
+				const dy = by - ay
+				const lenSq = dx * dx + dy * dy
+				if (!(lenSq > 0)) return false
+				const t = ((px - ax) * dx + (py - ay) * dy) / lenSq
+				if (!(t > 1e-9 && t < 1 - 1e-9)) return false
+				const dist = Math.abs((px - ax) * dy - (py - ay) * dx) / Math.sqrt(lenSq)
+				return dist <= weldTol
+			}
+			let guard = seamPoints.length * 4 + regionTris.length * 4
+			let splitDone = true
+			while (splitDone && guard-- > 0) {
+				splitDone = false
+				splitLoop: for (let ti = 0; ti < regionTris.length; ti++) {
+					const tri = regionTris[ti]
+					for (let e = 0; e < 3; e++) {
+						const a = tri[e]
+						const b = tri[(e + 1) % 3]
+						const c = tri[(e + 2) % 3]
+						// Only boundary-chain segments can carry collinear seam
+						// points that clipped faces reference; splitting at
+						// any seam point on an edge is still topology-safe.
+						const p = seamPoints.find(
+							(candidate) => candidate !== c && pointOnSegment2D(candidate, a, b)
+						)
+						if (p !== undefined) {
+							regionTris.splice(ti, 1, [a, p, c], [p, b, c])
+							splitDone = true
+							break splitLoop
+						}
+					}
+				}
+			}
+			for (const tri of regionTris) {
+				if (!isDegenerate3D(tri[0], tri[1], tri[2])) capFaces.push(tri)
+			}
+		}
+	}
+
+	// Subdivide clipped faces at patch-crossing points lying on their
+	// edges (e.g. a retained coplanar face whose long edge the cap
+	// triangulation subdivides): every such point splits its face so
+	// cap and clipped edges match exactly.
+	if (patchCrossingPoints.length > 0) {
+		let guard = patchCrossingPoints.length * clippedFaces.length * 2 + 100
+		let splitAny = true
+		while (splitAny && guard-- > 0) {
+			splitAny = false
+			splitFaceLoop: for (let fi = 0; fi < clippedFaces.length; fi++) {
+				const face = clippedFaces[fi]
+				for (const pnt of patchCrossingPoints) {
+					if (face.includes(pnt)) continue
+					const pp = outVectors[pnt]
+					for (let e = 0; e < 3; e++) {
+						const a = face[e]
+						const b = face[(e + 1) % 3]
+						const c = face[(e + 2) % 3]
+						const pa = outVectors[a]
+						const pb = outVectors[b]
+						const dx = pb[0] - pa[0]
+						const dy = pb[1] - pa[1]
+						const dz = pb[2] - pa[2]
+						const lenSq = dx * dx + dy * dy + dz * dz
+						if (!(lenSq > 0)) continue
+						const t = ((pp[0] - pa[0]) * dx + (pp[1] - pa[1]) * dy + (pp[2] - pa[2]) * dz) / lenSq
+						if (!(t > 1e-9 && t < 1 - 1e-9)) continue
+						const qx = pa[0] + t * dx - pp[0]
+						const qy = pa[1] + t * dy - pp[1]
+						const qz = pa[2] + t * dz - pp[2]
+						if (Math.hypot(qx, qy, qz) > weldTol) continue
+						clippedFaces.splice(fi, 1, [a, pnt, c], [pnt, b, c])
+						splitAny = true
+						break splitFaceLoop
+					}
+				}
+			}
+		}
+	}
+
+	const allFaces = [...clippedFaces, ...capFaces]
+	// Compact to used vertices only, preserving shared seam indices.
+	const remap = new Map<number, number>()
+	const compactVectors: Vector3[] = []
+	for (const face of allFaces) {
+		for (const idx of face) {
+			if (!remap.has(idx)) {
+				remap.set(idx, compactVectors.length)
+				compactVectors.push(outVectors[idx])
+			}
+		}
+	}
+	const compactFaces = allFaces.map(
+		(f) => [remap.get(f[0])!, remap.get(f[1])!, remap.get(f[2])!] as Numbers3
+	)
+	return MeshBase.preservingTopology(compactFaces, compactVectors)
+}
+
+// ---------------------------------------------------------------------------
 // Mesh repair functions
 // ---------------------------------------------------------------------------
 

@@ -59,6 +59,7 @@ export {
 	faceNormals,
 	vertexNormals,
 	sectionMesh,
+	cutMeshByPlane,
 	smoothMesh,
 	type MeshSmoothOptions,
 	type MeshSmoothBoundary,

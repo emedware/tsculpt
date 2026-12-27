@@ -440,7 +440,231 @@ async function generalSubtract3(mesh1: AMesh, mesh2: AMesh): Promise<AMesh> {
 	return toResultMesh(result.vertices, result.faces)
 }
 
+/**
+ * Invocation counters for the accelerated planar-box subtraction dispatch
+ * in `subtract3` (accelerate-planar-boolean-cuts). `accelerated` counts
+ * subtractions proven equivalent to a single capped plane cut;
+ * `fallbacks` counts proven-looking cuts rejected by the post-cut
+ * closed-topology check and routed to general CSG instead.
+ */
+export const planarSubtractStats = { accelerated: 0, fallbacks: 0 }
+
+/**
+ * Recognize a subtraction `operand − cutter` that is provably a single
+ * plane cut. Conservative by construction (design of
+ * accelerate-planar-boolean-cuts):
+ *
+ * - the cutter must be a verified axis-aligned solid box — exactly eight
+ *   used vertices forming the full Cartesian product of two values per
+ *   axis, twelve consistently oriented triangles (every undirected edge
+ *   twice, in opposite directions) and positive signed volume. Bounds
+ *   alone never suffice, so an impostor with box bounds is rejected;
+ * - exactly one cutter face may cross the operand, transversely: the
+ *   operand strictly spans that face's plane and no operand vertex lies
+ *   within tolerance of it (no coplanar/ambiguous contact);
+ * - the other five faces strictly clear the operand's bounds, so for every
+ *   point of the operand the other five box inequalities are redundant
+ *   and `operand ∩ cutter` is exactly the operand clipped by the single
+ *   crossing face's half-space.
+ *
+ * Returns the retaining-half-space normal/origin for `cutByPlane`, or
+ * `null` whenever equivalence cannot be proven (caller uses general CSG).
+ */
+function recognizeSpanningBoxCut(
+	operand: AMesh,
+	cutter: AMesh
+): { normal: Vector3; origin: Vector3 } | null {
+	try {
+		const cutterFaces = cutter.faces
+		const cutterVectors = cutter.vectors
+		const operandFaces = operand.faces
+		const operandVectors = operand.vectors
+		if (
+			!Array.isArray(cutterFaces) ||
+			!Array.isArray(cutterVectors) ||
+			!Array.isArray(operandFaces) ||
+			!Array.isArray(operandVectors) ||
+			cutterFaces.length === 0 ||
+			operandFaces.length === 0
+		)
+			return null
+
+		const wellFormed = (
+			faces: readonly (readonly number[])[],
+			vectors: readonly Vector3[]
+		): boolean =>
+			faces.every(
+				(face) =>
+					Array.isArray(face) &&
+					face.length === 3 &&
+					face.every((i) => Number.isInteger(i) && i >= 0 && i < vectors.length) &&
+					face[0] !== face[1] &&
+					face[1] !== face[2] &&
+					face[0] !== face[2]
+			) &&
+			vectors.every((p) => Number.isFinite(p[0]) && Number.isFinite(p[1]) && Number.isFinite(p[2]))
+		if (!wellFormed(cutterFaces, cutterVectors) || !wellFormed(operandFaces, operandVectors))
+			return null
+
+		// Cutter must be a closed, consistently oriented 12-triangle box.
+		if (cutterFaces.length !== 12) return null
+		const used = new Set<number>()
+		const undirected = new Map<string, number>()
+		const directed = new Map<string, number>()
+		let volume6 = 0
+		for (const face of cutterFaces) {
+			for (const i of face) used.add(i)
+			for (let e = 0; e < 3; e++) {
+				const a = face[e]
+				const b = face[(e + 1) % 3]
+				const ukey = a < b ? `${a}:${b}` : `${b}:${a}`
+				undirected.set(ukey, (undirected.get(ukey) ?? 0) + 1)
+				const dkey = `${a}->${b}`
+				directed.set(dkey, (directed.get(dkey) ?? 0) + 1)
+			}
+			const [pa, pb, pc] = face.map((i: number) => cutterVectors[i])
+			volume6 +=
+				pa[0] * (pb[1] * pc[2] - pb[2] * pc[1]) +
+				pa[1] * (pb[2] * pc[0] - pb[0] * pc[2]) +
+				pa[2] * (pb[0] * pc[1] - pb[1] * pc[0])
+		}
+		if (!(volume6 > 0)) return null
+		if ([...undirected.values()].some((c) => c !== 2)) return null
+		for (const [key, count] of directed) {
+			const [a, b] = key.split('->')
+			if (count !== 1 || directed.get(`${b}->${a}`) !== 1) return null
+		}
+
+		// Exactly the eight corners of an axis-aligned box.
+		const points = [...used].map((i) => cutterVectors[i])
+		const distinctByAxis: number[][] = [[], [], []]
+		for (let axis = 0; axis < 3; axis++) {
+			const values = [...new Set(points.map((p) => p[axis]))].sort((x, y) => x - y)
+			if (values.length !== 2) return null
+			distinctByAxis[axis] = values
+		}
+		if (points.length !== 8) return null
+		const cornerKeys = new Set(points.map((p) => `${p[0]},${p[1]},${p[2]}`))
+		if (cornerKeys.size !== 8) return null
+		for (const x of distinctByAxis[0])
+			for (const y of distinctByAxis[1])
+				for (const z of distinctByAxis[2]) if (!cornerKeys.has(`${x},${y},${z}`)) return null
+
+		const cutterMin = distinctByAxis.map((v) => v[0])
+		const cutterMax = distinctByAxis.map((v) => v[1])
+		// Every triangle must lie in one of the six box face planes. Corner
+		// and edge counts alone admit flipped-edge impostors (a box-edge
+		// pair re-triangulated across the corner through the interior),
+		// whose triangles span faces and whose enclosed solid is not the
+		// box — those must fall back to general CSG.
+		const cutterDiagonal = Math.hypot(
+			cutterMax[0] - cutterMin[0],
+			cutterMax[1] - cutterMin[1],
+			cutterMax[2] - cutterMin[2]
+		)
+		const faceTol = Math.max(cutterDiagonal, 1) * 1e-9
+		for (const face of cutterFaces) {
+			const tri = face.map((i: number) => cutterVectors[i])
+			const onFacePlane = [0, 1, 2].some(
+				(axis) =>
+					tri.every((p: Vector3) => Math.abs(p[axis] - cutterMin[axis]) <= faceTol) ||
+					tri.every((p: Vector3) => Math.abs(p[axis] - cutterMax[axis]) <= faceTol)
+			)
+			if (!onFacePlane) return null
+		}
+		const operandUsed = new Set<number>()
+		for (const face of operandFaces) for (const i of face) operandUsed.add(i)
+		const operandPoints = [...operandUsed].map((i) => operandVectors[i])
+		if (operandPoints.length === 0) return null
+		const operandMin = [0, 1, 2].map((axis) => Math.min(...operandPoints.map((p) => p[axis])))
+		const operandMax = [0, 1, 2].map((axis) => Math.max(...operandPoints.map((p) => p[axis])))
+		const diagonal = Math.hypot(
+			operandMax[0] - operandMin[0],
+			operandMax[1] - operandMin[1],
+			operandMax[2] - operandMin[2],
+			cutterMax[0] - cutterMin[0],
+			cutterMax[1] - cutterMin[1],
+			cutterMax[2] - cutterMin[2]
+		)
+		const eps = Math.max(diagonal, 1) * 1e-9
+
+		for (let axis = 0; axis < 3; axis++) {
+			for (const side of ['hi', 'lo'] as const) {
+				const cutValue = side === 'hi' ? cutterMax[axis] : cutterMin[axis]
+				// Transverse crossing: operand strictly spans the plane and
+				// no vertex is within tolerance of it.
+				if (!(operandMin[axis] < cutValue - eps && cutValue + eps < operandMax[axis])) continue
+				if (operandPoints.some((p) => Math.abs(p[axis] - cutValue) <= eps)) continue
+				// The other five faces strictly clear the operand bounds.
+				let clears = true
+				for (let other = 0; other < 3; other++) {
+					if (other !== axis) {
+						if (
+							!(
+								cutterMin[other] <= operandMin[other] - eps &&
+								cutterMax[other] >= operandMax[other] + eps
+							)
+						)
+							clears = false
+					} else if (side === 'hi') {
+						if (!(cutterMin[axis] <= operandMin[axis] - eps)) clears = false
+					} else if (!(cutterMax[axis] >= operandMax[axis] + eps)) clears = false
+				}
+				if (!clears) continue
+				const sign = side === 'hi' ? 1 : -1
+				const normalComponents: [number, number, number] = [0, 0, 0]
+				normalComponents[axis] = sign
+				const originComponents: [number, number, number] = [0, 0, 0]
+				originComponents[axis] = cutValue
+				return {
+					normal: new Vector3(...normalComponents),
+					origin: new Vector3(...originComponents),
+				}
+			}
+		}
+		return null
+	} catch {
+		return null
+	}
+}
+
+/** Every undirected edge exactly twice, traversed in opposite directions. */
+function isClosedOrientedFaces(faces: readonly (readonly number[])[]): boolean {
+	if (faces.length === 0) return false
+	const undirected = new Map<string, number>()
+	const directed = new Set<string>()
+	for (const face of faces) {
+		if (!face.every((i) => Number.isInteger(i) && i >= 0)) return false
+		for (let e = 0; e < 3; e++) {
+			const a = face[e]
+			const b = face[(e + 1) % 3]
+			if (a === b) return false
+			const ukey = a < b ? `${a}:${b}` : `${b}:${a}`
+			undirected.set(ukey, (undirected.get(ukey) ?? 0) + 1)
+			const dkey = `${a}->${b}`
+			if (directed.has(dkey)) return false
+			directed.add(dkey)
+		}
+	}
+	return [...undirected.values()].every((c) => c === 2)
+}
+
 async function subtract3(mesh1: AMesh, mesh2: AMesh): Promise<AMesh> {
+	// Accelerated planar dispatch: only for a subtraction proven equivalent
+	// to one capped plane cut (see recognizeSpanningBoxCut). Operand order
+	// is preserved (mesh1 − mesh2, cut on mesh1) and anything unproven —
+	// partial coverage, ambiguous/coplanar contact, impostor boxes, or a
+	// cut whose cap fails the closed-topology check — falls through to the
+	// general kernel unchanged.
+	const proven = recognizeSpanningBoxCut(mesh1, mesh2)
+	if (proven) {
+		const cut = mesh1.cutByPlane(proven.normal, proven.origin)
+		if (isClosedOrientedFaces(cut.faces)) {
+			planarSubtractStats.accelerated++
+			return cut
+		}
+		planarSubtractStats.fallbacks++
+	}
 	return generalSubtract3(mesh1, mesh2)
 }
 

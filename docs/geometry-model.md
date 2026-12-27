@@ -28,6 +28,10 @@ Every curve and curved primitive chooses its vertex count at construction:
 
 No operation re-evaluates the curve or primitive that produced an operand. Additional vertices in a boolean result come from intersection and splitting of the existing faces, not from re-sampling the source curve.
 
+### Plane cuts
+
+`mesh.cutByPlane(normal, origin?)` (also `cutMeshByPlane` for the helper form) keeps the closed portion of the mesh on the side the normal points into: points with signed distance `normal · (p − origin) ≥ 0`, with `origin` defaulting to `(0, 0, 0)`. The normal need not be unit length; a zero or non-finite normal, or a non-finite origin, throws. Use the opposite normal to keep the other side. For example, `box({ radius: 1 }).cutByPlane(v3(0, 0, 1))` keeps the upper half (`z ≥ 0`) capped by a downward-facing face in the plane `z = 0`, while `box({ radius: 1 }).cutByPlane(v3(0, 0, -1))` keeps the lower half capped upward. The computed facade exposes the same `cutByPlane` method and returns equivalent geometry.
+
 ## Consequences and trade-offs
 
 - **Precision is fixed before operations.** Set `generation.grain`, per-constructor `segments` and `generation.maxEdgeLength` for the smallest feature before chaining booleans or extrusions. Changing them after a contour or mesh exists does not change that value; reconstruct or recompile the model at the new density.

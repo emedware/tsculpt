@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { box } from '../core/geometries'
 import type { AMesh } from '../core/types'
 import { v3 } from '../core/types/builders'
 
@@ -10,6 +11,7 @@ const state = vi.hoisted(() => ({
 	jscadCalls: [] as string[],
 	sentinel: { id: 'jscad-result' },
 	unionCalls: 0,
+	subtractCalls: 0,
 	hullCalls: [] as { vertices: number[]; faces: unknown }[],
 	overrideResult: null as { vertices: Float32Array; faces: Uint32Array } | null,
 }))
@@ -43,7 +45,10 @@ function wasmFactory() {
 		},
 		csg_union: unionOp,
 		csg_intersect: op,
-		csg_subtract: op,
+		csg_subtract: () => {
+			state.subtractCalls++
+			return op()
+		},
 		csg_hull: hullOp,
 		debug_csg_union: op,
 		debug_csg_subtract: op,
@@ -89,6 +94,7 @@ describe('ts-csg fallback to JSCAD (fix-algorithm-fallback)', () => {
 		state.initCalls = 0
 		state.jscadCalls.length = 0
 		state.unionCalls = 0
+		state.subtractCalls = 0
 		state.hullCalls.length = 0
 		state.overrideResult = null
 	})
@@ -254,5 +260,97 @@ describe('ts-csg fallback to JSCAD (fix-algorithm-fallback)', () => {
 		} finally {
 			debug.mockRestore()
 		}
+	})
+
+	it('accelerates a proven spanning-box subtraction into a plane cut', async () => {
+		state.initMode = 'ok'
+		const tsCsg = await loadTsCsg()
+		await settle()
+		const mod = await import('./ts-csg')
+		const before = { ...mod.planarSubtractStats }
+		const operand = box({ radius: 1 })
+		const cutter = box([v3(-10, -10, -10), v3(10, 10, 0)])
+		const result: any = await tsCsg.subtract3!(operand, cutter)
+		// Bypasses general CSG entirely and keeps the side above z=0.
+		expect(state.subtractCalls).toBe(0)
+		expect(mod.planarSubtractStats.accelerated).toBe(before.accelerated + 1)
+		expect(result.analyze().volume).toBeCloseTo(4, 6)
+		expect(result.analyze().isWatertight).toBe(true)
+	})
+
+	it('accelerates only from the low face symmetrically (retains the low side)', async () => {
+		state.initMode = 'ok'
+		const tsCsg = await loadTsCsg()
+		await settle()
+		const operand = box({ radius: 1 })
+		const cutter = box([v3(-10, -10, 0), v3(10, 10, 10)])
+		const result: any = await tsCsg.subtract3!(operand, cutter)
+		expect(state.subtractCalls).toBe(0)
+		expect(result.analyze().volume).toBeCloseTo(4, 6)
+		expect(Math.min(...result.vectors.map((p: any) => p.z))).toBeCloseTo(-1, 9)
+		expect(Math.max(...result.vectors.map((p: any) => p.z))).toBeCloseTo(0, 9)
+	})
+
+	it('falls back to general CSG for partial coverage', async () => {
+		state.initMode = 'ok'
+		const tsCsg = await loadTsCsg()
+		await settle()
+		const operand = box({ radius: 1 })
+		// Cutter does not span x: material outside its x footprint survives
+		// only via the general kernel (mocked sentinel result).
+		const cutter = box([v3(-0.5, -10, -10), v3(0.5, 10, 0)])
+		const result = await tsCsg.subtract3!(operand, cutter)
+		expect(state.subtractCalls).toBe(1)
+		expect((result as any).faces).toHaveLength(1) // mocked general kernel result
+	})
+
+	it('falls back to general CSG for an impostor box (box bounds, wrong vertices)', async () => {
+		state.initMode = 'ok'
+		const tsCsg = await loadTsCsg()
+		await settle()
+		const operand = box({ radius: 1 })
+		// Same axis-aligned bounds as a spanning box, but one corner pulled
+		// inward: bounds alone must never prove equivalence.
+		const impostor = box([v3(-10, -10, -10), v3(10, 10, 0)])
+		const moved = impostor.vectors.map((p) =>
+			p.x === 10 && p.y === 10 && p.z === 0 ? v3(5, 5, 0) : p
+		)
+		const { Mesh } = await import('../core/types/mesh')
+		const cutter = new Mesh(
+			impostor.faces.map((f) => [...f] as [number, number, number]),
+			moved
+		)
+		const result = await tsCsg.subtract3!(operand, cutter)
+		expect(state.subtractCalls).toBe(1)
+		expect((result as any).faces).toHaveLength(1) // mocked general kernel result
+	})
+
+	it('falls back to general CSG for ambiguous (coplanar) contact', async () => {
+		state.initMode = 'ok'
+		const tsCsg = await loadTsCsg()
+		await settle()
+		const operand = box({ radius: 1 })
+		// Cutting face coincides with the operand's top vertices (z=1).
+		const cutter = box([v3(-10, -10, -10), v3(10, 10, 1)])
+		const result = await tsCsg.subtract3!(operand, cutter)
+		expect(state.subtractCalls).toBe(1)
+		expect((result as any).faces).toHaveLength(1) // mocked general kernel result
+	})
+
+	it('preserves ordered multi-cutter subtraction through the accelerated dispatch', async () => {
+		state.initMode = 'ok'
+		const tsCsg = await loadTsCsg()
+		await settle()
+		const mod = await import('./ts-csg')
+		const before = { ...mod.planarSubtractStats }
+		let result: any = box({ radius: 2 })
+		// First cutter keeps z >= 0, second keeps x >= 0.5: applied in order.
+		result = await tsCsg.subtract3!(result, box([v3(-10, -10, -10), v3(10, 10, 0)]))
+		result = await tsCsg.subtract3!(result, box([v3(-10, -10, -10), v3(0.5, 10, 10)]))
+		expect(state.subtractCalls).toBe(0)
+		expect(mod.planarSubtractStats.accelerated).toBe(before.accelerated + 2)
+		// (2 - 0.5) * 4 * 2 = 12
+		expect(result.analyze().volume).toBeCloseTo(12, 6)
+		expect(result.analyze().isWatertight).toBe(true)
 	})
 })

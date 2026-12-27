@@ -4,6 +4,7 @@ import {
 	type MeshSmoothOptions,
 	type RepairReport,
 	analyzeGeometry,
+	cutMeshByPlane,
 	faceNormals,
 	repairMesh,
 	sectionMesh,
@@ -412,6 +413,18 @@ export abstract class AMesh {
 	section(normal: Vector3, origin?: Vector3): AContour {
 		return sectionMesh(this, normal, origin)
 	}
+
+	/**
+	 * Clip this mesh to the closed positive half-space of the plane through
+	 * `origin` (default origin) with the given `normal`, keeping the side
+	 * the normal points into (boundary included) and capping the cut
+	 * toward the negative normal. Returns a new indexed `Mesh` sharing
+	 * seam vertices between clipped and cap faces; a zero or non-finite
+	 * normal, or a non-finite origin, throws.
+	 */
+	cutByPlane(normal: Vector3, origin?: Vector3): Mesh {
+		return cutMeshByPlane(this, normal, origin)
+	}
 }
 
 export type MeshSpecification =
@@ -666,5 +679,6 @@ markComputedMethod(AMesh.prototype, 'faceNormals', { returns: 'value' })
 markComputedMethod(AMesh.prototype, 'vertexNormals', { returns: 'value' })
 markComputedMethod(AMesh.prototype, 'smooth')
 markComputedMethod(AMesh.prototype, 'section')
+markComputedMethod(AMesh.prototype, 'cutByPlane')
 
 export { Mesh as MeshBase }

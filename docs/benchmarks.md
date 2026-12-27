@@ -172,3 +172,33 @@ whole 3-state sequence per sample): reference `evaluateMs` median ≈927 ms
 vs direct ≈24 ms, i.e. the box subtraction dominated the original hub edit
 cost; the direct total (evaluate+pack+analyze) median was ≈50 ms per
 3-edit sequence.
+
+## Planar boolean cuts (accelerate-planar-boolean-cuts)
+
+The pointed hub truncated by its spanning sole box can be computed three
+ways: an explicit capped plane cut (`hub.cutByPlane(v3(0,0,1), v3(0,0,-flatZ))`),
+the accelerated `subtract3` dispatch (which proves the box subtraction is a
+single plane cut and bypasses general CSG), and forced general ts-csg
+(`generalSubtract3`, the frozen reference route). Timings below are
+operation-only (hub and cutter prebuilt, WASM warmed), medians of warmed
+repeats on this machine — machine-dependent, compare only within the same
+environment:
+
+| Path | Node median | Chromium median |
+| --- | --- | --- |
+| Explicit `cutByPlane` | ≈34 ms (n=9, 26–42 ms) | ≈17 ms (n=5, 16–30 ms) |
+| Accelerated subtraction dispatch | ≈33 ms (n=9, 31–51 ms) | ≈24 ms (n=5, 20–37 ms) |
+| Forced general ts-csg subtraction | ≈285 ms (n=9, 280–304 ms) | ≈786 ms (n=5, 773–788 ms) |
+
+Topology/geometry checks for the accelerated result (asserted in
+`src/integration/planar-cut.integration.test.ts`): 4,126 vertices /
+8,248 triangles, volume 313,433.02 mm³ matching forced general CSG to
+better than 1e-6 relative, 0 boundary edges, 0 non-manifold edges,
+printable, sole faces in the plane `z = -flatZ`, and every blind socket
+stop present as a vertex. Because the accelerated path measured a
+~9× (Node) to ~33× (Chromium) speedup with equivalent solids, automatic
+dispatch is enabled in `subtract3` for proven spanning-box cuts only
+(`planarSubtractStats` counts accelerated bypasses and fallbacks);
+partial coverage, coplanar/ambiguous contact, impostor boxes and any
+cut failing the closed-topology check fall back to general CSG, and the
+frozen reference baseline keeps bound to `generalSubtract3`.
