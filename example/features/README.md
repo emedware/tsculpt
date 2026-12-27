@@ -2,6 +2,7 @@
 
 Run `npm run dev` from the repository root and open **features** in the viewer. Switch exports to compare variants. Dimensions are in millimeters.
 
+- [Mesh resolution](mesh-resolution.sculpt.ts) — Compare the original box, its Loop-refined copy and the simplified copy between them. Check face counts and the subdivide/decimate diagnostics in the console or CLI stderr. The `openBox` export keeps its rim boundary loop as refinement splits it and decimation reduces the interior.
 - [Projection and thickening](projection.sculpt.ts) — Compare the source `bracket` with its projected plate. Tilting the plane around X changes the footprint. The plate lies flat for measurement and extends half the thickness on either side of Z = 0.
 - [Topology repair](repair.sculpt.ts) — Select **Original**, **Default** or **Opt-in** for either export. Check the Status panel and the repair counts in the browser console or CLI stderr. The default export has four open edges until opt-in repair caps the raised rim. The `seam` export has one nonmanifold edge until repair separates the two shells. The demo then shifts the lower shell by 3 mm to make the separation visible and prevent STL readers from welding the vertices again.
 - [Edge treatments](fillet-chamfer.sculpt.ts) — Compare the sharp, beveled and rounded boxes. The narrow prism clamps its bevel to 2 mm.
@@ -27,6 +28,8 @@ node bin/tsculpt.cjs compile example/features/projection.sculpt.ts --export brac
 node bin/tsculpt.cjs compile example/features/projection.sculpt.ts --params '{"Tilt (degrees)":30,"Thickness":2}' -o plate.stl
 node bin/tsculpt.cjs compile example/features/repair.sculpt.ts --params '{"Mode":"Default"}' -o opening.stl
 node bin/tsculpt.cjs compile example/features/repair.sculpt.ts --export seam --params '{"Mode":"Opt-in"}' -o separated.stl
+node bin/tsculpt.cjs compile example/features/mesh-resolution.sculpt.ts --params '{"Subdivide iterations":1,"Target triangles":24}' -o compare.stl
+node bin/tsculpt.cjs compile example/features/mesh-resolution.sculpt.ts --export openBox --params '{"Subdivide iterations":1,"Target triangles":4}' -o rim.stl
 ```
 
 The open loft intentionally has two boundary loops. The [text example](./text.sculpt.ts) uses a [licensed local font](./OFL-LiberationSansNarrow-subset.txt). Its 2D contours and extruded meshes preserve all three openings as two disconnected closed solids: B has two counters and O has one.

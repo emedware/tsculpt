@@ -13,6 +13,12 @@ import {
 	vertexNormals,
 } from '../geometry-utils'
 import { projectMesh, thickenMesh } from '../mesh-projection-thickening'
+import {
+	type MeshDecimationOptions,
+	type MeshSubdivisionOptions,
+	decimateMesh,
+	subdivideMesh,
+} from '../mesh-subdivision-decimation'
 import { VectorMap } from '../optimizations'
 import { shellMesh } from '../shell'
 import { chamferMesh, filletMesh } from '../solid-fillet-chamfer'
@@ -408,6 +414,26 @@ export abstract class AMesh {
 	}
 
 	/**
+	 * Loop subdivision: each iteration quadruples the triangle count,
+	 * preserving connectivity, closedness and boundary loops (boundary
+	 * edges are simply split). Non-manifold input throws. See
+	 * `subdivideMesh` for the sizing rules.
+	 */
+	subdivide(options?: number | MeshSubdivisionOptions): Mesh {
+		return subdivideMesh(this, options)
+	}
+
+	/**
+	 * Topology-preserving decimation toward `targetTriangles` by
+	 * deterministic edge collapse; boundary loops are preserved exactly and
+	 * decimation reports (via `decimateMeshDetailed`) when topology stops
+	 * it before the target. See `decimateMesh` for details.
+	 */
+	decimate(options: number | MeshDecimationOptions): Mesh {
+		return decimateMesh(this, options)
+	}
+
+	/**
 	 * Cross-section of this mesh with the plane through `origin` (default
 	 * origin) with the given `normal`: closed intersection loops as a 2D
 	 * contour in a deterministic plane frame (see `sectionMesh`). Open
@@ -749,6 +775,8 @@ markComputedMethod(AMesh.prototype, 'repair')
 markComputedMethod(AMesh.prototype, 'faceNormals', { returns: 'value' })
 markComputedMethod(AMesh.prototype, 'vertexNormals', { returns: 'value' })
 markComputedMethod(AMesh.prototype, 'smooth')
+markComputedMethod(AMesh.prototype, 'subdivide')
+markComputedMethod(AMesh.prototype, 'decimate')
 markComputedMethod(AMesh.prototype, 'section')
 markComputedMethod(AMesh.prototype, 'project')
 markComputedMethod(AMesh.prototype, 'thicken')

@@ -39,3 +39,8 @@ Each demo SHALL expose labeled parameters and callable default and named geometr
 
 - **WHEN** a user selects Original, Default or Opt-in for the non-planar opening or non-manifold seam in `repair.sculpt.ts`
 - **THEN** opt-in repair fills the opening and separates the seam shells while Original and Default leave the damage, and repair counts are reported
+
+#### Scenario: Mesh resolution
+
+- **WHEN** a user refines and simplifies a closed box or an open box in `mesh-resolution.sculpt.ts`
+- **THEN** each subdivision iteration multiplies the face count by four while the part stays closed, decimation reduces toward the requested target and reports when topology stops it first, and the open box keeps its four-edge rim split into twice as many edges per iteration

@@ -60,6 +60,14 @@ export {
 	type SolidFacetEdge,
 } from './solid-fillet-chamfer'
 export { shellMesh } from './shell'
+export {
+	decimateMesh,
+	decimateMeshDetailed,
+	subdivideMesh,
+	type MeshDecimationOptions,
+	type MeshDecimationResult,
+	type MeshSubdivisionOptions,
+} from './mesh-subdivision-decimation'
 export { projectMesh, thickenMesh } from './mesh-projection-thickening'
 export { loftSolidBase, type LoftSection, type LoftSolidOptions } from './solid-loft'
 

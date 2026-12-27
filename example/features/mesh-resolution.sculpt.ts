@@ -1,0 +1,88 @@
+import {
+	type AMesh,
+	type Integer,
+	MeshBase,
+	type Vector3,
+	box,
+	decimateMeshDetailed,
+	subdivideMesh,
+	v3,
+} from 'tsculpt'
+
+// A closed 20 × 12 × 8 mm box (12 triangles) is the shared part.
+async function closedBox(): Promise<MeshBase> {
+	return await box({ radius: v3(10, 6, 4) }).compute()
+}
+
+// Drop the top face so the four rim edges form one boundary loop.
+async function openBoxSource(): Promise<MeshBase> {
+	const closed = await closedBox()
+	const faces = closed.faces.filter((face) => !face.every((i) => closed.vectors[i].z > 0))
+	return new MeshBase(faces, closed.vectors)
+}
+
+function refine(source: MeshBase, iterations: number) {
+	const refined = subdivideMesh(source, iterations)
+	console.warn(
+		`subdivide: ${source.faces.length} -> ${refined.faces.length} triangles (${iterations} iteration(s))`
+	)
+	return refined
+}
+
+function simplify(source: MeshBase, target: number) {
+	const result = decimateMeshDetailed(source, target)
+	console.warn(
+		`decimate: ${result.sourceTriangles} -> ${result.achievedTriangles} triangles` +
+			` (target ${result.targetTriangles}, stopped: ${result.stoppedReason}, collapses: ${result.collapses})`
+	)
+	return result.mesh
+}
+
+// Concatenate disjoint copies so the layout keeps every face and boundary.
+function combine(...meshes: AMesh[]): MeshBase {
+	const faces: [number, number, number][] = []
+	const vectors: Vector3[] = []
+	for (const mesh of meshes) {
+		const offset = vectors.length
+		vectors.push(...mesh.vectors)
+		for (const face of mesh.faces)
+			faces.push([face[0] + offset, face[1] + offset, face[2] + offset])
+	}
+	return new MeshBase(faces, vectors)
+}
+
+// Left to right: original, Loop-refined and simplified back toward the target.
+export default async function compare({
+	'Subdivide iterations': iterations = 1 as Integer<0, 2>,
+	'Target triangles': target = 24 as Integer<4, 192>,
+} = {}) {
+	const source = await closedBox()
+	const refined = refine(source, iterations)
+	const simplified = simplify(refined, target)
+	return combine(source.translate(v3(-25, 0, 0)), refined, simplified.translate(v3(25, 0, 0)))
+}
+
+// Loop refinement only: every iteration quadruples the triangle count.
+export async function refined({ 'Subdivide iterations': iterations = 1 as Integer<0, 2> } = {}) {
+	return refine(await closedBox(), iterations)
+}
+
+// Refine then simplify the closed part; the console reports the achieved count.
+export async function simplified({
+	'Subdivide iterations': iterations = 1 as Integer<0, 2>,
+	'Target triangles': target = 24 as Integer<4, 192>,
+} = {}) {
+	return simplify(refine(await closedBox(), iterations), target)
+}
+
+// The same operations on an open box keep the rim loop; decimation stops at
+// topology before the target when the boundary prevents further collapses.
+export async function openBox({
+	'Subdivide iterations': iterations = 1 as Integer<0, 2>,
+	'Target triangles': target = 24 as Integer<4, 192>,
+} = {}) {
+	const refinedOpen = refine(await openBoxSource(), iterations)
+	const simplifiedOpen = simplify(refinedOpen, target)
+	console.warn('open box rim boundary edges retained:', simplifiedOpen.analyze().boundaryEdges)
+	return simplifiedOpen
+}

@@ -1,4 +1,3 @@
-19. add-mesh-subdivision-and-decimation
 20. add-local-coordinate-frames
 21. add-planar-face-with-holes
 22. extend-solid-loft-correspondence

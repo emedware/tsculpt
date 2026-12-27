@@ -67,6 +67,25 @@ const variants = [
 	['repair', 'default', { Rise: 1 }, { Rise: 8 }],
 	['repair', 'seam', { Length: 12 }, { Length: 30 }],
 	[
+		'mesh-resolution',
+		'default',
+		{ 'Subdivide iterations': 0, 'Target triangles': 4 },
+		{ 'Subdivide iterations': 2, 'Target triangles': 192 },
+	],
+	['mesh-resolution', 'refined', { 'Subdivide iterations': 0 }, { 'Subdivide iterations': 2 }],
+	[
+		'mesh-resolution',
+		'simplified',
+		{ 'Subdivide iterations': 0, 'Target triangles': 4 },
+		{ 'Subdivide iterations': 2, 'Target triangles': 192 },
+	],
+	[
+		'mesh-resolution',
+		'openBox',
+		{ 'Subdivide iterations': 0, 'Target triangles': 4 },
+		{ 'Subdivide iterations': 2, 'Target triangles': 192 },
+	],
+	[
 		'fillet-chamfer',
 		'default',
 		{ 'Edge size': 0, 'Arc segments': 2 },
@@ -100,9 +119,12 @@ it.each(variants)('compiles %s#%s with defaults and range limits', (file, name, 
 	const [standard, low, high] = [undefined, min, max].map((params) => compile(file, name, params))
 	for (const mesh of [standard, low, high]) {
 		const stats = mesh.analyze()
-		expect(stats.boundaryEdges).toBe(name === 'openEnds' ? 8 : 0)
+		const open = name === 'openEnds' || (file === 'mesh-resolution' && name === 'openBox')
+		if (name === 'openEnds') expect(stats.boundaryEdges).toBe(8)
+		else if (open) expect(stats.boundaryEdges).toBeGreaterThan(0)
+		else expect(stats.boundaryEdges).toBe(0)
 		expect(stats.nonManifoldEdges).toBe(0)
-		if (name !== 'openEnds') expect(stats.printability).toBe('printable')
+		if (!open) expect(stats.printability).toBe('printable')
 	}
 	if (file === 'projection') {
 		for (const [mesh, height, tilt, thickness] of [
@@ -172,6 +194,48 @@ it.each(variants)('compiles %s#%s with defaults and range limits', (file, name, 
 			for (const mesh of [standard, low, high]) expect(bounds(mesh).minZ).toBeCloseTo(-15, 2)
 		}
 	}
+	if (file === 'mesh-resolution') {
+		if (name === 'default') {
+			// Three disjoint copies: original, refined and simplified face counts add up.
+			expect([low.faces.length, standard.faces.length, high.faces.length]).toEqual([28, 84, 396])
+			for (const mesh of [low, standard, high])
+				expect(bounds(mesh).maxX - bounds(mesh).minX).toBeGreaterThan(60)
+		}
+		if (name === 'refined') {
+			expect([low.faces.length, standard.faces.length, high.faces.length]).toEqual([12, 48, 192])
+			const { stderr } = compileResult(file, name)
+			expect(stderr).toContain('subdivide: 12 -> 48 triangles (1 iteration(s))')
+		}
+		if (name === 'simplified') {
+			expect([low.faces.length, standard.faces.length, high.faces.length]).toEqual([4, 24, 192])
+			const { stderr } = compileResult(file, name)
+			expect(stderr).toContain(
+				'decimate: 48 -> 24 triangles (target 24, stopped: target, collapses: 12)'
+			)
+		}
+		if (name === 'openBox') {
+			for (const [mesh, achieved, boundary] of [
+				[low, 4, 4],
+				[standard, 24, 8],
+				[high, 160, 16],
+			] as const) {
+				expect(mesh.faces).toHaveLength(achieved)
+				expect(mesh.analyze().boundaryEdges).toBe(boundary)
+				expect(mesh.analyze().isConsistentOrientation).toBe(true)
+			}
+			// A low target stops at topology with the rim loop still retained.
+			const { mesh, stderr } = compileResult(file, name, {
+				'Subdivide iterations': 1,
+				'Target triangles': 4,
+			})
+			expect(mesh.faces).toHaveLength(8)
+			expect(mesh.analyze().boundaryEdges).toBe(8)
+			expect(stderr).toContain(
+				'decimate: 40 -> 8 triangles (target 4, stopped: topology, collapses: 16)'
+			)
+			expect(stderr).toContain('open box rim boundary edges retained: 8')
+		}
+	}
 	if (file === 'fillet-chamfer') {
 		if (name === 'narrow') {
 			const clamped = compile(file, name, { Bevel: 2 })
@@ -225,6 +289,32 @@ it.each(variants)('compiles %s#%s with defaults and range limits', (file, name, 
 			expect(bounds(standard).minX).toBeCloseTo((bounds(left).minX + bounds(right).minX) / 2, 2)
 		}
 	}
+})
+
+it('reports invalid mesh-resolution controls separately', () => {
+	const output = join(dir, 'invalid-mesh-resolution.stl')
+	const compileWith = (params: Record<string, unknown>) =>
+		spawnSync(
+			process.execPath,
+			[
+				'bin/tsculpt.cjs',
+				'compile',
+				'example/features/mesh-resolution.sculpt.ts',
+				'--params',
+				JSON.stringify(params),
+				'-o',
+				output,
+			],
+			{ encoding: 'utf8' }
+		)
+	const iterations = compileWith({ 'Subdivide iterations': -1 })
+	expect(iterations.status).not.toBe(0)
+	expect(iterations.stderr).toContain(
+		'subdivide iterations must be a non-negative integer (got -1)'
+	)
+	const target = compileWith({ 'Target triangles': 0 })
+	expect(target.status).not.toBe(0)
+	expect(target.stderr).toContain('decimate targetTriangles must be a positive integer (got 0)')
 })
 
 it('preserves both B counters and the O counter before extrusion', async () => {

@@ -19,7 +19,6 @@ The [feature demo specification](specs/feature-demos/spec.md) records shipped fe
 
 | Demo artifact | OpenSpec change | What to demonstrate and verify |
 |---|---|---|
-| `features/mesh-resolution.sculpt.ts` | `add-mesh-subdivision-and-decimation` | Refine and simplify the same part. Compare face counts and retained boundaries. |
 | `features/frames.sculpt.ts` | `add-local-coordinate-frames` | Place and mirror brackets in nested frames. Check inverse placement and outward winding. |
 | `features/perforated-panel.sculpt.ts` | `add-planar-face-with-holes` | Cut disjoint openings into an inclined concave face and preserve all boundary segments. |
 | `features/loft.sculpt.ts` | `extend-solid-loft-correspondence` | Transition a square into a tilted circle with seam anchors and maintain two identified bores through a reducer. |

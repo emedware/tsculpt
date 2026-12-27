@@ -7,6 +7,7 @@ for (const [file, control, variant, variantControl] of [
 	['text', 'Depth', 'letterB', 'Depth'],
 	['projection', 'Thickness', 'bracket', 'Height'],
 	['repair', 'Rise', 'seam', 'Length'],
+	['mesh-resolution', 'Subdivide iterations', 'openBox', 'Target triangles'],
 ]) {
 	test(`features/${file} supports edits and export switching`, async ({ page }) => {
 		const external: string[] = []
@@ -35,18 +36,23 @@ for (const [file, control, variant, variantControl] of [
 			expect(vertices - faces / 2).toBe(-2)
 		}
 		const before = await metric.innerText()
-		const slider = (name: string) =>
-			page
-				.locator('.parameter')
-				.filter({
-					has: page.getByText(name, { exact: true }),
-				})
-				.getByRole('slider')
-		await slider(control).press('End')
+		const parameter = (name: string) =>
+			page.locator('.parameter').filter({
+				has: page.getByText(name, { exact: true }),
+			})
+		const slider = (name: string) => parameter(name).getByRole('slider')
+		const spinbutton = (name: string) => parameter(name).getByRole('spinbutton')
+		if (file === 'mesh-resolution') {
+			await spinbutton(control).fill('2')
+			await spinbutton(control).press('Enter')
+		} else {
+			await slider(control).press('End')
+		}
 		await expect(metric).not.toHaveText(before)
 		const dimensions = await stat('dimensions').innerText()
 		await page.goto(`/module/features/${file}#${variant}`)
-		await expect(slider(variantControl)).toBeVisible()
+		if (file === 'mesh-resolution') await expect(spinbutton(variantControl)).toBeVisible()
+		else await expect(slider(variantControl)).toBeVisible()
 		if (file === 'loft') await expect(stat('holes (boundary edges)')).toHaveText('8')
 		else await expect(stat('dimensions')).not.toHaveText(dimensions)
 		await expect(page.locator('canvas')).toBeVisible()
@@ -55,6 +61,11 @@ for (const [file, control, variant, variantControl] of [
 			await page.locator('.union-group').getByRole('combobox').click()
 			await page.getByRole('option', { name: 'Default', exact: true }).click()
 			await expect(stat('non-manifold edges')).toHaveText('1')
+		}
+		if (file === 'mesh-resolution') {
+			await expect(stat('watertight')).toContainText('No')
+			// The two-iteration edit above is retained, doubling the four-edge rim.
+			await expect(stat('holes (boundary edges)')).toHaveText('16')
 		}
 		if (file === 'text') expect(external).toEqual([])
 	})
