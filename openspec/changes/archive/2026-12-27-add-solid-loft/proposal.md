@@ -23,4 +23,4 @@ None.
 
 ## Impact
 
-New core module plus public exports (`src/core/index.ts`, `src/core/public.ts`), tests, and docs (`docs/missing.md` and `docs/geometry-model.md`). Uses existing 2D cap triangulation and mesh construction; no new dependency and no Boolean backend change.
+New core module plus public exports (`src/core/index.ts`, `src/core/public.ts`), tests, and docs (`openspec/missing.md` and `press/docs/geometry-model.md`). Uses existing 2D cap triangulation and mesh construction; no new dependency and no Boolean backend change.

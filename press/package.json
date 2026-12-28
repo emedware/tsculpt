@@ -1,0 +1,32 @@
+{
+	"name": "tsculpt-press",
+	"private": true,
+	"type": "module",
+	"version": "0.1.0",
+	"description": "tsculpt documentation site (https://tsculpt.emedware.dev)",
+	"scripts": {
+		"predev": "node --import tsx scripts/build-demos.mjs",
+		"prebuild": "node --import tsx scripts/build-demos.mjs",
+		"dev": "vitepress dev --port 5673",
+		"build": "vitepress build",
+		"preview": "vitepress preview --port 5673",
+		"build-demos": "node --import tsx scripts/build-demos.mjs",
+		"check:docs": "node scripts/check-docs.mjs",
+		"test:check-docs": "node scripts/test-check-docs.mjs",
+		"test:snippets": "node --import tsx scripts/test-snippets.mjs",
+		"check:demos": "node --import tsx scripts/check-demos.mjs",
+		"test:declaration": "node --import tsx scripts/test-declaration.mjs",
+		"typecheck": "vue-tsc -p tsconfig.json --noEmit --composite false --incremental false"
+	},
+	"devDependencies": {
+		"esbuild": "^0.28.2",
+		"ts-morph": "^29.1.0",
+		"tsx": "^4.7.1",
+		"typescript": "^5.2.2",
+		"vitepress": "2.0.0-alpha.21",
+		"vue-tsc": "^3.4.5"
+	},
+	"dependencies": {
+		"three": "^0.177.0"
+	}
+}

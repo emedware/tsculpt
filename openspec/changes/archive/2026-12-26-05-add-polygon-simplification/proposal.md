@@ -2,7 +2,7 @@
 
 ## Why
 
-Discretized curves, traced outlines and boolean results carry redundant vertices; Douglas–Peucker simplification reduces vertex counts while bounding the geometric error. `docs/missing.md` lists polygon simplification as a medium-priority gap. Quick-win order 5 of 10.
+Discretized curves, traced outlines and boolean results carry redundant vertices; Douglas–Peucker simplification reduces vertex counts while bounding the geometric error. `openspec/missing.md` lists polygon simplification as a medium-priority gap. Quick-win order 5 of 10.
 
 ## What Changes
 

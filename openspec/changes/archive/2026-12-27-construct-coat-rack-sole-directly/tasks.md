@@ -3,7 +3,7 @@
 ## 1. Reference
 
 - [x] 1.1 Preserve the original pointed hub in test support. Verify the existing ts-csg regression still runs a real subtraction and record reference geometry for defaults and range corners.
-- [x] 1.2 Add the direct workload to the runner and document fixture labels in docs/benchmarks.md. Verify cold process isolation and per-fixture backend checks with npm run benchmark after step 2.1.
+- [x] 1.2 Add the direct workload to the runner and document fixture labels in press/docs/benchmarks.md. Verify cold process isolation and per-fixture backend checks with npm run benchmark after step 2.1.
 
 ## 2. Direct sole
 

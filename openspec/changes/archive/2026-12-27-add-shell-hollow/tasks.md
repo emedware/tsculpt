@@ -14,7 +14,7 @@
 
 ## 3. Documentation and integration checks
 
-- [x] 3.1 Update `docs/missing.md` (replace the Shell / Hollow entry with the implemented behavior and limits) and `docs/geometry-model.md` (list `shell` among mesh operations and note facet-wise curved walls); verify the documented example matches a test.
+- [x] 3.1 Update `openspec/missing.md` (replace the Shell / Hollow entry with the implemented behavior and limits) and `press/docs/geometry-model.md` (list `shell` among mesh operations and note facet-wise curved walls); verify the documented example matches a test.
 - [x] 3.2 Run `npm test`, `npm run check:type` and `npm run test:integration`; verify all pass.
 
 ## Workflow follow-up

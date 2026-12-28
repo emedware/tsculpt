@@ -1,4 +1,4 @@
-import { type Page, expect, test } from '@playwright/test'
+import { type Locator, type Page, expect, test } from '@playwright/test'
 
 /**
  * Parameter slider commit regression.
@@ -118,6 +118,176 @@ test('surface tolerance steps by decade and ends at Off', async ({ page }) => {
 	await expect(input).toHaveValue('0.025')
 	await slider.press('End')
 	await expect(input).toHaveValue('')
+})
+
+const typeIntoField = async (input: Locator, text: string) => {
+	await input.click()
+	await input.press('ControlOrMeta+A')
+	if (text) await input.pressSequentially(text)
+	else await input.press('Backspace')
+}
+
+test('decimal field invalid edits restore the last valid value on blur', async ({ page }) => {
+	await page.goto('/module/coat-rack')
+	await page.waitForSelector('canvas', { timeout: 30_000 })
+	const table = page.locator('.statistics-table')
+	if (!(await table.isVisible())) await page.getByText('Status', { exact: true }).click()
+	const control = socketDepthControl(page)
+	const input = control.locator('input[type="text"], input:not([type])').first()
+	await expect(input).toHaveValue('25')
+	const before = await readDimensions(page)
+
+	// Out-of-range edit typed key-by-key is withheld (not clamped-committed
+	// to 30, as PrimeVue would on blur) and restored.
+	await typeIntoField(input, '999')
+	await input.press('Tab')
+	await expect(input).toHaveValue('25')
+	await expect(control.getByRole('alert')).toBeVisible()
+	expect(await readDimensions(page)).toBe(before)
+
+	// Blank edit blurs back to the last valid value, not silently kept.
+	await typeIntoField(input, '')
+	await input.press('Tab')
+	await expect(input).toHaveValue('25')
+	expect(await readDimensions(page)).toBe(before)
+
+	// A valid fractional edit typed key-by-key still commits, and clears
+	// the invalid state (the field must not stay locked).
+	await typeIntoField(input, '22.5')
+	await input.press('Enter')
+	await expect(input).toHaveValue('22.5')
+	await expect.poll(() => readDimensions(page), { timeout: 15_000 }).not.toBe(before)
+})
+
+test('integer field rejects fractional and out-of-range edits and restores on blur', async ({
+	page,
+}) => {
+	await page.goto('/module/preview-fixture')
+	await page.waitForSelector('canvas', { timeout: 30_000 }).catch(() => null)
+	const control = parameterControl(page, 'Mode')
+	const input = control.locator('input').first()
+	await expect(input).toHaveValue('0')
+
+	await input.click()
+	await input.press('ControlOrMeta+A')
+	await input.pressSequentially('2.5')
+	await input.press('Tab')
+	await expect(input).toHaveValue('0')
+	await expect(control.getByRole('alert')).toBeVisible()
+
+	await input.click()
+	await input.press('ControlOrMeta+A')
+	await input.pressSequentially('99')
+	await input.press('Tab')
+	await expect(input).toHaveValue('0')
+
+	await input.click()
+	await input.press('ControlOrMeta+A')
+	await input.pressSequentially('2')
+	await input.press('Enter')
+	await expect(input).toHaveValue('2')
+})
+
+test('decimal field keeps a below-min draft, clear-retype and commits only on Enter', async ({
+	page,
+}) => {
+	await page.goto('/module/coat-rack')
+	await page.waitForSelector('canvas', { timeout: 30_000 })
+	const table = page.locator('.statistics-table')
+	if (!(await table.isVisible())) await page.getByText('Status', { exact: true }).click()
+	await expect(table).toBeVisible()
+	const control = socketDepthControl(page)
+	const input = control.locator('input[type="text"]').first()
+	const resetModel = page.getByLabel('Reset model parameters to defaults', { exact: true })
+	await expect(input).toHaveValue('25')
+	const before = await readDimensions(page)
+	await expect(resetModel).toBeDisabled()
+
+	// Typing 28: the first digit 2 is below min 20 and must remain in the
+	// draft, not snap/re-render the field before the 8 is appended.
+	await input.click()
+	await input.press('ControlOrMeta+A')
+	await input.press('2')
+	await expect(input).toHaveValue('2')
+	await input.press('8')
+	await expect(input).toHaveValue('28')
+	// No preview/commit emission for the valid full edit until Enter.
+	await page.waitForTimeout(300)
+	await expect(resetModel).toBeDisabled()
+	expect(await readDimensions(page)).toBe(before)
+	await input.press('Enter')
+	await expect(input).toHaveValue('28')
+	await expect.poll(() => readDimensions(page), { timeout: 15_000 }).not.toBe(before)
+	await expect(resetModel).toBeEnabled()
+
+	// Clearing with Backspace keeps the draft empty; following digits append
+	// to the new text rather than the previous model value.
+	const afterFirst = await readDimensions(page)
+	await input.click()
+	await input.press('ControlOrMeta+A')
+	await input.press('Backspace')
+	await expect(input).toHaveValue('')
+	await input.press('2')
+	await expect(input).toHaveValue('2')
+	await input.press('1')
+	await expect(input).toHaveValue('21')
+	await input.press('Enter')
+	await expect(input).toHaveValue('21')
+	await expect.poll(() => readDimensions(page), { timeout: 15_000 }).not.toBe(afterFirst)
+})
+
+test('integer field keeps a below-min draft and rejects fractional high-max edits', async ({
+	page,
+}) => {
+	await page.goto('/module/features/mesh-resolution')
+	await page.waitForSelector('canvas', { timeout: 30_000 })
+	const control = parameterControl(page, 'Target triangles')
+	const input = control.getByRole('spinbutton')
+	const resetModel = page.getByLabel('Reset model parameters to defaults', { exact: true })
+	await expect(input).toHaveValue('24')
+	await expect(resetModel).toBeDisabled()
+
+	// Typing 12: the first digit 1 is below min 4 and stays in the draft.
+	await input.click()
+	await input.press('ControlOrMeta+A')
+	await input.press('1')
+	await expect(input).toHaveValue('1')
+	await input.press('2')
+	await expect(input).toHaveValue('12')
+	await page.waitForTimeout(300)
+	await expect(resetModel).toBeDisabled()
+	await input.press('Enter')
+	await expect(input).toHaveValue('12')
+	await expect(resetModel).toBeEnabled()
+
+	// Back to the default 24; the spin button commits a whole step, then a
+	// fractional 2.5 must not lose the dot and become the admissible integer
+	// 25 (max is 192, so 25 is in range).
+	await resetModel.click()
+	await expect(input).toHaveValue('24')
+	await expect(resetModel).toBeDisabled()
+	await control.locator('.numeric-button').first().click()
+	await expect(input).toHaveValue('25')
+	await expect(resetModel).toBeEnabled()
+	await resetModel.click()
+	await expect(input).toHaveValue('24')
+	await expect(resetModel).toBeDisabled()
+	await input.click()
+	await input.press('ControlOrMeta+A')
+	await input.pressSequentially('2.5')
+	await expect(input).toHaveValue('2.5')
+	await input.press('Tab')
+	await expect(input).toHaveValue('24')
+	await expect(control.getByRole('alert')).toBeVisible()
+	await expect(resetModel).toBeDisabled()
+
+	// A valid whole edit commits on Enter and clears the message.
+	await input.click()
+	await input.press('ControlOrMeta+A')
+	await input.pressSequentially('25')
+	await input.press('Enter')
+	await expect(input).toHaveValue('25')
+	await expect(control.getByRole('alert')).toHaveCount(0)
 })
 
 for (const [label, first, second] of [

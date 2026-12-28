@@ -13,4 +13,4 @@
 ## 3. Computed facade and integration
 
 - [x] 3.1 Register both methods with `markComputedMethod(..., { returns: 'value' })` and verify computed facade tests resolve normal arrays.
-- [x] 3.2 Update `docs/missing.md` (mark normal computation as done) and run `npm test` and `npm run check:type`.
+- [x] 3.2 Update `openspec/missing.md` (mark normal computation as done) and run `npm test` and `npm run check:type`.

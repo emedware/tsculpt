@@ -5,7 +5,7 @@
 - [ ] 1.1 Confirm prerequisites (add-surface-sewing) and add a failing test in which four noncoplanar curves bound a transition with one smooth neighbor.
 - [ ] 1.2 Use ruled interpolation for paired chains and transfinite interpolation for boundary networks. Constrain the first interior samples using neighboring tangent data.
 - [ ] 1.3 Lock shared samples during refinement and check boundary position and tangent angle against caller tolerances.
-- [ ] 1.4 Compare a parameter edit against direct mesh construction at equal sampling using docs/benchmarks.md. Verify boundary incidence, winding and expected dimensions before timing.
+- [ ] 1.4 Compare a parameter edit against direct mesh construction at equal sampling using press/docs/benchmarks.md. Verify boundary incidence, winding and expected dimensions before timing.
 
 ## 2. Verification
 
@@ -16,7 +16,7 @@
 
 ## 3. Delivery
 
-- [ ] 3.1 Document defaults, failure behavior and a runnable example for generic surface patches. Update docs/missing.md.
+- [ ] 3.1 Document defaults, failure behavior and a runnable example for generic surface patches. Update openspec/missing.md.
 - [ ] 3.2 Run npm run check:type, npm test and npm run test:integration. Exercise the public workflow in src/core public and computed geometry APIs and record results.
 
 ## 4. Demo

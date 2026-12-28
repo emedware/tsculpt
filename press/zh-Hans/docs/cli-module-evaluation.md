@@ -1,0 +1,35 @@
+---
+translationPending: true
+title: CLI 模块求值
+---
+
+# CLI 模块求值
+
+CLI 为每次编译独立评估 sculpt 模块的方式。
+
+## 使用说明
+
+### Reliable CLI module evaluation
+
+The CLI evaluates each sculpt through its own exclusively-created
+temporary module file placed beside the source (e.g.
+`model.sculpt.ts.<uuid>.temp.mjs`), imported once via a `pathToFileURL`
+URL, and removes only that file afterward — on success and on failure.
+It does not reuse a predictable shared temp filename, does not overwrite
+or delete a preexisting file (including one at the legacy
+`<sculpt>.temp.mjs` path), and leaves no temp file behind.
+
+When users compile a sculpt, edit the sculpt file, and compile it again in the same process, the second compilation evaluates the edited source, not a cached module from the first compilation.
+
+When users compile the same source concurrently, each compilation evaluates the source as its own module (a distinct module URL per compilation) and produces its own output; each compilation removes only its own temporary file, leaving no temp files behind.
+
+When a file already exists at `<sculpt>.temp.mjs` and users compile that sculpt, compilation succeeds without overwriting or deleting that preexisting file.
+
+When a sculpt imports a relative module (e.g. `./parts/helper.ts`), the import resolves exactly as it would from the sculpt file itself, because the temp module sits beside the source.
+
+When evaluating a sculpt throws (e.g. the scene function throws), the compilation fails with that error and its own temporary file is removed.
+
+When the sculpt path contains characters such as spaces or `#` and users compile it through the packaged CLI, compilation succeeds and produces the sculpt's output, because the temp module is imported via a `pathToFileURL` URL that percent-encodes those characters.
+
+When users edit a module that the sculpt imports relatively and recompile in the same process, the recompilation may reuse the cached relative-import module; the no-stale-cache guarantee covers the sculpt entry file itself. CLI invocations are one process per compile, so this does not affect the packaged CLI contract.
+

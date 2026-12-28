@@ -2,7 +2,7 @@
 
 ## Why
 
-Polygon corners are always sharp; rounding (fillet) or beveling (chamfer) corners is the 2D subset of the most-requested CAD operation and unblocks rounded outlines and printable corners. `docs/missing.md` lists polygon fillet/chamfer as a medium-priority gap. Quick-win order 8 of 10. 3D fillet/chamfer remains a separate, larger change.
+Polygon corners are always sharp; rounding (fillet) or beveling (chamfer) corners is the 2D subset of the most-requested CAD operation and unblocks rounded outlines and printable corners. `openspec/missing.md` lists polygon fillet/chamfer as a medium-priority gap. Quick-win order 8 of 10. 3D fillet/chamfer remains a separate, larger change.
 
 ## What Changes
 

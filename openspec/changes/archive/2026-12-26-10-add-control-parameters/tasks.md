@@ -13,4 +13,4 @@
 ## 3. Integration
 
 - [x] 3.1 Verify the parameters panel exposes the new control through `globalsConfig` (type/default compatible with `Parameter.vue`).
-- [x] 3.2 Update `docs/missing.md` (mark `maxEdgeLength` delivered; document deferred `tolerance`/`angleTolerance`/`minEdgeLength`) and run `npm test` and `npm run check:type`.
+- [x] 3.2 Update `openspec/missing.md` (mark `maxEdgeLength` delivered; document deferred `tolerance`/`angleTolerance`/`minEdgeLength`) and run `npm test` and `npm run check:type`.

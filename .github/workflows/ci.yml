@@ -37,3 +37,36 @@ jobs:
       - run: npm run test:init
       - run: npm run test:skills
       - run: npm run test:cli-packaged
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: press/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - run: cargo install wasm-pack --locked
+      - run: npm ci
+      - run: npm ci --prefix press
+      # WASM artifacts are required by the demo build and checks.
+      - name: Build WASM artifacts
+        run: |
+          npm run build:wasm
+          npm run build:wasm:math
+          npm run build:wasm:csg
+      - run: npx biome format --config-path=press/biome.json press/demos
+      - run: npm --prefix press run build-demos
+      - run: npm --prefix press run typecheck
+      - run: npm --prefix press run check:docs
+      - run: npm --prefix press run test:check-docs
+      - run: npm --prefix press run test:snippets
+      - run: npm --prefix press run check:demos
+      - run: npm --prefix press run test:declaration
+      - run: npm --prefix press run build
+      - run: npm pack --dry-run --json --ignore-scripts | grep -q 'press/docs/dsl.md'
+      - run: npx playwright install --with-deps chromium
+      - run: npx playwright test --config=e2e/press.playwright.config.ts

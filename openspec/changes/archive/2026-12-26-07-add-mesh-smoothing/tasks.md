@@ -12,4 +12,4 @@
 ## 3. Computed facade and integration
 
 - [x] 3.1 Register `smooth` with `markComputedMethod` and verify the computed facade test resolves a smoothed mesh.
-- [x] 3.2 Update `docs/missing.md` (mark mesh smoothing as done; note Taubin out of scope) and run `npm test` and `npm run check:type`.
+- [x] 3.2 Update `openspec/missing.md` (mark mesh smoothing as done; note Taubin out of scope) and run `npm test` and `npm run check:type`.

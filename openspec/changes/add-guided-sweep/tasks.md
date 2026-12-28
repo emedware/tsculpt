@@ -5,7 +5,7 @@
 - [ ] 1.1 Confirm prerequisites (add-local-coordinate-frames) and add a failing test in which a tapered rectangular sweep crosses an inflection and follows a guide.
 - [ ] 1.2 Transport an orthogonal frame by minimal rotation along sampled arc length. Interpolate profile stations and twist, then correct closed-loop residual rotation.
 - [ ] 1.3 Project guide offsets onto normal planes and align the designated profile anchor. Validate stations and self-intersections.
-- [ ] 1.4 Compare a parameter edit against direct mesh construction at equal sampling using docs/benchmarks.md. Verify boundary incidence, winding and expected dimensions before timing.
+- [ ] 1.4 Compare a parameter edit against direct mesh construction at equal sampling using press/docs/benchmarks.md. Verify boundary incidence, winding and expected dimensions before timing.
 
 ## 2. Verification
 
@@ -16,7 +16,7 @@
 
 ## 3. Delivery
 
-- [ ] 3.1 Document defaults, failure behavior and a runnable example for advanced sweep. Update docs/missing.md.
+- [ ] 3.1 Document defaults, failure behavior and a runnable example for advanced sweep. Update openspec/missing.md.
 - [ ] 3.2 Run npm run check:type, npm test and npm run test:integration. Exercise the public workflow in src/core public and computed geometry APIs and record results.
 
 ## 4. Demo

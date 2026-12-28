@@ -5,7 +5,7 @@
 - [ ] 1.1 Confirm prerequisites (add-local-coordinate-frames) and add a failing test in which a closed bar is twisted 90 degrees over its height.
 - [ ] 1.2 Map shared vertices once in a chosen frame over a bounded axial interval. Support bend radius, twist angle and a user point map.
 - [ ] 1.3 Refine long edges before bending and carry endpoint frames outside the active interval. Check orientation and collisions.
-- [ ] 1.4 Compare a parameter edit against direct mesh construction at equal sampling using docs/benchmarks.md. Verify boundary incidence, winding and expected dimensions before timing.
+- [ ] 1.4 Compare a parameter edit against direct mesh construction at equal sampling using press/docs/benchmarks.md. Verify boundary incidence, winding and expected dimensions before timing.
 
 ## 2. Verification
 
@@ -16,7 +16,7 @@
 
 ## 3. Delivery
 
-- [ ] 3.1 Document defaults, failure behavior and a runnable example for bend, twist and deformation. Update docs/missing.md.
+- [ ] 3.1 Document defaults, failure behavior and a runnable example for bend, twist and deformation. Update openspec/missing.md.
 - [ ] 3.2 Run npm run check:type, npm test and npm run test:integration. Exercise the public workflow in src/core public and computed geometry APIs and record results.
 
 ## 4. Demo

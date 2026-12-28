@@ -15,7 +15,7 @@
 
 ## 3. Delivery
 
-- [ ] 3.1 Document defaults, failure behavior and a runnable example for portable parameter documents. Update docs/missing.md.
+- [ ] 3.1 Document defaults, failure behavior and a runnable example for portable parameter documents. Update openspec/missing.md.
 - [ ] 3.2 Run npm run check:type, npm test and npm run test:integration. Exercise the public workflow in src/cli/commands/compile.ts, src/cli/compiler.ts and viewer load/save and record results.
 
 ## 4. Demo

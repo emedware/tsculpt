@@ -5,7 +5,7 @@
 - [ ] 1.1 Confirm prerequisites (add-persistent-selection) and add a failing test in which a profile ends 2 mm short of an inclined plate that moves.
 - [ ] 1.2 Intersect directed profile samples with a selected face or the nearest positive hit using a spatial index. Refine at target triangle boundaries.
 - [ ] 1.3 Apply signed distance along the extrusion direction and clip the cap to target facets. Validate full footprint coverage.
-- [ ] 1.4 Compare a parameter edit against direct mesh construction at equal sampling using docs/benchmarks.md. Verify boundary incidence, winding and expected dimensions before timing.
+- [ ] 1.4 Compare a parameter edit against direct mesh construction at equal sampling using press/docs/benchmarks.md. Verify boundary incidence, winding and expected dimensions before timing.
 
 ## 2. Verification
 
@@ -16,7 +16,7 @@
 
 ## 3. Delivery
 
-- [ ] 3.1 Document defaults, failure behavior and a runnable example for extrude to face / until intersection. Update docs/missing.md.
+- [ ] 3.1 Document defaults, failure behavior and a runnable example for extrude to face / until intersection. Update openspec/missing.md.
 - [ ] 3.2 Run npm run check:type, npm test and npm run test:integration. Exercise the public workflow in src/core public and computed geometry APIs and record results.
 
 ## 4. Demo

@@ -15,7 +15,7 @@
 
 ## 3. Delivery
 
-- [ ] 3.1 Document defaults, failure behavior and a runnable example for relevant controls and isolated updates. Update docs/missing.md.
+- [ ] 3.1 Document defaults, failure behavior and a runnable example for relevant controls and isolated updates. Update openspec/missing.md.
 - [ ] 3.2 Run npm run check:type, npm test and npm run test:integration. Exercise the public workflow in src/client/components/Parameters.vue, src/core/computed/base.ts and worker evaluation and record results.
 
 ## 4. Demo

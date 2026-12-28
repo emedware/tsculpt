@@ -9,7 +9,7 @@
 - Add three global generation controls with default `0` (disabled): `tolerance` (chordal deviation bound), `angleTolerance` (maximum angle between adjacent facets, radians) and `minEdgeLength` (minimum sampled edge length).
 - Introduce one shared tessellation rule so curves, curved 2D shapes, curved 3D primitives, fillet arcs and rotation/twist extrusion sampling resolve segment counts from the active controls: the largest requirement (existing grain estimate, `tolerance`, `angleTolerance`) capped by `minEdgeLength` without dropping below each constructor's structural minimum. Explicit per-constructor `segments` keeps overriding everything.
 - Expose the three controls through `globalsConfig` so the parameters panel renders them, and make `withGlobals` handle them like `maxEdgeLength`.
-- Document the controls and their limits in `docs/missing.md` and `docs/geometry-model.md`, replacing the deferred entries.
+- Document the controls and their limits in `openspec/missing.md` and `press/docs/geometry-model.md`, replacing the deferred entries.
 
 ## Capabilities
 

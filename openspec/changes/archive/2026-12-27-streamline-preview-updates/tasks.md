@@ -2,7 +2,7 @@
 
 ## 1. Dispatch
 
-- [x] 1.1 Record Chromium baselines for startup, single edits and bursts in docs/benchmarks.md. Verify traces distinguish queue, worker, cog and first updated frame.
+- [x] 1.1 Record Chromium baselines for startup, single edits and bursts in press/docs/benchmarks.md. Verify traces distinguish queue, worker, cog and first updated frame.
 - [x] 1.2 Gate dispatch on merged parameters. Assert one initial render with defaults, overrides and parameterless entries.
 - [x] 1.3 Coalesce queued edits per viewer. Test A/B/C dispatch, stale errors, navigation, cleanup and immediate export of C.
 

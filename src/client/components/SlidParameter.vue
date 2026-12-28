@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import { sanitizeNumericValue } from '@client/lib/numeric-parameter'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import NumericField from './NumericField.vue'
 
 interface Props {
 	modelValue: number
@@ -14,6 +16,9 @@ interface Props {
 	// Input number props
 	inputStep?: number
 	showButtons?: boolean
+	// Integer parameters: slider positions round to whole numbers and
+	// field edits must be whole, finite and in range to be emitted.
+	integer?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -70,7 +75,17 @@ const value = computed({
 })
 
 function commit() {
-	value.value = props.sliderToValue(sliderValue.value)
+	const raw = props.sliderToValue(sliderValue.value)
+	// Never emit a non-finite or out-of-range position; integer controls
+	// round continuous slider positions to whole numbers.
+	const clean = sanitizeNumericValue(raw, {
+		kind: props.integer ? 'Integer' : 'Decimal',
+		min: inputMin.value,
+		max: inputMax.value,
+	})
+	if (clean === null) return
+	sliderValue.value = props.valueToSlider(clean)
+	value.value = clean
 }
 
 // Slider `change` fires for every user-driven change (drag, track click,
@@ -105,17 +120,20 @@ const inputMax = computed(() => props.inputLimit ?? props.sliderToValue(props.ma
 			@slideend="onSlideEnd"
 			class="slider"
 		/>
-		<InputNumber
-			:model-value="offAtEnd && !value ? null : value"
-			@update:model-value="next => value = offAtEnd ? (next ?? 0) : next"
-			:placeholder="offAtEnd ? 'Off' : undefined"
-			:min="inputMin"
-			:max="inputMax"
-			:step="inputStep"
-			class="number-input"
-			:showButtons="showButtons"
-			:input-style="{ width: '8rem' }"
-		/>
+		<div class="field">
+			<NumericField
+				v-model="value"
+				:kind="integer ? 'Integer' : 'Decimal'"
+				:min="inputMin"
+				:max="inputMax"
+				:step="inputStep"
+				:off-at-end="offAtEnd"
+				:placeholder="offAtEnd ? 'Off' : undefined"
+				:show-buttons="showButtons"
+				:input-style="{ width: '8rem' }"
+				class="number-input"
+			/>
+		</div>
 	</div>
 </template>
 
@@ -130,4 +148,8 @@ const inputMax = computed(() => props.inputLimit ?? props.sliderToValue(props.ma
 
 	.number-input
 		width: 8rem
+
+	.field
+		display: flex
+		flex-direction: column
 </style>

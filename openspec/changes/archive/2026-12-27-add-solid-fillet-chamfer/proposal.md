@@ -24,4 +24,4 @@ None.
 
 ## Impact
 
-New core module for facet analysis and bevel construction, `AMesh` methods with computed-method registration, core barrel exports, tests, and docs (`docs/missing.md` Tier 1 entry, `docs/geometry-model.md`). No new dependency and no Boolean backend change.
+New core module for facet analysis and bevel construction, `AMesh` methods with computed-method registration, core barrel exports, tests, and docs (`openspec/missing.md` Tier 1 entry, `press/docs/geometry-model.md`). No new dependency and no Boolean backend change.

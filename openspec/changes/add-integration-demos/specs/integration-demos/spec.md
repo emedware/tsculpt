@@ -13,7 +13,7 @@ Each example SHALL provide an assembly preview, individually callable printable 
 #### Scenario: Coat-rack compatibility
 
 - **WHEN** `coat-rack.sculpt.ts` is evaluated at default and extreme socket depths and foot angles with rods hidden and visible
-- **THEN** hangerHub, foot, centerHooks and sideHooks retain their public entry points, respond to one Rod diameter label and match the frozen default-diameter geometry and performance criteria in docs/benchmarks.md
+- **THEN** hangerHub, foot, centerHooks and sideHooks retain their public entry points, respond to one Rod diameter label and match the frozen default-diameter geometry and performance criteria in press/docs/benchmarks.md
 
 #### Scenario: Electronics enclosure
 

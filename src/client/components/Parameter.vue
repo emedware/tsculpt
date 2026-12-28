@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import { validateNumericValue } from '@client/lib/numeric-parameter'
 import type { ParameterConfig } from '@tsculpt'
 import { defaultGlobals } from '@tsculpt/globals'
 import { computed } from 'vue'
+import NumericField from './NumericField.vue'
 import SlidParameter from './SlidParameter.vue'
 
 const props = defineProps<{
@@ -91,6 +93,7 @@ const vectorComponents = computed(() => {
 })
 
 const updateVectorComponent = (index: number, val: number) => {
+	if (!validateNumericValue(val, { kind: 'Decimal' }).ok) return
 	const newValue = [...value.value]
 	newValue[index] = val
 	value.value = newValue
@@ -178,19 +181,14 @@ const resetToDefault = () => {
 
 		<!-- Integer type -->
 		<div v-else-if="config.type === 'Integer'">
-			<InputNumber
-				:modelValue="value"
-				@update:modelValue="val => value = val"
+			<NumericField
+				v-model="value"
+				kind="Integer"
 				:min="min"
 				:max="max"
 				:step="1"
+				:show-buttons="true"
 				class="number-input"
-				:showButtons="true"
-				buttonLayout="stacked"
-				decrementButtonClass="p-button-secondary"
-				incrementButtonClass="p-button-secondary"
-				incrementButtonIcon="pi pi-plus"
-				decrementButtonIcon="pi pi-minus"
 			/>
 		</div>
 
@@ -198,7 +196,7 @@ const resetToDefault = () => {
 		<div class="vector-group" v-else-if="config.type === 'Vector2' || config.type === 'Vector3'">
 			<div v-for="(component, i) in vectorComponents" :key="component" class="vector-component">
 				<label>{{ component }}</label>
-				<InputNumber
+				<NumericField
 					:modelValue="value[i] ?? defaultValue[i]"
 					@update:modelValue="val => updateVectorComponent(i, val)"
 					:step="0.1"

@@ -1,7 +1,13 @@
 schema: spec-driven
 
 context: |
-  Geometry is mesh-native: primitives and curves are tessellated into vertices before operations, and operations consume those vertices rather than exact analytic curves. Precision is controlled up front through `generation.grain`, per-constructor `segments` and `generation.maxEdgeLength`; there is no B-rep or exact-curve representation. See docs/geometry-model.md. Do not add analytic curve or B-rep retention without an explicit design change.
+  Geometry is mesh-native: primitives and curves are tessellated into vertices before operations, and operations consume those vertices rather than exact analytic curves. Precision is controlled up front through `generation.grain`, per-constructor `segments` and `generation.maxEdgeLength`; there is no B-rep or exact-curve representation. See press/docs/geometry-model.md. Do not add analytic curve or B-rep retention without an explicit design change.
+
+operations:
+  apply:
+    guidance:
+      - "Documentation: when a change adds or modifies a capability under openspec/specs/, update or add the page(s) mapped to that capability in press/spec-map.json in the English tree (press/docs/) in the same change. Traceability is provided by the capability map (press/spec-map.json), so pages do not need a visible link back to their spec — include one only when it genuinely helps readers. Write pages as explanations, instructions and troubleshooting guidance, not copied requirements or acceptance scenarios. Update the zh-Hans counterpart (press/zh-Hans/) in the same change, or mark it with the translationPending marker set to true — press/scripts/check-docs.mjs lists pending pages and fails on unmapped capabilities or missing mapped pages."
+      - "Demos: a new or changed runnable example goes in press/demos/*.sculpt.ts, is displayed with <<< @/demos/<name>.sculpt.ts and <Demo name=\"<name>\" /> on the mapped page, is registered in spec-map.json, and passes press check:demos (defaults and declared limits) and check:docs."
 
 # Project context (optional)
 # Add only constraints that should guide OpenSpec artifacts and workflows.

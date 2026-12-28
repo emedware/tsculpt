@@ -13,4 +13,4 @@
 
 ## 3. Integration
 
-- [x] 3.1 Update `docs/missing.md` (mark Bezier/Spline curves partially done, noting NURBS remains) and run `npm test` and `npm run check:type`.
+- [x] 3.1 Update `openspec/missing.md` (mark Bezier/Spline curves partially done, noting NURBS remains) and run `npm test` and `npm run check:type`.

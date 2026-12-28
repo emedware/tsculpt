@@ -21,4 +21,4 @@ None.
 
 ## Impact
 
-Affects src/core public and computed geometry APIs. Builds on extend-solid-loft-correspondence and add-surface-patches. See [modeling and workflow backlog](../../../docs/missing.md) for examples.
+Affects src/core public and computed geometry APIs. Builds on extend-solid-loft-correspondence and add-surface-patches. See [modeling and workflow backlog](../../../openspec/missing.md) for examples.

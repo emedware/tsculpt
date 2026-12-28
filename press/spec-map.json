@@ -1,0 +1,324 @@
+{
+  "algorithm-fallback": {
+    "title": "algorithm-fallback",
+    "pages": [
+      "docs/algorithm-fallback.md"
+    ],
+    "demos": []
+  },
+  "algorithm-selection": {
+    "title": "algorithm-selection",
+    "pages": [
+      "docs/algorithm-selection.md"
+    ],
+    "demos": []
+  },
+  "axis-rotation": {
+    "title": "axis-rotation",
+    "pages": [
+      "docs/local-coordinate-frames.md"
+    ],
+    "demos": []
+  },
+  "cli-geometry-compilation": {
+    "title": "cli-geometry-compilation",
+    "pages": [
+      "docs/cli-geometry-compilation.md"
+    ],
+    "demos": []
+  },
+  "cli-module-evaluation": {
+    "title": "cli-module-evaluation",
+    "pages": [
+      "docs/cli-module-evaluation.md"
+    ],
+    "demos": []
+  },
+  "computed-facade": {
+    "title": "computed-facade",
+    "pages": [
+      "docs/computed-facade.md"
+    ],
+    "demos": []
+  },
+  "computed-runtime": {
+    "title": "computed-runtime",
+    "pages": [
+      "docs/computed-runtime.md"
+    ],
+    "demos": []
+  },
+  "configuration-loading": {
+    "title": "configuration-loading",
+    "pages": [
+      "docs/configuration-loading.md"
+    ],
+    "demos": []
+  },
+  "contour-offset": {
+    "title": "contour-offset",
+    "pages": [
+      "docs/contour-offset.md"
+    ],
+    "demos": []
+  },
+  "control-parameters": {
+    "title": "control-parameters",
+    "pages": [
+      "docs/control-parameters.md"
+    ],
+    "demos": []
+  },
+  "convex-hull": {
+    "title": "convex-hull",
+    "pages": [
+      "docs/convex-hull.md"
+    ],
+    "demos": [
+      "hull"
+    ]
+  },
+  "export-orientation": {
+    "title": "export-orientation",
+    "pages": [
+      "docs/mesh-export.md"
+    ],
+    "demos": []
+  },
+  "feature-demos": {
+    "title": "feature-demos",
+    "pages": [
+      "docs/feature-demos.md"
+    ],
+    "demos": []
+  },
+  "geometry-backend-benchmarks": {
+    "title": "geometry-backend-benchmarks",
+    "pages": [
+      "docs/geometry-backend-optimizations.md"
+    ],
+    "demos": []
+  },
+  "geometry-benchmarks": {
+    "title": "geometry-benchmarks",
+    "pages": [
+      "docs/benchmarks.md"
+    ],
+    "demos": []
+  },
+  "geometry-patterns": {
+    "title": "geometry-patterns",
+    "pages": [
+      "docs/geometry-patterns.md"
+    ],
+    "demos": [
+      "pattern"
+    ]
+  },
+  "geometry-representation": {
+    "title": "geometry-representation",
+    "pages": [
+      "docs/geometry-representation.md"
+    ],
+    "demos": []
+  },
+  "local-coordinate-frames": {
+    "title": "local-coordinate-frames",
+    "pages": [
+      "docs/local-coordinate-frames.md"
+    ],
+    "demos": []
+  },
+  "mesh-decimation": {
+    "title": "mesh-decimation",
+    "pages": [
+      "docs/mesh-decimation.md"
+    ],
+    "demos": []
+  },
+  "mesh-export": {
+    "title": "mesh-export",
+    "pages": [
+      "docs/mesh-export.md"
+    ],
+    "demos": []
+  },
+  "mesh-normals": {
+    "title": "mesh-normals",
+    "pages": [
+      "docs/mesh-normals.md"
+    ],
+    "demos": []
+  },
+  "mesh-preview": {
+    "title": "mesh-preview",
+    "pages": [
+      "docs/mesh-preview.md"
+    ],
+    "demos": []
+  },
+  "mesh-projection": {
+    "title": "mesh-projection",
+    "pages": [
+      "docs/mesh-projection.md"
+    ],
+    "demos": [
+      "projection-plate"
+    ]
+  },
+  "mesh-repair": {
+    "title": "mesh-repair",
+    "pages": [
+      "docs/mesh-repair.md"
+    ],
+    "demos": []
+  },
+  "mesh-section": {
+    "title": "mesh-section",
+    "pages": [
+      "docs/mesh-section.md"
+    ],
+    "demos": []
+  },
+  "mesh-smoothing": {
+    "title": "mesh-smoothing",
+    "pages": [
+      "docs/mesh-smoothing.md"
+    ],
+    "demos": []
+  },
+  "mesh-subdivision": {
+    "title": "mesh-subdivision",
+    "pages": [
+      "docs/mesh-subdivision.md"
+    ],
+    "demos": []
+  },
+  "mesh-thickening": {
+    "title": "mesh-thickening",
+    "pages": [
+      "docs/mesh-projection.md"
+    ],
+    "demos": []
+  },
+  "mesh-validation": {
+    "title": "mesh-validation",
+    "pages": [
+      "docs/mesh-validation.md"
+    ],
+    "demos": []
+  },
+  "mirror": {
+    "title": "mirror",
+    "pages": [
+      "docs/mirror.md"
+    ],
+    "demos": []
+  },
+  "parameter-controls": {
+    "title": "parameter-controls",
+    "pages": [
+      "docs/parameter-controls.md"
+    ],
+    "demos": []
+  },
+  "parametric-curves": {
+    "title": "parametric-curves",
+    "pages": [
+      "docs/parametric-curves.md"
+    ],
+    "demos": [
+      "bezier-plate"
+    ]
+  },
+  "planar-face-with-holes": {
+    "title": "planar-face-with-holes",
+    "pages": [
+      "docs/planar-face-with-holes.md"
+    ],
+    "demos": []
+  },
+  "polygon-fillet-chamfer": {
+    "title": "polygon-fillet-chamfer",
+    "pages": [
+      "docs/polygon-fillet-chamfer.md"
+    ],
+    "demos": []
+  },
+  "polygon-simplification": {
+    "title": "polygon-simplification",
+    "pages": [
+      "docs/polygon-simplification.md"
+    ],
+    "demos": []
+  },
+  "polygon-smoothing": {
+    "title": "polygon-smoothing",
+    "pages": [
+      "docs/polygon-smoothing.md"
+    ],
+    "demos": []
+  },
+  "press-demos": {
+    "title": "press-demos",
+    "pages": [
+      "docs/contributing-docs.md"
+    ],
+    "demos": []
+  },
+  "press-documentation": {
+    "title": "press-documentation",
+    "pages": [
+      "docs/contributing-docs.md"
+    ],
+    "demos": []
+  },
+  "solid-booleans": {
+    "title": "solid-booleans",
+    "pages": [
+      "docs/solid-booleans.md"
+    ],
+    "demos": [
+      "plate"
+    ]
+  },
+  "solid-fillet-chamfer": {
+    "title": "solid-fillet-chamfer",
+    "pages": [
+      "docs/solid-fillet-chamfer.md"
+    ],
+    "demos": [
+      "edge-rounding"
+    ]
+  },
+  "solid-intersection": {
+    "title": "solid-intersection",
+    "pages": [
+      "docs/solid-booleans.md"
+    ],
+    "demos": []
+  },
+  "solid-loft": {
+    "title": "solid-loft",
+    "pages": [
+      "docs/solid-loft.md"
+    ],
+    "demos": [
+      "loft"
+    ]
+  },
+  "solid-shell": {
+    "title": "solid-shell",
+    "pages": [
+      "docs/solid-shell.md"
+    ],
+    "demos": []
+  },
+  "text-contours": {
+    "title": "text-contours",
+    "pages": [
+      "docs/text-contours.md"
+    ],
+    "demos": []
+  }
+}

@@ -10,7 +10,7 @@
 ## 2. Public API and documentation
 
 - [x] 2.1 Export `loftSolid` and `LoftSection` from the core barrel and as a lifted computed function in `src/core/public.ts`; verify a test calls it with computed contours and resolves the mesh.
-- [x] 2.2 Document the operation, correspondence rule and limits in `docs/missing.md` (replace the multi-section loft backlog entry) and `docs/geometry-model.md`; verify the documented example matches a test.
+- [x] 2.2 Document the operation, correspondence rule and limits in `openspec/missing.md` (replace the multi-section loft backlog entry) and `press/docs/geometry-model.md`; verify the documented example matches a test.
 
 ## 3. Integration checks
 

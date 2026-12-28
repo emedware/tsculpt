@@ -12,4 +12,4 @@
 ## 3. Computed facade and integration
 
 - [x] 3.1 Register the pattern methods with `markComputedMethod` and verify computed `Mesh` and `Contour` facade tests resolve to the expected geometry.
-- [x] 3.2 Update `docs/missing.md` (mark Array/Pattern as done) and run `npm test` and `npm run check:type`.
+- [x] 3.2 Update `openspec/missing.md` (mark Array/Pattern as done) and run `npm test` and `npm run check:type`.

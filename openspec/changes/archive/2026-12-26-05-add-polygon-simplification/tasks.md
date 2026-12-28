@@ -12,4 +12,4 @@
 ## 3. Computed facade and integration
 
 - [x] 3.1 Register `simplify` with `markComputedMethod` and verify computed facade tests resolve simplified geometry.
-- [x] 3.2 Update `docs/missing.md` (mark polygon simplification as done) and run `npm test` and `npm run check:type`.
+- [x] 3.2 Update `openspec/missing.md` (mark polygon simplification as done) and run `npm test` and `npm run check:type`.

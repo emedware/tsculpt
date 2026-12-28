@@ -21,7 +21,7 @@ tsculpt is **tessellation-first**: curves and curved primitives are sampled into
 - 2D booleans, offsets, triangulation, fillets and other contour operations consume the contour's polygon vertices; 3D booleans, extrusions, transforms, sections and repairs consume the mesh's triangles and vertices.
 - Precision is fixed **before** operations: results inherit operand approximation and cannot be re-tessellated without rebuilding from the source. Curved surfaces may undershoot nominal bounds; choose density for the smallest feature up front.
 - Every intermediate result is concrete vertex/mesh data, so computation nodes cache resolved geometry and reuse unchanged branches; the computed runtime re-evaluates branches whose inputs or parameters were invalidated.
-- Output serializes the tessellated geometry (STL, OBJ, AMF, X3D, SVG, DXF) with no B-rep/STEP/IGES/NURBS exchange. See the [geometry model](docs/geometry-model.md) for the full explanation and trade-offs.
+- Output serializes the tessellated geometry (STL, OBJ, AMF, X3D, DXF) with no B-rep/STEP/IGES/NURBS exchange. See the [geometry model](press/docs/geometry-model.md) for the full explanation and trade-offs.
 
 ## Installation
 Requires Node.js 22.12 or later. TSculpt supports TypeScript projects using
@@ -92,7 +92,7 @@ const direction = v2`(1, 0) @ 90°`             // approximately (0, 1)
 const drilled = mesh`2 * ${body} - ${cutter}`  // scale the body before cutting
 ```
 
-See the [DSL reference](docs/dsl.md) for all five tags, operands, operators, precedence, and a complete sculpt that combines vector, profile, and solid expressions.
+See the [DSL reference](press/docs/dsl.md) for all five tags, operands, operators, precedence, and a complete sculpt that combines vector, profile, and solid expressions.
 
 ### Configuration
 

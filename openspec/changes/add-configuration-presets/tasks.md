@@ -15,7 +15,7 @@
 
 ## 3. Delivery
 
-- [ ] 3.1 Document defaults, failure behavior and a runnable example for reusable presets and batch variants. Update docs/missing.md.
+- [ ] 3.1 Document defaults, failure behavior and a runnable example for reusable presets and batch variants. Update openspec/missing.md.
 - [ ] 3.2 Run npm run check:type, npm test and npm run test:integration. Exercise the public workflow in viewer parameter workspace and CLI compile orchestration and record results.
 
 ## 4. Demo

@@ -5,7 +5,7 @@
 - [ ] 1.1 Confirm prerequisites (extend-solid-loft-correspondence and add-surface-patches) and add a failing test in which one inlet branches to two hollow outlets.
 - [ ] 1.2 Accept explicit split, merge, hole-start and hole-stop events keyed by loop IDs between stations. Build trimmed junction patches with shared seams.
 - [ ] 1.3 Reverse inner strips and verify closed links around each junction, component connectivity and passage continuity.
-- [ ] 1.4 Compare a parameter edit against direct mesh construction at equal sampling using docs/benchmarks.md. Verify boundary incidence, winding and expected dimensions before timing.
+- [ ] 1.4 Compare a parameter edit against direct mesh construction at equal sampling using press/docs/benchmarks.md. Verify boundary incidence, winding and expected dimensions before timing.
 
 ## 2. Verification
 
@@ -16,7 +16,7 @@
 
 ## 3. Delivery
 
-- [ ] 3.1 Document defaults, failure behavior and a runnable example for loft with topology changes. Update docs/missing.md.
+- [ ] 3.1 Document defaults, failure behavior and a runnable example for loft with topology changes. Update openspec/missing.md.
 - [ ] 3.2 Run npm run check:type, npm test and npm run test:integration. Exercise the public workflow in src/core public and computed geometry APIs and record results.
 
 ## 4. Demo

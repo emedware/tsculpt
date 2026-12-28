@@ -6,7 +6,7 @@ export class VectorMap<V extends Vector> {
 	// Collision-safe wherever q = round(coord/epsilon) is finite (no packing
 	// range limit; beyond |coord| ≳ 1.8e302 q overflows to ±Infinity and
 	// distinct coordinates collapse, exactly as the retired string key did).
-	// See docs/geometry-backend-optimizations.md for the measurement that
+	// See press/docs/geometry-backend-optimizations.md for the measurement that
 	// retired the string key and the single-number packed prototype.
 	private mapped = new Map<number, Map<number, Map<number, number>>>()
 	public readonly vectors = [] as V[]

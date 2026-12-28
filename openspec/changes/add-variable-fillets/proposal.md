@@ -21,4 +21,4 @@ None.
 
 ## Impact
 
-Affects src/core public and computed geometry APIs. Builds on add-persistent-selection and extend-solid-fillet-selection. See [modeling and workflow backlog](../../../docs/missing.md) for examples.
+Affects src/core public and computed geometry APIs. Builds on add-persistent-selection and extend-solid-fillet-selection. See [modeling and workflow backlog](../../../openspec/missing.md) for examples.

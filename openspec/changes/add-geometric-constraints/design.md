@@ -14,7 +14,7 @@ Represent named constraints as residuals in consistent units. Solve connected gr
 
 Use rank and residual checks to distinguish free degrees of freedom from incompatible constraints. Commit only converged solutions.
 
-Compare a parameter edit against direct mesh construction at equal sampling using docs/benchmarks.md. Verify boundary incidence, winding and expected dimensions before timing.
+Compare a parameter edit against direct mesh construction at equal sampling using press/docs/benchmarks.md. Verify boundary incidence, winding and expected dimensions before timing.
 
 ## Risks / Trade-offs
 

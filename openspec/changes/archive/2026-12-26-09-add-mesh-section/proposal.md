@@ -2,7 +2,7 @@
 
 ## Why
 
-Users need cross-sections of 3D solids — for 2D profiles, slicing and analysis — and no mesh–plane intersection exists. `docs/missing.md` lists Section/Slice as a medium-priority gap. Quick-win order 9 of 10.
+Users need cross-sections of 3D solids — for 2D profiles, slicing and analysis — and no mesh–plane intersection exists. `openspec/missing.md` lists Section/Slice as a medium-priority gap. Quick-win order 9 of 10.
 
 ## What Changes
 

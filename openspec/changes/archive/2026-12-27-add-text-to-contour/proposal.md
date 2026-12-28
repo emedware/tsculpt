@@ -24,4 +24,4 @@ None.
 
 ## Impact
 
-New dependency `opentype.js` (MIT), a new core module and public export, a test-only font fixture for deterministic tests, and docs (`docs/missing.md` Tier 2 entry, `docs/geometry-model.md`). Mesh-native output reuses the existing Clipper2 normalisation and cap triangulation.
+New dependency `opentype.js` (MIT), a new core module and public export, a test-only font fixture for deterministic tests, and docs (`openspec/missing.md` Tier 2 entry, `press/docs/geometry-model.md`). Mesh-native output reuses the existing Clipper2 normalisation and cap triangulation.

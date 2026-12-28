@@ -14,7 +14,7 @@ Interpolate nonnegative radius stations by chain arc length. Sample adaptive tan
 
 Share junction trims and test collision envelopes before replacing selected faces.
 
-Compare a parameter edit against direct mesh construction at equal sampling using docs/benchmarks.md. Verify boundary incidence, winding and expected dimensions before timing.
+Compare a parameter edit against direct mesh construction at equal sampling using press/docs/benchmarks.md. Verify boundary incidence, winding and expected dimensions before timing.
 
 ## Risks / Trade-offs
 

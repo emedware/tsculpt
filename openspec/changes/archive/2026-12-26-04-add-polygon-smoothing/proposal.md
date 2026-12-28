@@ -2,7 +2,7 @@
 
 ## Why
 
-Contours built from rectangles, stars or traced geometry have hard corners; Chaikin corner cutting is a simple way to round them without changing topology. `docs/missing.md` lists polygon smoothing as a medium-priority gap. Quick-win order 4 of 10.
+Contours built from rectangles, stars or traced geometry have hard corners; Chaikin corner cutting is a simple way to round them without changing topology. `openspec/missing.md` lists polygon smoothing as a medium-priority gap. Quick-win order 4 of 10.
 
 ## What Changes
 

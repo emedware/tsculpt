@@ -8,4 +8,4 @@
 ## 2. Boolean acceleration
 
 - [x] 2.1 Add conservative box recognition and bypass for reference runs. Verify partial coverage, ambiguous contacts, impostor boxes and multi-cutter ordering against general CSG.
-- [x] 2.2 Compare explicit clipping, accelerated subtraction and forced general ts-csg on the pointed hub in Chromium and Node. Publish timings and topology checks in docs/benchmarks.md and enable automatic dispatch only with measured speedup and equivalent solids.
+- [x] 2.2 Compare explicit clipping, accelerated subtraction and forced general ts-csg on the pointed hub in Chromium and Node. Publish timings and topology checks in press/docs/benchmarks.md and enable automatic dispatch only with measured speedup and equivalent solids.

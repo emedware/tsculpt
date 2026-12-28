@@ -2,7 +2,7 @@
 
 ## Why
 
-Contours are limited to fixed primitives (rectangles, ellipses, regular polygons) and hand-written vertex lists; organic shapes need parametric curves. `docs/missing.md` lists Bezier/spline curves as a high-priority gap. Quick-win order 2 of 10.
+Contours are limited to fixed primitives (rectangles, ellipses, regular polygons) and hand-written vertex lists; organic shapes need parametric curves. `openspec/missing.md` lists Bezier/spline curves as a high-priority gap. Quick-win order 2 of 10.
 
 ## What Changes
 

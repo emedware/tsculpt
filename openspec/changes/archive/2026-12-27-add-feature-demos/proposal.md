@@ -6,7 +6,7 @@ Four shipped operations have kernel tests but lack focused, editable examples. A
 
 ## What Changes
 
-- Add fillet/chamfer, shell, loft and text demos under `example/features/` using the four Done entries in [the inventory](../../demos.md).
+- Add fillet/chamfer, shell, loft and text demos under `example/features/` using the four Done entries in [the inventory](../../../demos.md).
 - Exercise viewer controls and compile default, named and boundary variants with assertions on the resulting geometry. Bundle a licensed local font fixture.
 
 ## Capabilities

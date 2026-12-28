@@ -14,7 +14,7 @@ Evaluate homogeneous de Boor spans and tensor products from degrees, knots, posi
 
 Share knot-span edges and refine to generation tolerances. Return contours or sampled patches without retaining analytic surfaces.
 
-Compare a parameter edit against direct mesh construction at equal sampling using docs/benchmarks.md. Verify boundary incidence, winding and expected dimensions before timing.
+Compare a parameter edit against direct mesh construction at equal sampling using press/docs/benchmarks.md. Verify boundary incidence, winding and expected dimensions before timing.
 
 ## Risks / Trade-offs
 

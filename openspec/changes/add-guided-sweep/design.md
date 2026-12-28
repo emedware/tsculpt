@@ -14,7 +14,7 @@ Transport an orthogonal frame by minimal rotation along sampled arc length. Inte
 
 Project guide offsets onto normal planes and align the designated profile anchor. Validate stations and self-intersections.
 
-Compare a parameter edit against direct mesh construction at equal sampling using docs/benchmarks.md. Verify boundary incidence, winding and expected dimensions before timing.
+Compare a parameter edit against direct mesh construction at equal sampling using press/docs/benchmarks.md. Verify boundary incidence, winding and expected dimensions before timing.
 
 ## Risks / Trade-offs
 

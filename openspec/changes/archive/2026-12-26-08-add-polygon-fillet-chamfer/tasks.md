@@ -13,4 +13,4 @@
 
 - [x] 3.1 Implement `AContour.fillet` and `AContour.chamfer` over outer polygons and holes; verify tests cover square contour fillet and annulus chamfer with triangulation validity.
 - [x] 3.2 Register `fillet` and `chamfer` with `markComputedMethod` and verify computed facade tests resolve treated geometry.
-- [x] 3.3 Update `docs/missing.md` (mark 2D polygon fillet/chamfer as done; note 3D fillet/chamfer remains) and run `npm test` and `npm run check:type`.
+- [x] 3.3 Update `openspec/missing.md` (mark 2D polygon fillet/chamfer as done; note 3D fillet/chamfer remains) and run `npm test` and `npm run check:type`.

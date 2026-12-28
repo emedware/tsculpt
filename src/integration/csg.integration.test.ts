@@ -382,7 +382,7 @@ describe('real ts-csg WASM booleans (fake op3.tester must not serve)', () => {
 		const rb = bounds(reference)
 		// Documented tolerances: bounds within 0.05 mm, volume within 0.1%
 		// (observed agreement is far tighter — identical to 2 d.p. at all
-		// three parameter states; see docs/benchmarks.md).
+		// three parameter states; see press/docs/benchmarks.md).
 		for (const key of ['minX', 'maxX', 'minY', 'maxY', 'minZ', 'maxZ'] as const) {
 			expect(Math.abs(db[key] - rb[key]), `bounds ${key}`).toBeLessThan(0.05)
 		}

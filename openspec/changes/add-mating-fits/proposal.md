@@ -22,4 +22,4 @@ None.
 
 ## Impact
 
-Affects tsculpt/manufacturing, contour offsets, hole features and assembly fixtures. Builds on add-manufacturing-profiles, add-hole-features and extend-solid-loft-correspondence. See [modeling and workflow backlog](../../../docs/missing.md) for examples.
+Affects tsculpt/manufacturing, contour offsets, hole features and assembly fixtures. Builds on add-manufacturing-profiles, add-hole-features and extend-solid-loft-correspondence. See [modeling and workflow backlog](../../../openspec/missing.md) for examples.

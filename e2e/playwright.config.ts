@@ -2,6 +2,8 @@ import { defineConfig } from '@playwright/test'
 
 export default defineConfig({
 	testDir: '.',
+	// The press smoke runs against the built VitePress site, not the viewer.
+	testIgnore: '**/press.spec.ts',
 	timeout: 60_000,
 	expect: {
 		timeout: 30_000,

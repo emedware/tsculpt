@@ -1,0 +1,32 @@
+{
+  "redirects": [
+    {
+      "from": "docs/getting-started.md",
+      "to": "docs/quickstart.md"
+    },
+    {
+      "from": "docs/solid-intersection.md",
+      "to": "docs/solid-booleans.md"
+    },
+    {
+      "from": "docs/axis-rotation.md",
+      "to": "docs/local-coordinate-frames.md"
+    },
+    {
+      "from": "docs/mesh-thickening.md",
+      "to": "docs/mesh-projection.md"
+    },
+    {
+      "from": "docs/export-orientation.md",
+      "to": "docs/mesh-export.md"
+    },
+    {
+      "from": "docs/geometry-benchmarks.md",
+      "to": "docs/benchmarks.md"
+    },
+    {
+      "from": "docs/geometry-backend-benchmarks.md",
+      "to": "docs/geometry-backend-optimizations.md"
+    }
+  ]
+}

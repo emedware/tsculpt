@@ -14,7 +14,7 @@ Attach source names and operation lineage to selection handles. Propagate corres
 
 Resolve candidates by lineage and topology, with position used only to disambiguate within a stated tolerance.
 
-Compare a parameter edit against direct mesh construction at equal sampling using docs/benchmarks.md. Verify boundary incidence, winding and expected dimensions before timing.
+Compare a parameter edit against direct mesh construction at equal sampling using press/docs/benchmarks.md. Verify boundary incidence, winding and expected dimensions before timing.
 
 ## Risks / Trade-offs
 

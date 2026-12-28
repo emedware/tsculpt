@@ -2,7 +2,7 @@
 
 ## Why
 
-Generated and imported meshes are often faceted or noisy; Laplacian smoothing is a standard post-processing step that no current operation provides. `docs/missing.md` lists mesh smoothing as a medium-priority gap. Quick-win order 7 of 10.
+Generated and imported meshes are often faceted or noisy; Laplacian smoothing is a standard post-processing step that no current operation provides. `openspec/missing.md` lists mesh smoothing as a medium-priority gap. Quick-win order 7 of 10.
 
 ## What Changes
 

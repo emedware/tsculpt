@@ -22,4 +22,4 @@ None.
 
 ## Impact
 
-Affects src/client/components/Parameters.vue, src/core/computed/base.ts and worker evaluation. Builds on add-parameter-buckets. See [modeling and workflow backlog](../../../docs/missing.md) for examples.
+Affects src/client/components/Parameters.vue, src/core/computed/base.ts and worker evaluation. Builds on add-parameter-buckets. See [modeling and workflow backlog](../../../openspec/missing.md) for examples.

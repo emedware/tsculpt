@@ -14,7 +14,7 @@ Track dirty face sets from feature dependencies and expand through affected adja
 
 Replace patches against locked boundary samples. Report fallback scope when dependencies cannot prove locality.
 
-Compare a parameter edit against direct mesh construction at equal sampling using docs/benchmarks.md. Verify boundary incidence, winding and expected dimensions before timing.
+Compare a parameter edit against direct mesh construction at equal sampling using press/docs/benchmarks.md. Verify boundary incidence, winding and expected dimensions before timing.
 
 ## Risks / Trade-offs
 

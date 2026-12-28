@@ -22,4 +22,4 @@ None.
 
 ## Impact
 
-Affects src/vite/paramMetadata.ts, src/core/types/parameters.ts, CLI compiler and coat-rack example. Builds on existing labeled signatures. See [modeling and workflow backlog](../../../docs/missing.md) for examples.
+Affects src/vite/paramMetadata.ts, src/core/types/parameters.ts, CLI compiler and coat-rack example. Builds on existing labeled signatures. See [modeling and workflow backlog](../../../openspec/missing.md) for examples.

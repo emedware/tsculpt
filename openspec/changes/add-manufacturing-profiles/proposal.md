@@ -22,4 +22,4 @@ None.
 
 ## Impact
 
-Affects optional tsculpt/manufacturing entry point, package exports and profile editor. Builds on add-configuration-presets. See [modeling and workflow backlog](../../../docs/missing.md) for examples.
+Affects optional tsculpt/manufacturing entry point, package exports and profile editor. Builds on add-configuration-presets. See [modeling and workflow backlog](../../../openspec/missing.md) for examples.

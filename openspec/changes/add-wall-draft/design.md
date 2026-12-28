@@ -14,7 +14,7 @@ Intersect selected walls with a neutral plane and displace sections by signed ax
 
 Retrim incident neighbors along shared lines and verify positive oriented volume and clearance.
 
-Compare a parameter edit against direct mesh construction at equal sampling using docs/benchmarks.md. Verify boundary incidence, winding and expected dimensions before timing.
+Compare a parameter edit against direct mesh construction at equal sampling using press/docs/benchmarks.md. Verify boundary incidence, winding and expected dimensions before timing.
 
 ## Risks / Trade-offs
 

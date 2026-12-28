@@ -2,7 +2,7 @@
 
 ## Why
 
-CAD models are frequently symmetric, but tsculpt has no mirror operation: users must build both halves by hand or apply a raw reflection matrix, which leaves face winding inverted on a mesh. Quick-win order 1 of 10 in the docs/missing.md sequence.
+CAD models are frequently symmetric, but tsculpt has no mirror operation: users must build both halves by hand or apply a raw reflection matrix, which leaves face winding inverted on a mesh. Quick-win order 1 of 10 in the openspec/missing.md sequence.
 
 ## What Changes
 

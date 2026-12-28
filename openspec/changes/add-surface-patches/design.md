@@ -14,7 +14,7 @@ Use ruled interpolation for paired chains and transfinite interpolation for boun
 
 Lock shared samples during refinement and check boundary position and tangent angle against caller tolerances.
 
-Compare a parameter edit against direct mesh construction at equal sampling using docs/benchmarks.md. Verify boundary incidence, winding and expected dimensions before timing.
+Compare a parameter edit against direct mesh construction at equal sampling using press/docs/benchmarks.md. Verify boundary incidence, winding and expected dimensions before timing.
 
 ## Risks / Trade-offs
 

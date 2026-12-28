@@ -21,4 +21,4 @@ None.
 
 ## Impact
 
-Affects src/core public and computed geometry APIs. Builds on add-planar-face-with-holes. See [modeling and workflow backlog](../../../docs/missing.md) for examples.
+Affects src/core public and computed geometry APIs. Builds on add-planar-face-with-holes. See [modeling and workflow backlog](../../../openspec/missing.md) for examples.

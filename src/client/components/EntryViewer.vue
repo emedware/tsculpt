@@ -90,7 +90,7 @@ const renderError = ref<Error | null>(null)
 const showCog = ref(false)
 let resetCameraOnNextMesh = false
 
-/** Trace marks (docs/benchmarks.md): queue \u2192 worker \u2192 cog \u2192 geometry \u2192 first frame. */
+/** Trace marks (press/docs/benchmarks.md): queue \u2192 worker \u2192 cog \u2192 geometry \u2192 first frame. */
 function markPreview(name: string, detail?: Record<string, unknown>) {
 	try {
 		performance.mark(name, detail ? { detail } : undefined)

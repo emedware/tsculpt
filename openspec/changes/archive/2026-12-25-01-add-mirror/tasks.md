@@ -12,4 +12,4 @@
 
 ## 3. Integration
 
-- [x] 3.1 Update the Mirror entry in `docs/missing.md` and run `npm test` and `npm run check:type` to verify the suite and types pass.
+- [x] 3.1 Update the Mirror entry in `openspec/missing.md` and run `npm test` and `npm run check:type` to verify the suite and types pass.

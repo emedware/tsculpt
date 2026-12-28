@@ -20,7 +20,7 @@
 ## 4. Public API, documentation and integration
 
 - [x] 4.1 Add `AMesh.chamfer` and `AMesh.fillet`, register them with `markComputedMethod`, and export helpers from the core barrel; verify computed facade tests resolve `box({}).chamfer(0.1)` and `box({}).fillet(0.1, 2)`.
-- [x] 4.2 Update `docs/missing.md` (replace the Tier 1 3D fillet/chamfer entry with the delivered behavior and qualification limits) and `docs/geometry-model.md` (list both operations and their domain); verify the documented example matches a test.
+- [x] 4.2 Update `openspec/missing.md` (replace the Tier 1 3D fillet/chamfer entry with the delivered behavior and qualification limits) and `press/docs/geometry-model.md` (list both operations and their domain); verify the documented example matches a test.
 - [x] 4.3 Run `npm test`, `npm run check:type` and `npm run test:integration`; verify all pass.
 
 ## Workflow follow-up

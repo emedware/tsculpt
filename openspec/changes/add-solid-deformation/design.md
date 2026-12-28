@@ -14,7 +14,7 @@ Map shared vertices once in a chosen frame over a bounded axial interval. Suppor
 
 Refine long edges before bending and carry endpoint frames outside the active interval. Check orientation and collisions.
 
-Compare a parameter edit against direct mesh construction at equal sampling using docs/benchmarks.md. Verify boundary incidence, winding and expected dimensions before timing.
+Compare a parameter edit against direct mesh construction at equal sampling using press/docs/benchmarks.md. Verify boundary incidence, winding and expected dimensions before timing.
 
 ## Risks / Trade-offs
 

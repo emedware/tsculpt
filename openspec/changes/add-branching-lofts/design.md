@@ -14,7 +14,7 @@ Accept explicit split, merge, hole-start and hole-stop events keyed by loop IDs 
 
 Reverse inner strips and verify closed links around each junction, component connectivity and passage continuity.
 
-Compare a parameter edit against direct mesh construction at equal sampling using docs/benchmarks.md. Verify boundary incidence, winding and expected dimensions before timing.
+Compare a parameter edit against direct mesh construction at equal sampling using press/docs/benchmarks.md. Verify boundary incidence, winding and expected dimensions before timing.
 
 ## Risks / Trade-offs
 

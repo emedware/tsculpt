@@ -14,7 +14,7 @@ Sample frames by curve distance, face coordinates or caller placements. Apply or
 
 Batch independent edits and preserve input order for overlapping operations. Retain the existing geometry array APIs.
 
-Compare a parameter edit against direct mesh construction at equal sampling using docs/benchmarks.md. Verify boundary incidence, winding and expected dimensions before timing.
+Compare a parameter edit against direct mesh construction at equal sampling using press/docs/benchmarks.md. Verify boundary incidence, winding and expected dimensions before timing.
 
 ## Risks / Trade-offs
 

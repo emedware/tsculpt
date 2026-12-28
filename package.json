@@ -144,8 +144,8 @@
 	},
 	"files": [
 		"bin/tsculpt.cjs",
-		"docs/dsl.md",
-		"docs/geometry-model.md",
+		"press/docs/dsl.md",
+		"press/docs/geometry-model.md",
 		"skills",
 		"dist",
 		"public",

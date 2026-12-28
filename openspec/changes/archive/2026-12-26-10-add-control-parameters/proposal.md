@@ -23,4 +23,4 @@ None.
 
 ## Impact
 
-Affected code: `src/core/globals.ts`, `src/core/types/extrusion.ts`, tests, `docs/missing.md`. The UI renders the new parameter automatically through `globalsConfig`; no UI component change is required.
+Affected code: `src/core/globals.ts`, `src/core/types/extrusion.ts`, tests, `openspec/missing.md`. The UI renders the new parameter automatically through `globalsConfig`; no UI component change is required.

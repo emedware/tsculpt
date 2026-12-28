@@ -2,7 +2,7 @@
 
 ## Why
 
-Meshes store only vertices and triangle indices; there is no way to query face or vertex normals, which shading, export, smoothing and analysis all need. `docs/missing.md` lists normal computation as a medium-priority gap and `GeometryStats.hasNormals` is hardcoded false. Quick-win order 6 of 10.
+Meshes store only vertices and triangle indices; there is no way to query face or vertex normals, which shading, export, smoothing and analysis all need. `openspec/missing.md` lists normal computation as a medium-priority gap and `GeometryStats.hasNormals` is hardcoded false. Quick-win order 6 of 10.
 
 ## What Changes
 

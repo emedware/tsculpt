@@ -14,7 +14,7 @@
 ## 3. Public API, documentation and integration
 
 - [x] 3.1 Export `textContour` and its option type from the core barrel as a lifted computed function; verify a computed test resolves a text contour and an extrusion test producing a closed printable solid from `'A'`.
-- [x] 3.2 Update `docs/missing.md` (replace the text-to-contour entry with the delivered behavior, font requirement and limits) and `docs/geometry-model.md` (note glyph flattening at grain precision); verify the documented example matches a test.
+- [x] 3.2 Update `openspec/missing.md` (replace the text-to-contour entry with the delivered behavior, font requirement and limits) and `press/docs/geometry-model.md` (note glyph flattening at grain precision); verify the documented example matches a test.
 - [x] 3.3 Run `npm test`, `npm run check:type` and `npm run test:integration`; verify all pass.
 
 ## Workflow follow-up

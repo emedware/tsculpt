@@ -387,7 +387,14 @@ export default async () => {
 		const wasm = (await import('clipper2-wasm/dist/es/clipper2z.js')) as any
 		const Clipper2ZFactory = wasm.default as Clipper2ZFactoryFunction
 
-		const wasmPath = '/clipper2z.wasm'
+		// Hosts serving the wasm from a versioned/non-root path (e.g. the
+		// press documentation demos, which publish hashed immutable assets)
+		// may set `globalThis.__TSCULPT_CLIPPER_WASM__` before registration;
+		// the default remains the root-absolute public path.
+		const wasmPath =
+			typeof (globalThis as any).__TSCULPT_CLIPPER_WASM__ === 'string'
+				? (globalThis as any).__TSCULPT_CLIPPER_WASM__
+				: '/clipper2z.wasm'
 		let wasmBinaryNode: ArrayBuffer | undefined
 		if (isNode) {
 			// Under Node (e.g. the bundled CLI), resolve the shipped wasm via

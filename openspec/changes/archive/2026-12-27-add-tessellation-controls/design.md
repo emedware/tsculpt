@@ -44,5 +44,5 @@ See `proposal.md` for motivation. Precision is fixed when a shape, curve or prim
 - Tight `tolerance` can multiply vertex counts on dense models → the resolver's curve refinement stops at a documented sample ceiling; the parameters panel exposes the value so a runaway is visible.
 - Conservative curvature radius over-tessellates ellipses/ellipsoids → accepted; the result is a smoothness guarantee, and an explicit `segments` still overrides.
 - Geodesic angular bound uses the icosahedron edge angle rather than exact face-normal angles → choose the conservative direction so the bound holds; one extra subdivision level is acceptable.
-- `minEdgeLength` can silently reduce precision set by `grain`/`tolerance` → precedence is documented in the spec and in `docs/geometry-model.md`: deviation bounds raise the count, `minEdgeLength` caps it, structural minimums win.
+- `minEdgeLength` can silently reduce precision set by `grain`/`tolerance` → precedence is documented in the spec and in `press/docs/geometry-model.md`: deviation bounds raise the count, `minEdgeLength` caps it, structural minimums win.
 - Changes to shared constructor formulas could alter existing meshes → default-0 tests assert existing geometry is unchanged; add dedicated tests per constructor.

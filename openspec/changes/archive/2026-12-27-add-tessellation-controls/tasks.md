@@ -22,7 +22,7 @@
 
 ## 5. Documentation and integration
 
-- [x] 5.1 Update `docs/missing.md` (mark `tolerance`, `angleTolerance` and `minEdgeLength` delivered and remove the deferred rationale) and `docs/geometry-model.md` (document the three controls and their precedence); verify the documented examples match tests.
+- [x] 5.1 Update `openspec/missing.md` (mark `tolerance`, `angleTolerance` and `minEdgeLength` delivered and remove the deferred rationale) and `press/docs/geometry-model.md` (document the three controls and their precedence); verify the documented examples match tests.
 - [x] 5.2 Run `npm test`, `npm run check:type` and `npm run test:integration`; verify all pass and defaults produce unchanged geometry.
 
 ## Workflow follow-up

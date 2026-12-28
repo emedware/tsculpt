@@ -10,4 +10,4 @@
 
 - [x] 2.1 Replace the hub’s manual underside truncation with the verified box subtraction using the current cut height and preserve the assembly preview transform.
 - [x] 2.2 Verify closed CLI exports at default parameters and at the supported angle and depth extremes. Exercise the show-rods preview as well.
-- [x] 2.3 Update the single-cutter entry in `docs/missing.md` with the verified outcome and run the native and real-backend Boolean regression suites.
+- [x] 2.3 Update the single-cutter entry in `openspec/missing.md` with the verified outcome and run the native and real-backend Boolean regression suites.

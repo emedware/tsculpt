@@ -22,4 +22,4 @@ None.
 
 ## Impact
 
-Affects viewer parameter workspace and CLI compile orchestration. Builds on add-parameter-files. See [modeling and workflow backlog](../../../docs/missing.md) for examples.
+Affects viewer parameter workspace and CLI compile orchestration. Builds on add-parameter-files. See [modeling and workflow backlog](../../../openspec/missing.md) for examples.

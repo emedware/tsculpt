@@ -46,3 +46,11 @@ example/package-lock.json
 # Default `npm run benchmark` output (and its per-fixture partial reports)
 /benchmark-report.json
 /benchmark-report.json.partial-*.json
+
+# VitePress site (press/): build cache, output, demo bundles and manifest
+press/.vitepress/cache/
+press/.vitepress/dist/
+press/public/demos/
+press/public/clipper2z.wasm
+press/demos.gen.json
+press/.cache-check/

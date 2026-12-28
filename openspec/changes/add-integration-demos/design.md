@@ -19,4 +19,4 @@ Use one sculpt file per object. Reconstruct part inputs from shared labels and n
 
 ## Risks / Trade-offs
 
-Version the rack baseline before any parameter migration. Use the paired protocol in docs/benchmarks.md. Compare section areas and connectivity rather than triangle order. Validate each printable body separately because assemblies can include distinct moving parts. Keep unsupported prerequisites visible as outstanding tasks instead of simulating them with private APIs.
+Version the rack baseline before any parameter migration. Use the paired protocol in press/docs/benchmarks.md. Compare section areas and connectivity rather than triangle order. Validate each printable body separately because assemblies can include distinct moving parts. Keep unsupported prerequisites visible as outstanding tasks instead of simulating them with private APIs.

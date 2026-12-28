@@ -1,0 +1,25 @@
+/* Readable demo listings: let long lines wrap visually inside the Guide
+   column instead of forcing horizontal page/listing scroll. Wrapping is
+   purely visual (white-space/overflow-wrap), so copied source text still
+   matches the demo file it was rendered from. */
+.vp-doc div[class*='language-'] {
+	min-width: 0;
+	max-width: 100%;
+	overflow-x: hidden;
+}
+.vp-doc div[class*='language-'] pre {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	overflow-x: hidden;
+}
+.vp-doc div[class*='language-'] code {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.vp-doc .content,
+.vp-doc .content-container,
+.tsculpt-demo,
+.tsculpt-demo-canvas {
+	min-width: 0;
+	max-width: 100%;
+}

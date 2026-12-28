@@ -5,7 +5,7 @@
 - [ ] 1.1 Confirm prerequisites (add-persistent-selection and extend-solid-fillet-selection) and add a failing test in which a straight chain varies linearly from radius 1 to 3.
 - [ ] 1.2 Interpolate nonnegative radius stations by chain arc length. Sample adaptive tangent rails using the existing solid fillet machinery.
 - [ ] 1.3 Share junction trims and test collision envelopes before replacing selected faces.
-- [ ] 1.4 Compare a parameter edit against direct mesh construction at equal sampling using docs/benchmarks.md. Verify boundary incidence, winding and expected dimensions before timing.
+- [ ] 1.4 Compare a parameter edit against direct mesh construction at equal sampling using press/docs/benchmarks.md. Verify boundary incidence, winding and expected dimensions before timing.
 
 ## 2. Verification
 
@@ -16,7 +16,7 @@
 
 ## 3. Delivery
 
-- [ ] 3.1 Document defaults, failure behavior and a runnable example for variable-radius fillets. Update docs/missing.md.
+- [ ] 3.1 Document defaults, failure behavior and a runnable example for variable-radius fillets. Update openspec/missing.md.
 - [ ] 3.2 Run npm run check:type, npm test and npm run test:integration. Exercise the public workflow in src/core public and computed geometry APIs and record results.
 
 ## 4. Demo

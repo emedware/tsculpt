@@ -1,0 +1,15 @@
+# Feature demos
+
+Use the controls on these guide pages to see how each modeling operation changes the result. Each page includes the sculpt source.
+
+| Demo | What to try |
+| --- | --- |
+| [Bézier plate](./parametric-curves.md) | Change the curve rise, then increase the segment count to smooth the curved edge. |
+| [Boolean cuts](./solid-booleans.md) | Change **Hole diameter** to resize the four mounting holes. |
+| [Convex hull](./convex-hull.md) | Change the spacing between the input bodies and inspect the envelope that encloses them. |
+| [Solid loft](./solid-loft.md) | Change the size and tilt of the upper profile to see how the connecting sides change. |
+| [Edge rounding](./solid-fillet-chamfer.md) | Change the edge size to compare the sharp and rounded shapes. |
+| [Patterns](./geometry-patterns.md) | Change the count or spacing to see how copies are placed. |
+| [Projection and thickening](./mesh-projection.md) | Tilt the projection plane to change the footprint, then adjust plate thickness independently. |
+
+The [repository examples](https://github.com/emedware/tsculpt/tree/main/example/features) include additional variants for shell thickness, text, topology repair and mesh resolution. The repository guide explains how to open them in the dev viewer or compile them by name.

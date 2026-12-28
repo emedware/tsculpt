@@ -14,7 +14,7 @@ Intersect directed profile samples with a selected face or the nearest positive 
 
 Apply signed distance along the extrusion direction and clip the cap to target facets. Validate full footprint coverage.
 
-Compare a parameter edit against direct mesh construction at equal sampling using docs/benchmarks.md. Verify boundary incidence, winding and expected dimensions before timing.
+Compare a parameter edit against direct mesh construction at equal sampling using press/docs/benchmarks.md. Verify boundary incidence, winding and expected dimensions before timing.
 
 ## Risks / Trade-offs
 

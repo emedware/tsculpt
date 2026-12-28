@@ -1,0 +1,31 @@
+---
+translationPending: true
+title: 计算门面
+---
+
+# 计算门面
+
+在保持基础类可直接用于普通已解析输入的同时，让调用链延迟求值。
+
+## 使用说明
+
+### Deferred construction and calls
+
+`computedClass(Base)` defers construction and exposes marked base methods. Constructors, methods and functions wrapped by `lift` resolve direct plain, promised and computed arguments in order before invocation.
+
+When a computed counter starting at 2 chains marked multiply by 3 and add 1 operations, computing the chain yields a base counter with value 7.
+
+When a known counter facade marks add but leaves hidden unmarked, the facade exposes add and hides hidden.
+
+When a lifted difference function receives a promise for 8 and a computation for 3, computing the result yields 5 and invalidating the second input invalidates the difference.
+
+### Result wrapping
+
+The facade supports same-class chaining, resolves registered result types through their prototype chain, and keeps plain results computable.
+
+When a lifted function asynchronously returns a subclass of a registered counter base, the caller can chain the registered counter methods before awaiting the result.
+
+When a marked value method returns a number, computing its wrapper resolves to that number.
+
+When a lifted object resolves to a registered class and a queued call targets an unexposed method, computing the queued call rejects without invoking the method.
+

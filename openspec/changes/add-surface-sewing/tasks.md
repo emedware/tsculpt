@@ -5,7 +5,7 @@
 - [ ] 1.1 Confirm prerequisites (add-planar-face-with-holes) and add a failing test in which a six-panel cube has a subdivided lid edge.
 - [ ] 1.2 Index open half-edges spatially and match opposite chains only within caller tolerance. Split longer edges at matched samples and reuse one ordered seam.
 - [ ] 1.3 Require explicit pairing for ambiguous seams. Validate orientation and edge incidence without CSG.
-- [ ] 1.4 Compare a parameter edit against direct mesh construction at equal sampling using docs/benchmarks.md. Verify boundary incidence, winding and expected dimensions before timing.
+- [ ] 1.4 Compare a parameter edit against direct mesh construction at equal sampling using press/docs/benchmarks.md. Verify boundary incidence, winding and expected dimensions before timing.
 
 ## 2. Verification
 
@@ -16,7 +16,7 @@
 
 ## 3. Delivery
 
-- [ ] 3.1 Document defaults, failure behavior and a runnable example for generic surface stitching and sewing. Update docs/missing.md.
+- [ ] 3.1 Document defaults, failure behavior and a runnable example for generic surface stitching and sewing. Update openspec/missing.md.
 - [ ] 3.2 Run npm run check:type, npm test and npm run test:integration. Exercise the public workflow in src/core public and computed geometry APIs and record results.
 
 ## 4. Demo

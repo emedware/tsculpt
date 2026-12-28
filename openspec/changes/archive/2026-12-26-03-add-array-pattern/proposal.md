@@ -2,7 +2,7 @@
 
 ## Why
 
-Repeating a feature — a row of holes, a grid of ribs, a ring of teeth — currently requires manual loops and unions. `docs/missing.md` lists Array/Pattern as high priority. Quick-win order 3 of 10.
+Repeating a feature — a row of holes, a grid of ribs, a ring of teeth — currently requires manual loops and unions. `openspec/missing.md` lists Array/Pattern as high priority. Quick-win order 3 of 10.
 
 ## What Changes
 

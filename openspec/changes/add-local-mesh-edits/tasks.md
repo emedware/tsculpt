@@ -5,7 +5,7 @@
 - [ ] 1.1 Confirm prerequisites (add-persistent-selection and add-surface-sewing) and add a failing test in which one pocket changes on a plate with remote repeated features.
 - [ ] 1.2 Track dirty face sets from feature dependencies and expand through affected adjacency until the boundary is unchanged.
 - [ ] 1.3 Replace patches against locked boundary samples. Report fallback scope when dependencies cannot prove locality.
-- [ ] 1.4 Compare a parameter edit against direct mesh construction at equal sampling using docs/benchmarks.md. Verify boundary incidence, winding and expected dimensions before timing.
+- [ ] 1.4 Compare a parameter edit against direct mesh construction at equal sampling using press/docs/benchmarks.md. Verify boundary incidence, winding and expected dimensions before timing.
 
 ## 2. Verification
 
@@ -16,7 +16,7 @@
 
 ## 3. Delivery
 
-- [ ] 3.1 Document defaults, failure behavior and a runnable example for local mesh modification. Update docs/missing.md.
+- [ ] 3.1 Document defaults, failure behavior and a runnable example for local mesh modification. Update openspec/missing.md.
 - [ ] 3.2 Run npm run check:type, npm test and npm run test:integration. Exercise the public workflow in src/core public and computed geometry APIs and record results.
 
 ## 4. Demo

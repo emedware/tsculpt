@@ -5,7 +5,7 @@
 - [ ] 1.1 Confirm prerequisites (add-persistent-selection and add-local-coordinate-frames) and add a failing test in which six hole sites follow a curved panel with site three excluded.
 - [ ] 1.2 Sample frames by curve distance, face coordinates or caller placements. Apply orientation rules and stable exclusions before invoking each feature.
 - [ ] 1.3 Batch independent edits and preserve input order for overlapping operations. Retain the existing geometry array APIs.
-- [ ] 1.4 Compare a parameter edit against direct mesh construction at equal sampling using docs/benchmarks.md. Verify boundary incidence, winding and expected dimensions before timing.
+- [ ] 1.4 Compare a parameter edit against direct mesh construction at equal sampling using press/docs/benchmarks.md. Verify boundary incidence, winding and expected dimensions before timing.
 
 ## 2. Verification
 
@@ -16,7 +16,7 @@
 
 ## 3. Delivery
 
-- [ ] 3.1 Document defaults, failure behavior and a runnable example for generic feature patterns. Update docs/missing.md.
+- [ ] 3.1 Document defaults, failure behavior and a runnable example for generic feature patterns. Update openspec/missing.md.
 - [ ] 3.2 Run npm run check:type, npm test and npm run test:integration. Exercise the public workflow in src/core public and computed geometry APIs and record results.
 
 ## 4. Demo

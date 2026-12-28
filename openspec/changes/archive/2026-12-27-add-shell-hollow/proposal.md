@@ -23,4 +23,4 @@ None.
 
 ## Impact
 
-Affects mesh geometry helpers (a new offset/shell module or `geometry-utils.ts`), `AMesh` and its computed-method registration, the core barrel, tests, and docs (`docs/missing.md`, `docs/geometry-model.md`). No new dependency; no change to the Boolean backends.
+Affects mesh geometry helpers (a new offset/shell module or `geometry-utils.ts`), `AMesh` and its computed-method registration, the core barrel, tests, and docs (`openspec/missing.md`, `press/docs/geometry-model.md`). No new dependency; no change to the Boolean backends.

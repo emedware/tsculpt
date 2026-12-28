@@ -1,4 +1,4 @@
-// Documented geometry benchmark command (see docs/benchmarks.md).
+// Documented geometry benchmark command (see press/docs/benchmarks.md).
 //
 // Runs the fixed fixtures in src/integration/benchmark.integration.test.ts
 // under the real-backend integration config (real ts-csg WASM, so the DI
