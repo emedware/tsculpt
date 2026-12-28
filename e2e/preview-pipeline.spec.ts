@@ -36,6 +36,36 @@ async function pickDisplayItem(page: Page, label: string) {
 	await page.getByText(label, { exact: true }).first().click()
 }
 
+/** All STL triangle vertices in file order (normal attribute skipped). */
+async function stlTriangles(path: string): Promise<{ count: number; coords: number[] }> {
+	const fs = await import('node:fs')
+	const buf = fs.readFileSync(path)
+	const count = buf.readUInt32LE(80)
+	const coords: number[] = []
+	for (let t = 0; t < count; t++) {
+		const off = 84 + t * 50
+		for (let v = 0; v < 3; v++) {
+			for (let i = 0; i < 3; i++) {
+				coords.push(buf.readFloatLE(off + 12 + v * 12 + i * 4))
+			}
+		}
+	}
+	return { count, coords }
+}
+
+async function exportStl(page: Page): Promise<string> {
+	await page.getByText('Export', { exact: true }).first().click()
+	await page.getByText('Export STL', { exact: true }).click()
+	await expect(page.locator('.p-dialog')).toBeVisible()
+	const [download] = await Promise.all([
+		page.waitForEvent('download'),
+		page.getByRole('button', { name: 'Export' }).last().click(),
+	])
+	const path = await download.path()
+	expect(path).toBeTruthy()
+	return path!
+}
+
 async function stlSizes(path: string): Promise<number[]> {
 	const fs = await import('node:fs')
 	const buf = fs.readFileSync(path)
@@ -244,6 +274,12 @@ test.describe('preview conditional rebuilds (preview-fixture)', () => {
 		const dataBefore = await canvasData(page)
 		const preparationsBefore = Number(dataBefore.geometryPreparations)
 
+		// Export baseline (source pack) before any mode cycling.
+		const stlBefore = await stlTriangles(await exportStl(page))
+		expect(stlBefore.count).toBeGreaterThan(0)
+		await page.keyboard.press('Escape')
+		await expect(page.locator('.p-dialog')).toBeHidden()
+
 		// Cycling display modes must reuse the prepared geometry (no rebuild)
 		// and must not change the statistics (source mesh is untouched).
 		await pickDisplayItem(page, 'Solid + Edges')
@@ -254,6 +290,15 @@ test.describe('preview conditional rebuilds (preview-fixture)', () => {
 		const dataAfter = await canvasData(page)
 		expect(Number(dataAfter.geometryPreparations)).toBe(preparationsBefore)
 		expect(await dimensions(page)).toBe(statsBefore)
+
+		// Export after cycling: triangle count and every exported vertex
+		// must be identical to the pre-cycling export — crease-split
+		// render geometry must not leak into the exported source triangles.
+		const stlAfter = await stlTriangles(await exportStl(page))
+		expect(stlAfter.count).toBe(stlBefore.count)
+		expect(stlAfter.coords).toEqual(stlBefore.coords)
+		await page.keyboard.press('Escape')
+		await expect(page.locator('.p-dialog')).toBeHidden()
 
 		// A parameter change replaces the source: preparation runs again.
 		await setNumberParam(page, 'Size', 13)

@@ -138,28 +138,15 @@ function resetCamera() {
 	if (!camera || !controls || !mesh) return
 
 	const geometry = mesh.geometry
-	// Manually compute bounding sphere for better performance
-	if (!geometry.boundingSphere) {
-		geometry.boundingSphere = new THREE.Sphere()
-	}
-	const position = geometry.attributes.position
-	const center = new THREE.Vector3()
-	const count = position.count
-	for (let i = 0; i < count; i++) {
-		center.x += position.getX(i)
-		center.y += position.getY(i)
-		center.z += position.getZ(i)
-	}
-	center.divideScalar(count)
-	let maxRadiusSq = 0
-	for (let i = 0; i < count; i++) {
-		const dx = position.getX(i) - center.x
-		const dy = position.getY(i) - center.y
-		const dz = position.getZ(i) - center.z
-		const distSq = dx * dx + dy * dy + dz * dz
-		if (distSq > maxRadiusSq) maxRadiusSq = distSq
-	}
-	geometry.boundingSphere.set(center, Math.sqrt(maxRadiusSq))
+	// Frame from the bounding sphere, not from the arithmetic mean of the
+	// prepared render vertices: crease splitting duplicates vertices, which
+	// would shift a centroid-based center for asymmetric meshes. Three's
+	// computeBoundingSphere() centers on the bounding-box center (unaffected
+	// by duplicated split vertices, which share source positions) and takes
+	// the radius as the maximum distance from that center over the position
+	// attribute — not the box half-diagonal, which would inflate the radius
+	// by up to √3 on rounded/symmetric meshes (e.g. a sphere radius R).
+	geometry.computeBoundingSphere()
 
 	if (geometry.boundingSphere) {
 		const { center: sphereCenter, radius } = geometry.boundingSphere
@@ -494,10 +481,9 @@ function updateGeometry() {
 		new THREE.Vector3(b[0], b[1], b[2]),
 		new THREE.Vector3(b[3], b[4], b[5])
 	)
-	geometry.boundingSphere = new THREE.Sphere(
-		geometry.boundingBox.getCenter(new THREE.Vector3()),
-		geometry.boundingBox.getSize(new THREE.Vector3()).length() / 2
-	)
+	// Bounding sphere from computeBoundingSphere(): box center + max distance
+	// over positions (see resetCamera), not the box half-diagonal.
+	geometry.computeBoundingSphere()
 
 	mesh = new THREE.Mesh(
 		geometry,

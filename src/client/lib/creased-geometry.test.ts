@@ -296,40 +296,75 @@ describe('grouping rules', () => {
 	})
 
 	it('angle-weights uneven triangulation (a sliver face does not dominate)', () => {
-		// Vertex 0 shared by a big triangle and a tiny sliver, same plane normal
-		// direction differing by 20° (< cutoff): the tiny corner angle gives the
-		// sliver little weight, so the normal stays close to the big face's.
+		// Real sliver: vertex 0 is shared by a big triangle (0,1,2) with
+		// normal +Z and a thin triangle (0,1,3) whose normal is ~21.8° from
+		// +Z (< cutoff, so the shared edge is smooth and nothing splits).
+		// At vertex 0 the big face subtends ~90° while the sliver subtends
+		// only ~0.6° (v3 is far along +X from v0), so angle weighting keeps
+		// the blended normal at z ~= 0.999997, whereas an unweighted mean
+		// of the two unit normals would give z ~= 0.982.
 		const positions = new Float32Array([
 			0,
 			0,
 			0, // 0 apex
-			10,
+			1,
 			0,
 			0, // 1
 			0,
-			10,
-			0, // 2 big face (+Z)
-			0.01,
 			1,
-			0.364, // 3 sliver: tilted ~20° plane
+			0, // 2 big face (+Z)
+			5,
+			0.05,
+			0.02, // 3 sliver: face B normal ~21.8° from +Z
 		])
-		const indices = new Uint32Array([0, 1, 2, 0, 3, 1])
+		const indices = new Uint32Array([0, 1, 2, 0, 1, 3])
 		const prepared = prepareCreasedGeometry(positions, indices)
+		expect(prepared.splitCount).toBe(0)
 		const n = normalAt(prepared, prepared.indices[0])
-		// Big face normal +Z dominates: z-component close to 1.
+		// Angle-weighted: sliver contributes ~0.6° of weight vs ~90°.
 		expect(n[2]).toBeGreaterThan(0.99)
+	})
+
+	it('never unifies corners across a crease edge bridged by a third face at a vertex', () => {
+		// Closed fan around vertex 0 with spokes a=1, b=2, c=3. Face normals:
+		// A=(0,a,b) is +Z, B=(0,b,c) is ~10° from A, C=(0,c,a) is ~35° from
+		// A. So A-B and B-C edges are smooth (<30°) but the A-C edge is a
+		// crease (~35°). Transitive smoothing through B at vertex 0 must
+		// not merge the A and C corners there: the bridged component is
+		// dissolved, so each face keeps its own corner at vertex 0.
+		const positions = new Float32Array([
+			0,
+			0,
+			0, // 0 common vertex
+			0.5,
+			-0.866025,
+			0, // 1 = a
+			-0.087156,
+			0.996195,
+			0, // 2 = b
+			-0.610827,
+			0.786018,
+			0.095216, // 3 = c
+		])
+		const indices = new Uint32Array([0, 1, 2, 0, 2, 3, 0, 3, 1])
+		const prepared = prepareCreasedGeometry(positions, indices)
+		const atVertex0 = [0, 1, 2].map((f) => prepared.indices[f * 3])
+		// Crease preserved: A and C corners at vertex 0 are distinct ids.
+		expect(atVertex0[0]).not.toBe(atVertex0[2])
+		// Dissolved component: B's corner at vertex 0 also stands alone.
+		expect(new Set(atVertex0).size).toBe(3)
 	})
 })
 
 describe('index widening', () => {
 	it('widens Uint16 indices to Uint32 when splits push the count past 65535', () => {
-		// 65536 source vertices arranged as many disjoint right-angle pairs:
-		// each pair shares an edge at 90°, forcing splits beyond 65536 total.
-		// Simpler: build 22000 disjoint "two-face" units (3 shared verts each
-		// would exceed) — instead use disjoint cubes sharing no vertices?
-		// Cheapest deterministic trigger: a fan of sharp faces around the
-		// 65536 rings is heavy; use repeated disjoint 90° pairs.
-		const pairs = 22000 // 4 verts each = 88000 verts
+		// Exactly 65536 source vertices (max id 65535, fits Uint16) arranged
+		// as disjoint right-angle pairs: each pair shares an edge at 90°,
+		// forcing one split per pair, so preparedVertexCount exceeds 65536
+		// and indices must widen. (Regression: a previous version used
+		// 22000 pairs = 88000 source vertices whose Uint16 ids already
+		// wrapped modulo 65536 before any splitting happened.)
+		const pairs = 16384 // 4 verts each = 65536 verts, max source id 65535
 		const positions = new Float32Array(pairs * 4 * 3)
 		const indices16 = new Uint16Array(pairs * 6)
 		for (let p = 0; p < pairs; p++) {
@@ -338,10 +373,26 @@ describe('index widening', () => {
 			positions.set([off, 0, 0, off + 1, 0, 0, off, 1, 0, off, 0, 1], base * 3)
 			indices16.set([base, base + 1, base + 2, base + 1, base, base + 3], p * 6)
 		}
+		// Source fits Uint16 range exactly: no wraparound in the input.
+		let maxSrc = 0
+		for (const v of indices16) if (v > maxSrc) maxSrc = v
+		expect(maxSrc).toBe(65535)
 		const prepared = prepareCreasedGeometry(positions, indices16)
 		expect(prepared.splitCount).toBeGreaterThan(0)
 		expect(prepared.indices).toBeInstanceOf(Uint32Array)
 		expect(prepared.vertexCount).toBeGreaterThan(65535)
+		let maxDst = 0
+		for (const v of prepared.indices) if (v > maxDst) maxDst = v
+		expect(maxDst).toBe(prepared.vertexCount - 1)
+		// Every widened id maps back to the correct source position, in
+		// triangle order (prepared positions equal source positions).
+		for (let t = 0; t < indices16.length; t++) {
+			const src = indices16[t]
+			const dst = prepared.indices[t]
+			expect(prepared.positions[dst * 3]).toBe(positions[src * 3])
+			expect(prepared.positions[dst * 3 + 1]).toBe(positions[src * 3 + 1])
+			expect(prepared.positions[dst * 3 + 2]).toBe(positions[src * 3 + 2])
+		}
 	})
 
 	it('keeps Uint16 indices when splits fit within range', () => {
