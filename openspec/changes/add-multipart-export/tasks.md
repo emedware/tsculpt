@@ -17,7 +17,7 @@
 ## 3. Delivery
 
 - [ ] 3.1 Document defaults, failure behavior and a runnable example for multi-part export. Update openspec/missing.md.
-- [ ] 3.2 Run npm run check:type, npm test and npm run test:integration. Exercise the public workflow in src/io, CLI and viewer export and record results.
+- [ ] 3.2 Run npm run check:type, npm run test:smoke during implementation and npm run test:ci before completion. Exercise the public workflow in src/io, CLI and viewer export and record results.
 
 ## 4. Demo
 

@@ -40,6 +40,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { prepareTestTarball } from './pack-test-tarball.mjs'
 
 const repoRoot = join(import.meta.dirname, '..')
 const cwd = mkdtempSync(join(tmpdir(), 'tsculpt-cli-packaged-'))
@@ -122,11 +123,7 @@ function checkStl(file) {
 }
 
 try {
-	const archive = execFileSync('npm', ['pack', '--silent', '--pack-destination', cwd], {
-		cwd: repoRoot,
-		encoding: 'utf8',
-		timeout: 300_000,
-	}).trim()
+	const archive = prepareTestTarball(cwd, repoRoot)
 	write('package.json', '{"private":true,"type":"module"}')
 	run('npm', ['install', '--no-audit', '--no-fund', '--prefer-offline', `./${archive}`])
 

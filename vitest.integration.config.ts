@@ -17,6 +17,19 @@ const REQUIRED_WASM = [
 	'public/ts-math-wasm/ts_math_bg.wasm',
 ] as const
 
+// Heavy suites that exercise the same real backends as the smoke integration
+// files but spend most of their time on exhaustive strategy sweeps, benchmark
+// sampling, stage profiling or spawning the CLI for every demo variant. They
+// stay in the full/CI tier; the smoke tier runs every other integration file.
+export const CI_ONLY_INTEGRATION = [
+	'src/integration/benchmark.integration.test.ts',
+	'src/integration/brick-stage-profile.integration.test.ts',
+	'src/integration/feature-demos.integration.test.ts',
+	'src/integration/reduction-strategies.integration.test.ts',
+] as const
+
+const isSmokeTier = process.env.TSCULPT_TEST_TIER === 'smoke'
+
 export default mergeConfig(
 	baseConfig,
 	defineConfig({
@@ -26,7 +39,11 @@ export default mergeConfig(
 			// excludes here (vite.config.ts drops the integration glob in this
 			// mode). `include` is replaced by the merge, so only integration
 			// files run — the fast facade suite (which mocks WASM) stays fast.
-			exclude: ['**/node_modules/**', '**/dist/**'],
+			exclude: [
+				...(isSmokeTier ? [...CI_ONLY_INTEGRATION] : []),
+				'**/node_modules/**',
+				'**/dist/**',
+			],
 			coverage: { enabled: false },
 			// Fail visibly (instead of silently skipping or falling back to
 			// fakes/JSCAD) when the required WASM artifacts are missing.

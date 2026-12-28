@@ -22,6 +22,14 @@ const isRealBackendRun =
 	!!process.env.TSCULPT_REAL_BACKENDS ||
 	process.argv.some((arg) => arg.includes('vitest.integration'))
 
+/**
+ * Test tiers: `smoke` is the fast developer/openspec-loop tier and skips
+ * heavy CI-only files (see `*.ci.test.ts` and the smoke exclusions in
+ * `vitest.integration.config.ts`). Any other value (or unset) runs every
+ * test, which is what the CI tier and plain `npm test` do.
+ */
+const isSmokeTier = process.env.TSCULPT_TEST_TIER === 'smoke'
+
 export default defineConfig({
 	plugins: [
 		sculptModulesPlugin(sculptDir),
@@ -115,7 +123,12 @@ export default defineConfig({
 		include: isRealBackendRun ? [] : ['src/**/*.test.ts'],
 		exclude: isRealBackendRun
 			? ['**/node_modules/**', '**/dist/**']
-			: ['**/*.integration.test.ts', '**/node_modules/**', '**/dist/**'],
+			: [
+					'**/*.integration.test.ts',
+					...(isSmokeTier ? ['**/*.ci.test.ts'] : []),
+					'**/node_modules/**',
+					'**/dist/**',
+				],
 
 		coverage: {
 			provider: 'v8',

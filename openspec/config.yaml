@@ -14,6 +14,11 @@ rules:
       Include npm --prefix press run check:docs in the verification tasks
       whenever the change updates Press or OpenSpec documentation or the
       capability map.
+    - >-
+      Verification tasks must use the test tiers: npm run test:smoke during
+      implementation and review fixes, and npm run test:ci for final
+      verification before completing the change. Do not make every review
+      round run the full integration/benchmark sweep.
 
 operations:
   apply:

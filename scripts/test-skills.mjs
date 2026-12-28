@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { prepareTestTarball } from './pack-test-tarball.mjs'
 
 const cwd = mkdtempSync(join(tmpdir(), 'tsculpt-skills-'))
 const run = (bin, ...args) => execFileSync(bin, args, { cwd, encoding: 'utf8', stdio: 'pipe' })
@@ -11,9 +12,7 @@ const read = (file) => readFileSync(join(cwd, file), 'utf8')
 const write = (file, data) => writeFileSync(join(cwd, file), data)
 
 try {
-	const archive = execFileSync('npm', ['pack', '--silent', '--pack-destination', cwd], {
-		encoding: 'utf8',
-	}).trim()
+	const archive = prepareTestTarball(cwd)
 	write('package.json', '{"private":true,"type":"commonjs"}')
 	run('npm', 'install', '--no-audit', '--no-fund', '--prefer-offline', `./${archive}`)
 	cli('skills', 'install')

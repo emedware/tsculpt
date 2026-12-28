@@ -1,7 +1,7 @@
 /// <reference types="node" />
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFile, execFileSync, spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { availableParallelism, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { textContourBase } from '../core/text'
@@ -15,26 +15,52 @@ beforeAll(() => {
 })
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
 
-function compileResult(file: string, name: string, params: Record<string, unknown> = {}) {
-	const output = join(dir, `${file}-${name}.stl`)
-	rmSync(output, { force: true })
-	const result = spawnSync(
-		process.execPath,
-		[
-			'bin/tsculpt.cjs',
-			'compile',
-			`example/features/${file}.sculpt.ts`,
-			...(name === 'default' ? [] : ['--export', name]),
-			'--params',
-			JSON.stringify(params),
-			'-o',
-			output,
-		],
-		{ encoding: 'utf8' }
-	)
-	if (result.error || result.status !== 0) {
-		throw new Error(`compile ${file}#${name} failed: ${result.error?.message ?? result.stderr}`)
+// Every compile spawns a fresh Node process. Running the demo variants
+// concurrently (bounded so the WASM/Node children do not exhaust memory)
+// turns the former ~90 sequential spawns into a short parallel sweep.
+const MAX_CONCURRENT_COMPILES = Math.max(2, Math.min(8, availableParallelism()))
+let runningCompiles = 0
+const compileWaiters: (() => void)[] = []
+async function withCompileSlot<T>(task: () => Promise<T>): Promise<T> {
+	while (runningCompiles >= MAX_CONCURRENT_COMPILES) {
+		await new Promise<void>((resolve) => compileWaiters.push(resolve))
 	}
+	runningCompiles++
+	try {
+		return await task()
+	} finally {
+		runningCompiles--
+		compileWaiters.shift()?.()
+	}
+}
+let compileSequence = 0
+
+function runCli(args: string[], label: string): Promise<{ stdout: string; stderr: string }> {
+	return new Promise((resolve, reject) => {
+		execFile(process.execPath, args, { encoding: 'utf8' }, (error, stdout, stderr) => {
+			if (error) reject(new Error(`${label} failed: ${error.message}\n${stderr}`))
+			else resolve({ stdout, stderr })
+		})
+	})
+}
+
+async function compileResult(file: string, name: string, params: Record<string, unknown> = {}) {
+	const output = join(dir, `${file}-${name}-${compileSequence++}.stl`)
+	const result = await withCompileSlot(() =>
+		runCli(
+			[
+				'bin/tsculpt.cjs',
+				'compile',
+				`example/features/${file}.sculpt.ts`,
+				...(name === 'default' ? [] : ['--export', name]),
+				'--params',
+				JSON.stringify(params),
+				'-o',
+				output,
+			],
+			`compile ${file}#${name}`
+		)
+	)
 	const bytes = readFileSync(output)
 	const count = bytes.readUInt32LE(80)
 	expect(count).toBeGreaterThan(0)
@@ -52,8 +78,8 @@ function compileResult(file: string, name: string, params: Record<string, unknow
 	}
 }
 
-function compile(file: string, name: string, params: Record<string, unknown> = {}) {
-	return compileResult(file, name, params).mesh
+async function compile(file: string, name: string, params: Record<string, unknown> = {}) {
+	return (await compileResult(file, name, params)).mesh
 }
 
 function findVertex(mesh: MeshBase, point: Vector3, tolerance = 0.01): number {
@@ -155,307 +181,315 @@ const variants = [
 	],
 ] as const
 
-it.each(variants)('compiles %s#%s with defaults and range limits', (file, name, min, max) => {
-	const [standard, low, high] = [undefined, min, max].map((params) => compile(file, name, params))
-	for (const mesh of [standard, low, high]) {
-		const stats = mesh.analyze()
-		const open = name === 'openEnds' || (file === 'mesh-resolution' && name === 'openBox')
-		if (name === 'openEnds') expect(stats.boundaryEdges).toBe(8)
-		else if (open) expect(stats.boundaryEdges).toBeGreaterThan(0)
-		else expect(stats.boundaryEdges).toBe(0)
-		expect(stats.nonManifoldEdges).toBe(0)
-		if (!open) expect(stats.printability).toBe('printable')
-	}
-	if (file === 'projection') {
-		for (const [mesh, height, tilt, thickness] of [
-			[standard, 6, 30, 2],
-			[low, 2, 0, 1],
-			[high, 10, 60, 5],
-		] as const) {
-			const angle = name === 'bracket' ? 0 : (tilt * Math.PI) / 180
-			const depth = name === 'bracket' ? height : thickness
-			const b = bounds(mesh)
-			expect(b.maxZ - b.minZ).toBeCloseTo(depth, 2)
-			if (name === 'bracket') {
-				expect(b.minZ).toBeCloseTo(0, 2)
-				expect(b.maxZ).toBeCloseTo(height, 2)
-			} else {
-				// The plate is centered on Z = 0, half the thickness on each side.
-				expect(b.minZ).toBeCloseTo(-thickness / 2, 2)
-				expect(b.maxZ).toBeCloseTo(thickness / 2, 2)
-			}
-			expect(b.maxX - b.minX).toBeCloseTo(30, 2)
-			// The projected contour union rounds the inclined boundary by ~0.004 mm.
-			expect(b.maxY - b.minY).toBeCloseTo(24 * Math.cos(angle) + height * Math.sin(angle), 1)
-			// Projected L area plus the strip swept by the full-width edge.
-			const footprint = (30 * 8 + 16 * 8) * Math.cos(angle) + 30 * height * Math.sin(angle)
-			// Contour union and float32 STL rounding leave ~0.03% of footprint.
-			expect(Math.abs(mesh.analyze().volume / depth - footprint)).toBeLessThan(footprint * 0.002)
+it.concurrent.each(variants)(
+	'compiles %s#%s with defaults and range limits',
+	async (file, name, min, max) => {
+		const standardResult = await compileResult(file, name)
+		const standard = standardResult.mesh
+		const [low, high] = await Promise.all([compile(file, name, min), compile(file, name, max)])
+		for (const mesh of [standard, low, high]) {
+			const stats = mesh.analyze()
+			const open = name === 'openEnds' || (file === 'mesh-resolution' && name === 'openBox')
+			if (name === 'openEnds') expect(stats.boundaryEdges).toBe(8)
+			else if (open) expect(stats.boundaryEdges).toBeGreaterThan(0)
+			else expect(stats.boundaryEdges).toBe(0)
+			expect(stats.nonManifoldEdges).toBe(0)
+			if (!open) expect(stats.printability).toBe('printable')
 		}
-	}
-	if (file === 'repair') {
-		const counts =
-			name === 'seam'
-				? {
-						default: /edges duplicated: 0/,
-						optIn: /edges duplicated: 1/,
-						optInIssue: '1 shared edge(s) duplicated',
-					}
-				: {
-						default: /non-planar holes filled: 0/,
-						optIn: /non-planar holes filled: 1/,
-						optInIssue: '1 non-planar holes filled',
-					}
-		for (const Mode of ['Original', 'Default'] as const) {
-			const { mesh: damaged, stderr } = compileResult(file, name, { Mode })
-			if (Mode === 'Original') expect(stderr).toBe('')
-			else {
-				expect(stderr).toContain('Default')
-				expect(stderr).toMatch(counts.default)
-				expect(stderr).toContain('1 issue(s) skipped')
+		if (file === 'projection') {
+			for (const [mesh, height, tilt, thickness] of [
+				[standard, 6, 30, 2],
+				[low, 2, 0, 1],
+				[high, 10, 60, 5],
+			] as const) {
+				const angle = name === 'bracket' ? 0 : (tilt * Math.PI) / 180
+				const depth = name === 'bracket' ? height : thickness
+				const b = bounds(mesh)
+				expect(b.maxZ - b.minZ).toBeCloseTo(depth, 2)
+				if (name === 'bracket') {
+					expect(b.minZ).toBeCloseTo(0, 2)
+					expect(b.maxZ).toBeCloseTo(height, 2)
+				} else {
+					// The plate is centered on Z = 0, half the thickness on each side.
+					expect(b.minZ).toBeCloseTo(-thickness / 2, 2)
+					expect(b.maxZ).toBeCloseTo(thickness / 2, 2)
+				}
+				expect(b.maxX - b.minX).toBeCloseTo(30, 2)
+				// The projected contour union rounds the inclined boundary by ~0.004 mm.
+				expect(b.maxY - b.minY).toBeCloseTo(24 * Math.cos(angle) + height * Math.sin(angle), 1)
+				// Projected L area plus the strip swept by the full-width edge.
+				const footprint = (30 * 8 + 16 * 8) * Math.cos(angle) + 30 * height * Math.sin(angle)
+				// Contour union and float32 STL rounding leave ~0.03% of footprint.
+				expect(Math.abs(mesh.analyze().volume / depth - footprint)).toBeLessThan(footprint * 0.002)
 			}
-			const stats = damaged.analyze()
+		}
+		if (file === 'repair') {
+			const counts =
+				name === 'seam'
+					? {
+							default: /edges duplicated: 0/,
+							optIn: /edges duplicated: 1/,
+							optInIssue: '1 shared edge(s) duplicated',
+						}
+					: {
+							default: /non-planar holes filled: 0/,
+							optIn: /non-planar holes filled: 1/,
+							optInIssue: '1 non-planar holes filled',
+						}
+			for (const [Mode, { mesh: damaged, stderr }] of await Promise.all(
+				(['Original', 'Default'] as const).map(
+					async (Mode) => [Mode, await compileResult(file, name, { Mode })] as const
+				)
+			)) {
+				if (Mode === 'Original') expect(stderr).toBe('')
+				else {
+					expect(stderr).toContain('Default')
+					expect(stderr).toMatch(counts.default)
+					expect(stderr).toContain('1 issue(s) skipped')
+				}
+				const stats = damaged.analyze()
+				if (name === 'seam') {
+					expect(stats.nonManifoldEdges).toBe(1)
+					expect(standard.vectors.length - damaged.vectors.length).toBe(2)
+					expect(bounds(standard).minZ - bounds(damaged).minZ).toBeCloseTo(-3, 2)
+				} else {
+					expect(stats.boundaryEdges).toBe(4)
+					expect(standard.faces.length - damaged.faces.length).toBe(2)
+				}
+			}
+			// Defaults select Opt-in, which reports its own repair counts.
+			expect(standardResult.stderr).toContain('Opt-in')
+			expect(standardResult.stderr).toMatch(counts.optIn)
+			expect(standardResult.stderr).toContain(counts.optInIssue)
 			if (name === 'seam') {
-				expect(stats.nonManifoldEdges).toBe(1)
-				expect(standard.vectors.length - damaged.vectors.length).toBe(2)
-				expect(bounds(standard).minZ - bounds(damaged).minZ).toBeCloseTo(-3, 2)
-			} else {
-				expect(stats.boundaryEdges).toBe(4)
-				expect(standard.faces.length - damaged.faces.length).toBe(2)
+				// The lower repaired shell is shifted 3 mm down for inspection.
+				for (const mesh of [standard, low, high]) expect(bounds(mesh).minZ).toBeCloseTo(-15, 2)
 			}
 		}
-		// Defaults select Opt-in, which reports its own repair counts.
-		const optIn = compileResult(file, name)
-		expect(optIn.stderr).toContain('Opt-in')
-		expect(optIn.stderr).toMatch(counts.optIn)
-		expect(optIn.stderr).toContain(counts.optInIssue)
-		if (name === 'seam') {
-			// The lower repaired shell is shifted 3 mm down for inspection.
-			for (const mesh of [standard, low, high]) expect(bounds(mesh).minZ).toBeCloseTo(-15, 2)
-		}
-	}
-	if (file === 'mesh-resolution') {
-		if (name === 'default') {
-			// Three disjoint copies: original, refined and simplified face counts add up.
-			expect([low.faces.length, standard.faces.length, high.faces.length]).toEqual([28, 84, 396])
-			for (const mesh of [low, standard, high])
-				expect(bounds(mesh).maxX - bounds(mesh).minX).toBeGreaterThan(60)
-		}
-		if (name === 'refined') {
-			expect([low.faces.length, standard.faces.length, high.faces.length]).toEqual([12, 48, 192])
-			const { stderr } = compileResult(file, name)
-			expect(stderr).toContain('subdivide: 12 -> 48 triangles (1 iteration(s))')
-		}
-		if (name === 'simplified') {
-			expect([low.faces.length, standard.faces.length, high.faces.length]).toEqual([4, 24, 192])
-			const { stderr } = compileResult(file, name)
-			expect(stderr).toContain(
-				'decimate: 48 -> 24 triangles (target 24, stopped: target, collapses: 12)'
-			)
-		}
-		if (name === 'openBox') {
-			for (const [mesh, achieved, boundary] of [
-				[low, 4, 4],
-				[standard, 24, 8],
-				[high, 160, 16],
-			] as const) {
-				expect(mesh.faces).toHaveLength(achieved)
-				expect(mesh.analyze().boundaryEdges).toBe(boundary)
-				expect(mesh.analyze().isConsistentOrientation).toBe(true)
+		if (file === 'mesh-resolution') {
+			if (name === 'default') {
+				// Three disjoint copies: original, refined and simplified face counts add up.
+				expect([low.faces.length, standard.faces.length, high.faces.length]).toEqual([28, 84, 396])
+				for (const mesh of [low, standard, high])
+					expect(bounds(mesh).maxX - bounds(mesh).minX).toBeGreaterThan(60)
 			}
-			// A low target stops at topology with the rim loop still retained.
-			const { mesh, stderr } = compileResult(file, name, {
-				'Subdivide iterations': 1,
-				'Target triangles': 4,
-			})
-			expect(mesh.faces).toHaveLength(8)
-			expect(mesh.analyze().boundaryEdges).toBe(8)
-			expect(stderr).toContain(
-				'decimate: 40 -> 8 triangles (target 4, stopped: topology, collapses: 16)'
-			)
-			expect(stderr).toContain('open box rim boundary edges retained: 8')
-		}
-	}
-	if (file === 'fillet-chamfer') {
-		if (name === 'narrow') {
-			const clamped = compile(file, name, { Bevel: 2 })
-			expect(high.faces).toEqual(clamped.faces)
-			expect(high.vectors).toEqual(clamped.vectors)
-		} else if (name === 'selected') {
-			// Only the upper rim (z = 4 plane) is rounded with setback
-			// `Rim radius`; the lower rim (z = -4) stays at full radius 25.
-			for (const [mesh, radius] of [
-				[low, 0],
-				[high, 3],
-			] as const) {
-				expect(mesh.analyze().printability).toBe('printable')
-				expect(mesh.analyze().boundaryEdges).toBe(0)
-				const topRadii = mesh.vectors
-					.filter((v) => Math.abs(v.z - 4) < 0.01)
-					.map((v) => Math.hypot(v.x, v.y))
-					.filter((r) => r > 1)
-				for (const r of topRadii) expect(Math.abs(25 - r - radius)).toBeLessThan(0.05)
-				const bottomRadii = mesh.vectors
-					.filter((v) => Math.abs(v.z + 4) < 0.01)
-					.map((v) => Math.hypot(v.x, v.y))
-				expect(Math.max(...bottomRadii)).toBeCloseTo(25, 1)
+			if (name === 'refined') {
+				expect([low.faces.length, standard.faces.length, high.faces.length]).toEqual([12, 48, 192])
+				expect(standardResult.stderr).toContain('subdivide: 12 -> 48 triangles (1 iteration(s))')
 			}
-			expect(high.faces.length).toBeGreaterThan(low.faces.length)
-		} else if (name === 'recessed') {
-			// Concave notch fillet adds material: high volume exceeds the
-			// straight L-bracket volume, both printable and watertight.
-			expect(low.analyze().printability).toBe('printable')
-			expect(high.analyze().printability).toBe('printable')
-			expect(high.analyze().boundaryEdges).toBe(0)
-			expect(high.analyze().volume).toBeGreaterThan(low.analyze().volume)
-			expect(high.faces.length).toBeGreaterThan(low.faces.length)
-		} else {
-			expect(low.faces).toHaveLength(36)
-			expect(high.faces.length).toBeGreaterThan(
-				compile(file, name, { 'Edge size': 4, 'Arc segments': 2 }).faces.length
-			)
-		}
-	}
-	if (file === 'shell') {
-		for (const [mesh, wall] of [
-			[low, 1],
-			[high, 4],
-		] as const) {
-			const b = bounds(mesh)
-			expect(b.maxX - b.minX).toBeCloseTo(30, 2)
-			expect(b.maxY - b.minY).toBeCloseTo(20, 2)
-			expect(b.maxZ - b.minZ).toBeCloseTo(name === 'complete' ? 16 : 8, 2)
-			for (const side of [-1, 1])
-				expect(mesh.vectors.some((v) => Math.abs(v.x - side * (15 - wall)) < 0.001)).toBe(true)
-		}
-	}
-	if (file === 'loft') {
-		if (name === 'default' || name === 'openEnds') {
-			const straight = compile(file, name, { 'Top width': 10, 'Tilt (degrees)': 0 })
-			if (name === 'default') expect(straight.analyze().volume).toBeCloseTo(400)
-			else {
-				// Each of the two end squares has four unpaired edges.
-				for (const z of [0, 4]) {
-					const ring = straight.vectors.filter((v) => v.z === z)
-					expect(ring).toHaveLength(4)
+			if (name === 'simplified') {
+				expect([low.faces.length, standard.faces.length, high.faces.length]).toEqual([4, 24, 192])
+				expect(standardResult.stderr).toContain(
+					'decimate: 48 -> 24 triangles (target 24, stopped: target, collapses: 12)'
+				)
+			}
+			if (name === 'openBox') {
+				for (const [mesh, achieved, boundary] of [
+					[low, 4, 4],
+					[standard, 24, 8],
+					[high, 160, 16],
+				] as const) {
+					expect(mesh.faces).toHaveLength(achieved)
+					expect(mesh.analyze().boundaryEdges).toBe(boundary)
+					expect(mesh.analyze().isConsistentOrientation).toBe(true)
 				}
+				// A low target stops at topology with the rim loop still retained.
+				const { mesh, stderr } = await compileResult(file, name, {
+					'Subdivide iterations': 1,
+					'Target triangles': 4,
+				})
+				expect(mesh.faces).toHaveLength(8)
+				expect(mesh.analyze().boundaryEdges).toBe(8)
+				expect(stderr).toContain(
+					'decimate: 40 -> 8 triangles (target 4, stopped: topology, collapses: 16)'
+				)
+				expect(stderr).toContain('open box rim boundary edges retained: 8')
 			}
 		}
-		if (name === 'squareToCircle') {
-			const twisted = compile(file, name, { 'Seam twist (degrees)': 45 })
-			expect(Math.abs(twisted.analyze().volume - standard.analyze().volume)).toBeGreaterThan(10)
-			for (const [mesh, diameter, tilt, twist] of [
-				[standard, 8, 12, 0],
-				[low, 4, -15, 0],
-				[high, 12, 15, 45],
+		if (file === 'fillet-chamfer') {
+			if (name === 'narrow') {
+				const clamped = await compile(file, name, { Bevel: 2 })
+				expect(high.faces).toEqual(clamped.faces)
+				expect(high.vectors).toEqual(clamped.vectors)
+			} else if (name === 'selected') {
+				// Only the upper rim (z = 4 plane) is rounded with setback
+				// `Rim radius`; the lower rim (z = -4) stays at full radius 25.
+				for (const [mesh, radius] of [
+					[low, 0],
+					[high, 3],
+				] as const) {
+					expect(mesh.analyze().printability).toBe('printable')
+					expect(mesh.analyze().boundaryEdges).toBe(0)
+					const topRadii = mesh.vectors
+						.filter((v) => Math.abs(v.z - 4) < 0.01)
+						.map((v) => Math.hypot(v.x, v.y))
+						.filter((r) => r > 1)
+					for (const r of topRadii) expect(Math.abs(25 - r - radius)).toBeLessThan(0.05)
+					const bottomRadii = mesh.vectors
+						.filter((v) => Math.abs(v.z + 4) < 0.01)
+						.map((v) => Math.hypot(v.x, v.y))
+					expect(Math.max(...bottomRadii)).toBeCloseTo(25, 1)
+				}
+				expect(high.faces.length).toBeGreaterThan(low.faces.length)
+			} else if (name === 'recessed') {
+				// Concave notch fillet adds material: high volume exceeds the
+				// straight L-bracket volume, both printable and watertight.
+				expect(low.analyze().printability).toBe('printable')
+				expect(high.analyze().printability).toBe('printable')
+				expect(high.analyze().boundaryEdges).toBe(0)
+				expect(high.analyze().volume).toBeGreaterThan(low.analyze().volume)
+				expect(high.faces.length).toBeGreaterThan(low.faces.length)
+			} else {
+				expect(low.faces).toHaveLength(36)
+				expect(high.faces.length).toBeGreaterThan(
+					(await compile(file, name, { 'Edge size': 4, 'Arc segments': 2 })).faces.length
+				)
+			}
+		}
+		if (file === 'shell') {
+			for (const [mesh, wall] of [
+				[low, 1],
+				[high, 4],
 			] as const) {
-				const radius = diameter / 2
-				const angle = (tilt * Math.PI) / 180
 				const b = bounds(mesh)
-				expect(b.maxX - b.minX).toBeCloseTo(Math.max(10, diameter), 2)
-				expect(b.maxY - b.minY).toBeCloseTo(Math.max(10, diameter * Math.cos(angle)), 2)
-				expect(b.minZ).toBeCloseTo(0, 2)
-				expect(b.maxZ).toBeCloseTo(6 + radius * Math.abs(Math.sin(angle)), 2)
-				// All 32 circle vertices stay in the mesh and each square corner
-				// is joined by an edge to its anchored circle vertex.
-				const corners: [number, number][] = [
-					[-5, -5],
-					[5, -5],
-					[5, 5],
-					[-5, 5],
-				]
-				const offset = Math.round((twist / 360) * 32)
-				for (const [corner, [x, y]] of corners.entries()) {
-					const anchor = (20 + offset + corner * 8) % 32
-					const local = (2 * Math.PI * anchor) / 32
-					const lx = radius * Math.cos(local)
-					const ly = radius * Math.sin(local)
-					const cornerIndex = findVertex(mesh, v3(x, y, 0))
-					const anchorIndex = findVertex(
-						mesh,
-						v3(lx, ly * Math.cos(angle), 6 + ly * Math.sin(angle))
-					)
-					expect(cornerIndex).toBeGreaterThanOrEqual(0)
-					expect(anchorIndex).toBeGreaterThanOrEqual(0)
-					expect(hasEdge(mesh, cornerIndex, anchorIndex)).toBe(true)
-					// The arc midpoint on either side is shared with the neighboring corner.
-					for (const delta of [-4, 4]) {
-						const midpoint = (2 * Math.PI * (anchor + delta)) / 32
-						const mx = radius * Math.cos(midpoint)
-						const my = radius * Math.sin(midpoint)
-						const midpointIndex = findVertex(
-							mesh,
-							v3(mx, my * Math.cos(angle), 6 + my * Math.sin(angle))
-						)
-						expect(midpointIndex).toBeGreaterThanOrEqual(0)
-						expect(hasEdge(mesh, cornerIndex, midpointIndex)).toBe(true)
+				expect(b.maxX - b.minX).toBeCloseTo(30, 2)
+				expect(b.maxY - b.minY).toBeCloseTo(20, 2)
+				expect(b.maxZ - b.minZ).toBeCloseTo(name === 'complete' ? 16 : 8, 2)
+				for (const side of [-1, 1])
+					expect(mesh.vectors.some((v) => Math.abs(v.x - side * (15 - wall)) < 0.001)).toBe(true)
+			}
+		}
+		if (file === 'loft') {
+			if (name === 'default' || name === 'openEnds') {
+				const straight = await compile(file, name, { 'Top width': 10, 'Tilt (degrees)': 0 })
+				if (name === 'default') expect(straight.analyze().volume).toBeCloseTo(400)
+				else {
+					// Each of the two end squares has four unpaired edges.
+					for (const z of [0, 4]) {
+						const ring = straight.vectors.filter((v) => v.z === z)
+						expect(ring).toHaveLength(4)
 					}
 				}
-				for (let i = 0; i < 32; i++) {
-					const a = (2 * Math.PI * i) / 32
-					const lx = radius * Math.cos(a)
-					const ly = radius * Math.sin(a)
-					expect(
-						findVertex(mesh, v3(lx, ly * Math.cos(angle), 6 + ly * Math.sin(angle)))
-					).toBeGreaterThanOrEqual(0)
-				}
 			}
-		}
-		if (name === 'reducer') {
-			for (const [mesh, neck, diameter] of [
-				[standard, 14, 4],
-				[low, 12, 2],
-				[high, 18, 4],
-			] as const) {
-				const b = bounds(mesh)
-				expect(b.maxX - b.minX).toBeCloseTo(20, 2)
-				expect(b.maxY - b.minY).toBeCloseTo(20, 2)
-				expect(b.minZ).toBeCloseTo(0, 2)
-				expect(b.maxZ).toBeCloseTo(6, 2)
-				// Two square frustums (side widths 20, mid, neck) minus both
-				// 16-gon bores through the full 6 mm height.
-				const mid = (20 + neck) / 2
-				const outer = 400 + 20 * mid + mid * mid + (mid * mid + mid * neck + neck * neck)
-				const large = diameter / 2
-				const small = large * 0.6
-				const bore = 8 * Math.sin(Math.PI / 8) * (large * large + small * small)
-				expect(mesh.analyze().volume).toBeCloseTo(outer - bore * 6, 0)
-				// One closed solid with two through bores has genus 2.
-				expect(mesh.vectors.length - mesh.faces.length / 2).toBe(-2)
-				// Each bore keeps its id across the swapped middle section, so
-				// each bottom bore vertex joins its own middle vertex.
-				const midOffset = mid / 4
-				for (const [x0, x1] of [
-					[-5 + large, -midOffset + large],
-					[5 + small, midOffset + small],
+			if (name === 'squareToCircle') {
+				const twisted = await compile(file, name, { 'Seam twist (degrees)': 45 })
+				expect(Math.abs(twisted.analyze().volume - standard.analyze().volume)).toBeGreaterThan(10)
+				for (const [mesh, diameter, tilt, twist] of [
+					[standard, 8, 12, 0],
+					[low, 4, -15, 0],
+					[high, 12, 15, 45],
 				] as const) {
-					const from = findVertex(mesh, v3(x0, 0, 0))
-					const to = findVertex(mesh, v3(x1, 0, 3))
-					expect(from).toBeGreaterThanOrEqual(0)
-					expect(to).toBeGreaterThanOrEqual(0)
-					expect(hasEdge(mesh, from, to)).toBe(true)
+					const radius = diameter / 2
+					const angle = (tilt * Math.PI) / 180
+					const b = bounds(mesh)
+					expect(b.maxX - b.minX).toBeCloseTo(Math.max(10, diameter), 2)
+					expect(b.maxY - b.minY).toBeCloseTo(Math.max(10, diameter * Math.cos(angle)), 2)
+					expect(b.minZ).toBeCloseTo(0, 2)
+					expect(b.maxZ).toBeCloseTo(6 + radius * Math.abs(Math.sin(angle)), 2)
+					// All 32 circle vertices stay in the mesh and each square corner
+					// is joined by an edge to its anchored circle vertex.
+					const corners: [number, number][] = [
+						[-5, -5],
+						[5, -5],
+						[5, 5],
+						[-5, 5],
+					]
+					const offset = Math.round((twist / 360) * 32)
+					for (const [corner, [x, y]] of corners.entries()) {
+						const anchor = (20 + offset + corner * 8) % 32
+						const local = (2 * Math.PI * anchor) / 32
+						const lx = radius * Math.cos(local)
+						const ly = radius * Math.sin(local)
+						const cornerIndex = findVertex(mesh, v3(x, y, 0))
+						const anchorIndex = findVertex(
+							mesh,
+							v3(lx, ly * Math.cos(angle), 6 + ly * Math.sin(angle))
+						)
+						expect(cornerIndex).toBeGreaterThanOrEqual(0)
+						expect(anchorIndex).toBeGreaterThanOrEqual(0)
+						expect(hasEdge(mesh, cornerIndex, anchorIndex)).toBe(true)
+						// The arc midpoint on either side is shared with the neighboring corner.
+						for (const delta of [-4, 4]) {
+							const midpoint = (2 * Math.PI * (anchor + delta)) / 32
+							const mx = radius * Math.cos(midpoint)
+							const my = radius * Math.sin(midpoint)
+							const midpointIndex = findVertex(
+								mesh,
+								v3(mx, my * Math.cos(angle), 6 + my * Math.sin(angle))
+							)
+							expect(midpointIndex).toBeGreaterThanOrEqual(0)
+							expect(hasEdge(mesh, cornerIndex, midpointIndex)).toBe(true)
+						}
+					}
+					for (let i = 0; i < 32; i++) {
+						const a = (2 * Math.PI * i) / 32
+						const lx = radius * Math.cos(a)
+						const ly = radius * Math.sin(a)
+						expect(
+							findVertex(mesh, v3(lx, ly * Math.cos(angle), 6 + ly * Math.sin(angle)))
+						).toBeGreaterThanOrEqual(0)
+					}
+				}
+			}
+			if (name === 'reducer') {
+				for (const [mesh, neck, diameter] of [
+					[standard, 14, 4],
+					[low, 12, 2],
+					[high, 18, 4],
+				] as const) {
+					const b = bounds(mesh)
+					expect(b.maxX - b.minX).toBeCloseTo(20, 2)
+					expect(b.maxY - b.minY).toBeCloseTo(20, 2)
+					expect(b.minZ).toBeCloseTo(0, 2)
+					expect(b.maxZ).toBeCloseTo(6, 2)
+					// Two square frustums (side widths 20, mid, neck) minus both
+					// 16-gon bores through the full 6 mm height.
+					const mid = (20 + neck) / 2
+					const outer = 400 + 20 * mid + mid * mid + (mid * mid + mid * neck + neck * neck)
+					const large = diameter / 2
+					const small = large * 0.6
+					const bore = 8 * Math.sin(Math.PI / 8) * (large * large + small * small)
+					expect(mesh.analyze().volume).toBeCloseTo(outer - bore * 6, 0)
+					// One closed solid with two through bores has genus 2.
+					expect(mesh.vectors.length - mesh.faces.length / 2).toBe(-2)
+					// Each bore keeps its id across the swapped middle section, so
+					// each bottom bore vertex joins its own middle vertex.
+					const midOffset = mid / 4
+					for (const [x0, x1] of [
+						[-5 + large, -midOffset + large],
+						[5 + small, midOffset + small],
+					] as const) {
+						const from = findVertex(mesh, v3(x0, 0, 0))
+						const to = findVertex(mesh, v3(x1, 0, 3))
+						expect(from).toBeGreaterThanOrEqual(0)
+						expect(to).toBeGreaterThanOrEqual(0)
+						expect(hasEdge(mesh, from, to)).toBe(true)
+					}
 				}
 			}
 		}
-	}
-	if (file === 'text') {
-		expect(bounds(low).maxZ).toBeCloseTo(1, 2)
-		expect(bounds(high).maxZ).toBeCloseTo(6, 2)
-		if (name === 'default') {
-			for (const mesh of [standard, low, high]) checkCounters(mesh)
-			const width = (m: MeshBase) => bounds(m).maxX - bounds(m).minX
-			expect(width(high) / width(low)).toBeCloseTo(32 / 12, 2)
-			const left = compile(file, name, { Alignment: 'left' })
-			const right = compile(file, name, { Alignment: 'right' })
-			checkCounters(left)
-			checkCounters(right)
-			expect(width(left)).toBeCloseTo(width(right), 2)
-			expect(bounds(left).minX).toBeGreaterThan(0)
-			expect(bounds(right).maxX).toBeLessThan(0)
-			expect(bounds(standard).minX).toBeCloseTo((bounds(left).minX + bounds(right).minX) / 2, 2)
+		if (file === 'text') {
+			expect(bounds(low).maxZ).toBeCloseTo(1, 2)
+			expect(bounds(high).maxZ).toBeCloseTo(6, 2)
+			if (name === 'default') {
+				for (const mesh of [standard, low, high]) checkCounters(mesh)
+				const width = (m: MeshBase) => bounds(m).maxX - bounds(m).minX
+				expect(width(high) / width(low)).toBeCloseTo(32 / 12, 2)
+				const [left, right] = await Promise.all([
+					compile(file, name, { Alignment: 'left' }),
+					compile(file, name, { Alignment: 'right' }),
+				])
+				checkCounters(left)
+				checkCounters(right)
+				expect(width(left)).toBeCloseTo(width(right), 2)
+				expect(bounds(left).minX).toBeGreaterThan(0)
+				expect(bounds(right).maxX).toBeLessThan(0)
+				expect(bounds(standard).minX).toBeCloseTo((bounds(left).minX + bounds(right).minX) / 2, 2)
+			}
 		}
-	}
-})
+	},
+	60_000
+)
 
 it('reports invalid mesh-resolution controls separately', () => {
 	const output = join(dir, 'invalid-mesh-resolution.stl')
@@ -547,25 +581,37 @@ function checkCounters(mesh: MeshBase) {
 	expect(components.map((component) => component.genus)).toEqual([2, 1])
 }
 
-it('preserves mirrored bracket volume and winding across the tilt range', () => {
-	for (const tilt of [0, 25, 60]) {
-		const stats = compile('frames', 'default', { 'Tilt (degrees)': tilt }).analyze()
+it('preserves mirrored bracket volume and winding across the tilt range', async () => {
+	const results = await Promise.all(
+		[0, 25, 60].map(async (tilt) =>
+			(await compile('frames', 'default', { 'Tilt (degrees)': tilt })).analyze()
+		)
+	)
+	for (const stats of results) {
 		expect(stats.printability).toBe('printable')
 		expect(Math.abs(stats.volume - 576)).toBeLessThan(0.1)
 	}
 })
 
-it('preserves the panel area and every boundary segment while tilted', () => {
-	for (const [tilt, width] of [
-		[0, 2],
-		[25, 4],
-		[60, 6],
-	]) {
-		const mesh = compile('perforated-panel', 'default', {
-			'Tilt (degrees)': tilt,
-			'Opening width': width,
-		})
-		const stats = mesh.analyze()
+it('preserves the panel area and every boundary segment while tilted', async () => {
+	const results = await Promise.all(
+		(
+			[
+				[0, 2],
+				[25, 4],
+				[60, 6],
+			] as const
+		).map(async ([tilt, width]) => ({
+			width,
+			stats: (
+				await compile('perforated-panel', 'default', {
+					'Tilt (degrees)': tilt,
+					'Opening width': width,
+				})
+			).analyze(),
+		}))
+	)
+	for (const { width, stats } of results) {
 		expect(stats.boundaryEdges).toBe(15)
 		expect(stats.nonManifoldEdges).toBe(0)
 		expect(stats.isConsistentOrientation).toBe(true)

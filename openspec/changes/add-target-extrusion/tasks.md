@@ -17,7 +17,7 @@
 ## 3. Delivery
 
 - [ ] 3.1 Document defaults, failure behavior and a runnable example for extrude to face / until intersection. Update openspec/missing.md.
-- [ ] 3.2 Run npm run check:type, npm test and npm run test:integration. Exercise the public workflow in src/core public and computed geometry APIs and record results.
+- [ ] 3.2 Run npm run check:type, npm run test:smoke during implementation and npm run test:ci before completion. Exercise the public workflow in src/core public and computed geometry APIs and record results.
 
 ## 4. Demo
 

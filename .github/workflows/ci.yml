@@ -26,17 +26,9 @@ jobs:
           npm run build:wasm:math
           npm run build:wasm:csg
       - run: npm run check:type
-      - run: npm test
-      - run: cargo test --workspace --locked
-        working-directory: crates
-      - run: npm pack
-      - run: npm run test:integration
       - run: npm run build -- --outDir "$(mktemp -d)"
       - run: npx playwright install --with-deps chromium
-      - run: npm run e2e
-      - run: npm run test:init
-      - run: npm run test:skills
-      - run: npm run test:cli-packaged
+      - run: npm run test:ci
   docs:
     runs-on: ubuntu-latest
     steps:

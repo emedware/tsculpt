@@ -201,16 +201,34 @@ nothing and can be retried.
 
 #### Real-backend integration tests
 
-Two Vitest suites exist and never overlap:
+Test types are split into two tiers, each runnable through one command across
+every type (unit, integration, browser e2e, Rust, and — in CI — the packaged
+release suites):
+
+| Tier | Command | What runs |
+|---|---|---|
+| Smoke | `npm run test:smoke` | fast tier: unit tests (skips `*.ci.test.ts`), non-heavy integration files, two browser smoke specs, Rust workspace (~20s) |
+| CI | `npm run test:ci` | full tier: all unit + integration tests (including benchmark/profile/feature-demo suites), full e2e, packaged skills/init/CLI suites, Rust workspace |
+| All | `npm run test:all` | smoke tier followed by the full CI tier |
+
+The underlying suites never overlap:
 
 | Suite | Command | Backends | Needs WASM? |
 |---|---|---|---|
-| Fast facade | `npm test` | fake `op3.tester`/`op2.tester` + earcut/ecmaPoly | No |
+| Fast facade | `npm test` / `npm run test:unit` | fake `op3.tester`/`op2.tester` + earcut/ecmaPoly | No |
 | Real-backend integration | `npm run test:integration` | full `RUNTIME_ALGORITHMS` (real ts-csg / ts-extrude / ts-math / clipper2 WASM) | **Yes — fails fast if missing** |
+
+`npm run test:smoke` sets `TSCULPT_TEST_TIER=smoke`: the facade suite skips
+`*.ci.test.ts` stress regressions, and the integration config skips the heavy
+CI-only files (`benchmark`, `brick-stage-profile`, `feature-demos`,
+`reduction-strategies`). Plain `npm test` and `npm run test:integration`
+always run their complete suites. Direct smoke variants are also available
+per type: `test:unit:smoke`, `test:integration:smoke`, `test:e2e:smoke`.
 
 ```bash
 npm run build:wasm && npm run build:wasm:math && npm run build:wasm:csg  # required artifacts
-npm run test:integration   # backend identity, CSG booleans, extrusion, transforms, ts-math, STL/OBJ round trips
+npm run test:smoke         # fast loop across all test types
+npm run test:integration   # full backend identity, CSG booleans, extrusion, transforms, ts-math, STL/OBJ round trips
 npm run test:rust          # native ts-extrude + ts-math cargo tests (15 tests)
 ```
 
@@ -398,7 +416,15 @@ npm run build:wasm
 # Start the web development server
 npm run dev
 
-# Run tests (fast facade suite, fake backends — no WASM needed)
+# Run the fast smoke tier across all test types (unit, smoke integration,
+# two browser smoke specs and Rust)
+npm run test:smoke
+
+# Run the full CI tier across all test types (all unit/integration, e2e,
+# packaged skills/init/CLI suites and Rust)
+npm run test:ci
+
+# Run tests (fast facade suite only, fake backends — no WASM needed)
 npm test
 
 # Run real-backend integration tests (needs the WASM artifacts; fails if missing)

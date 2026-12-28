@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { chromium } from '@playwright/test'
+import { prepareTestTarball } from './pack-test-tarball.mjs'
 
 const repoRoot = join(import.meta.dirname, '..')
 const cwd = mkdtempSync(join(tmpdir(), 'tsculpt-init-'))
@@ -91,11 +92,7 @@ async function checkPackagedViewer() {
 }
 
 try {
-	const archive = execFileSync('npm', ['pack', '--silent', '--pack-destination', cwd], {
-		cwd: repoRoot,
-		encoding: 'utf8',
-		timeout: 300_000,
-	}).trim()
+	const archive = prepareTestTarball(cwd, repoRoot)
 	writeFileSync(
 		join(cwd, 'package.json'),
 		JSON.stringify({ name: 'scratch-init', private: true }, null, 2)
