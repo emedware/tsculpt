@@ -1,4 +1,21 @@
 <template>
+	<div class="parameter-workspace-toolbar">
+		<input
+			v-model="search"
+			type="search"
+			class="parameter-search"
+			placeholder="Search parameters…"
+			aria-label="Search parameters"
+		/>
+		<label class="relevant-only">
+			<input v-model="relevantOnly" type="checkbox" />
+			Relevant only
+		</label>
+	</div>
+	<div v-if="validationErrors.length" class="parameter-validation-errors" role="alert">
+		<div v-for="(err, i) in validationErrors" :key="i">{{ err }}</div>
+		<small>Last valid result retained.</small>
+	</div>
 	<Accordion :multiple="true" v-model:value="shown">
 		<AccordionPanel v-for="section in sections" :key="section.id" :value="section.id">
 			<AccordionHeader>
@@ -14,18 +31,15 @@
 				/>
 			</AccordionHeader>
 			<AccordionContent>
-				<template v-for="(group, idx) in section.groups" :key="idx">
-					<div v-if="group.name" class="param-group-header">{{ group.name }}</div>
-					<Parameter
-						v-for="({ config, name }) in group.params"
-						:key="name"
-						:name="section.id === 'parameters' ? name.slice(modelParameterPrefix.length) : name"
-						:config="config"
-						:is-global="section.id === 'globals'"
-						:model-value="parameters[name] ?? config.default"
-						@update:model-value="value => updateParameter(name, value)"
-					/>
-				</template>
+				<ParameterGroup
+					v-for="root in section.roots"
+					:key="`${root.key}`"
+					:node="root"
+					:root-key="root.key"
+					:parameters="parameters"
+					:effective-values="effectiveValues"
+					@update:parameter="updateParameter"
+				/>
 			</AccordionContent>
 		</AccordionPanel>
 		<AccordionPanel value="parameters" v-if="parametersConfig === false">
@@ -77,14 +91,34 @@ import type {
 	AMesh,
 	GenerationParameters,
 	GeometryStats,
-	ParameterConfig,
 	ParametersConfig,
 	RepairReport,
 } from '@tsculpt'
+import {
+	type ClassifiedParameter,
+	buildParameterGroupTree,
+	classifyParameters,
+	derivedReadsForExport,
+	evaluateDerivedParameters,
+	libraryReachabilityDiscovery,
+	parameterSnapshotKey,
+	reachabilityDiscovery,
+	splitParameterConfigs,
+	validationErrorsForEvaluation,
+} from '@tsculpt'
 import { globalsConfig } from '@tsculpt/globals'
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { AcceptedWaitable, awaited, hasResult } from './Await.vue'
-import Parameter from './Parameter.vue'
+import ParameterGroup from './ParameterGroup.vue'
+
+export interface WorkspaceReachability {
+	labels: Record<string, 'active' | 'conditional'>
+	globals: Record<string, 'active' | 'conditional'>
+	imports: string[]
+	sources: string[]
+	derived?: Record<string, string[]>
+	uncertain: boolean
+}
 
 const printabilityLabels: Record<string, string> = {
 	printable: '\u2705 Printable',
@@ -111,6 +145,12 @@ const props = defineProps<{
 	faceCount?: number
 	parameters: GenerationParameters
 	parametersConfig: ParametersConfig | false
+	/** Optional namespaced library buckets (`lib:<pkg>:<label>` keys). */
+	libraryConfig?: ParametersConfig
+	selectedExport?: string
+	reachability?: Record<string, WorkspaceReachability>
+	/** Keys read by the host's last render evaluation (per-evaluation generation/model read set from the worker); merged only with active-context derived reads — never the raw config-dependency closure. */
+	readKeys?: readonly string[]
 	isRepaired?: boolean
 	repairReport?: RepairReport | null
 }>()
@@ -214,52 +254,209 @@ const meshRepairable = computed(() => {
 	return viewed.analyze().printability !== 'printable'
 })
 
-interface ParamGroup {
-	name: string | null
-	params: { config: ParameterConfig; name: string }[]
+const search = ref('')
+const relevantOnly = ref(false)
+const validationErrors = ref<string[]>([])
+const lastValidLabels = ref<Record<string, unknown> | null>(null)
+
+function discoveryFor(label: string, kind: 'label' | 'global') {
+	return reachabilityDiscovery(props.reachability, label, kind)
 }
 
-/** Group consecutive parameters sharing the same `group` field */
-function groupParams(cfg: ParametersConfig) {
-	const groups: ParamGroup[] = []
-	let current: ParamGroup = { name: null, params: [] }
-
-	for (const [name, config] of Object.entries(cfg)) {
-		const g = config.group || null
-		if (g !== current.name) {
-			if (current.params.length > 0) groups.push(current)
-			current = { name: g, params: [] }
-		}
-		current.params.push({ config, name })
+const labelValues = computed(() => {
+	const out: Record<string, unknown> = {}
+	for (const [key, value] of Object.entries(props.parameters)) {
+		if (key.startsWith(modelParameterPrefix)) out[key.slice(modelParameterPrefix.length)] = value
+		else out[key] = value
 	}
-	if (current.params.length > 0) groups.push(current)
+	return out
+})
 
-	return groups
-}
+const unionModelConfig = computed<ParametersConfig>(() => {
+	const parts = splitParameterConfigs(props.parametersConfig, props.libraryConfig)
+	const out: ParametersConfig = {}
+	for (const [key, config] of Object.entries(parts.model)) {
+		out[key.startsWith(modelParameterPrefix) ? key.slice(modelParameterPrefix.length) : key] =
+			config
+	}
+	for (const [key, config] of Object.entries(parts.library)) out[key] = config
+	return out
+})
+
+const derivedEvaluation = computed(() =>
+	evaluateDerivedParameters(
+		unionModelConfig.value,
+		labelValues.value,
+		lastValidLabels.value ?? undefined
+	)
+)
+
+watch(
+	derivedEvaluation,
+	(ev) => {
+		// Report failures on initial load too (e.g. a cyclic config), not only after an edit.
+		// Guard assignments: this watcher also feeds lastValidLabels, which
+		// derivedEvaluation reads — unconditional writes would recurse forever
+		// ("Maximum recursive updates exceeded").
+		const errs = validationErrorsForEvaluation(ev)
+		if (JSON.stringify(errs) !== JSON.stringify(validationErrors.value))
+			validationErrors.value = errs
+		if (ev.ok && parameterSnapshotKey(ev.values) !== parameterSnapshotKey(lastValidLabels.value ?? {}))
+			lastValidLabels.value = { ...ev.values }
+	},
+	{ immediate: true }
+)
+
+/** Derived/read-only values keyed by full store key, for ParameterGroup display. */
+const effectiveValues = computed(() => {
+	const ev = derivedEvaluation.value
+	const source = ev.ok || !lastValidLabels.value ? ev.values : lastValidLabels.value
+	const out: Record<string, any> = {}
+	for (const [label, value] of Object.entries(source)) {
+		out[modelParameterPrefix + label] = value
+		out[label] = value
+	}
+	return out
+})
 
 const sections = computed(() => {
-	const model = props.parametersConfig
-	if (!model) return []
+	const parts = splitParameterConfigs(props.parametersConfig, props.libraryConfig)
+	if (!props.parametersConfig) return []
 
 	// Controls with unresolved metadata (raw default OR raw bound/choice) are
 	// hidden: they stay executable only in their original function.
 	const visibleModel = Object.fromEntries(
-		Object.entries(model).filter(([, config]) => !hasUnresolvedMetadata(config))
+		Object.entries(parts.model).filter(([, config]) => !hasUnresolvedMetadata(config))
 	)
+	const visibleLibrary = Object.fromEntries(
+		Object.entries(parts.library).filter(([, config]) => !hasUnresolvedMetadata(config))
+	)
+	const modelEntries = Object.entries(visibleModel).map(([key, config]) => ({
+		key,
+		label: key.startsWith(modelParameterPrefix) ? key.slice(modelParameterPrefix.length) : key,
+		config,
+		source: 'model' as const,
+	}))
+	const libraryEntries = Object.entries(visibleLibrary)
+		.map(([key, config]) => ({
+			key,
+			label: key.replace(/^lib:[^:]+:/, ''),
+			config,
+			source: 'library' as const,
+			namespace: config.namespace ?? key.split(':')[1],
+		}))
+	const globalEntries = Object.entries(globalsConfig).map(([key, config]) => ({
+		key,
+		label: key,
+		config,
+		source: 'builtin' as const,
+	}))
+	const discovery: Record<string, any> = {}
+	for (const e of modelEntries) {
+		const d = discoveryFor(e.label, 'label')
+		if (d) discovery[e.key] = d
+	}
+	for (const e of libraryEntries) {
+		// Library controls are classified by package source (reachability.sources),
+		// not by label: an export that never references the package hides them.
+		const pkg = e.namespace ?? e.key.split(':')[1]
+		const d = pkg ? libraryReachabilityDiscovery(props.reachability, pkg) : discoveryFor(e.label, 'label')
+		if (d) discovery[e.key] = d
+	}
+	for (const e of globalEntries) {
+		const d = discoveryFor(e.key, 'global')
+		if (d) discovery[e.key] = d
+	}
+	// Keep real render reads separate from derived reads. Render reads come
+	// from the host's last render of the selected entry (worker generation
+	// keys). Derived reads were evaluated over the *union* config (all
+	// exports + libraries), so they are scoped to controls the selected
+	// export actually reaches before they may refine active/conditional.
+	// Neither kind may override an export that does not reach a control.
+	const readKeys = new Set<string>(props.readKeys ?? [])
+	const derivedReadKeys = new Set<string>()
+	for (const label of derivedReadsForExport(
+		derivedEvaluation.value.reads,
+		props.reachability,
+		props.selectedExport
+	)) {
+		if (label.startsWith('lib:')) {
+			// Library reads are namespaced: never add a bare stripped-label
+			// fallback that could collide with a model control.
+			derivedReadKeys.add(label)
+		} else {
+			derivedReadKeys.add(modelParameterPrefix + label)
+			derivedReadKeys.add(label)
+		}
+	}
+	const classifyOpts = {
+		selectedExport: props.selectedExport,
+		discovery,
+		readKeys,
+		derivedReadKeys,
+		search: search.value || undefined,
+		relevantOnly: relevantOnly.value,
+		values: labelValues.value,
+	}
+	const modelClassified: ClassifiedParameter[] = classifyParameters({
+		entries: [...modelEntries, ...libraryEntries],
+		...classifyOpts,
+	})
+	const globalClassified: ClassifiedParameter[] = classifyParameters({
+		entries: globalEntries,
+		...classifyOpts,
+	})
 	return [
-		{ id: 'parameters', label: 'Model parameters', config: visibleModel },
-		{ id: 'globals', label: 'Global parameters', config: globalsConfig },
-	]
-		.map((section) => ({ ...section, groups: groupParams(section.config) }))
-		.filter((section) => section.groups.length > 0)
+		{
+			id: 'parameters',
+			label: 'Model parameters',
+			config: {
+				...visibleModel,
+				...visibleLibrary,
+			},
+			roots: buildParameterGroupTree(modelClassified),
+		},
+		{
+			id: 'globals',
+			label: 'Global parameters',
+			config: globalsConfig,
+			roots: buildParameterGroupTree(globalClassified),
+		},
+	].filter((section) => section.roots.length > 0)
 })
 
 const updateParameter = (name: string, value: any) => {
-	if (!deepEqual(props.parameters[name], value))
-		emit('update:parameters', {
-			...props.parameters,
-			[name]: value,
-		})
+	if (deepEqual(props.parameters[name], value)) return
+	const candidate = { ...props.parameters, [name]: value }
+	// Validate/derive on labels; on failure retain the last valid result and
+	// do not emit the broken snapshot.
+	const candidateLabels: Record<string, unknown> = {}
+	for (const [key, v] of Object.entries(candidate)) {
+		candidateLabels[
+			key.startsWith(modelParameterPrefix) ? key.slice(modelParameterPrefix.length) : key
+		] = v
+	}
+	const ev = evaluateDerivedParameters(
+		unionModelConfig.value,
+		candidateLabels,
+		lastValidLabels.value ?? undefined
+	)
+	if (!ev.ok) {
+		validationErrors.value = ev.errors.length ? ev.errors : ev.issues.map((i) => i.message)
+		return
+	}
+	validationErrors.value = []
+	lastValidLabels.value = { ...ev.values }
+	const next = { ...candidate }
+	for (const [label, config] of Object.entries(unionModelConfig.value)) {
+		if (config.derived && label in ev.values) {
+			// Per-label only: editing any parameter must not re-key model
+			// derived values as library values (and vice versa).
+			const storeKey = label.startsWith('lib:') ? label : modelParameterPrefix + label
+			next[storeKey] = ev.values[label]
+		}
+	}
+	emit('update:parameters', next)
 }
 
 function resetSection(config: ParametersConfig) {
@@ -267,6 +464,7 @@ function resetSection(config: ParametersConfig) {
 	for (const [name, param] of Object.entries(config)) {
 		next[name] = Array.isArray(param.default) ? [...param.default] : param.default
 	}
+	validationErrors.value = []
 	emit('update:parameters', next)
 }
 
@@ -278,6 +476,28 @@ function hasChanges(config: ParametersConfig) {
 }
 </script>
 <style lang="sass">
+.parameter-workspace-toolbar
+	display: flex
+	gap: 0.75rem
+	align-items: center
+	padding: 0.5rem
+
+.parameter-search
+	flex: 1
+	min-width: 0
+
+.relevant-only
+	font-size: 0.8rem
+	white-space: nowrap
+
+.parameter-validation-errors
+	margin: 0.5rem
+	padding: 0.5rem
+	border: 1px solid var(--red-500, #ef4444)
+	border-radius: 4px
+	color: var(--red-500, #ef4444)
+	font-size: 0.8rem
+
 .right-button
 	margin-left: auto
 	margin-right: .5rem

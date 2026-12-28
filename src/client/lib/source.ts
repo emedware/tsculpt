@@ -21,11 +21,29 @@ export function module(path: string) {
 import { type MeshPack } from '@client/lib/pack'
 import type { GenerationParameters, GeometryStats, ParametersConfig } from '@tsculpt'
 import ViteWorker from '../../worker/vite.worker?worker'
-import { WorkerManager } from './worker-manager'
+import { WorkerCancelledError, WorkerManager } from './worker-manager'
+
+export { WorkerCancelledError } from './worker-manager'
 
 export type SourceFiles = {
 	modules(): Promise<string[]>
 	entries(module: string): Promise<Record<string, ParametersConfig>>
+	workspace(module: string): Promise<{
+		config: ParametersConfig
+		reachability: Record<
+			string,
+			{
+				labels: Record<string, 'active' | 'conditional'>
+				globals: Record<string, 'active' | 'conditional'>
+				imports: string[]
+				sources: string[]
+				uncertain: boolean
+			}
+		>
+		/** Namespaced library controls discovered from exported descriptors (`lib:<pkg>:<label>`). */
+		libraryConfig: ParametersConfig
+		libraryPackages: string[]
+	}>
 	/** Omit model for legacy flat parameters. An empty model supplies no overrides. */
 	render(
 		module: string,
@@ -39,9 +57,23 @@ export type ModulesChangedEvent = {
 	type: 'add' | 'unlink'
 	path: string
 }
-const viteWorker = new WorkerManager<SourceFiles>(new ViteWorker())
+const renderWorker = new WorkerManager<SourceFiles>(() => new ViteWorker())
+const metadataWorker = new WorkerManager<SourceFiles>(() => new ViteWorker())
 
-export const { modules, entries, render } = viteWorker.call
+export const modules = metadataWorker.call.modules
+export const entries = metadataWorker.call.entries
+export const workspace = metadataWorker.call.workspace
+export const render = renderWorker.call.render
+
+/** Restart the render worker, discarding in-flight work. Used by preview cancel.
+ * Render-only: metadata (modules/entries/workspace) lives on a separate
+ * worker, so cancelling a render never rejects concurrent metadata requests. */
+export function cancelRender(): void {
+	renderWorker.restart(new WorkerCancelledError('Preview render cancelled', 'render'))
+}
+export function restartRenderWorker(): void {
+	cancelRender()
+}
 
 /**
  * Canonical pack analysis on a *separate* worker instance, scheduled only
@@ -51,13 +83,16 @@ export const { modules, entries, render } = viteWorker.call
  * for one worker.
  */
 let analyzeWorker: WorkerManager<SourceFiles> | null = null
+export function cancelAnalyze(): void {
+	analyzeWorker?.restart(new WorkerCancelledError('Preview analysis cancelled', 'analyzePack'))
+}
 export function analyzePackRemote(pack: MeshPack): Promise<GeometryStats> {
-	analyzeWorker ??= new WorkerManager<SourceFiles>(new ViteWorker())
+	analyzeWorker ??= new WorkerManager<SourceFiles>(() => new ViteWorker())
 	const copy: MeshPack = { vertices: pack.vertices.slice(), indices: pack.indices.slice() }
 	return analyzeWorker.call.analyzePack(copy)
 }
 export const onModuleChanged = (path: string, cb: () => void) =>
-	viteWorker.listen((data) => data.type === 'module-changed' && data.path === path && cb())
+	metadataWorker.listen((data) => data.type === 'module-changed' && data.path === path && cb())
 
 // Use the main thread's HMR (not the worker's) to listen for file-list
 // change notifications sent by the tsculpt:file-watcher Vite plugin.

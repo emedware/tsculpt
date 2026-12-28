@@ -238,6 +238,13 @@
     ],
     "demos": []
   },
+  "parameter-workspace": {
+    "title": "parameter-workspace",
+    "pages": [
+      "docs/parameter-workspace.md"
+    ],
+    "demos": []
+  },
   "parametric-curves": {
     "title": "parametric-curves",
     "pages": [

@@ -11,7 +11,12 @@ const props = defineProps<{
 	isGlobal?: boolean
 	config: ParameterConfig
 	modelValue: any
+	/** Unrelated to the selected export: shown disabled, value preserved. */
+	disabled?: boolean
+	status?: 'active' | 'conditional' | 'disabled' | 'hidden'
 }>()
+
+const effectiveReadOnly = computed(() => Boolean(props.config.readOnly || props.config.derived))
 
 const emit = defineEmits<(e: 'update:modelValue', value: any) => void>()
 const value = computed({
@@ -131,23 +136,32 @@ const resetToDefault = () => {
 </script>
 
 <template>
-	<div class="parameter">
+	<div class="parameter" :class="{ 'parameter-disabled': disabled, 'parameter-conditional': status === 'conditional' }">
 		<div class="parameter-header">
 			<label>{{ limit?.label ?? name }}</label>
 			<span v-if="config.unit">{{ config.unit }}</span>
+			<span v-if="status === 'conditional'" class="parameter-status" title="Used only on some branches/exports">conditional</span>
+			<span v-else-if="status === 'disabled'" class="parameter-status" title="Not used by the selected export">unrelated</span>
 			<Button
+				v-if="!effectiveReadOnly"
 				icon="pi pi-refresh"
 				class="p-button-text p-button-sm"
 				@click="resetToDefault"
-				:disabled="isDefault"
+				:disabled="isDefault || disabled"
 				:tooltip="'Reset to default'"
 			/>
 		</div>
 
+		<!-- Read-only outputs (derived dimensions, mass/cost measurements) -->
+		<div v-if="effectiveReadOnly" class="parameter-readonly" role="status">
+			{{ Array.isArray(modelValue) ? modelValue.join(', ') : modelValue }}
+			<small v-if="config.derived">derived: {{ config.derived.expression }}</small>
+		</div>
 		<!-- Decimal type with debounced slider -->
-		<template v-if="limit">
+		<template v-else-if="limit">
 			<SlidParameter
 				v-model="value"
+				:disabled="disabled"
 				:min="0"
 				:max="limit.steps.length"
 				:step="1"
@@ -162,6 +176,7 @@ const resetToDefault = () => {
 		<div v-else-if="config.type === 'Decimal'">
 			<SlidParameter
 				v-model="value"
+				:disabled="disabled"
 				:min="min"
 				:max="max"
 				:step="0.1"
@@ -172,6 +187,7 @@ const resetToDefault = () => {
 		<div v-else-if="config.type === 'Exponential'">
 			<SlidParameter
 				v-model="value"
+				:disabled="disabled"
 				:min="min"
 				:max="max"
 				:step="0.1"
@@ -184,6 +200,7 @@ const resetToDefault = () => {
 		<div v-else-if="config.type === 'Integer'">
 			<NumericField
 				v-model="value"
+				:disabled="disabled"
 				kind="Integer"
 				:min="min"
 				:max="max"
@@ -199,6 +216,7 @@ const resetToDefault = () => {
 				<label>{{ component }}</label>
 				<NumericField
 					:modelValue="value[i] ?? defaultValue[i]"
+					:disabled="disabled"
 					@update:modelValue="val => updateVectorComponent(i, val)"
 					:step="0.1"
 					class="vector-input" />
@@ -207,13 +225,14 @@ const resetToDefault = () => {
 
 		<!-- Boolean type -->
 		<div class="boolean-group" v-else-if="config.type === 'boolean'">
-			<InputSwitch v-model="value" />
+			<InputSwitch v-model="value" :disabled="disabled" />
 		</div>
 
 		<!-- Union type (select) -->
 		<div class="union-group" v-else-if="config.type === 'Union'">
 			<Select
 				v-model="value"
+				:disabled="disabled"
 				:options="config.args"
 				class="w-full" />
 		</div>
@@ -235,6 +254,21 @@ const resetToDefault = () => {
 		label
 			color: var(--text-color-secondary)
 			font-size: 0.875rem
+
+.parameter-disabled
+	opacity: 0.55
+
+.parameter-status
+	font-size: 0.65rem
+	text-transform: uppercase
+	color: var(--text-color-secondary)
+
+.parameter-readonly
+	display: flex
+	gap: 0.5rem
+	align-items: baseline
+	font-family: var(--font-family-mono)
+	padding: 0.25rem 0
 
 .vector-group
 	display: flex

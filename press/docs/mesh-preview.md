@@ -46,9 +46,17 @@ When analysis of A finishes after B appears, A statistics stay hidden and B rece
 ### Delayed progress
 The cog appears only after 100 ms of continuous pending geometry and clears on completion, failure or navigation.
 
-When geometry arrives after 60 ms while statistics remain pending, the cog never appears.
+When geometry and statistics both arrive after 60 ms, the cog never appears. If geometry arrives quickly but analysis alone remains pending past 100 ms, the cog, elapsed time and **Cancel render** appear for the analysis stall instead.
 
 When a refresh remains pending past 100 ms, the cog appears over the previous mesh until the latest geometry settles.
+
+### Elapsed progress and cancellation
+
+If a render or analysis is still pending past the 100 ms indicator, the viewer also shows the elapsed time in seconds while work is in flight, next to a **Cancel render** button. The elapsed display clears as soon as the latest geometry and statistics settle, on failure, or when you navigate away; short renders show nothing extra.
+
+Choosing **Cancel render** discards the running job and any queued pending edit by restarting the render worker, keeps the previous displayed mesh and statistics on screen, and shows a short *Render cancelled* status that clears on the next render. Results arriving from the discarded worker are ignored, so a stale result cannot replace what you see, and your next edit renders normally on the fresh worker. Cancel again if a later render also stalls — each cancel replaces the worker. Cancelling during an analysis-only stall similarly restarts the analysis worker and keeps the displayed geometry. Exporting or repairing immediately after a cancel uses the preserved mesh and its statistics.
+
+Worker requests have a finite timeout (120 seconds by default, configurable by the host): if a request receives no response within that time it fails with a descriptive `Worker request <type> timed out after <ms>ms` error, the viewer leaves the pending state showing that error, and the timed-out worker is replaced so the next edit can render. Very long legitimate renders may exceed 120 seconds on a slow device — raise the configured timeout for heavy models rather than disabling it, or cancel and retry the edit.
 
 ## Try it
 

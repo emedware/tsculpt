@@ -5,6 +5,33 @@ export type Integer<Min = typeof Infinity, Max = typeof Infinity> = number
 // @ts-expect-error The type is for reflection purposes only
 export type Exponential<Range = 10> = number
 
+export type ParameterVisibility =
+	| string
+	| {
+			label: string
+			equals?: unknown
+			notEquals?: unknown
+			gt?: number
+			gte?: number
+			lt?: number
+			lte?: number
+	  }
+
+export interface ParameterDerived {
+	/** Labels this derived value reads (inferred from `expression` when omitted). */
+	dependsOn?: string[]
+	/** Pure arithmetic/comparison expression over labels, e.g. `'Curve radius' - 'Wall thickness'`. */
+	expression: string
+	unit?: string
+}
+
+export interface ParameterValidation {
+	dependsOn?: string[]
+	/** Must evaluate truthy; a falsy result reports `message` and retains the last valid result. */
+	expression: string
+	message?: string
+}
+
 export type ParameterConfig = {
 	default: any | { raw: string }
 	type: string | 'Union' | 'Exponential' | 'Decimal' | 'Integer' | 'Vector2' | 'Vector3' | 'boolean'
@@ -13,6 +40,18 @@ export type ParameterConfig = {
 	group?: string
 	/** Optional presentation unit (e.g. "mm"); part of a shared declaration's identity. */
 	unit?: string
+	/** Owning bucket: 'model', 'builtin', or a library package name. */
+	source?: string
+	/** Library namespace (`lib:<package>:` key prefix); unset for model/builtin controls. */
+	namespace?: string
+	/** Conditional visibility: expression string or label comparison; hidden controls keep their values. */
+	visibleWhen?: ParameterVisibility
+	/** Derived value evaluated in dependency order from other labels; treated read-only in the viewer. */
+	derived?: ParameterDerived
+	/** Cross-field validation over pure arithmetic/comparisons. */
+	validate?: ParameterValidation
+	/** Post-build measurement / derived output shown read-only (e.g. mass, cost). */
+	readOnly?: boolean
 }
 export type ParametersConfig = Record<string, ParameterConfig>
 
@@ -66,6 +105,12 @@ export function normalizeParameterConfig(config: ParameterConfig): string {
 		type: config.type,
 		args: (config.args ?? []).map(formatParameterValue),
 		unit: config.unit,
+		source: config.source,
+		namespace: config.namespace,
+		visibleWhen: config.visibleWhen,
+		derived: config.derived,
+		validate: config.validate,
+		readOnly: config.readOnly,
 	})
 }
 

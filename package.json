@@ -71,7 +71,7 @@
 		"build:wasm": "cd crates/ts-extrude && wasm-pack build --target web --out-dir ../../public/ts-extrude-wasm && rm -f ../../public/ts-extrude-wasm/.gitignore ../../public/ts-extrude-wasm/package.json",
 		"build:wasm:math": "cd crates/ts-math && wasm-pack build --target web --out-dir ../../public/ts-math-wasm && rm -f ../../public/ts-math-wasm/.gitignore ../../public/ts-math-wasm/package.json",
 		"build:wasm:csg": "cd crates/ts-csg && wasm-pack build --target web --out-dir ../../public/ts-csg-wasm && rm -f ../../public/ts-csg-wasm/.gitignore ../../public/ts-csg-wasm/package.json",
-		"biome": "biome check --fix",
+		"biome": "biome check --fix && biome check --config-path=press/biome.json press",
 		"check:type": "vue-tsc -p tsconfig.json --noEmit --composite false --incremental false && vue-tsc -p tsconfig.test.json --incremental false && tsc -p e2e/tsconfig.json --incremental false && tsc -p tsconfig.example.json --incremental false",
 		"prepack": "node scripts/prepack.mjs",
 		"preview": "vite preview",

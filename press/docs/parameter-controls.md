@@ -62,4 +62,5 @@ Move **Rod diameter** in the demo to resize both parts together. When using the 
 
 ## See also
 
+- [Parameter workspace](./parameter-workspace.md) — relevance discovery (active/conditional/unrelated), derived values, cross-field validation and scoped updates.
 - [Getting started](./quickstart.md)

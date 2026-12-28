@@ -14,8 +14,14 @@ While a render or analysis remains pending past the 100 ms delayed indicator, th
 
 #### Scenario: Short render keeps the current behavior
 
-- **WHEN** geometry arrives after 60 ms while statistics remain pending
+- **WHEN** geometry and statistics both arrive after 60 ms
 - **THEN** no elapsed progress is shown
+
+#### Scenario: Analysis-only stall shows elapsed progress and cancel
+
+- **WHEN** geometry arrives quickly but analysis remains pending past 100 ms
+- **THEN** the viewer shows elapsed seconds and a cancel action for the pending analysis
+- **AND** cancelling keeps the displayed geometry, discards the pending statistics and clears the pending state
 
 ### Requirement: Cancel pending preview with worker restart
 
@@ -31,6 +37,11 @@ While a preview is pending, the viewer SHALL offer a cancel action that discards
 
 - **WHEN** a cancelled worker's result arrives after cancellation or after a new edit was submitted
 - **THEN** the stale result is ignored and cannot replace the displayed mesh or statistics
+
+#### Scenario: Export after cancel uses the preserved mesh
+
+- **WHEN** the user cancels a pending render and then opens Export or Repair
+- **THEN** the preserved previous mesh and its statistics are used, and no cancelled-job error surfaces
 
 ### Requirement: Finite worker request timeout
 

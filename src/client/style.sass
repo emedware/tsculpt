@@ -10,6 +10,15 @@
 	-webkit-font-smoothing: antialiased
 	-moz-osx-font-smoothing: grayscale
 	--font-family-mono: ui-monospace, SFMono-Regular, SF Mono, Menlo, Consolas, Liberation Mono, monospace
+	// Legacy (PrimeVue v3) token aliases -> PrimeVue v4 (--p-*) semantic tokens.
+	// Without these the vars are undefined: e.g. .cancel-render fell back to a
+	// near-white background while inheriting dark-theme near-white text.
+	--text-color: var(--p-text-color, #213547)
+	--text-color-secondary: var(--p-text-muted-color, #475569)
+	--surface-ground: var(--p-content-background, #f8f9fa)
+	--surface-card: var(--p-content-background, #ffffff)
+	--surface-border: var(--p-content-border-color, #dee2e6)
+	--surface-hover: var(--p-content-hover-background, #e9ecef)
 
 .dark
 	color: rgba(255, 255, 255, 0.87)

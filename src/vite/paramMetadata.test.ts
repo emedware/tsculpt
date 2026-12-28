@@ -249,6 +249,8 @@ export function other({
 		expect(out.foot.params).not.toHaveProperty('Show rods')
 		expect(out.__bindings.params.Size.default).toBe(3)
 		expect(out.__helper).toBe(1)
-		expect(out.tsculptMetadata).toBeUndefined()
+		// Metadata stays reachable for workspace() but not as an enumerable entry.
+		expect(Object.keys(out)).not.toContain('tsculptMetadata')
+		expect(out.tsculptMetadata).toBe(fakeModule.tsculptMetadata)
 	})
 })

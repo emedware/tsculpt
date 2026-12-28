@@ -1,0 +1,34 @@
+# parameter-workspace Specification
+
+## Purpose
+
+Support relevant controls and isolated updates consistently across parameterized sculpt models and repeated evaluations.
+
+## Requirements
+
+### Requirement: Discovery
+
+The viewer SHALL display the union of model controls and reachable built-in and library controls, distinguishing active, conditional and disabled unrelated values. Search, collapsible groups and a relevant-only toggle SHALL preserve hidden values.
+
+#### Scenario: Discovery in use
+
+- **WHEN** a box-only model imports an unused library, then a conditional curved part is added
+- **THEN** unused library settings stay hidden, curve settings become discoverable even before the branch runs and unrelated exports show them disabled
+
+### Requirement: Scoped updates
+
+Library buckets SHALL be namespaced. Preview and final quality SHALL be independently configurable. Edits SHALL invalidate dependent computations without affecting other open files or concurrent exports.
+
+#### Scenario: Scoped updates in use
+
+- **WHEN** two previews use different grain and only one changes foot angle
+- **THEN** the other preview retains its sampling and unaffected cached nodes are reused
+
+### Requirement: Dependencies
+
+Controls SHALL support units, conditional visibility, derived dimensions, cross-field validation and read-only outputs such as mass and cost. Cycles SHALL identify their path.
+
+#### Scenario: Dependencies in use
+
+- **WHEN** a derived radius exceeds the available wall or depends on itself
+- **THEN** the viewer reports the failing relationship and retains the last valid result

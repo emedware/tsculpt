@@ -24,4 +24,9 @@ const props = withDefaults(
 	align-items: center
 	height: 100%
 	width: 100%
+	overflow: hidden
+
+	i
+		max-width: 100%
+		max-height: 100%
 </style>

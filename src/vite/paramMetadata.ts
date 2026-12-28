@@ -10,6 +10,7 @@ import type {
 	SourceFile,
 } from 'ts-morph'
 import { Plugin } from 'vite'
+import { expressionDependencies } from '../core/parameter-workspace'
 import type { ParameterBinding, ParameterConfig, ParameterConflict } from '../core/types/parameters'
 import {
 	findParameterConflicts,
@@ -149,6 +150,8 @@ export interface ExtractedParameterMetadata {
 	bindings: Record<string, ParameterBinding[]>
 	/** Shared-label conflicts across all exports in this file. */
 	conflicts: ParameterConflict[]
+	/** Static reachability per export (imports, labels, generation keys, uncertainty). */
+	reachability: Record<string, ExportReachability>
 }
 
 /** Property label of a binding element: quoted/computed names resolve to their string; aliases keep the property name as label. */
@@ -201,11 +204,41 @@ function elementUnit(el: BindingElement): string | undefined {
 	return undefined
 }
 
+/** Workspace directives: `@derived <expr>`, `@visibleWhen <expr>`, `@validate <expr> ;; <message>`, `@readonly`. */
+function elementWorkspaceDirectives(el: BindingElement): {
+	derived?: string
+	visibleWhen?: string
+	validate?: { expression: string; message?: string }
+	readOnly?: boolean
+} {
+	const out: {
+		derived?: string
+		visibleWhen?: string
+		validate?: { expression: string; message?: string }
+		readOnly?: boolean
+	} = {}
+	for (const c of el.getLeadingCommentRanges() ?? []) {
+		const text = c.getText()
+		const derived = text.match(/@derived\s+(.+)$/m)
+		if (derived) out.derived = derived[1]!.trim()
+		const visible = text.match(/@visibleWhen\s+(.+)$/m)
+		if (visible) out.visibleWhen = visible[1]!.trim()
+		const validate = text.match(/@validate\s+(.+)$/m)
+		if (validate) {
+			const [expr, ...rest] = validate[1]!.split(';;')
+			out.validate = { expression: expr!.trim(), message: rest.join(';;').trim() || undefined }
+		}
+		if (/@readonly\b/.test(text)) out.readOnly = true
+	}
+	return out
+}
+
 function leafConfig(
 	initializer: Expression,
 	resolveConstant: (value: any) => any,
 	group: string | undefined,
-	unit?: string
+	unit?: string,
+	directives?: ReturnType<typeof elementWorkspaceDirectives>
 ): ParameterConfig | undefined {
 	if (initializer.getKind() === SyntaxKind.AsExpression) {
 		const asExpr = initializer.asKindOrThrow(SyntaxKind.AsExpression)
@@ -216,6 +249,13 @@ function leafConfig(
 		}
 		if (group) config.group = group
 		if (unit) config.unit = unit
+		if (directives?.derived) {
+			config.derived = { expression: directives.derived }
+			config.readOnly = true
+		}
+		if (directives?.visibleWhen) config.visibleWhen = directives.visibleWhen
+		if (directives?.validate) config.validate = directives.validate
+		if (directives?.readOnly) config.readOnly = true
 		const typeNode = asExpr.getTypeNode()
 		const typeRef = typeNode?.asKind(SyntaxKind.TypeReference)
 		if (typeRef && typeNode!.getKind() === SyntaxKind.TypeReference) {
@@ -267,7 +307,13 @@ function collectBindings(
 		const initializer = el.getInitializer()
 		if (!initializer) continue
 		const group = currentGroup || (path.length > 0 ? path.join(' > ') : undefined)
-		const config = leafConfig(initializer, resolveConstant, group, elementUnit(el))
+		const config = leafConfig(
+			initializer,
+			resolveConstant,
+			group,
+			elementUnit(el),
+			elementWorkspaceDirectives(el)
+		)
 		if (!config) continue
 		out.push({
 			label,
@@ -277,6 +323,249 @@ function collectBindings(
 			config,
 		})
 	}
+}
+
+export interface ExportReachability {
+	/** Label -> static status within this export ('active' unconditional, 'conditional' behind a branch). */
+	labels: Record<string, 'active' | 'conditional'>
+	/** Built-in generation keys this export can consume, with the same status split. */
+	globals: Record<string, 'active' | 'conditional'>
+	/** Local names of imports actually referenced from reachable code. */
+	imports: string[]
+	/** Module specifiers of referenced imports (unused imports stay absent here). */
+	sources: string[]
+	/** Derived expression labels declared by this export -> labels they read. */
+	derived: Record<string, string[]>
+	/** True when opaque/dynamic calls prevent certainty — uncertain paths stay conditional. */
+	uncertain: boolean
+}
+
+const CURVED_BUILTINS = new Set([
+	'sphere',
+	'cylinder',
+	'cone',
+	'torus',
+	'ellipsoid',
+	'capsule3D',
+	'hemisphere',
+	'frustum',
+	'circle',
+	'ellipse',
+	'annulus',
+	'sector',
+	'ringSector',
+	'regularPolygon',
+	'star',
+	'slot',
+	'bezier',
+	'catmullRom',
+	'bspline',
+	'tube',
+	'sweep',
+	'rotateExtrude',
+	'loft',
+	'loftSolid',
+	'textContour',
+])
+const CURVED_METHODS = new Set(['fillet', 'chamfer', 'twist', 'rotate'])
+const ALL_GLOBALS = ['grain', 'tolerance', 'angleTolerance', 'maxEdgeLength', 'minEdgeLength']
+
+function computeReachability(
+	sourceFile: SourceFile,
+	exportedFns: Record<string, FunctionExpression | ArrowFunction | FunctionDeclaration>,
+	bindings: Record<string, ParameterBinding[]>
+): Record<string, ExportReachability> {
+	// Local helper functions reachable through plain calls.
+	const localFns = new Map<string, FunctionExpression | ArrowFunction | FunctionDeclaration>()
+	for (const stmt of sourceFile.getStatements()) {
+		if (Node.isFunctionDeclaration(stmt) && stmt.getName()) localFns.set(stmt.getName()!, stmt)
+		if (Node.isVariableStatement(stmt)) {
+			for (const decl of stmt.getDeclarations()) {
+				const init = decl.getInitializer()
+				if (init && (Node.isArrowFunction(init) || Node.isFunctionExpression(init)))
+					localFns.set(decl.getName(), init)
+			}
+		}
+	}
+	const importByLocal = new Map<string, string>()
+	for (const decl of sourceFile.getImportDeclarations()) {
+		const mod = decl.getModuleSpecifierValue()
+		for (const named of decl.getNamedImports())
+			importByLocal.set(named.getAliasNode()?.getText() ?? named.getName(), mod)
+		for (const ns of decl.getNamespaceImport() ? [decl.getNamespaceImport()!] : [])
+			importByLocal.set(ns.getText(), mod)
+		for (const def of decl.getDefaultImport() ? [decl.getDefaultImport()!] : [])
+			importByLocal.set(def.getText(), mod)
+	}
+
+	const result: Record<string, ExportReachability> = {}
+	for (const [exportName, fn] of Object.entries(exportedFns)) {
+		const bindingByLocal = new Map((bindings[exportName] ?? []).map((b) => [b.binding, b.label]))
+		const knownLabels = (bindings[exportName] ?? []).map((b) => b.label)
+		const derived: Record<string, string[]> = {}
+		for (const b of bindings[exportName] ?? []) {
+			if (!b.config.derived) continue
+			derived[b.label] =
+				b.config.derived.dependsOn ??
+				expressionDependencies(b.config.derived.expression, knownLabels)
+		}
+		const reach: ExportReachability = {
+			labels: {},
+			globals: {},
+			imports: [],
+			sources: [],
+			derived,
+			uncertain: false,
+		}
+		const visited = new Set<string>()
+		const markLabel = (name: string, conditional: boolean) => {
+			const label = bindingByLocal.get(name)
+			if (!label) return
+			const status = conditional ? 'conditional' : 'active'
+			if (reach.labels[label] !== 'active') reach.labels[label] = status
+		}
+		const markGlobal = (name: string, conditional: boolean) => {
+			if (!ALL_GLOBALS.includes(name)) return
+			if (reach.globals[name] !== 'active')
+				reach.globals[name] = conditional ? 'conditional' : 'active'
+		}
+		const walk = (node: Node, conditional: boolean): void => {
+			const kind = node.getKind()
+			// Conditional contexts: branches/loop bodies/logical RHS.
+			if (kind === SyntaxKind.IfStatement || kind === SyntaxKind.ConditionalExpression) {
+				if (kind === SyntaxKind.ConditionalExpression) {
+					const c = node as any
+					walk(c.getCondition(), conditional)
+					walk(c.getWhenTrue(), true)
+					walk(c.getWhenFalse(), true)
+				} else {
+					// getChildren: [if, (, condition, ), then, else?, elseStatement?]
+					// (forEachChild yields only the condition for IfStatement here).
+					const children = node.getChildren()
+					if (children[2]) walk(children[2], conditional)
+					if (children[4]) walk(children[4], true)
+					if (children[6]) walk(children[6], true)
+				}
+				return
+			}
+			if (kind === SyntaxKind.WhileStatement) {
+				const children = node.getChildren()
+				if (children[2]) walk(children[2], conditional)
+				if (children[4]) walk(children[4], true)
+				return
+			}
+			if (kind === SyntaxKind.DoStatement) {
+				const children = node.getChildren()
+				if (children[1]) walk(children[1], true)
+				if (children[4]) walk(children[4], conditional)
+				return
+			}
+			if (
+				kind === SyntaxKind.ForStatement ||
+				kind === SyntaxKind.ForInStatement ||
+				kind === SyntaxKind.ForOfStatement
+			) {
+				// Init/condition/incrementor/iterator run at the enclosing
+				// conditionality; only the body is conditional. Walking every
+				// child at `conditional` first would let markLabel keep an
+				// unconditional 'active' for body-only reads.
+				const loop = node as any
+				for (const part of [
+					loop.getInitializer?.(),
+					loop.getCondition?.(),
+					loop.getIncrementor?.(),
+					loop.getVariableDeclaration?.(),
+					loop.getExpression?.(),
+				])
+					if (part) walk(part, conditional)
+				const body = loop.getStatement?.()
+				if (body) walk(body, true)
+				return
+			}
+			if (kind === SyntaxKind.BinaryExpression) {
+				const bin = node as any
+				walk(bin.getLeft(), conditional)
+				const op = bin.getOperatorToken().getKind()
+				const rightConditional =
+					op === SyntaxKind.AmpersandAmpersandToken || op === SyntaxKind.BarBarToken
+				walk(bin.getRight(), conditional || rightConditional)
+				return
+			}
+			if (Node.isCallExpression(node)) {
+				const callee = node.getExpression()
+				if (Node.isIdentifier(callee)) {
+					const name = callee.getText()
+					const local = localFns.get(name)
+					if (local && local !== (fn as any)) {
+						const visitKey = `${name}:${conditional ? 'c' : 'a'}`
+						if (!visited.has(visitKey) && !(visited.has(`${name}:a`) && conditional)) {
+							visited.add(visitKey)
+							const localBody = (local as any).getBody?.()
+							if (localBody) walk(localBody, conditional)
+						}
+					} else if (importByLocal.has(name)) {
+						if (!reach.imports.includes(name)) reach.imports.push(name)
+						const mod = importByLocal.get(name)!
+						if (!reach.sources.includes(mod)) reach.sources.push(mod)
+						if (CURVED_BUILTINS.has(name)) for (const g of ALL_GLOBALS) markGlobal(g, conditional)
+						// Opaque library calls: retain as conditional/uncertain rather than dropping.
+						if (mod !== 'tsculpt' && mod !== '@tsculpt') reach.uncertain = true
+					} else if (CURVED_BUILTINS.has(name)) {
+						for (const g of ALL_GLOBALS) markGlobal(g, conditional)
+					} else if (
+						!localFns.has(name) &&
+						!['Math', 'Number', 'Object', 'Array', 'parseFloat', 'parseInt', 'isFinite'].includes(
+							name
+						)
+					) {
+						// Unknown/dynamic callee (parameter callback, computed member, …).
+						if (!bindingByLocal.has(name)) reach.uncertain = true
+					}
+				} else if (Node.isPropertyAccessExpression(callee)) {
+					const method = callee.getName()
+					if (CURVED_METHODS.has(method)) for (const g of ALL_GLOBALS) markGlobal(g, conditional)
+					const obj = callee.getExpression()
+					if (Node.isIdentifier(obj) && importByLocal.has(obj.getText())) {
+						const mod = importByLocal.get(obj.getText())!
+						if (!reach.sources.includes(mod)) reach.sources.push(mod)
+						reach.uncertain = true
+					}
+				} else {
+					reach.uncertain = true
+				}
+				// Still walk arguments (and a non-local callee expression).
+				node.forEachChild((c) => {
+					if (c !== callee) walk(c, conditional)
+				})
+				if (!Node.isIdentifier(callee)) walk(callee, conditional)
+				return
+			}
+			if (Node.isPropertyAccessExpression(node)) {
+				const obj = node.getExpression()
+				if (Node.isIdentifier(obj) && obj.getText() === 'generation')
+					markGlobal(node.getName(), conditional)
+			}
+			if (Node.isIdentifier(node)) {
+				markLabel(node.getText(), conditional)
+				const mod = importByLocal.get(node.getText())
+				if (mod) {
+					if (!reach.imports.includes(node.getText())) reach.imports.push(node.getText())
+					if (!reach.sources.includes(mod)) reach.sources.push(mod)
+				}
+				if (CURVED_BUILTINS.has(node.getText())) {
+					/* referenced curved builtin */
+				}
+				return
+			}
+			node.forEachChild((c) => walk(c, conditional))
+		}
+		const body = (fn as FunctionDeclaration).getBody
+			? (fn as FunctionDeclaration).getBody()
+			: undefined
+		if (body) walk(body, false)
+		result[exportName] = reach
+	}
+	return result
 }
 
 /**
@@ -323,7 +612,8 @@ export function extractParameterMetadata(code: string): ExtractedParameterMetada
 		for (const leaf of leaves) flat[leaf.label] ??= leaf.config
 		functions[fnName] = flat
 	}
-	return { functions, bindings, conflicts: findParameterConflicts(allBindings) }
+	const reachability = computeReachability(sourceFile, exportedFns, bindings)
+	return { functions, bindings, conflicts: findParameterConflicts(allBindings), reachability }
 }
 
 export default function paramMetadataInjector(): Plugin {
@@ -333,10 +623,10 @@ export default function paramMetadataInjector(): Plugin {
 		async transform(code, id) {
 			if (!isSculptFileName(id)) return
 
-			const { functions, bindings, conflicts } = extractParameterMetadata(code)
+			const { functions, bindings, conflicts, reachability } = extractParameterMetadata(code)
 			if (conflicts.length > 0) throw new Error(formatParameterConflicts(conflicts))
 			if (Object.keys(functions).length > 0) {
-				const json = JSON.stringify({ functions, bindings })
+				const json = JSON.stringify({ functions, bindings, reachability })
 				code += `\nexport const tsculptMetadata = JSON.parse(${JSON.stringify(json)});\n`
 			}
 

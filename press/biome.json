@@ -1,5 +1,6 @@
 {
 	"$schema": "https://biomejs.dev/schemas/1.9.4/schema.json",
+	"extends": ["../biome.json"],
 	"files": {
 		"ignore": [
 			"node_modules/**/*",
@@ -8,14 +9,5 @@
 			"public/demos/**/*",
 			".cache-check/**/*"
 		]
-	},
-	"javascript": {
-		"formatter": {
-			"lineWidth": 64,
-			"quoteStyle": "single",
-			"semicolons": "asNeeded",
-			"trailingCommas": "es5",
-			"indentStyle": "tab"
-		}
 	}
 }

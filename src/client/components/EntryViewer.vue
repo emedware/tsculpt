@@ -8,10 +8,13 @@ import { meshToMeshData } from '@client/lib/mesh-export'
 import { type MeshPack, unpackMesh } from '@client/lib/pack'
 import {
 	DelayedIndicator,
+	type EntryRenderReads,
 	PreviewSession,
+	entryDispatchConfig,
 	mergePreviewParameters,
-	modelParameterPrefix,
 	printabilityWarning,
+	readsForEntry,
+	splitDispatchParameters,
 	wirePreviewDispatch,
 } from '@client/lib/preview-controller'
 import { localStored } from '@client/lib/stores'
@@ -21,17 +24,35 @@ import type {
 	GenerationParameters,
 	GeometryStats,
 	ParametersConfig,
+	QualityProfiles,
 	RepairReport,
 } from '@tsculpt'
 import { defaultGlobals } from '@tsculpt/globals'
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { getHandler } from '../../io/index'
-import { analyzePackRemote, render } from '../lib/source'
+import { analyzePackRemote, cancelAnalyze, cancelRender, render } from '../lib/source'
 
 const props = defineProps<{
 	module: string
 	entry: string
 	parametersConfig: ParametersConfig
+	/** Union across exports (discovery); falls back to the selected entry's config. */
+	allParametersConfig?: ParametersConfig
+	/** Namespaced library controls (`lib:<pkg>:<label>`) discovered by the worker. */
+	libraryConfig?: ParametersConfig
+	/** Independent preview/final quality profiles; preview is applied to dispatched previews. */
+	qualityProfiles?: QualityProfiles
+	reachability?: Record<
+		string,
+		{
+			labels: Record<string, 'active' | 'conditional'>
+			globals: Record<string, 'active' | 'conditional'>
+			imports: string[]
+			sources: string[]
+			derived?: Record<string, string[]>
+			uncertain: boolean
+		}
+	>
 }>()
 
 const viewerRef = ref<InstanceType<typeof Viewer>>()
@@ -45,17 +66,20 @@ const displaySettings = localStored('viewer-display', {
 })
 
 // Keep model labels distinct from generation keys in the shared form.
-const modelConfig = computed<ParametersConfig>(() =>
-	Object.fromEntries(
-		Object.entries(props.parametersConfig).map(([label, config]) => [
-			modelParameterPrefix + label,
-			config,
-		])
-	)
+// The union config preserves values across export switches (discovery shows
+// other exports' controls disabled rather than dropping them). An empty
+// union ({}) must not discard the selected entry's own config. Library keys
+// merged into either config prop stay namespaced and are also kept for
+// dispatch even when `libraryConfig` is absent (a separate `libraryConfig`
+// wins on duplicate library keys); keeping them in one config prevents
+// defaults from being omitted while `Parameters` still splits model/library
+// controls source-aware.
+const dispatchConfig = computed<ParametersConfig>(() =>
+	entryDispatchConfig(props.parametersConfig, props.allParametersConfig, props.libraryConfig)
 )
 // Resolve complete defaults before dispatching the first preview.
 const parameters = ref<GenerationParameters>(
-	mergePreviewParameters(defaultGlobals, modelConfig.value)
+	mergePreviewParameters(defaultGlobals, dispatchConfig.value)
 )
 const userOverrides = ref<Partial<GenerationParameters>>({})
 //watch(() => [props.module, props.entry], ()=> setTimeout(goHome), { immediate: true })
@@ -94,8 +118,18 @@ const displayedMesh = shallowRef<AMesh | MeshPack | null>(null)
 const displayedPack = shallowRef<MeshPack | null>(null)
 /** Canonical stats for displayedPack; cleared as soon as a new edit is submitted. */
 const displayedStats = ref<GeometryStats | null>(null)
+/** Generation keys actually read by the last completed render, keyed by the entry that produced them. */
+const renderReads = ref<EntryRenderReads | null>(null)
+/** Only expose reads while the selected entry still matches the render that produced them. */
+const renderReadKeys = computed(() => readsForEntry(renderReads.value, props.module, props.entry))
+function clearRenderReads() {
+	renderReads.value = null
+}
 const renderError = ref<Error | null>(null)
 const showCog = ref(false)
+const pendingElapsedSeconds = ref(0)
+const renderCancelled = ref(false)
+const isPending = ref(false)
 let resetCameraOnNextMesh = false
 
 /** Trace marks (press/docs/benchmarks.md): queue \u2192 worker \u2192 cog \u2192 geometry \u2192 first frame. */
@@ -108,13 +142,21 @@ function markPreview(name: string, detail?: Record<string, unknown>) {
 }
 
 // One 100 ms timer per continuous wait: a replaced job keeps the original
-// deadline, and a render that settles (geometry) before 100 ms never shows it
-// even if statistics are still pending. Navigation ends the wait (busy goes
-// false for the new generation) and the next job begins a fresh one.
-const cog = new DelayedIndicator(100, undefined, (visible) => {
-	showCog.value = visible
-	if (visible) markPreview('tsculpt:preview-cog', { entry: props.entry })
-})
+// deadline. The session's unified busy covers render *and* analysis, so an
+// analysis-only stall also shows elapsed/Cancel. Navigation ends the wait
+// (busy goes false for the new generation) and the next job begins fresh.
+const cog = new DelayedIndicator(
+	100,
+	undefined,
+	(visible) => {
+		showCog.value = visible
+		if (!visible) pendingElapsedSeconds.value = 0
+		if (visible) markPreview('tsculpt:preview-cog', { entry: props.entry })
+	},
+	(seconds) => {
+		pendingElapsedSeconds.value = seconds
+	}
+)
 
 // Export state is declared before the session below: the immediate parameters
 // watcher submits the first preview during setup, before later declarations run.
@@ -129,31 +171,65 @@ interface RenderSnapshot {
 	parameters: GenerationParameters
 }
 
+/** Host/locally-stored quality profiles; the preview profile is applied per dispatch below. */
+const storedQualityProfiles = localStored<QualityProfiles>('parameter-quality-profiles', {})
+
+/** Persist a grain override for a profile kind (preview shown in previews, final applied on export). */
+function setQualityGrain(kind: 'preview' | 'final', raw: string) {
+	const grain = Number(raw)
+	if (!Number.isFinite(grain) || grain <= 0) return
+	storedQualityProfiles.value = {
+		...storedQualityProfiles.value,
+		[kind]: { ...(storedQualityProfiles.value[kind] ?? {}), grain },
+	}
+}
+
+/** Effective profiles: host prop wins per kind/key, locally stored edits fill the rest. */
+function effectiveQualityProfiles(): QualityProfiles {
+	const stored = storedQualityProfiles.value ?? {}
+	const host = props.qualityProfiles ?? {}
+	return {
+		preview: { ...(stored.preview ?? {}), ...(host.preview ?? {}) },
+		final: { ...(stored.final ?? {}), ...(host.final ?? {}) },
+	}
+}
+
 // Render + deferred-statistics session: geometry first, analysis afterwards
 // on a separate worker (see source.ts), one latest pending analysis. The
 // session drops late stats/results; this component only mirrors refs.
 const session = new PreviewSession<RenderSnapshot, MeshPack, GeometryStats, AMesh>(
 	(snapshot) => {
-		const generation = { ...snapshot.parameters }
-		const model = Object.fromEntries(
-			Object.keys(generation)
-				.filter((key) => key.startsWith(modelParameterPrefix))
-				.map((key) => {
-					const value = generation[key]
-					delete generation[key]
-					return [key.slice(modelParameterPrefix.length), value]
-				})
+		const { generation, model } = splitDispatchParameters(
+			{ ...snapshot.parameters },
+			effectiveQualityProfiles(),
+			'preview'
 		)
 		return render(snapshot.module, snapshot.entry, generation, model)
 	},
 	(pack) => analyzePackRemote(pack),
 	{
-		onBusyChange: (busy) => (busy ? cog.begin() : cog.end()),
+		onBusyChange: (busy) => {
+			isPending.value = busy
+			if (busy) cog.begin()
+			else cog.end()
+		},
+		onCancelled: () => {
+			renderCancelled.value = true
+		},
 		onGeometry: async (pack, meta) => {
 			markPreview('tsculpt:preview-geometry', { revision: meta.revision, entry: props.entry })
 			displayedMesh.value = session.displayedSource ?? pack
 			displayedPack.value = repairedMesh.value ? null : pack
 			displayedStats.value = pack.stats ?? null
+			// Key reads by the snapshot that produced them, not the current props:
+			// a late geometry reply from an older entry can never leak into the
+			// newly selected entry's discovery classification.
+			const snapshot = meta.input as RenderSnapshot | undefined
+			renderReads.value = {
+				module: snapshot?.module ?? props.module,
+				entry: snapshot?.entry ?? props.entry,
+				reads: pack.reads ?? [],
+			}
 			if (showExportDialog.value && !repairedMesh.value) {
 				currentMesh.value = unpackMesh(pack)
 				currentStats.value = displayedStats.value
@@ -186,6 +262,38 @@ const session = new PreviewSession<RenderSnapshot, MeshPack, GeometryStats, AMes
 	}
 )
 
+/** Cancel the in-flight preview by restarting the render (and analysis) workers. */
+function cancelPreview() {
+	// Preserve the currently displayed mesh/stats: session.cancelPending
+	// restores its last completed pack/stats; the viewer mirrors that here
+	// because submitPreview cleared displayedPack for export safety.
+	const previousMesh = displayedMesh.value
+	const previousPack = session.displayedPack
+	const previousStats = session.displayedStats
+	session.cancelPending(() => {
+		cancelRender()
+		cancelAnalyze()
+	})
+	renderCancelled.value = true
+	// Restore mirrors if the session had a completed pack to restore.
+	if (session.displayedPack) {
+		displayedPack.value = session.displayedPack
+		displayedMesh.value = session.displayedSource ?? session.displayedPack
+		displayedStats.value = session.displayedStats
+	} else if (previousPack) {
+		displayedPack.value = previousPack
+		displayedMesh.value = previousMesh
+		displayedStats.value = previousStats
+	} else if (previousMesh && !previousPack) {
+		// Previous mesh still visible (e.g. first render cancelled after a
+		// prior mesh was shown); keep it mounted.
+		displayedMesh.value = previousMesh
+	}
+	renderError.value = null
+	cog.end()
+	isPending.value = false
+}
+
 /** Materialized mesh on demand (repair/export); never for plain preview. */
 async function latestViewedMesh(): Promise<AMesh> {
 	return (await session.latestMesh((pack) => unpackMesh(pack))) as AMesh
@@ -193,6 +301,7 @@ async function latestViewedMesh(): Promise<AMesh> {
 
 function submitPreview() {
 	revertRepair()
+	renderCancelled.value = false
 	// The displayed pack is stale from this moment: clear it (and its stats) so
 	// export/statistics can never consume it as current geometry. The prior
 	// mesh itself stays visible (displayedMesh) until the new one arrives.
@@ -202,6 +311,9 @@ function submitPreview() {
 	currentStats.value = null
 	exportWarning.value = ''
 	renderError.value = null
+	// Reads describe the previous evaluation; clear before dispatching so the
+	// panel never classifies the pending render with stale read keys.
+	clearRenderReads()
 	const snapshotParameters: GenerationParameters = { ...parameters.value }
 	for (const [name, value] of Object.entries(snapshotParameters)) {
 		if (Array.isArray(value)) snapshotParameters[name] = [...value]
@@ -213,18 +325,28 @@ function submitPreview() {
 wirePreviewDispatch({
 	parameters,
 	globals: defaultGlobals,
-	config: () => modelConfig.value,
+	config: () => dispatchConfig.value,
 	entrySource: () => [props.module, props.entry, props.parametersConfig] as const,
 	userOverrides,
 	submit: submitPreview,
 	invalidate: () => {
 		session.invalidate('entry changed')
 		displayedStats.value = null
+		clearRenderReads()
 	},
 	onEntryChanged: () => {
 		resetCameraOnNextMesh = true
+		clearRenderReads()
 	},
 })
+
+// Clear synchronously on selection change too, before the dispatch watcher
+// runs, so no intermediate render can observe the previous entry's reads.
+watch(
+	() => [props.module, props.entry] as const,
+	() => clearRenderReads(),
+	{ flush: 'sync' }
+)
 
 function hideRepairToastLater() {
 	if (repairToastTimeout) clearTimeout(repairToastTimeout)
@@ -303,7 +425,25 @@ async function resolveExport(): Promise<{ mesh: AMesh; stats: GeometryStats }> {
 }
 
 async function doExport() {
-	const { mesh } = await resolveExport().catch(() => ({ mesh: currentMesh.value, stats: null }))
+	let mesh: AMesh | null = null
+	if (repairedMesh.value) {
+		mesh = repairedMesh.value
+	} else {
+		// Final/export path: re-render with the *final* quality profile instead
+		// of reusing the preview pack (which was rendered with 'preview').
+		try {
+			const { generation, model } = splitDispatchParameters(
+				{ ...parameters.value },
+				effectiveQualityProfiles(),
+				'final'
+			)
+			const pack = await render(props.module, props.entry, generation, model)
+			mesh = unpackMesh(pack)
+		} catch {
+			mesh = (await resolveExport().catch(() => ({ mesh: currentMesh.value, stats: null })))
+				.mesh
+		}
+	}
 	if (!mesh) return
 
 	const handler = getHandler(exportFormat.value)
@@ -408,12 +548,25 @@ if (extraMenuItems) {
 					ref="viewerRef"
 				/>
 				<ErrorView v-if="renderError" :error="renderError" />
-				<Spinner
-					v-if="showCog && !renderError"
-					class="viewer-loading"
-					icon="cog"
-					:size="displayedMesh ? 3 : 10"
-				/>
+				<div v-if="showCog && !renderError" class="viewer-pending">
+					<div class="viewer-spinner-box" :class="{ 'viewer-spinner-box-large': !displayedMesh }">
+						<Spinner class="viewer-loading" icon="cog" :size="displayedMesh ? 3 : 10" />
+					</div>
+					<span class="pending-elapsed" aria-live="polite">
+						{{ pendingElapsedSeconds.toFixed(1) }}s
+					</span>
+					<button type="button" class="cancel-render" aria-label="Cancel render" @click="cancelPreview">
+						Cancel render
+					</button>
+				</div>
+				<div v-else-if="isPending && !renderError" class="viewer-pending">
+					<button type="button" class="cancel-render" aria-label="Cancel render" @click="cancelPreview">
+						Cancel render
+					</button>
+				</div>
+				<div v-if="renderCancelled && !renderError" class="render-cancelled" role="status">
+					Render cancelled
+				</div>
 			</div>
 		</SplitterPanel>
 		<SplitterPanel v-if="displaySettings.showParameters" :size="20" :style="{ minWidth: '300px' }">
@@ -432,7 +585,11 @@ if (extraMenuItems) {
 							: undefined
 					"
 					v-model:parameters="parameters"
-					:parameters-config="modelConfig"
+					:parameters-config="dispatchConfig"
+					:library-config="libraryConfig"
+					:selected-export="entry"
+					:reachability="reachability"
+					:read-keys="renderReadKeys"
 					:is-repaired="repairedMesh !== null"
 					:repair-report="repairReport"
 					@repair="handleRepair"
@@ -482,6 +639,29 @@ if (extraMenuItems) {
 				{{ exportWarning }}
 			</div>
 		</div>
+		<div class="quality-profiles">
+			<label>
+				Preview grain
+				<input
+					type="number"
+					step="any"
+					min="0"
+					:value="(props.qualityProfiles?.preview?.grain as number | undefined) ?? (storedQualityProfiles.preview?.grain as number | undefined) ?? ''"
+					@change="(e) => setQualityGrain('preview', (e.target as HTMLInputElement).value)"
+				/>
+			</label>
+			<label>
+				Final grain
+				<input
+					type="number"
+					step="any"
+					min="0"
+					:value="(props.qualityProfiles?.final?.grain as number | undefined) ?? (storedQualityProfiles.final?.grain as number | undefined) ?? ''"
+					@change="(e) => setQualityGrain('final', (e.target as HTMLInputElement).value)"
+				/>
+			</label>
+			<small>Final grain is applied by a final render on export; preview grain applies to interactive previews.</small>
+		</div>
 		<template #footer>
 			<Button label="Cancel" icon="pi pi-times" class="p-button-text" @click="showExportDialog = false" />
 			<Button label="Export" icon="pi pi-download" @click="doExport" autofocus />
@@ -503,10 +683,66 @@ if (extraMenuItems) {
 	height: 100%
 	overflow: hidden
 
+.viewer-spinner-box
+	position: relative
+	width: 3rem
+	height: 3rem
+	flex: none
+	overflow: hidden
+
+	&.viewer-spinner-box-large
+		width: 10rem
+		height: 10rem
+
 .viewer-loading
 	position: absolute
 	inset: 0
+	width: 100%
+	height: 100%
 	pointer-events: none
+
+.viewer-pending
+	position: absolute
+	inset: 0
+	display: flex
+	flex-direction: column
+	align-items: center
+	justify-content: center
+	gap: 0.5rem
+	pointer-events: none
+	z-index: 5
+
+.viewer-pending .cancel-render
+	pointer-events: auto
+
+.pending-elapsed
+	font-family: var(--font-family-mono, monospace)
+	font-size: 0.9rem
+	color: var(--text-color-secondary)
+
+.cancel-render
+	padding: 0.35rem 0.8rem
+	border-radius: 4px
+	border: 1px solid var(--surface-border, #dee2e6)
+	background: var(--surface-ground, #f8f9fa)
+	color: var(--text-color)
+	cursor: pointer
+	font-size: 0.85rem
+	font-weight: 600
+
+.render-cancelled
+	position: absolute
+	bottom: 1rem
+	left: 50%
+	transform: translateX(-50%)
+	padding: 0.4rem 0.9rem
+	border-radius: 4px
+	background: rgba(234, 179, 8, 0.15)
+	border: 1px solid rgba(234, 179, 8, 0.4)
+	color: #b45309
+	font-size: 0.85rem
+	font-weight: 600
+	z-index: 10
 
 .parameters-panel
 	height: 100%

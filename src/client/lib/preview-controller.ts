@@ -1,5 +1,12 @@
-import { isRawDefault } from '@tsculpt'
-import type { GenerationParameters, GeometryStats, ParametersConfig, Printability } from '@tsculpt'
+import { isRawDefault, resolveQualityParameters, splitParameterConfigs } from '@tsculpt'
+import type {
+	GenerationParameters,
+	GeometryStats,
+	ParametersConfig,
+	Printability,
+	QualityKind,
+	QualityProfiles,
+} from '@tsculpt'
 import { type Ref, watch } from 'vue'
 
 function cloneParamValue<T>(value: T): T {
@@ -15,6 +22,87 @@ function paramEquals(a: unknown, b: unknown): boolean {
 
 // Model values have their own keys while controls share a single form.
 export const modelParameterPrefix = 'model:'
+
+/** Render read set keyed by the (module, entry) that produced it. */
+export interface EntryRenderReads {
+	module: string
+	entry: string
+	reads: readonly string[]
+}
+
+/**
+ * Per-evaluation render reads apply only while the exact (module, entry) that
+ * produced them is still selected. A stale set from a previous entry must
+ * never widen or activate controls in the new entry.
+ */
+export function readsForEntry(
+	state: EntryRenderReads | null | undefined,
+	module: string,
+	entry: string
+): string[] {
+	if (!state || state.module !== module || state.entry !== entry) return []
+	return [...state.reads]
+}
+
+/** Library controls are stored verbatim (`lib:<pkg>:<label>`), never under `model:`. */
+export const isLibraryParameterKey = (key: string) => key.startsWith('lib:')
+
+/**
+ * Split the shared parameter store for worker dispatch: `model:` keys are
+ * stripped into the model map, `lib:` keys pass through verbatim into the
+ * model map (library scoped readers resolve them), and everything else is a
+ * generation key with the requested quality profile applied (`preview` for
+ * interactive previews, `final` for final/export renders — hosts pass
+ * `kind: 'final'` so the final profile is actually applied, never the
+ * preview pack).
+ */
+export function splitDispatchParameters(
+	parameters: GenerationParameters,
+	profiles?: QualityProfiles,
+	kind: QualityKind = 'preview'
+): { generation: GenerationParameters; model: Record<string, unknown> } {
+	const generation: GenerationParameters = { ...parameters }
+	const model: Record<string, unknown> = {}
+	for (const key of Object.keys(generation)) {
+		if (key.startsWith(modelParameterPrefix)) {
+			model[key.slice(modelParameterPrefix.length)] = generation[key]
+			delete generation[key]
+		} else if (isLibraryParameterKey(key)) {
+			model[key] = generation[key]
+			delete generation[key]
+		}
+	}
+	return {
+		generation: profiles ? resolveQualityParameters(generation, profiles, kind) : generation,
+		model,
+	}
+}
+
+/**
+ * Build the viewer's dispatch/default config from the entry config, the union
+ * config across exports and an optional separate library config. Library keys
+ * (`lib:<pkg>:<label>`) merged into either config prop are preserved
+ * namespaced; model keys are prefixed for the shared parameter store. A
+ * separate libraryConfig wins on duplicate library keys.
+ */
+export function entryDispatchConfig(
+	parametersConfig: ParametersConfig | false | null | undefined,
+	allParametersConfig?: ParametersConfig,
+	libraryConfig?: ParametersConfig
+): ParametersConfig {
+	const all = allParametersConfig
+	const base: ParametersConfig =
+		all && Object.keys(all).length > 0
+			? { ...(parametersConfig || {}), ...all }
+			: parametersConfig || {}
+	const parts = splitParameterConfigs(base, libraryConfig)
+	const out: ParametersConfig = {}
+	for (const [label, config] of Object.entries(parts.model)) {
+		out[label.startsWith(modelParameterPrefix) ? label : modelParameterPrefix + label] = config
+	}
+	for (const [key, config] of Object.entries(parts.library)) out[key] = config
+	return out
+}
 
 /** Defaults declared by an entry config, cloned so callers cannot mutate config arrays. */
 export function configDefaults(config: ParametersConfig | null | undefined): GenerationParameters {
@@ -99,6 +187,21 @@ export class SupersededJobError extends Error {
 	}
 }
 
+export class CancelledJobError extends SupersededJobError {
+	constructor(message = 'Preview cancelled') {
+		super(message)
+		this.name = 'CancelledJobError'
+	}
+}
+
+export function isCancelledPreviewError(error: unknown): boolean {
+	return (
+		error instanceof CancelledJobError ||
+		(error instanceof Error &&
+			(error.name === 'CancelledJobError' || error.name === 'WorkerCancelledError'))
+	)
+}
+
 /**
  * One running + one replaceable pending job.
  *
@@ -181,6 +284,32 @@ export class LatestJobQueue<TInput, TResult> {
 		this.notifyBusy()
 	}
 
+	/**
+	 * Cancel the current generation: drop the pending job (waiters settle
+	 * with CancelledJobError), bump generation so a late running reply is
+	 * dropped by settle(), and clear busy. A running job's physical work is
+	 * discarded by the caller restarting its worker; its late/restart
+	 * rejection settles through the stale branch.
+	 */
+	cancel(message?: string): void {
+		this.generationCounter++
+		if (this.pending) {
+			const waiters = this.pending.waiters
+			this.pending = null
+			const error = new CancelledJobError(message)
+			for (const waiter of waiters) waiter.reject(error)
+		}
+		// If physically active, settle its waiters now so callers don't hang
+		// waiting for a terminated worker's promise chain.
+		if (this.active) {
+			const job = this.active
+			this.active = null
+			const error = new CancelledJobError(message)
+			for (const waiter of job.waiters) waiter.reject(error)
+		}
+		this.notifyBusy()
+	}
+
 	dispose(message?: string): void {
 		this.isDisposed = true
 		this.invalidate(message)
@@ -204,7 +333,17 @@ export class LatestJobQueue<TInput, TResult> {
 	}
 
 	private settle(job: Job<TInput, TResult>, ok: boolean, value: unknown): void {
-		if (this.active === job) this.active = null
+		const wasActive = this.active === job
+		if (wasActive) this.active = null
+		if (!wasActive) {
+			// This job was already detached (cancel() cleared `active` and
+			// settled its waiters), while a *different* job may now be active
+			// with a pending successor. Settling the stale job must not steal
+			// the pending job or dispatch it concurrently with the current
+			// active job: reject only its own (already-settled) waiters.
+			for (const waiter of job.waiters) waiter.reject(new SupersededJobError())
+			return
+		}
 		const stale = job.generation !== this.generationCounter || this.isDisposed
 		const next = this.pending
 		this.pending = null
@@ -266,6 +405,8 @@ export interface PreviewSessionHandlers<TPack, TStats> {
 	onError?: (error: unknown, meta: JobMeta<unknown>) => void
 	onAnalysisError?: (error: unknown, pack: TPack) => void
 	onBusyChange?: (busy: boolean) => void
+	/** Fired when the user cancels pending work; previous mesh/stats are kept. */
+	onCancelled?: () => void
 }
 
 interface AnalysisRequest<TPack> {
@@ -303,6 +444,10 @@ export class PreviewSession<
 	private latestPackPromise: Promise<TPack> | null = null
 	private latestAnalysisPromise: Promise<TStats> | null = null
 	private latestAnalysisPack: TPack | null = null
+	private lastCompletedPack: TPack | null = null
+	private lastCompletedStats: TStats | null = null
+	private lastCompletedRevision = 0
+	private lastNotifiedBusy = false
 
 	constructor(
 		runRender: (input: TInput) => Promise<TPack>,
@@ -315,6 +460,7 @@ export class PreviewSession<
 				onResult: (stats, meta) => {
 					if (meta.input.revision !== this.displayedRevision) return // late stats stay hidden
 					this.displayedStats = stats
+					if (this.lastCompletedPack === meta.input.pack) this.lastCompletedStats = stats
 					meta.input.pack.stats = stats
 					this.handlers.onStats?.(stats, meta.input.pack, meta)
 				},
@@ -323,23 +469,49 @@ export class PreviewSession<
 						this.handlers.onAnalysisError?.(error, meta.input.pack)
 					}
 				},
+				onBusyChange: () => this.notifyBusy(),
 			}
 		)
 		this.renderQueue = new LatestJobQueue<TInput, TPack>(runRender, {
-			onBusyChange: (busy) => this.handlers.onBusyChange?.(busy),
+			onBusyChange: () => this.notifyBusy(),
 			onResult: (pack, meta) => {
 				this.displayedRevision = meta.revision
 				this.displayedPack = pack
 				this.displayedStats = pack.stats ?? null
+				this.lastCompletedPack = pack
+				this.lastCompletedStats = pack.stats ?? null
+				this.lastCompletedRevision = meta.revision
 				this.handlers.onGeometry?.(pack, meta)
 				if (!pack.stats) this.scheduleAnalysis(pack, meta.revision)
 			},
-			onError: (error, meta) => this.handlers.onError?.(error, meta),
+			onError: (error, meta) => {
+				// A worker-restart cancellation surfaces through the render
+				// promise; the queue generation already moved on via cancel(),
+				// so this is normally suppressed as stale. Guard defensively:
+				// cancelled rejections must not become error UI.
+				if (!isCancelledPreviewError(error)) this.handlers.onError?.(error, meta)
+			},
 		})
 	}
 
 	private async runRequestAnalysis(pack: TPack): Promise<TStats> {
 		return pack.stats ?? (await this.runAnalysis(pack))
+	}
+
+	/** Unified busy: render OR analysis pending for the current generation. */
+	get busy(): boolean {
+		return this.renderQueue.busy || this.analysisQueue.busy
+	}
+
+	private notifyBusy(): void {
+		const busy = this.busy
+		// During construction the queues are only half-built; the initial
+		// false state must not be reported, and repeated same-value
+		// notifications are suppressed (DelayedIndicator.begin() would be a
+		// no-op anyway, but suppressing keeps the handler trace clean).
+		if (busy === this.lastNotifiedBusy) return
+		this.lastNotifiedBusy = busy
+		this.handlers.onBusyChange?.(busy)
 	}
 
 	get repaired(): TRepaired | null {
@@ -357,6 +529,50 @@ export class PreviewSession<
 		this.latestPackPromise = this.renderQueue.submit(input)
 		this.latestPackPromise.catch(() => {})
 		return this.latestPackPromise
+	}
+
+	/**
+	 * Cancel pending preview work. Keeps the previous displayed pack/stats
+	 * (they are restored by the caller/viewer mirror if needed — here we
+	 * preserve the session fields before submit cleared them, see cancelPending).
+	 * The optional `restart` callback (wired to the worker manager) discards
+	 * in-flight worker work.
+	 */
+	cancel(onRestart?: () => void): void {
+		this.renderQueue.cancel('Preview cancelled')
+		this.analysisQueue.cancel('Preview cancelled')
+		try {
+			onRestart?.()
+		} catch {
+			// Restart is best-effort; queue state is already settled.
+		}
+		this.notifyBusy()
+		this.handlers.onCancelled?.()
+	}
+
+	/** Cancel keeping previous displayed pack/stats intact. */
+	cancelPending(onRestart?: () => void): void {
+		this.cancel(onRestart)
+		if (this.lastCompletedPack) {
+			this.displayedPack = this.lastCompletedPack
+			this.displayedStats = this.lastCompletedStats
+			this.displayedRevision = this.lastCompletedRevision
+		}
+		// Restore session accessors: the cancelled submit's
+		// latestPackPromise was rejected with CancelledJobError, so without
+		// this, export/repair would throw instead of using the preserved mesh.
+		this.latestPackPromise = this.lastCompletedPack ? Promise.resolve(this.lastCompletedPack) : null
+		if (this.lastCompletedPack) {
+			// The cancelled analysis promise is rejected; drop it so export
+			// computes stats on demand instead of awaiting a dead promise.
+			this.latestAnalysisPromise =
+				this.lastCompletedStats != null ? Promise.resolve(this.lastCompletedStats) : null
+			this.latestAnalysisPack = this.lastCompletedPack
+		} else {
+			this.latestAnalysisPromise = null
+			this.latestAnalysisPack = null
+		}
+		this.notifyBusy()
 	}
 
 	scheduleAnalysis(pack: TPack, revision: number): Promise<TStats> {
@@ -378,12 +594,14 @@ export class PreviewSession<
 		this.renderQueue.invalidate(message)
 		this.analysisQueue.invalidate(message)
 		this.displayedStats = null
+		this.notifyBusy()
 	}
 
 	dispose(): void {
 		this.isDisposed = true
 		this.renderQueue.dispose()
 		this.analysisQueue.dispose()
+		this.notifyBusy()
 	}
 
 	/** Latest pack, following superseded submits; throws after dispose. */
@@ -512,11 +730,17 @@ export function wirePreviewDispatch(wiring: PreviewDispatchWiring): void {
 export interface TimerLike {
 	setTimeout: (fn: () => void, ms: number) => unknown
 	clearTimeout: (handle: unknown) => void
+	setInterval?: (fn: () => void, ms: number) => unknown
+	clearInterval?: (handle: unknown) => void
+	now?: () => number
 }
 
 const realTimers: TimerLike = {
 	setTimeout: (fn, ms) => setTimeout(fn, ms),
 	clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+	setInterval: (fn, ms) => setInterval(fn, ms),
+	clearInterval: (handle) => clearInterval(handle as ReturnType<typeof setInterval>),
+	now: () => Date.now(),
 }
 
 /**
@@ -526,27 +750,62 @@ const realTimers: TimerLike = {
  */
 export class DelayedIndicator {
 	visible = false
+	/** Elapsed seconds since the indicator became visible; 0 before 100 ms. */
+	elapsedSeconds = 0
 	private timer: unknown = null
+	private interval: unknown = null
 	private waiting = false
+	private startedAt: number | null = null
 
 	constructor(
 		private readonly delayMs = 100,
 		private readonly timers: TimerLike = realTimers,
-		private readonly onChange?: (visible: boolean) => void
+		private readonly onChange?: (visible: boolean) => void,
+		private readonly onElapsed?: (seconds: number) => void
 	) {}
 
 	get pending(): boolean {
 		return this.waiting
 	}
 
+	get elapsedMs(): number {
+		if (this.startedAt === null) return 0
+		const now = this.timers.now ? this.timers.now() : Date.now()
+		return Math.max(0, now - this.startedAt)
+	}
+
 	begin(): void {
 		if (this.waiting || this.visible) return
 		this.waiting = true
+		this.elapsedSeconds = 0
 		this.timer = this.timers.setTimeout(() => {
 			this.timer = null
 			if (!this.waiting) return
 			this.visible = true
+			this.startedAt = this.timers.now ? this.timers.now() : Date.now()
+			this.elapsedSeconds = 0
 			this.onChange?.(true)
+			this.onElapsed?.(0)
+			const tick = () => {
+				if (!this.waiting || !this.visible) return
+				const seconds = this.elapsedMs / 1000
+				if (seconds !== this.elapsedSeconds) {
+					this.elapsedSeconds = seconds
+					this.onElapsed?.(seconds)
+				}
+			}
+			if (this.timers.setInterval) {
+				this.interval = this.timers.setInterval(tick, 100)
+			} else {
+				// Fallback for fake timers without intervals: chain timeouts.
+				const chain = () => {
+					tick()
+					if (this.waiting && this.visible) {
+						this.interval = this.timers.setTimeout(chain, 100)
+					}
+				}
+				this.interval = this.timers.setTimeout(chain, 100)
+			}
 		}, this.delayMs)
 	}
 
@@ -555,10 +814,18 @@ export class DelayedIndicator {
 			this.timers.clearTimeout(this.timer)
 			this.timer = null
 		}
+		if (this.interval !== null) {
+			if (this.timers.clearInterval) this.timers.clearInterval(this.interval)
+			else this.timers.clearTimeout(this.interval)
+			this.interval = null
+		}
 		this.waiting = false
+		this.startedAt = null
+		this.elapsedSeconds = 0
 		if (this.visible) {
 			this.visible = false
 			this.onChange?.(false)
+			this.onElapsed?.(0)
 		}
 	}
 

@@ -1,10 +1,12 @@
 import type { ParameterBinding, ParametersConfig } from './core/types/parameters'
+import type { ExportReachability } from './vite/paramMetadata'
 
 export const metaKey = 'tsculptMetadata'
 
 type Metadata = {
 	functions: Record<string, ParametersConfig>
 	bindings: Record<string, ParameterBinding[]>
+	reachability?: Record<string, ExportReachability>
 }
 export type Module = Record<string, any>
 
@@ -12,7 +14,7 @@ export function parameterizedExports(module: Module): Module {
 	const metadata = module[metaKey] as Metadata | undefined
 	if (!metadata) return module
 
-	return Object.fromEntries(
+	const decorated: Module = Object.fromEntries(
 		Object.entries(module)
 			.filter(([key]) => key !== metaKey)
 			.map(([key, value]) => {
@@ -22,8 +24,93 @@ export function parameterizedExports(module: Module): Module {
 					Object.assign(value, {
 						params: metadata.functions[key],
 						paramBindings: metadata.bindings[key] ?? [],
+						paramReachability: metadata.reachability?.[key],
 					}),
 				]
 			})
 	)
+	// Keep the raw metadata reachable for workspace() consumers (union config /
+	// reachability) without making it an enumerable export: `entries()` iterates
+	// Object.entries(module) and must not surface tsculptMetadata as an entry.
+	Object.defineProperty(decorated, metaKey, {
+		value: metadata,
+		enumerable: false,
+		writable: true,
+		configurable: true,
+	})
+	return decorated
+}
+
+/** Union of every export's model config (first declaration wins; conflicts already rejected). */
+export function unionParametersConfig(module: Module): ParametersConfig {
+	const metadata = module[metaKey] as Metadata | undefined
+	const out: ParametersConfig = {}
+	if (metadata) {
+		for (const fn of Object.values(metadata.functions)) {
+			for (const [label, config] of Object.entries(fn)) out[label] ??= config
+		}
+		if (Object.keys(out).length > 0) return out
+	}
+	// Fallback for modules whose metadata was stripped: per-export params were
+	// attached by parameterizedExports before stripping.
+	for (const value of Object.values(module)) {
+		const params = (value as { params?: ParametersConfig })?.params
+		if (!params) continue
+		for (const [label, config] of Object.entries(params)) out[label] ??= config
+	}
+	return out
+}
+
+export function moduleReachability(module: Module): Record<string, ExportReachability> {
+	const metadata = module[metaKey] as Metadata | undefined
+	if (metadata?.reachability && Object.keys(metadata.reachability).length > 0)
+		return metadata.reachability
+	const out: Record<string, ExportReachability> = {}
+	for (const [key, value] of Object.entries(module)) {
+		const reach = (value as { paramReachability?: ExportReachability })?.paramReachability
+		if (reach) out[key] = reach
+	}
+	return out
+}
+
+/**
+ * Discover library parameter descriptors exported by a sculpt module.
+ * Convention: an export is either a descriptor
+ * (`{ package, config }` from `libraryParameterDescriptor`, config keys already
+ * namespaced `lib:<pkg>:<label>`) or an array of them, under any export name
+ * (typically `libraryParameters`). Returns the merged namespaced library config.
+ */
+export function libraryDescriptorsFromModule(
+	module: Module
+): { descriptors: { package: string; config: ParametersConfig }[]; config: ParametersConfig } {
+	const descriptors: { package: string; config: ParametersConfig }[] = []
+	const seen = new Set<string>()
+	const consider = (value: unknown) => {
+		if (!value || typeof value !== 'object') return
+		if (Array.isArray(value)) {
+			for (const item of value) consider(item)
+			return
+		}
+		const candidate = value as { package?: unknown; config?: unknown }
+		if (typeof candidate.package !== 'string' || !candidate.config || typeof candidate.config !== 'object')
+			return
+		const prefix = `lib:${candidate.package}:`
+		const entries = Object.entries(candidate.config as ParametersConfig).filter(([k]) =>
+			k.startsWith(prefix)
+		)
+		if (entries.length === 0) return
+		if (seen.has(candidate.package)) return
+		seen.add(candidate.package)
+		descriptors.push({
+			package: candidate.package,
+			config: Object.fromEntries(entries),
+		})
+	}
+	for (const [key, value] of Object.entries(module)) {
+		if (key === metaKey) continue
+		consider(value)
+	}
+	const config: ParametersConfig = {}
+	for (const d of descriptors) Object.assign(config, d.config)
+	return { descriptors, config }
 }

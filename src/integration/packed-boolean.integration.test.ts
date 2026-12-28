@@ -393,6 +393,12 @@ it('resolves the brick graph in one packed call per operation with one read per 
 		OPERATION.union
 	)
 	const outcomes = [studs, hollow, ...rings, brick]
+	for (const outcome of outcomes) {
+		const vertexCount = outcome.vertices.length / 3
+		expect(new Set(outcome.faces).size).toBe(vertexCount)
+		expect(outcome.faces.every((index) => index < vertexCount)).toBe(true)
+	}
+	expect(brick.vertices.length / 3).toBe(1420)
 
 	// One compute call per operation carries every operand: the nine-operand
 	// stud union is a single invocation, not eight pairwise ones.

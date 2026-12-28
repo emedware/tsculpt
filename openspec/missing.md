@@ -135,7 +135,7 @@ Readable sculpt code and direct mesh performance are joint acceptance criteria. 
 | Snapping | Grid, endpoint, midpoint, center, intersection, tangent, and perpendicular snapping. | Unplanned |
 | Selection | Viewport picking for objects, faces, edges, and vertices, with multi-select and filters. | Unplanned |
 | Model organization | Layers, named objects, groups, components, and transform hierarchies. | Unplanned |
-| Preview progress and cancellation | Elapsed pending time, cancel through worker restart, and a finite request timeout instead of an indefinite cog. | Planned: [add-preview-progress-and-cancel](../openspec/changes/add-preview-progress-and-cancel/proposal.md) |
+| Preview progress and cancellation | Elapsed pending time, cancel through worker restart, and a finite request timeout instead of an indefinite cog. | Implemented: [add-preview-progress-and-cancel](../openspec/changes/archive/2026-12-28-add-preview-progress-and-cancel/proposal.md) |
 | Parameter editor | [Shared labels, nested controls, presets and parameter files](#parameter-buckets-and-configurations). | Planned |
 
 ## Parameter buckets and configurations
@@ -143,7 +143,7 @@ Readable sculpt code and direct mesh performance are joint acceptance criteria. 
 **Planned changes in dependency order**
 
 - [Shared labels and nested function arguments](../openspec/changes/archive/2026-12-28-add-parameter-buckets/proposal.md)
-- [Viewer discovery and dependency tracking](../openspec/changes/add-parameter-workspace/proposal.md)
+- [Viewer discovery and dependency tracking](../openspec/changes/archive/2026-12-28-add-parameter-workspace/proposal.md) — implemented: static reachability through imports/helpers combined with per-evaluation reads classifies controls active/conditional/unrelated/hidden (unused libraries hidden, box-only exports omit curved globals), with search, a relevant-only toggle, recursive collapsible groups, namespaced library buckets + scoped reads, independent preview/final quality profiles, and pure-expression derived values/cross-field validation that report cycles and retain the last valid result. Demo: `example/parameters/controls.sculpt.ts`.
 - [YAML and JSON parameter files](../openspec/changes/add-parameter-files/proposal.md)
 - [Presets, inheritance and batch variants](../openspec/changes/add-configuration-presets/proposal.md)
 - [Optional manufacturing profiles](../openspec/changes/add-manufacturing-profiles/proposal.md)

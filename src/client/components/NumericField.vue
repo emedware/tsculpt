@@ -18,6 +18,7 @@ const props = withDefaults(
 		placeholder?: string
 		showButtons?: boolean
 		inputStyle?: Record<string, string>
+		disabled?: boolean
 	}>(),
 	{
 		kind: 'Decimal',
@@ -100,6 +101,7 @@ function addWithPrecision(base: number, increment: number) {
 }
 
 function spin(direction: number) {
+	if (props.disabled) return
 	const parsed = parseDraft()
 	const base = parsed.ok ? parsed.value : props.modelValue
 	const clean = sanitizeNumericValue(addWithPrecision(base, props.step * direction), bounds.value)
@@ -163,6 +165,7 @@ watch(
 				:aria-valuemax="Number.isFinite(max) ? max : undefined"
 				:aria-valuenow="Number.isFinite(modelValue) ? modelValue : undefined"
 				:placeholder="placeholder"
+				:disabled="disabled"
 				:style="inputStyle"
 				@input="onInput"
 				@blur="commit"

@@ -6,9 +6,12 @@ import {
 	PreviewSession,
 	type TimerLike,
 	configDefaults,
+	entryDispatchConfig,
 	mergePreviewParameters,
 	overridesFromParameters,
 	printabilityWarning,
+	readsForEntry,
+	splitDispatchParameters,
 	wirePreviewDispatch,
 } from './preview-controller'
 
@@ -202,6 +205,90 @@ describe('LatestJobQueue coalescing', () => {
 		expect(busy.slice(0, -1)).not.toContain(false)
 		expect(busy.at(-1)).toBe(false)
 	})
+
+	it('stale settle after cancel never preempts a new active job (cancel A, submit B and C, resolve A)', async () => {
+		const runs: string[] = []
+		const gates = new Map<string, ReturnType<typeof deferred<string>>>()
+		const results: string[] = []
+		const queue = new LatestJobQueue<string, string>(
+			(input) => {
+				runs.push(input)
+				const gate = deferred<string>()
+				gates.set(input, gate)
+				return gate.promise
+			},
+			{ onResult: (value) => results.push(value) }
+		)
+
+		const pA = queue.submit('A')
+		const aSettled = expect(pA).rejects.toThrowError(/cancelled/i)
+		expect(runs).toEqual(['A'])
+
+		queue.cancel('Preview cancelled')
+		await aSettled
+
+		const pB = queue.submit('B') // dispatches immediately (idle)
+		const pC = queue.submit('C') // pending behind B
+		expect(runs).toEqual(['A', 'B'])
+
+		// The stale A job settles now: it must not steal/dispatch C while B
+		// is active, nor clobber B's pending waiter followership.
+		gates.get('A')!.resolve('a-result')
+		await tick()
+		await tick()
+		await tick()
+		expect(runs).toEqual(['A', 'B']) // C still pending, never preempted by B's slot
+		expect(results).toEqual([]) // A's stale result never delivered
+
+		gates.get('B')!.resolve('b-result')
+		await tick()
+		await tick()
+		// B superseded by C: result dropped, C dispatched exactly once.
+		expect(runs).toEqual(['A', 'B', 'C'])
+		expect(results).toEqual([])
+
+		gates.get('C')!.resolve('c-result')
+		await expect(pC).resolves.toBe('c-result')
+		await expect(pB).resolves.toBe('c-result') // B's waiters follow C
+		expect(results).toEqual(['c-result'])
+		expect(queue.busy).toBe(false)
+	})
+
+	it('stale rejection after cancel does not disturb a new active+pending pair', async () => {
+		const runs: string[] = []
+		const gates = new Map<string, ReturnType<typeof deferred<string>>>()
+		const errors: unknown[] = []
+		const queue = new LatestJobQueue<string, string>(
+			(input) => {
+				runs.push(input)
+				const gate = deferred<string>()
+				gates.set(input, gate)
+				return gate.promise
+			},
+			{ onError: (error) => errors.push(error) }
+		)
+		const pA = queue.submit('A')
+		const aSettled = pA.catch((e) => e)
+		queue.cancel()
+		await aSettled
+
+		const pB = queue.submit('B')
+		const pC = queue.submit('C')
+		gates.get('A')!.reject(new Error('stale worker error'))
+		await tick()
+		await tick()
+		await tick()
+		expect(runs).toEqual(['A', 'B']) // C untouched
+		expect(errors).toEqual([]) // stale error never delivered
+
+		gates.get('B')!.resolve('b-result')
+		await tick()
+		await tick()
+		expect(runs).toEqual(['A', 'B', 'C'])
+		gates.get('C')!.resolve('c-result')
+		await expect(pB).resolves.toBe('c-result')
+		await expect(pC).resolves.toBe('c-result')
+	})
 })
 
 describe('DelayedIndicator (100 ms cog)', () => {
@@ -394,6 +481,271 @@ describe('cog on navigation (invalidate while a render is active)', () => {
 		} finally {
 			vi.useRealTimers()
 		}
+	})
+})
+
+describe('DelayedIndicator elapsed progress', () => {
+	it('no display before 100 ms, increasing seconds after, clears on end', () => {
+		vi.useFakeTimers()
+		try {
+			const elapsed: number[] = []
+			const indicator = new DelayedIndicator(100, undefined, undefined, (s) => elapsed.push(s))
+			indicator.begin()
+			vi.advanceTimersByTime(99)
+			expect(indicator.visible).toBe(false)
+			expect(indicator.elapsedSeconds).toBe(0)
+			vi.advanceTimersByTime(1)
+			expect(indicator.visible).toBe(true)
+			expect(indicator.elapsedSeconds).toBe(0)
+			vi.advanceTimersByTime(1000)
+			expect(indicator.elapsedSeconds).toBeGreaterThanOrEqual(0.9)
+			const first = indicator.elapsedSeconds
+			vi.advanceTimersByTime(1400)
+			expect(indicator.elapsedSeconds).toBeGreaterThan(first)
+			expect(Math.max(...elapsed)).toBeGreaterThan(first)
+			indicator.end()
+			expect(indicator.visible).toBe(false)
+			expect(indicator.elapsedSeconds).toBe(0)
+		} finally {
+			vi.useRealTimers()
+		}
+	})
+
+	it('fake-timer TimerLike without intervals still ticks elapsed', () => {
+		let now = 0
+		const scheduled = new Map<number, { fn: () => void; at: number }>()
+		let nextId = 1
+		const timers: TimerLike = {
+			setTimeout: (fn, ms) => {
+				const id = nextId++
+				scheduled.set(id, { fn, at: now + ms })
+				return id
+			},
+			clearTimeout: (h) => scheduled.delete(h as number),
+			now: () => now,
+		}
+		const advance = (ms: number) => {
+			const target = now + ms
+			for (;;) {
+				const due = [...scheduled.entries()]
+					.filter(([, e]) => e.at <= target)
+					.sort((a, b) => a[1].at - b[1].at)[0]
+				if (!due) break
+				now = due[1].at
+				scheduled.delete(due[0])
+				due[1].fn()
+			}
+			now = target
+		}
+		const indicator = new DelayedIndicator(100, timers)
+		indicator.begin()
+		advance(99)
+		expect(indicator.visible).toBe(false)
+		expect(indicator.elapsedSeconds).toBe(0)
+		advance(1)
+		expect(indicator.visible).toBe(true)
+		advance(2400)
+		expect(indicator.elapsedSeconds).toBeGreaterThan(2)
+		indicator.dispose()
+		expect(indicator.elapsedSeconds).toBe(0)
+		expect(indicator.visible).toBe(false)
+		advance(5000)
+		expect(indicator.visible).toBe(false)
+	})
+})
+
+describe('PreviewSession cancel', () => {
+	it('cancel supersedes running+pending, keeps previous mesh/stats, next edit renders with own stats', async () => {
+		const { session, renderGates, analysisGates, seen, flush } = makeSession()
+		const cancelled = 0
+		// wire onCancelled via session handlers is fixed in makeSession; use
+		// cancelPending restart callback as observable instead.
+		const packA: TestPack = { id: 'A' }
+		session.submit('A')
+		renderGates.get('A')!.resolve(packA)
+		await flush()
+		analysisGates.get('A')!.resolve({ for: 'A', printability: 'printable', issues: [] })
+		await flush()
+		expect(session.displayedPack?.id).toBe('A')
+		expect(session.displayedStats?.for).toBe('A')
+
+		// B running, C pending, then cancel.
+		const pB = session.submit('B')
+		const bSettled = expect(pB).rejects.toThrowError(/cancelled/i)
+		session.submit('C')
+		let restarted = 0
+		session.cancelPending(() => restarted++)
+		expect(restarted).toBe(1)
+		await bSettled
+		// Previous mesh/stats restored and kept visible.
+		expect(session.displayedPack?.id).toBe('A')
+		expect(session.displayedStats?.for).toBe('A')
+		expect(seen.geometry).toEqual(['A'])
+
+		// Late B reply is dropped.
+		renderGates.get('B')!.resolve({ id: 'B' })
+		await flush()
+		expect(session.displayedPack?.id).toBe('A')
+		expect(seen.geometry).toEqual(['A'])
+
+		// Next edit renders normally with its own stats.
+		const pD = session.submit('D')
+		renderGates.get('D')!.resolve({ id: 'D' })
+		await expect(pD).resolves.toMatchObject({ id: 'D' })
+		await flush()
+		analysisGates.get('D')!.resolve({
+			for: 'D',
+			printability: 'not-watertight',
+			issues: [],
+		})
+		await flush()
+		expect(session.displayedPack?.id).toBe('D')
+		expect(session.displayedStats?.for).toBe('D')
+		expect(cancelled).toBe(0)
+	})
+
+	it('export/repair after cancel uses the preserved mesh and its stats (regression: latestPackPromise was rejected)', async () => {
+		const { session, renderGates, analysisGates, flush } = makeSession()
+		const packA: TestPack = { id: 'A' }
+		const statsA: TestStats = { for: 'A', printability: 'printable', issues: [] }
+		session.submit('A')
+		renderGates.get('A')!.resolve(packA)
+		await flush()
+		analysisGates.get('A')!.resolve(statsA)
+		await flush()
+		expect(session.displayedPack).toBe(packA)
+		expect(session.displayedStats).toBe(statsA)
+
+		// Start a long edit, then cancel it.
+		const pB = session.submit('B')
+		const bSettled = expect(pB).rejects.toThrowError(/cancelled/i)
+		session.cancelPending()
+		await bSettled
+		expect(session.displayedPack).toBe(packA)
+
+		// Export must resolve with the preserved mesh + stats, not throw the
+		// CancelledJobError left in latestPackPromise.
+		await expect(session.latestPack()).resolves.toBe(packA)
+		const exported = await session.resolveExport(
+			(p) => `mesh:${p.id}`,
+			() => {
+				throw new Error('analyzeMesh must not run: stats already known')
+			}
+		)
+		expect(exported).toEqual({ mesh: 'mesh:A', stats: statsA, pack: packA })
+
+		// Repair path likewise uses the preserved mesh.
+		await expect(session.latestMesh((p) => `mesh:${p.id}`)).resolves.toBe('mesh:A')
+		session.setRepaired('repairedA' as never)
+		expect(session.displayedSource).toBe('repairedA')
+		await expect(session.latestMesh((p) => `mesh:${p.id}`)).resolves.toBe('repairedA')
+		session.revertRepair()
+	})
+
+	it('export after cancel when the preserved pack has no stats awaits matching analysis', async () => {
+		const { session, renderGates, analysisGates, flush } = makeSession()
+		const packA: TestPack = { id: 'A' }
+		session.submit('A')
+		renderGates.get('A')!.resolve(packA)
+		await flush()
+		// Analysis for A still pending when the edit is submitted + cancelled.
+		const pB = session.submit('B')
+		const bSettled = expect(pB).rejects.toThrowError(/cancelled/i)
+		session.cancelPending()
+		await bSettled
+		expect(session.displayedPack).toBe(packA)
+		expect(session.displayedStats).toBeNull()
+
+		// Export re-schedules analysis for the preserved pack (the cancelled
+		// analysis promise is dropped); resolving it completes the export.
+		const statsA: TestStats = { for: 'A', printability: 'printable', issues: [] }
+		const exported = session.resolveExport(
+			(p) => `mesh:${p.id}`,
+			() => {
+				throw new Error('on-demand analyze must not run while analysis is pending')
+			}
+		)
+		await flush()
+		analysisGates.get('A')!.resolve(statsA)
+		await expect(exported).resolves.toEqual({ mesh: 'mesh:A', stats: statsA, pack: packA })
+	})
+
+	it('analysis-only stall is busy: elapsed/cancel reachable and cancel clears it', async () => {
+		const busyLog: boolean[] = []
+		const renderGates = new Map<string, ReturnType<typeof deferred<TestPack>>>()
+		const analysisGates = new Map<string, ReturnType<typeof deferred<TestStats>>>()
+		const session = new PreviewSession<string, TestPack, TestStats, string>(
+			(input) => {
+				const gate = deferred<TestPack>()
+				renderGates.set(input, gate)
+				return gate.promise
+			},
+			(pack) => {
+				const gate = deferred<TestStats>()
+				analysisGates.set(pack.id, gate)
+				return gate.promise
+			},
+			{ onBusyChange: (busy) => busyLog.push(busy) }
+		)
+		const flush = async () => {
+			await tick()
+			await tick()
+			await tick()
+		}
+
+		session.submit('A')
+		expect(session.busy).toBe(true)
+		renderGates.get('A')!.resolve({ id: 'A' })
+		await flush()
+		// Geometry settled but analysis is still pending: busy must remain
+		// true so the viewer keeps elapsed/Cancel reachable for the stall.
+		expect(session.renderQueue.busy).toBe(false)
+		expect(session.analysisQueue.busy).toBe(true)
+		expect(session.busy).toBe(true)
+		expect(busyLog.at(-1)).toBe(true)
+
+		// Cancel during an analysis-only stall clears busy and keeps the mesh.
+		session.cancelPending()
+		expect(session.busy).toBe(false)
+		expect(session.displayedPack?.id).toBe('A')
+		await flush()
+		expect(busyLog.at(-1)).toBe(false)
+
+		// A later edit still renders and analyses normally.
+		session.submit('B')
+		renderGates.get('B')!.resolve({ id: 'B' })
+		await flush()
+		analysisGates.get('B')!.resolve({ for: 'B', printability: 'printable', issues: [] })
+		await flush()
+		expect(session.displayedStats?.for).toBe('B')
+		expect(session.busy).toBe(false)
+	})
+
+	it('timeout/worker error leaves busy idle with error handler; next edit renders', async () => {
+		const gates = new Map<string, ReturnType<typeof deferred<TestPack>>>()
+		const errors: unknown[] = []
+		const session = new PreviewSession<string, TestPack, TestStats, string>(
+			(input) => {
+				const gate = deferred<TestPack>()
+				gates.set(input, gate)
+				return gate.promise
+			},
+			async (pack) => ({ for: pack.id, printability: 'printable' as const, issues: [] }),
+			{ onError: (e) => errors.push(e) }
+		)
+		const pA = session.submit('A')
+		const aSettled = pA.catch((e) => e)
+		const boom = new Error('Worker request render timed out after 120000ms')
+		gates.get('A')!.reject(boom)
+		await aSettled
+		expect(errors).toEqual([boom])
+		expect(session.renderQueue.busy).toBe(false)
+
+		const packB: TestPack = { id: 'B' }
+		const pB = session.submit('B')
+		gates.get('B')!.resolve(packB)
+		await expect(pB).resolves.toBe(packB)
+		expect(session.displayedPack).toBe(packB)
 	})
 })
 
@@ -669,5 +1021,85 @@ describe('wirePreviewDispatch (mount/initial-render counts)', () => {
 			Width: 26,
 			Height: 5,
 		})
+	})
+})
+
+describe('entry render read keys', () => {
+	it('reads apply only to the exact (module, entry) that produced them and clear on change', () => {
+		const state = { module: 'mod', entry: 'block', reads: ['grain'] }
+		expect(readsForEntry(state, 'mod', 'block')).toEqual(['grain'])
+		// Switching entry or module never exposes the previous entry's reads.
+		expect(readsForEntry(state, 'mod', 'withCurve')).toEqual([])
+		expect(readsForEntry(state, 'other-mod', 'block')).toEqual([])
+		// submitPreview/entry-change clear the stored reads.
+		expect(readsForEntry(null, 'mod', 'block')).toEqual([])
+	})
+})
+
+describe('entryDispatchConfig (merged library config)', () => {
+	const globals = {
+		grain: 0.5,
+		maxEdgeLength: 0,
+		tolerance: 0,
+		angleTolerance: 0,
+		minEdgeLength: 0,
+	}
+	it('keeps library keys merged into parametersConfig when libraryConfig is absent', () => {
+		const parametersConfig = {
+			Width: { default: 10, type: 'Decimal' as const, args: [] },
+			'lib:gear-lib:Teeth': { default: 12, type: 'Decimal' as const, args: [] },
+		}
+		const dispatch = entryDispatchConfig(parametersConfig)
+		expect(dispatch).toHaveProperty('model:Width')
+		expect(dispatch).toHaveProperty('lib:gear-lib:Teeth')
+		expect(dispatch).not.toHaveProperty('Width')
+		const merged = mergePreviewParameters(globals, dispatch)
+		expect(merged['model:Width']).toBe(10)
+		expect(merged['lib:gear-lib:Teeth']).toBe(12)
+	})
+
+	it('accepts library keys from the union config and prefers separate libraryConfig values', () => {
+		const parametersConfig = {
+			Width: { default: 10, type: 'Decimal' as const, args: [] },
+			'lib:gear-lib:Teeth': { default: 12, type: 'Decimal' as const, args: [] },
+		}
+		const allParametersConfig = {
+			Height: { default: 5, type: 'Decimal' as const, args: [] },
+			'lib:gear-lib:Teeth': { default: 14, type: 'Decimal' as const, args: [] },
+		}
+		const libraryConfig = {
+			'lib:gear-lib:Teeth': { default: 16, type: 'Decimal' as const, args: [] },
+			'lib:other:Gap': { default: 2, type: 'Decimal' as const, args: [] },
+		}
+		const dispatch = entryDispatchConfig(parametersConfig, allParametersConfig, libraryConfig)
+		expect(dispatch['model:Width']?.default).toBe(10)
+		expect(dispatch['model:Height']?.default).toBe(5)
+		expect(dispatch['lib:gear-lib:Teeth']?.default).toBe(16)
+		expect(dispatch['lib:other:Gap']?.default).toBe(2)
+		const merged = mergePreviewParameters(globals, dispatch)
+		expect(merged['model:Height']).toBe(5)
+		expect(merged['lib:gear-lib:Teeth']).toBe(16)
+		expect(merged['lib:other:Gap']).toBe(2)
+	})
+})
+
+describe('splitDispatchParameters (library + quality wiring)', () => {
+	it('strips model: keys, passes lib: keys verbatim to model, applies preview profile only', () => {
+		const { generation, model } = splitDispatchParameters(
+			{
+				grain: 0.5,
+				'model:Width': 10,
+				'lib:gear-lib:Teeth': 24,
+			} as never,
+			{ preview: { grain: 0.25 }, final: { grain: 0.05 } }
+		)
+		expect(generation).toEqual({ grain: 0.25 })
+		expect(model).toEqual({ Width: 10, 'lib:gear-lib:Teeth': 24 })
+		const final = splitDispatchParameters(
+			{ grain: 0.5, 'model:Width': 10 } as never,
+			{ preview: { grain: 0.25 }, final: { grain: 0.05 } },
+			'final'
+		)
+		expect(final.generation).toEqual({ grain: 0.05 })
 	})
 })

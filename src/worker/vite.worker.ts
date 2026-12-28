@@ -1,6 +1,12 @@
 import { modules } from 'virtual:sculpt-modules'
 import type { SourceFiles } from '@client/lib/source'
-import { type Module, parameterizedExports } from '@meta'
+import {
+	type Module,
+	libraryDescriptorsFromModule,
+	moduleReachability,
+	parameterizedExports,
+	unionParametersConfig,
+} from '@meta'
 import {
 	AMesh,
 	GenerationParameters,
@@ -9,7 +15,7 @@ import {
 	reconstructParameterArguments,
 } from '@tsculpt'
 import { invalidateComputationsForParameters, invalidatePreviewCache } from '@tsculpt/computed'
-import { withGlobalsRoot } from '@tsculpt/globals'
+import { trackGenerationReads, withGlobalsRoot } from '@tsculpt/globals'
 import { registerRuntimeAlgorithms } from '@tsculpt/ts/algorithmOrder'
 import { MaybeComputable, isComputation, resolveComputable } from '@tsculpt/ts/async'
 import { algorithmModules } from '../algorithms/registry'
@@ -135,6 +141,22 @@ expose<SourceFiles>({
 			])
 		)
 	},
+	/** Union config across exports + per-export reachability + library descriptors for viewer discovery. */
+	async workspace(path: string): Promise<{
+		config: ParametersConfig
+		reachability: ReturnType<typeof moduleReachability>
+		libraryConfig: ParametersConfig
+		libraryPackages: string[]
+	}> {
+		const module = await readModule(path)
+		const { descriptors, config: libraryConfig } = libraryDescriptorsFromModule(module)
+		return {
+			config: unionParametersConfig(module),
+			reachability: moduleReachability(module),
+			libraryConfig,
+			libraryPackages: descriptors.map((d) => d.package),
+		}
+	},
 	async render(
 		path: string,
 		entry: string,
@@ -152,7 +174,7 @@ expose<SourceFiles>({
 				.sort()
 				.map((key) => [key, values[key]])
 		const parametersKey = JSON.stringify([sortedEntries(parameters), sortedEntries(modelValues)])
-		const mesh = await withGlobalsRoot(() => {
+		const { mesh, generationReads } = await withGlobalsRoot(async () => {
 			// Parameter comparison + selective invalidation must happen inside
 			// withGlobalsRoot: it serializes renders, so an overlapping render
 			// cannot invalidate (or reuse a pending promise from) a render
@@ -168,13 +190,21 @@ expose<SourceFiles>({
 			const bindings = (
 				generate as unknown as { paramBindings?: import('@tsculpt').ParameterBinding[] }
 			).paramBindings
-			const generated =
-				typeof generate === 'function'
-					? bindings && bindings.length > 0
-						? generate(reconstructParameterArguments(bindings, modelValues) as GenerationParameters)
-						: generate({ ...parameters, ...model })
-					: generate
-			return resolveComputable(generated)
+			// Real per-evaluation read set: generation keys actually read while
+			// constructing *and* resolving this render (constructors may read
+			// generation eagerly), not static/config dependencies.
+			const tracked = await trackGenerationReads(() =>
+				resolveComputable(
+					typeof generate === 'function'
+						? bindings && bindings.length > 0
+							? generate(
+									reconstructParameterArguments(bindings, modelValues) as GenerationParameters
+								)
+							: generate({ ...parameters, ...model })
+						: generate
+				)
+			)
+			return { mesh: tracked.value, generationReads: [...tracked.reads.keys()] }
 		}, parameters)
 		// Worker-owned copies, transferred zero-copy; source mesh/cache buffers
 		// are never detached, so consecutive renders/export stay correct.
@@ -182,6 +212,7 @@ expose<SourceFiles>({
 		// Geometry first: no synchronous analysis on the render path. Stats are
 		// computed later by analyzePack below (separate worker instance).
 		const { pack, transfer } = packMeshForTransfer(mesh, { analyze: false })
+		pack.reads = generationReads
 		return transferResult(pack, transfer) as unknown as MeshPack
 	},
 	async analyzePack(pack: MeshPack): Promise<GeometryStats> {
@@ -197,3 +228,6 @@ self.postMessage({
 	message: 'Worker is ready to work!',
 	timestamp: Date.now(),
 })
+// E2E evidence of worker replacement: count starts on the main thread via a
+// side-channel the manager forwards (harmless in production).
+;(globalThis as any).__tsculptWorkerReadyPing = true

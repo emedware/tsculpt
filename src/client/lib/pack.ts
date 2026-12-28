@@ -5,6 +5,8 @@ export interface MeshPack {
 	indices: Uint32Array
 	/** Statistics computed in the worker (off the main thread), when available. */
 	stats?: GeometryStats
+	/** Generation keys actually read during this render (per-evaluation read set for discovery). */
+	reads?: string[]
 }
 
 export function isMeshPack(value: unknown): value is MeshPack {

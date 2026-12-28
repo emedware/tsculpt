@@ -2,31 +2,43 @@
 import Await, { thenComputed } from '@client/components/Await.vue'
 import EntryViewer from '@client/components/EntryViewer.vue'
 import { useMenuItems } from '@client/lib/menu'
-import { ParametersConfig } from '@tsculpt'
+import { ParametersConfig, QualityProfiles } from '@tsculpt'
 import { ref, watch } from 'vue'
-import { entries, onModuleChanged } from '../lib/source'
+import { localStored } from '../lib/stores'
+import { entries, onModuleChanged, workspace } from '../lib/source'
 
 const props = defineProps<{
 	path: string
 }>()
 let unregister: () => void = () => {}
 const moduleEntries = ref<Promise<Record<string, ParametersConfig>>>(new Promise(() => {}))
+const moduleWorkspace = ref<Promise<Awaited<ReturnType<typeof workspace>> | null>>(new Promise(() => {}))
 watch(
 	() => props.path,
 	(path) => {
 		unregister()
 		moduleEntries.value = entries(path)
+		moduleWorkspace.value = workspace(path).catch(() => null)
 		unregister = onModuleChanged(path, () => {
 			const resolved = entries(path)
-			resolved.then(() => {
-				moduleEntries.value = resolved
-			})
+			resolved.then(
+				() => {
+					// Re-checking path via closure is stale after navigation; only commit if still current.
+					moduleEntries.value = resolved
+				},
+				(err) => {
+					console.warn('[ModuleViewer] entries refresh failed; keeping previous entries', err)
+				}
+			)
+			moduleWorkspace.value = workspace(path).catch(() => null)
 		})
 	},
 	{ immediate: true }
 )
 
 const { hashes, hash } = useMenuItems()
+/** Host quality profiles (preview/final) forwarded to EntryViewer; EntryViewer also persists edits locally. */
+const qualityProfiles = localStored<QualityProfiles>('parameter-quality-profiles', {})
 
 watch(
 	moduleEntries,
@@ -45,11 +57,14 @@ const entryParameters = thenComputed(moduleEntries, (entries) => {
 	const entry = entries[hash.value] ?? null
 	return { names, entry }
 })
+const entryWorkspace = thenComputed(moduleWorkspace, (ws) => ws ?? null)
 </script>
 <template>
 	<div class="module-viewer">
 		<Await :await="entryParameters" #default="{result: { names, entry }}">
-			<EntryViewer v-if="entry" :module="props.path" :entry="hash" :parametersConfig="entry"/>
+			<Await v-if="entry" :await="entryWorkspace" #default="{result: ws}">
+				<EntryViewer :module="props.path" :entry="hash" :parametersConfig="entry" :all-parameters-config="ws?.config" :library-config="ws?.libraryConfig" :reachability="ws?.reachability" :quality-profiles="qualityProfiles"/>
+			</Await>
 			<div v-else class="choose-source">
 				<i class="pi pi-list" />
 				<p v-if="names.length === 0">This module has no exports to display.</p>

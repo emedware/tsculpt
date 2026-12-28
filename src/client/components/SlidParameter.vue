@@ -19,6 +19,7 @@ interface Props {
 	// Integer parameters: slider positions round to whole numbers and
 	// field edits must be whole, finite and in range to be emitted.
 	integer?: boolean
+	disabled?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -75,6 +76,7 @@ const value = computed({
 })
 
 function commit() {
+	if (props.disabled) return
 	const raw = props.sliderToValue(sliderValue.value)
 	// Never emit a non-finite or out-of-range position; integer controls
 	// round continuous slider positions to whole numbers.
@@ -112,6 +114,7 @@ const inputMax = computed(() => props.inputLimit ?? props.sliderToValue(props.ma
 	<div class="input-group" @pointerdown="onPointerDown">
 		<Slider
 			v-model="sliderValue"
+			:disabled="disabled"
 			:aria-valuetext="offAtEnd ? String(value || 'Off') : undefined"
 			:min="min"
 			:max="max"
@@ -123,6 +126,7 @@ const inputMax = computed(() => props.inputLimit ?? props.sliderToValue(props.ma
 		<div class="field">
 			<NumericField
 				v-model="value"
+				:disabled="disabled"
 				:kind="integer ? 'Integer' : 'Decimal'"
 				:min="inputMin"
 				:max="inputMax"

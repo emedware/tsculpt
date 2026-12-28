@@ -448,16 +448,29 @@ fn reduce_packed(
 }
 
 fn flat_mesh(mesh: &indexed_mesh::IndexedMesh) -> (Vec<f32>, Vec<u32>) {
-    (
-        mesh.positions()
-            .iter()
-            .flat_map(|p| p.iter().copied())
-            .collect(),
-        mesh.faces()
-            .iter()
-            .flat_map(|f| f.iter().copied())
-            .collect(),
-    )
+    // Cleanup can discard faces while retaining their positions. Compact at
+    // the packed output boundary and keep the original vertex order.
+    let mut referenced = vec![false; mesh.positions().len()];
+    for &vertex in mesh.faces().iter().flatten() {
+        referenced[vertex as usize] = true;
+    }
+
+    let mut remap = vec![0; referenced.len()];
+    let mut vertices = Vec::new();
+    for (index, position) in mesh.positions().iter().enumerate() {
+        if referenced[index] {
+            remap[index] = (vertices.len() / 3) as u32;
+            vertices.extend_from_slice(position);
+        }
+    }
+
+    let faces = mesh
+        .faces()
+        .iter()
+        .flatten()
+        .map(|&vertex| remap[vertex as usize])
+        .collect();
+    (vertices, faces)
 }
 
 /// Diagnostic multi-operand reduction for strategy benchmarks and parity tests.

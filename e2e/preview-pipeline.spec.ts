@@ -448,4 +448,79 @@ test.describe('preview conditional rebuilds (preview-fixture)', () => {
 		expect(sizes[2]).toBeCloseTo(14, 2)
 		expect(errors).toEqual([])
 	})
+
+	test('cancel a slow render: previous mesh stays, cancelled status shows, next edit renders with own stats', async ({
+		page,
+	}) => {
+		const errors: string[] = []
+		page.on('pageerror', (e) => errors.push(e.message))
+
+		await setNumberParam(page, 'Size', 12)
+		await expect.poll(() => dimensions(page), { timeout: 15_000 }).toBe('12.00 × 6.00 × 14.00')
+
+		// Slow render (Mode 3 busy-waits ~1.2 s): cog + elapsed + Cancel appear.
+		await setNumberParam(page, 'Mode', 3)
+		await expect(page.getByLabel('Cancel render')).toBeVisible()
+		await expect
+			.poll(async () => page.locator('.viewer-loading').count(), { timeout: 5_000 })
+			.toBe(1)
+		// Prior mesh stays visible while pending.
+		await expect(page.locator('canvas')).toBeVisible()
+		await expect.poll(async () => (await canvasData(page)).hasMesh).toBe('true')
+
+		await page.getByLabel('Cancel render').click()
+		await expect(page.locator('.render-cancelled')).toContainText('Render cancelled')
+		// Previous mesh/stats preserved.
+		expect(await dimensions(page)).toBe('12.00 × 6.00 × 14.00')
+		await expect(page.locator('canvas')).toBeVisible()
+
+		// Export/repair after cancel must use the preserved mesh (regression:
+		// the cancelled rejected promise must not leak into export).
+		const sizes = await stlSizes(await exportStl(page))
+		expect(sizes[0]).toBeCloseTo(12, 2)
+		expect(sizes[1]).toBeCloseTo(HEIGHT, 2)
+		expect(sizes[2]).toBeCloseTo(DEPTH, 2)
+		await page.keyboard.press('Escape')
+		await expect(page.locator('.p-dialog')).toBeHidden()
+
+		// Next edit renders on the fresh worker with its own statistics.
+		await setNumberParam(page, 'Mode', 0)
+		await setNumberParam(page, 'Size', 14)
+		await expect.poll(() => dimensions(page), { timeout: 15_000 }).toBe('14.00 × 6.00 × 14.00')
+		await expect(page.locator('.render-cancelled')).toHaveCount(0)
+		expect(errors).toEqual([])
+	})
+
+	test('worker crash: __worker_error replaces worker, ErrorView shows, pending clears, next edit succeeds', async ({ page }) => {
+		const errors: string[] = []
+		page.on('pageerror', (e) => errors.push(e.message))
+
+		await setNumberParam(page, 'Size', 12)
+		await expect.poll(() => dimensions(page), { timeout: 15_000 }).toBe('12.00 × 6.00 × 14.00')
+
+		// Mode 4 posts a worker-level __worker_error (outside expose()) and
+		// throws uncaught async, so WorkerManager must reject pending and
+		// restart (replace) the worker — a sync throw would only be a normal
+		// error response (workerRef expose try/catch) with no restart.
+		const workersBefore = await page.evaluate(() => (window as any).__tsculptWorkerStarts ?? 0)
+		await setNumberParam(page, 'Mode', 4)
+		await expect(page.locator('.error')).toBeVisible({ timeout: 15_000 })
+		await expect(page.locator('.error')).toContainText('worker crash')
+		// Pending indicator/cancel cleared on failure.
+		await expect(page.getByLabel('Cancel render')).toHaveCount(0)
+		await expect(page.locator('.viewer-loading')).toHaveCount(0)
+
+		// Worker was replaced: a fresh worker-ready was counted (evidence of
+		// replacement, not merely an error response on the same worker).
+		await expect
+			.poll(async () => page.evaluate(() => (window as any).__tsculptWorkerStarts ?? 0), {
+				timeout: 5_000,
+			})
+			.toBeGreaterThan(workersBefore)
+		// Next edit succeeds on the fresh worker (worker restart on error).
+		await setNumberParam(page, 'Mode', 0)
+		await expect(page.locator('.error')).toHaveCount(0)
+		await expect.poll(() => dimensions(page), { timeout: 15_000 }).toBe('12.00 × 6.00 × 14.00')
+		expect(errors).toEqual([])
+	})
 })
