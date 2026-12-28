@@ -140,7 +140,7 @@ async function run() {
 		const exports = boot.parameterizedExports(demoModule)
 		const fn = exports.default
 		if (typeof fn !== 'function') throw new Error(`Demo "${props.name}" has no default export`)
-		const mesh = await boot.withGlobals(
+		const mesh = await boot.withGlobalsRoot(
 			async () => boot.resolveComputable(await fn({ ...params })),
 			{ ...boot.defaultGlobals }
 		)

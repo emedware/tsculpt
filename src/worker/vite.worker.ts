@@ -3,7 +3,7 @@ import type { SourceFiles } from '@client/lib/source'
 import { type Module, parameterizedExports } from '@meta'
 import { AMesh, GenerationParameters, GeometryStats, ParametersConfig } from '@tsculpt'
 import { invalidateComputationsForParameters, invalidatePreviewCache } from '@tsculpt/computed'
-import { withGlobals } from '@tsculpt/globals'
+import { withGlobalsRoot } from '@tsculpt/globals'
 import { registerRuntimeAlgorithms } from '@tsculpt/ts/algorithmOrder'
 import { MaybeComputable, isComputation, resolveComputable } from '@tsculpt/ts/async'
 import { algorithmModules } from '../algorithms/registry'
@@ -135,9 +135,9 @@ expose<SourceFiles>({
 		const generate = module[entry] as RenderableEntry
 		const renderKey = `${path}#${entry}`
 		const parametersKey = JSON.stringify(parameters, Object.keys(parameters).sort())
-		const mesh = await withGlobals(() => {
+		const mesh = await withGlobalsRoot(() => {
 			// Parameter comparison + selective invalidation must happen inside
-			// withGlobals: it serializes renders, so an overlapping render
+			// withGlobalsRoot: it serializes renders, so an overlapping render
 			// cannot invalidate (or reuse a pending promise from) a render
 			// that is still in flight under different parameters. Function
 			// exports create fresh computations from the parameters argument;

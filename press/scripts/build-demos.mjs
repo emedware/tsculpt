@@ -33,7 +33,7 @@ const bootTemplate = `import { algorithmModules } from ${JSON.stringify(relImpor
 import { registerRuntimeAlgorithms } from ${JSON.stringify(relImport(join(rootDir, 'src/core/ts/algorithmOrder.ts')))}
 ;(globalThis as any).__TSCULPT_CLIPPER_WASM__ = '__ASSET_DIR__/clipper2z.wasm'
 registerRuntimeAlgorithms(algorithmModules)
-export { defaultGlobals, withGlobals } from ${JSON.stringify(relImport(join(rootDir, 'src/core/globals.ts')))}
+export { defaultGlobals, withGlobals, withGlobalsRoot } from ${JSON.stringify(relImport(join(rootDir, 'src/core/globals.ts')))}
 export { resolveComputable } from ${JSON.stringify(relImport(join(rootDir, 'src/core/ts/async.ts')))}
 export { parameterizedExports } from ${JSON.stringify(relImport(join(rootDir, 'src/meta.ts')))}
 `

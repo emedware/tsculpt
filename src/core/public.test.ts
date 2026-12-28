@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { isComputed } from './computed/base'
 import { contour as contourExpr } from './expression/linear'
-import { linearExtrude, union } from './index'
+import { generation, linearExtrude, union, withGlobals } from './index'
 import { box, circle, square } from './public'
 import { v2, v3 } from './types/builders'
 import { AContour } from './types/contour'
@@ -123,6 +123,41 @@ describe('public computed geometry surface', () => {
 			inputs: AContour[]
 		}
 		expect(resolved.inputs).toHaveLength(2)
+	})
+
+	it('exposes withGlobals publicly to scope generation controls', async () => {
+		const before = generation.grain
+		const coarse = await withGlobals(
+			async () => (await circle({ radius: 10 }).compute())[0].polygon.length,
+			{ grain: 10 }
+		)
+		const fine = await withGlobals(
+			async () => (await circle({ radius: 10 }).compute())[0].polygon.length,
+			{ grain: 0.1 }
+		)
+		expect(fine).toBeGreaterThan(coarse)
+		// Previous values are restored when the scope ends.
+		expect(generation.grain).toBe(before)
+	})
+
+	it('runs a sculpt-level nested withGlobals inside an outer scope without deadlocking', async () => {
+		// Mirrors the preview worker, whose render scope already wraps
+		// evaluation in withGlobals: a nested sculpt-level scope must merge
+		// over the outer values (and restore them), not deadlock.
+		const counts = await withGlobals(
+			async () => {
+				const outer = (await circle({ radius: 10 }).compute())[0].polygon.length
+				const inner = await withGlobals(
+					async () => (await circle({ radius: 10 }).compute())[0].polygon.length,
+					{ grain: 0.1 }
+				)
+				const restored = (await circle({ radius: 10 }).compute())[0].polygon.length
+				return { outer, inner, restored }
+			},
+			{ grain: 2 }
+		)
+		expect(counts.inner).toBeGreaterThan(counts.outer)
+		expect(counts.restored).toBe(counts.outer)
 	})
 
 	it('resolves computed face and vertex normals as values', async () => {

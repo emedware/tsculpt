@@ -3,11 +3,30 @@ schema: spec-driven
 context: |
   Geometry is mesh-native: primitives and curves are tessellated into vertices before operations, and operations consume those vertices rather than exact analytic curves. Precision is controlled up front through `generation.grain`, per-constructor `segments` and `generation.maxEdgeLength`; there is no B-rep or exact-curve representation. See press/docs/geometry-model.md. Do not add analytic curve or B-rep retention without an explicit design change.
 
+rules:
+  tasks:
+    - >-
+      Review the change's impact on Press documentation and the repository skills.
+      Add tasks for affected pages, capability mappings, demos, or skill guides,
+      with a verification step for each update. If either area needs no update,
+      record why in the task list.
+
 operations:
   apply:
     guidance:
       - "Documentation: when a change adds or modifies a capability under openspec/specs/, update or add the page(s) mapped to that capability in press/spec-map.json in the English tree (press/docs/) in the same change. Traceability is provided by the capability map (press/spec-map.json), so pages do not need a visible link back to their spec — include one only when it genuinely helps readers. Write pages as explanations, instructions and troubleshooting guidance, not copied requirements or acceptance scenarios. Update the zh-Hans counterpart (press/zh-Hans/) in the same change, or mark it with the translationPending marker set to true — press/scripts/check-docs.mjs lists pending pages and fails on unmapped capabilities or missing mapped pages."
       - "Demos: a new or changed runnable example goes in press/demos/*.sculpt.ts, is displayed with <<< @/demos/<name>.sculpt.ts and <Demo name=\"<name>\" /> on the mapped page, is registered in spec-map.json, and passes press check:demos (defaults and declared limits) and check:docs."
+      - >-
+        Before marking a change complete, review Press documentation and skills/
+        against the implemented result, including changes with no spec delta.
+        Update affected Press pages in the same change and run
+        npm --prefix press run check:docs when Press content or capability mappings change.
+      - >-
+        Update affected skills/*/SKILL.md guides in the same change when shipped
+        features or changes to public APIs, CLI commands, configuration, defaults,
+        or workflows affect skill guidance. Update agents/openai.yaml under the
+        affected skill when discovery wording changes. Verify updated guidance
+        and examples against the implemented public interface.
 
 # Project context (optional)
 # Add only constraints that should guide OpenSpec artifacts and workflows.

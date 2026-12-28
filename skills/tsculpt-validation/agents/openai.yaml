@@ -1,4 +1,4 @@
 interface:
   display_name: "tSculpt Validation"
-  short_description: "Verify tsculpt geometry and dimensions"
-  default_prompt: "Use $tsculpt-validation to verify tsculpt geometry and dimensions in this project."
+  short_description: "Validate, inspect and repair meshes"
+  default_prompt: "Use $tsculpt-validation to analyze, inspect, process and repair tsculpt geometry in this project."

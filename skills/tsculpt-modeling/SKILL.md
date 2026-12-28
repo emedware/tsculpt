@@ -1,6 +1,6 @@
 ---
 name: tsculpt-modeling
-description: "Create or revise a complete tsculpt TypeScript model from a description, sketch or measurements. Use for .sculpt.ts projects and multi-feature parts."
+description: "Create or revise a complete tsculpt TypeScript model from a description, sketch or measurements. Use for .sculpt.ts projects and multi-feature parts combining primitives, profiles/lofts, CSG, frames, mesh processing and export."
 ---
 
 # Build a model from a dimensional brief
@@ -9,8 +9,10 @@ Read nearby sculpt files, package scripts and `tsculpt.config.json`. Use the pro
 
 1. Record units, reference origin, outer dimensions, symmetry and mating faces. Follow project units or state an assumption such as millimeters. Separate fixed dimensions from derived ones.
 2. Start with a function returning one solid. Use named functions for separately manufactured parts. Keep the default export useful for preview. Build in local coordinates and place each finished feature once.
-3. For placement read [primitives](../tsculpt-primitives/SKILL.md), for cuts and joins read [CSG](../tsculpt-csg/SKILL.md), and for shaped sections read [profiles](../tsculpt-profiles/SKILL.md). Use [mechanical](../tsculpt-mechanical/SKILL.md) for fits and [parametric](../tsculpt-parametric/SKILL.md) for editable controls.
-4. Compile early, then add detail. Follow [validation](../tsculpt-validation/SKILL.md) to check dimensions and inspect the preview. Use [export](../tsculpt-export/SKILL.md) for deliverables. Report the source, actual outputs, assumptions and checks performed.
+3. Pick the entry point by workflow: for placement read [primitives](../tsculpt-primitives/SKILL.md) (including `mirror`, `linearArray`/`gridArray`/`circularArray`, local `frame(...)` placement, and tessellation controls), for cuts and joins read [CSG](../tsculpt-csg/SKILL.md), and for shaped sections read [profiles](../tsculpt-profiles/SKILL.md) (curves, contour cleanup, `textContour`, `planarFace`, contour `loft()` vs solid `loftSolid()`). Use [mechanical](../tsculpt-mechanical/SKILL.md) for fits plus `shell()` and solid `fillet()`/`chamfer()` edge selection, and [parametric](../tsculpt-parametric/SKILL.md) for editable controls.
+4. Compile early, then add detail. Follow [validation](../tsculpt-validation/SKILL.md) to check dimensions with `analyze()` and inspect the preview; use its mesh operations deliberately — `section`/`project`/`faceNormals`/`vertexNormals` inspect, while `repair`/`smooth`/`subdivide`/`decimate`/`thicken` modify geometry (decide preconditions before applying them). Use [export](../tsculpt-export/SKILL.md) for deliverables. Report the source, actual outputs, assumptions and checks performed.
+
+Keep a single tessellation-first workflow: contours, curves and primitives are sampled to vertices when constructed, booleans/lofts/extrusions consume those vertices, and mesh processing changes triangles afterward. Set `grain`/`segments`/generation controls before the operation whose fidelity matters rather than expecting a later step to resample. When a workflow combines steps (project a footprint, then thicken; section a solid, then extrude the contour; shell then cut drains), name each step's input/output type (mesh vs contour vs open patch) before chaining.
 
 The example rests on Z=0 and measures 40 × 24 × 6.
 

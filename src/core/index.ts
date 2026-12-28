@@ -9,7 +9,7 @@ export {
 	type Vec3Input,
 } from './local-coordinate-frames'
 
-export { generation, type GenerationParameters } from './globals'
+export { generation, withGlobals, type GenerationParameters } from './globals'
 export * from './expression/linear'
 export {
 	box,

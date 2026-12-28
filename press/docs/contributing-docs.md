@@ -14,6 +14,10 @@ An applied OpenSpec change that adds or modifies a capability **must** update or
 
 Demo bundles are build artifacts: they are written to the gitignored `press/public/demos/<key>/` directory and `press/demos.gen.json`, and are never committed or shipped in the npm package. After a page is displayed, the shared runtime and all WASM backends are pre-warmed once (skipped when the connection requests reduced data use); demo assets are served from a versioned path so they can be cached immutably.
 
+## Checking a deployment
+
+After deploying, open `https://tsculpt.emedware.dev` and check that it serves the documentation over HTTPS. In your browser’s Network panel, keep caching enabled and confirm that responses under `/demos/` and `/assets/` have a long-lived `Cache-Control` header with `immutable`. Revisit a demo page and check that the runtime, viewer and WASM load from cache without downloading their response bodies again.
+
 ## Checks
 
 - `npm run check:docs` — spec coverage, en/zh-Hans page parity, pending translations, stale references to moved `docs/` paths, relative links, demo/page parity, manifest freshness, `/clipper2z.wasm` presence.

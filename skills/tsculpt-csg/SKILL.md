@@ -1,13 +1,15 @@
 ---
 name: tsculpt-csg
-description: "Use tsculpt mesh expressions for unions, differences and intersections. Diagnose missing holes, slivers or disconnected features."
+description: "Cut and join tsculpt solids with mesh booleans (union, difference, intersection, hull, cutByPlane). Diagnose missing holes, slivers, disconnected features and non-closed boolean results."
 ---
 
 # Cut and join solids with tsculpt booleans
 
-Interpolate actual meshes in the tagged template. Use | for union, - for difference and & for intersection. Parenthesize mixed expressions. Group cutters with `union(a,b)` when they affect the same stock. Choose whether a cut should pass through added bosses before ordering the operations.
+Interpolate actual meshes in the tagged template. Use | for union, - for difference and & for intersection. Parenthesize mixed expressions. Group cutters with `union(a,b)` when they affect the same stock. Choose whether a cut should pass through added bosses before ordering the operations. The function forms `union(...)`, `subtract(a,b)`, `intersect(a,b)` and `hull(...)` (and mesh methods `.union()/.subtract()/.intersect()/.hull()`) are equivalent; use whichever reads clearer for multi-operand work.
 
 Extend through-cutters beyond both faces. Keep blind cut bottoms at the specified depth. Give joined solids real overlap inside the intended envelope. If a boolean fails, compile the stock and cutters separately, verify shared coordinates, then restore one operation at a time. Avoid coincident walls and tangent-only joints. Operands are already-tessellated meshes: booleans consume their triangles and inherit their approximation. Set `grain` or per-shape `segments` before cutting; to smooth a curved result, rebuild the operands at a finer density instead of expecting the boolean to refine them.
+
+Check closure after each boolean rather than trusting a clean preview: resolve the result and run `analyze()` (see [validation](../tsculpt-validation/SKILL.md)) — a closed result has every undirected edge shared by exactly two faces traversed in opposite directions, positive signed volume, and no degenerate/invalid faces. Zero-area faces and invalid/repeated indices are dropped from backend results; split edges or `inconsistent-orientation`/`not-watertight` printability mean the cut did not close: look for a cutter that stops inside a face, a plane that crosses the tip in more than one loop or clears other features, coincident/tangent contact, or operands that were open. To truncate along an exact plane, either subtract a spanning box whose face lies on that plane (it must clear the solid's other features) or intersect with a keep-box, then re-check closure. `cutByPlane(normal, origin?)` clips to the positive half-space (normal side, boundary included) and caps the cut toward the negative normal — the direct form of a planar truncation; a zero/non-finite normal throws, as does a non-finite origin (a zero/default origin is valid). For a non-closed result, isolate the first failing operand pair and fix coordinates/overlap there before re-adding the rest; use `repair()` only on the result after the operands themselves are sound.
 
 The example creates a fork by cutting a slot open at the positive X end and drilling the opposite end.
 

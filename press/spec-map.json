@@ -266,6 +266,13 @@
     ],
     "demos": []
   },
+  "press-deployment": {
+    "title": "press-deployment",
+    "pages": [
+      "docs/contributing-docs.md"
+    ],
+    "demos": []
+  },
   "press-documentation": {
     "title": "press-documentation",
     "pages": [
