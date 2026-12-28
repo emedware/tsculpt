@@ -489,7 +489,6 @@ export function mergeCoplanarFacesOriginal(
 	return { vertices: resultVertices, faces: resultFaces }
 }
 
-
 function mergeDefectScore(vertices: Float32Array, faces: Uint32Array): number {
 	const vc = Math.floor(vertices.length / 3)
 	const fc = Math.floor(faces.length / 3)
@@ -591,8 +590,7 @@ export function mergeCoplanarFacesStitch(
 		const vx = vertices[i2 * 3] - vertices[i0 * 3]
 		const vy = vertices[i2 * 3 + 1] - vertices[i0 * 3 + 1]
 		const vz = vertices[i2 * 3 + 2] - vertices[i0 * 3 + 2]
-		faceArea[fi] =
-			0.5 * Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx)
+		faceArea[fi] = 0.5 * Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx)
 		const offset =
 			n[0] * vertices[i0 * 3] + n[1] * vertices[i0 * 3 + 1] + n[2] * vertices[i0 * 3 + 2]
 		const key = `${normalKey(n[0], n[1], n[2])}|${Math.round(offset / offsetTol)}`
@@ -612,8 +610,7 @@ export function mergeCoplanarFacesStitch(
 			let area = 0
 			for (const fi of list) area += faceArea[fi]
 			const n = normals[list[0]]!
-			const sign =
-				n[0] < 0 || (n[0] === 0 && (n[1] < 0 || (n[1] === 0 && n[2] < 0))) ? -1 : 1
+			const sign = n[0] < 0 || (n[0] === 0 && (n[1] < 0 || (n[1] === 0 && n[2] < 0))) ? -1 : 1
 			const cnx = n[0] * sign
 			const cny = n[1] * sign
 			const cnz = n[2] * sign
@@ -797,9 +794,7 @@ export function mergeCoplanarFacesStitch(
 				} else {
 					const info = edgeInfo.get(key)!
 					const orderedFromA = from === info.a ? interior : [...interior].reverse()
-					const points = orderedFromA.filter(
-						(w) => w !== from && w !== to && !ids.includes(w)
-					)
+					const points = orderedFromA.filter((w) => w !== from && w !== to && !ids.includes(w))
 					chain = [from, ...points, to]
 				}
 				for (let k = 0; k + 1 < chain.length; k++) {
@@ -881,11 +876,15 @@ export function mergeCoplanarFacesStitch(
 			const loops = traceLoops(boundaryEdges)
 			const loopEdgeTotal = loops.reduce((sum, loop) => sum + loop.length, 0)
 			if (loops.length === 0 || loopEdgeTotal !== boundaryEdges.length) {
-				dbgM(`trace failed faces=${faceComp.length} boundary=${boundaryEdges.length} loops=${loops.length} edges=${loopEdgeTotal}`)
+				dbgM(
+					`trace failed faces=${faceComp.length} boundary=${boundaryEdges.length} loops=${loops.length} edges=${loopEdgeTotal}`
+				)
 				for (const fi of faceComp) copyFace(fi)
 				continue
 			}
-			dbgM(`comp faces=${faceComp.length} boundary=${boundaryEdges.length} loops=${loops.length} loopLens=${loops.map(l=>l.length).join(',')}`)
+			dbgM(
+				`comp faces=${faceComp.length} boundary=${boundaryEdges.length} loops=${loops.length} loopLens=${loops.map((l) => l.length).join(',')}`
+			)
 
 			// Get a representative normal for this component: area-weighted
 			// cross-product sum picks the dominant winding, so flipped sliver
@@ -909,9 +908,7 @@ export function mergeCoplanarFacesStitch(
 			}
 			const sLen = Math.hypot(snx, sny, snz)
 			const repN: [number, number, number] =
-				sLen > 0
-					? [snx / sLen, sny / sLen, snz / sLen]
-					: normals[faceComp[0]]!
+				sLen > 0 ? [snx / sLen, sny / sLen, snz / sLen] : normals[faceComp[0]]!
 			const { u, v } = basisFromNormal(repN[0], repN[1], repN[2])
 
 			// Project loops to 2D. Every loop MUST share one origin — projecting
@@ -955,7 +952,9 @@ export function mergeCoplanarFacesStitch(
 			const expectedArea =
 				Math.abs(areas[outerIdx]) -
 				areas.reduce((sum, a, i) => (i === outerIdx ? sum : sum + Math.abs(a)), 0)
-			dbgM(`areas=${areas.map(a=>a.toFixed(3)).join(',')} outerIdx=${outerIdx} expectedArea=${expectedArea.toFixed(3)}`)
+			dbgM(
+				`areas=${areas.map((a) => a.toFixed(3)).join(',')} outerIdx=${outerIdx} expectedArea=${expectedArea.toFixed(3)}`
+			)
 
 			// Earcut requires the outer loop first, then holes. Order loops
 			// outer-first and orient: outer CCW (positive area), holes CW.
@@ -999,18 +998,14 @@ export function mergeCoplanarFacesStitch(
 			let triangulatedArea = 0
 			for (let i = 0; i + 2 < triIndices.length; i += 3) {
 				const [x0, y0] = [flatVerts[triIndices[i] * 2], flatVerts[triIndices[i] * 2 + 1]]
-				const [x1, y1] = [
-					flatVerts[triIndices[i + 1] * 2],
-					flatVerts[triIndices[i + 1] * 2 + 1],
-				]
-				const [x2, y2] = [
-					flatVerts[triIndices[i + 2] * 2],
-					flatVerts[triIndices[i + 2] * 2 + 1],
-				]
+				const [x1, y1] = [flatVerts[triIndices[i + 1] * 2], flatVerts[triIndices[i + 1] * 2 + 1]]
+				const [x2, y2] = [flatVerts[triIndices[i + 2] * 2], flatVerts[triIndices[i + 2] * 2 + 1]]
 				triangulatedArea += Math.abs((x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0)) / 2
 			}
 			const areaTol = Math.max(Math.abs(expectedArea) * 1e-6, 1e-12)
-			dbgM(`triArea=${triangulatedArea.toFixed(3)} areaDiff=${Math.abs(triangulatedArea - Math.abs(expectedArea)).toExponential(2)} areaTol=${areaTol.toExponential(2)}`)
+			dbgM(
+				`triArea=${triangulatedArea.toFixed(3)} areaDiff=${Math.abs(triangulatedArea - Math.abs(expectedArea)).toExponential(2)} areaTol=${areaTol.toExponential(2)}`
+			)
 			if (Math.abs(triangulatedArea - Math.abs(expectedArea)) > areaTol) {
 				for (const fi of faceComp) copyFace(fi)
 				continue
@@ -1059,7 +1054,6 @@ export function mergeCoplanarFacesStitch(
 
 	return { vertices: resultVertices, faces: resultFaces }
 }
-
 
 /**
  * Trace boundary edges into closed loops.

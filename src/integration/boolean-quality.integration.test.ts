@@ -106,12 +106,14 @@ describe('boolean mesh quality (fix-boolean-mesh-quality)', () => {
 			[
 				'cyl+rotX0.524',
 				() => cylinder({ radius: 6, height: 18, segments: 32 }),
-				() => cylinder({ radius: 4, height: 14, segments: 32 }).rotateX((2 * Math.PI) / 12) as AMesh,
+				() =>
+					cylinder({ radius: 4, height: 14, segments: 32 }).rotateX((2 * Math.PI) / 12) as AMesh,
 			],
 			[
 				'cyl+rotX2.356',
 				() => cylinder({ radius: 6, height: 18, segments: 32 }),
-				() => cylinder({ radius: 4, height: 14, segments: 32 }).rotateX((9 * Math.PI) / 12) as AMesh,
+				() =>
+					cylinder({ radius: 4, height: 14, segments: 32 }).rotateX((9 * Math.PI) / 12) as AMesh,
 			],
 		]
 		for (const [label, makeA, makeB] of operandPairs) {
@@ -173,9 +175,9 @@ describe('boolean mesh quality (fix-boolean-mesh-quality)', () => {
 		for (const [label, radius, angle, axis] of angleCases) {
 			const boxMesh = box([v3(-10, -10, -10), v3(10, 10, 10)])
 			const cylinderMesh = cylinder({ radius, height: 14, segments: 48 })
-			const rotated = (axis === 'x'
-				? cylinderMesh.rotateX(angle)
-				: cylinderMesh.rotateY(angle)) as AMesh
+			const rotated = (
+				axis === 'x' ? cylinderMesh.rotateX(angle) : cylinderMesh.rotateY(angle)
+			) as AMesh
 			const cleaned: AMesh = await boxMesh.union(rotated)
 			const stats = expectPrintable(label, cleaned)
 			// The cylinder is fully contained in the box, so the union is the box.
@@ -198,22 +200,30 @@ describe('boolean mesh quality (fix-boolean-mesh-quality)', () => {
 			[
 				'orig-rotX1.1-box[10,6,4]-seg36-c(3,-2,0)',
 				box({ radius: v3(10, 6, 4) }),
-				cylinder({ radius: 4, height: 14, segments: 36, center: v3(3, -2, 0) }).rotateX(1.1) as AMesh,
+				cylinder({ radius: 4, height: 14, segments: 36, center: v3(3, -2, 0) }).rotateX(
+					1.1
+				) as AMesh,
 			],
 			[
 				'fuzz1-rotX1.25-box[9,7,5]-r3-seg24-c(0,-1,0)',
 				box({ radius: v3(9, 7, 5) }),
-				cylinder({ radius: 3, height: 16, segments: 24, center: v3(0, -1, 0) }).rotateX(1.25) as AMesh,
+				cylinder({ radius: 3, height: 16, segments: 24, center: v3(0, -1, 0) }).rotateX(
+					1.25
+				) as AMesh,
 			],
 			[
 				'fuzz2-rotX1.25-box[9,7,5]-r4-seg36-c(1,0,0)',
 				box({ radius: v3(9, 7, 5) }),
-				cylinder({ radius: 4, height: 16, segments: 36, center: v3(1, 0, 0) }).rotateX(1.25) as AMesh,
+				cylinder({ radius: 4, height: 16, segments: 36, center: v3(1, 0, 0) }).rotateX(
+					1.25
+				) as AMesh,
 			],
 			[
 				'fuzz3-rotX1.25-box[9,7,5]-r3-seg24-c(-2,-1,0)',
 				box({ radius: v3(9, 7, 5) }),
-				cylinder({ radius: 3, height: 16, segments: 24, center: v3(-2, -1, 0) }).rotateX(1.25) as AMesh,
+				cylinder({ radius: 3, height: 16, segments: 24, center: v3(-2, -1, 0) }).rotateX(
+					1.25
+				) as AMesh,
 			],
 		]
 		for (const [label, a, b] of cases) {

@@ -199,6 +199,7 @@ async function canvasData(page: Page): Promise<Record<string, string>> {
 			hasGrid: d.hasGrid ?? '',
 			hasEdges: d.hasEdges ?? '',
 			edgesVisible: d.edgesVisible ?? '',
+			geometryPreparations: d.geometryPreparations ?? '',
 		}
 	})
 }
@@ -231,6 +232,34 @@ test.describe('preview conditional rebuilds (preview-fixture)', () => {
 		data = await canvasData(page)
 		expect(data.edgesBuilds).toBe('1')
 		expect(data.edgesVisible).toBe('true')
+		expect(errors).toEqual([])
+	})
+
+	test('crease shading prepared once per source and reused across mode switches; statistics stable', async ({
+		page,
+	}) => {
+		const errors: string[] = []
+		page.on('pageerror', (e) => errors.push(e.message))
+		const statsBefore = await dimensions(page)
+		const dataBefore = await canvasData(page)
+		const preparationsBefore = Number(dataBefore.geometryPreparations)
+
+		// Cycling display modes must reuse the prepared geometry (no rebuild)
+		// and must not change the statistics (source mesh is untouched).
+		await pickDisplayItem(page, 'Solid + Edges')
+		await pickDisplayItem(page, 'Wireframe')
+		await pickDisplayItem(page, 'Solid')
+		await pickDisplayItem(page, 'Solid + Edges')
+		await pickDisplayItem(page, 'Solid')
+		const dataAfter = await canvasData(page)
+		expect(Number(dataAfter.geometryPreparations)).toBe(preparationsBefore)
+		expect(await dimensions(page)).toBe(statsBefore)
+
+		// A parameter change replaces the source: preparation runs again.
+		await setNumberParam(page, 'Size', 13)
+		await expect
+			.poll(async () => Number((await canvasData(page)).geometryPreparations))
+			.toBeGreaterThan(preparationsBefore)
 		expect(errors).toEqual([])
 	})
 

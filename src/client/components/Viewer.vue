@@ -5,6 +5,7 @@
 </template>
 
 <script setup lang="ts">
+import { prepareCreasedGeometry } from '@client/lib/creased-geometry'
 import {
 	type MeshPack,
 	isMeshPack,
@@ -64,7 +65,13 @@ let lastViewedMesh: AMesh | MeshPack | null = null
 let edgesGeometryFor: THREE.BufferGeometry | null = null
 let lastGridKey: string | null = null
 // Test/e2e instrumentation (also exposed via defineExpose): build/dispose/render counts.
-const viewerDebug = { gridBuilds: 0, gridDisposals: 0, edgesBuilds: 0, renderCount: 0 }
+const viewerDebug = {
+	gridBuilds: 0,
+	gridDisposals: 0,
+	edgesBuilds: 0,
+	renderCount: 0,
+	geometryPreparations: 0,
+}
 function syncViewerDebug() {
 	if (!canvas.value) return
 	const d = canvas.value.dataset
@@ -72,6 +79,7 @@ function syncViewerDebug() {
 	d.gridDisposals = String(viewerDebug.gridDisposals)
 	d.edgesBuilds = String(viewerDebug.edgesBuilds)
 	d.renderCount = String(viewerDebug.renderCount)
+	d.geometryPreparations = String(viewerDebug.geometryPreparations)
 	d.hasMesh = String(mesh !== null)
 	d.hasGrid = String(referenceGrid !== null)
 	d.hasEdges = String(edges !== null)
@@ -469,11 +477,18 @@ function updateGeometry() {
 	if (oob) console.warn('[Viewer] OOB indices', { vertexCount, maxIdx, faces: indices.length / 3 })
 
 	disposeMesh()
+	// Crease-aware shading: split render vertices at sharp edges (>=30°) and
+	// use angle-weighted normals, once per changed source. Source buffers are
+	// reused untouched when no splits are needed, so statistics/export paths
+	// (which read the original pack) are unaffected. Prepared geometry is
+	// reused across display-mode switches (updateGeometry early-returns for
+	// the same source) and disposed with the mesh on replacement/unmount.
+	viewerDebug.geometryPreparations++
+	const prepared = prepareCreasedGeometry(positions, indices)
 	const geometry = new THREE.BufferGeometry()
-	// Zero-copy for packs: BufferAttribute wraps the transferred array directly.
-	geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
-	geometry.setIndex(new THREE.BufferAttribute(indices, 1))
-	geometry.computeVertexNormals()
+	geometry.setAttribute('position', new THREE.BufferAttribute(prepared.positions, 3))
+	geometry.setAttribute('normal', new THREE.BufferAttribute(prepared.normals, 3))
+	geometry.setIndex(new THREE.BufferAttribute(prepared.indices, 1))
 	const b = packBounds(positions)
 	geometry.boundingBox = new THREE.Box3(
 		new THREE.Vector3(b[0], b[1], b[2]),

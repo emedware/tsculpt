@@ -20,6 +20,14 @@ The viewer updates geometry-dependent overlays only when their inputs change or 
 
 When new geometry arrives with the same effective grid and edges hidden, the grid is reused and hidden edge geometry is deferred.
 
+### Crease-aware shading
+
+Solid and solid-with-edges previews smooth shading across shared edges whose face normals differ by less than 30°, and keep a sharp crease at 30° or more. The split is render-only: the original mesh is unchanged, so statistics and export still use the source triangles.
+
+The 30° cutoff keeps a finely tessellated curve (for example the 7.5° steps of a 48-sided cylinder wall) smooth while separating a flat cap from the vertical wall below it. A coarser curve whose facets step by 30° or more shows visible facets at the cutoff — that is the trade-off of a fixed threshold.
+
+Prepared shading is computed once when the displayed geometry changes and reused across display-mode switches; wireframe mode follows the original source triangles.
+
 ### Single initial render
 The viewer renders each newly selected entry once with resolved defaults and overrides.
 
