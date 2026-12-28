@@ -126,6 +126,7 @@ interface NormHole {
 	firstExit: number
 	lastExit: number
 	intervals: [number, number][]
+	entryCurved: boolean
 }
 
 function positive(value: unknown, label: string, index: number): number {
@@ -193,7 +194,9 @@ function normalizeFrame(spec: HoleSpec, index: number): { origin: V3; x: V3; y: 
 function normalizeSpec(
 	spec: HoleSpec,
 	index: number
-): Omit<NormHole, 'depth' | 'firstExit' | 'lastExit' | 'intervals'> & { depth?: number } {
+): Omit<NormHole, 'depth' | 'firstExit' | 'lastExit' | 'intervals' | 'entryCurved'> & {
+	depth?: number
+} {
 	if (!spec || typeof spec !== 'object' || Array.isArray(spec))
 		throw new HoleError(`hole[${index}]: spec must be an object { frame/origin, z, diameter, ... }`)
 	const frame = normalizeFrame(spec, index)
@@ -339,6 +342,23 @@ function mainSegment(h: NormHole): { a: number; b: number } {
 	const s1 = h.depth
 	const b = s1 > s0 ? (h.endR - h.entryR) / (s1 - s0) : 0
 	return { a: h.entryR - b * s0, b }
+}
+
+/** Radius of the cutter wall at axial s (entry mouth / recess / main bore). */
+function cutterWallRadiusAt(h: NormHole, s: number): number {
+	if (s <= 0) return firstSegment(h).a
+	if (h.recess === 'counterbore') {
+		if (s <= h.recessDepth) return h.recessDiameter / 2
+		return mainRadiusAt(h, s)
+	}
+	if (h.recess === 'countersink') {
+		if (s <= h.recessDepth) {
+			const fs = firstSegment(h)
+			return fs.a + fs.b * s
+		}
+		return mainRadiusAt(h, s)
+	}
+	return mainRadiusAt(h, s)
 }
 
 function ringPoint(h: NormHole, s: number, r: number, phi: number): V3 {
@@ -560,6 +580,114 @@ function planeComponent(tris: Tri[], seedFaces: Set<number>, tol: number): Plane
 	}
 }
 
+// Surface-patch classification for entry rims.  A coplanar component is a
+// true planar face only when it is not a facet of a larger curved patch.
+// Adjacent faces up to 60 degrees apart belong to the same multi-facet
+// surface patch (coarse cylinders down to 8 sides turn 45 degrees per facet;
+// orthogonal cap/wall faces at 90 degrees do not join).  If the flooded patch
+// turns by more than 30 degrees from the entry normal anywhere, the entry is
+// a facet of a curved surface (cylinder, cone, sphere, ...) rather than a
+// planar face edge.
+const SMOOTH_PATCH_EDGE_COS = Math.cos(Math.PI / 3)
+const SMOOTH_PATCH_TURN_COS = Math.cos(Math.PI / 6)
+interface FaceTopology {
+	normals: V3[]
+	edgeFaces: Map<string, number[]>
+}
+function faceTopology(tris: Tri[]): FaceTopology {
+	const normals = tris.map((t) => norm(cross(sub(t.pts[1], t.pts[0]), sub(t.pts[2], t.pts[0]))))
+	const edgeFaces = new Map<string, number[]>()
+	tris.forEach((t, fi) => {
+		const idx = t.idx
+		for (let e = 0; e < 3; e++) {
+			const a = idx[e]
+			const b = idx[(e + 1) % 3]
+			const key = a < b ? `${a}|${b}` : `${b}|${a}`
+			const arr = edgeFaces.get(key) ?? []
+			arr.push(fi)
+			edgeFaces.set(key, arr)
+		}
+	})
+	return { normals, edgeFaces }
+}
+
+/** Whether the entry face lies on a surface that curves across facet seams. */
+function isCurvedSurfacePatch(
+	tris: Tri[],
+	topo: FaceTopology,
+	seedFaces: Iterable<number>,
+	entryNormal: V3
+): boolean {
+	const seen = new Set<number>()
+	const stack: number[] = []
+	for (const f of seedFaces) {
+		seen.add(f)
+		stack.push(f)
+	}
+	while (stack.length > 0) {
+		const cur = stack.pop() as number
+		const idx = tris[cur].idx
+		for (let e = 0; e < 3; e++) {
+			const a = idx[e]
+			const b = idx[(e + 1) % 3]
+			const key = a < b ? `${a}|${b}` : `${b}|${a}`
+			for (const nb of topo.edgeFaces.get(key) ?? []) {
+				if (seen.has(nb)) continue
+				if (dot(topo.normals[cur], topo.normals[nb]) < SMOOTH_PATCH_EDGE_COS) continue
+				if (dot(topo.normals[nb], entryNormal) < SMOOTH_PATCH_TURN_COS) return true
+				seen.add(nb)
+				stack.push(nb)
+			}
+		}
+	}
+	return false
+}
+
+/** Point-to-triangle distance (closest point clamp, Ericson). */
+function pointTriDist(p: V3, a: V3, b: V3, c: V3): number {
+	const ab = sub(b, a)
+	const ac = sub(c, a)
+	const ap = sub(p, a)
+	const d1 = dot(ab, ap)
+	const d2 = dot(ac, ap)
+	if (d1 <= 0 && d2 <= 0) return len(ap)
+	const bp = sub(p, b)
+	const d3 = dot(ab, bp)
+	const d4 = dot(ac, bp)
+	if (d3 >= 0 && d4 <= d3) return len(bp)
+	const vc = d1 * d4 - d3 * d2
+	if (vc <= 0 && d1 >= 0 && d3 <= 0) {
+		const v = d1 / (d1 - d3)
+		return len(sub(p, add(a, scale(ab, v))))
+	}
+	const cp = sub(p, c)
+	const d5 = dot(ab, cp)
+	const d6 = dot(ac, cp)
+	if (d6 >= 0 && d5 <= d6) return len(cp)
+	const vb = d5 * d2 - d1 * d6
+	if (vb <= 0 && d2 >= 0 && d6 <= 0) {
+		const w = d2 / (d2 - d6)
+		return len(sub(p, add(a, scale(ac, w))))
+	}
+	const va = d3 * d6 - d5 * d4
+	if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) {
+		const w = (d4 - d3) / (d4 - d3 + (d5 - d6))
+		return len(sub(p, add(b, scale(sub(c, b), w))))
+	}
+	const den = 1 / (va + vb + vc)
+	const v = vb * den
+	const w = vc * den
+	return len(sub(p, add(a, add(scale(ab, v), scale(ac, w)))))
+}
+
+/** True when p lies within a tight tolerance of the solid surface. */
+function nearSurface(p: V3, tris: Tri[], surfaceTol: number): boolean {
+	for (const tri of tris) {
+		if (pointTriDist(p, tri.pts[0], tri.pts[1], tri.pts[2]) <= surfaceTol) return true
+	}
+	return false
+}
+
 function planeBasis(n: V3): [V3, V3] {
 	const a: V3 = Math.abs(n[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0]
 	const u = norm(sub(a, scale(n, dot(a, n))))
@@ -607,23 +735,7 @@ function segsCross2(a: P2, b: P2, c: P2, d: P2): boolean {
 
 // --- cutter (Boolean fallback) ----------------------------------------------
 
-function buildCutter(h: NormHole): MeshBase {
-	const ext = Math.max(h.maxR * 2, h.depth * 0.05, 1e-6)
-	const r0 = firstSegment(h).a
-	const rings: [number, number][] = [[-ext, r0]]
-	if (h.recess === 'counterbore') {
-		rings.push([0, r0], [h.recessDepth, r0], [h.recessDepth, h.entryR])
-	} else if (h.recess === 'countersink') {
-		rings.push([0, r0], [h.recessDepth, h.entryR])
-	} else {
-		rings.push([0, r0])
-	}
-	rings.push([h.depth, h.endR])
-	if (h.through) {
-		const ms = mainSegment(h)
-		const rExt = Math.max(h.endR * 0.5, ms.a + ms.b * (h.depth + ext))
-		rings.push([h.depth + ext, rExt])
-	}
+function buildCutterFromRings(h: NormHole, rings: [number, number][]): MeshBase {
 	const vectors: V3[] = []
 	const faces: [number, number, number][] = []
 	const ringIdx: number[][] = []
@@ -664,6 +776,62 @@ function buildCutter(h: NormHole): MeshBase {
 		faces,
 		vectors.map((v) => new Vector3(v[0], v[1], v[2]))
 	)
+}
+
+function buildSteppedCutter(h: NormHole): MeshBase {
+	const ext = Math.max(h.maxR * 2, h.depth * 0.05, 1e-6)
+	const r0 = firstSegment(h).a
+	const rings: [number, number][] = [[-ext, r0]]
+	if (h.recess === 'counterbore') {
+		rings.push([0, r0], [h.recessDepth, r0], [h.recessDepth, h.entryR])
+	} else if (h.recess === 'countersink') {
+		rings.push([0, r0], [h.recessDepth, h.entryR])
+	} else {
+		rings.push([0, r0])
+	}
+	rings.push([h.depth, h.endR])
+	if (h.through) {
+		const ms = mainSegment(h)
+		const rExt = Math.max(h.endR * 0.5, ms.a + ms.b * (h.depth + ext))
+		rings.push([h.depth + ext, rExt])
+	}
+	return buildCutterFromRings(h, rings)
+}
+
+/**
+ * Ordered validated cutter attempts for one hole.  A stepped counterbore is
+ * tried first as split convex cutters (main bore, then recess) because the
+ * Boolean backend can fail on one non-convex stepped cutter on inclined planar
+ * faces; if that attempt fails validation, fall back to the single stepped
+ * cutter (stable for curved entries).  Non-counterbore holes have one attempt.
+ */
+function buildCutterCandidates(h: NormHole): MeshBase[][] {
+	if (h.recess === 'counterbore') {
+		const ext = Math.max(h.maxR * 2, h.depth * 0.05, 1e-6)
+		const r0 = firstSegment(h).a
+		const recessRings: [number, number][] = [
+			[-ext, r0],
+			[0, r0],
+			[h.recessDepth, r0],
+		]
+		const mainRings: [number, number][] = [
+			[-ext, h.entryR],
+			[h.recessDepth, h.entryR],
+			[h.depth, h.endR],
+		]
+		if (h.through) {
+			const ms = mainSegment(h)
+			const rExt = Math.max(h.endR * 0.5, ms.a + ms.b * (h.depth + ext))
+			mainRings.push([h.depth + ext, rExt])
+		}
+		const split = [buildCutterFromRings(h, mainRings), buildCutterFromRings(h, recessRings)]
+		const stepped = [buildSteppedCutter(h)]
+		// Curved entries are stable with the single stepped cutter; inclined
+		// planar entries are stable with the split convex cutters.  The other
+		// attempt stays as a validated fallback.
+		return h.entryCurved ? [stepped, split] : [split, stepped]
+	}
+	return [[buildSteppedCutter(h)]]
 }
 
 // --- direct planar construction ----------------------------------------------
@@ -1196,7 +1364,14 @@ export function holesMesh(
 	}
 	const holes: NormHole[] = specs.map((spec, i) => {
 		const n = normalizeSpec(spec, i)
-		return { ...n, depth: n.depth ?? 0, firstExit: 0, lastExit: 0, intervals: [] } as NormHole
+		return {
+			...n,
+			depth: n.depth ?? 0,
+			firstExit: 0,
+			lastExit: 0,
+			intervals: [],
+			entryCurved: false,
+		} as NormHole
 	})
 	if (holes.length === 0) {
 		return MeshBase.preservingTopology(
@@ -1210,6 +1385,7 @@ export function holesMesh(
 		pts: [vectors[f[0]], vectors[f[1]], vectors[f[2]]],
 		idx: [f[0], f[1], f[2]] as [number, number, number],
 	}))
+	const topo = faceTopology(tris)
 	// Scale-aware tolerance.
 	let diag = 0
 	if (vectors.length > 1) {
@@ -1265,6 +1441,12 @@ export function holesMesh(
 		}
 		h.firstExit = shifted[0][1]
 		h.lastExit = shifted[shifted.length - 1][1]
+		const entryHits = facesContainingPoint(tris, h.origin, tol)
+		const entrySeed = new Set(entryHits.map((f) => tris.indexOf(f.tri)))
+		const entryComp = entrySeed.size > 0 ? planeComponent(tris, entrySeed, tol) : null
+		const curvedEntry =
+			entryComp !== null && isCurvedSurfacePatch(tris, topo, entryComp.faceIdx, entryComp.normal)
+		h.entryCurved = curvedEntry
 		if (h.through) {
 			h.depth = h.lastExit
 			if (h.recess !== 'none' && !(h.recessDepth < h.depth))
@@ -1282,61 +1464,115 @@ export function holesMesh(
 			// shoulder and the stop must stay inside the solid.  A blind hole
 			// that breaks out sideways is a breakout, not a Boolean notch, so
 			// this runs before any path (direct or Boolean) is selected.
-			// Rim points lie on the entry surface when contained, so the test
-			// is surface-aware: on a face, inside the solid, or just inside
-			// along the hole axis all count as contained.
+			//
+			// First classify the entry surface.  A planar face keeps its rim
+			// strictly inside the coplanar connected face component (loops);
+			// an inward nudge is never allowed to excuse a rim that leaves a
+			// planar face (e.g. a widening draft/frustum).  Only a facet of a
+			// larger smoothly curved surface may have its nominal entry circle
+			// outside that single facet; there the actual opening is derived
+			// against the curved/faceted solid surface.
+			const surfaceTol = tol * 4 + 1e-9
+			const fs = firstSegment(h)
+			const planarRim = entryComp ? rimOnPlane(h, fs.a, fs.b, entryComp) : null
+			const rimOnEntryFace =
+				entryComp !== null &&
+				planarRim !== null &&
+				rimInsideComponent(entryComp, vectors, planarRim, tol)
+			if (!rimOnEntryFace && !curvedEntry)
+				throw new HoleError(
+					`hole[${h.index}]: blind breakout — the entry rim extends outside the solid`
+				)
+			// Surface-aware containment: inside the solid, on a face, or (only
+			// for curved entries) within a tight surface tolerance with a tiny
+			// inward nudge to settle numerical boundary points.  Large inward
+			// nudges are not allowed: they would hide breakouts into flared or
+			// widening solids.
 			const insideSurfaceAware = (pt: V3): boolean => {
 				if (pointInSolid(pt, tris, tol)) return true
 				if (facesContainingPoint(tris, pt, tol).length > 0) return true
-				const nudged = add(pt, scale(h.z, h.depth * 0.02))
-				return pointInSolid(nudged, tris, tol) || facesContainingPoint(tris, nudged, tol).length > 0
+				if (curvedEntry && nearSurface(pt, tris, surfaceTol)) {
+					const nudged = add(pt, scale(h.z, Math.max(surfaceTol * 100, 1e-12)))
+					return (
+						pointInSolid(nudged, tris, tol) || facesContainingPoint(tris, nudged, tol).length > 0
+					)
+				}
+				return false
 			}
 			const step = Math.max(1, Math.floor(h.segments / 24))
-			const entryFaces = facesContainingPoint(tris, h.origin, tol)
-			const entryPlaneNormal =
-				entryFaces.length > 0 &&
-				entryFaces.every((f) => Math.abs(dot(f.normal, entryFaces[0].normal)) > 1 - 1e-9)
-					? entryFaces[0].normal
-					: null
-			{
-				const fs = firstSegment(h)
+			// A planar inclined entry meets the cutter generators at different
+			// axial s per direction (sRim(phi)); wall samples on the outside
+			// side of the entry face plane are simply cutter still in air above
+			// the surface, not hole wall.  Only skip those for non-stop levels;
+			// a blind stop that extends above the entry plane is a breakout.
+			const planarEntry = rimOnEntryFace && entryComp !== null
+			const entryInwardDot = entryComp ? dot(entryComp.normal, h.z) : 0
+			const aboveEntryPlane = (pt: V3): boolean => {
+				if (!entryComp || !planarEntry) return false
+				const side = dot(entryComp.normal, sub(pt, entryComp.point))
+				return side * entryInwardDot < -surfaceTol
+			}
+			const curvedEntryS = new Map<number, number>()
+			if (curvedEntry && !rimOnEntryFace) {
+				// Derive the opening against the actual curved/faceted surface:
+				// walk each sampled cutter-wall generator axially from the entry
+				// until it enters the solid, then require it to stay contained
+				// through the blind stop.  A convex entry naturally starts just
+				// outside the tangent facet (its sagitta) and enters below it;
+				// a wide opening on a coarse faceted surface can also span
+				// several facets before the wall re-enters.  A direction that
+				// never enters, or leaves again, is a breakout.
+				const axialSamples = 16
 				for (let i = 0; i < h.segments; i += step) {
 					const phi = (2 * Math.PI * i) / h.segments
-					let p: V3
-					if (entryPlaneNormal) {
-						const dir = ringDir(h, phi)
-						const sRim = generatorPlaneS(h, dir, fs.a, fs.b, h.origin, entryPlaneNormal)
-						p =
-							sRim === null
-								? ringPoint(h, 0, fs.a, phi)
-								: add(add(h.origin, scale(dir, fs.a + fs.b * sRim)), scale(h.z, sRim))
-					} else {
-						p = ringPoint(h, h.depth * 0.02, fs.a + fs.b * h.depth * 0.02, phi)
+					let entered = false
+					let entryS = Number.POSITIVE_INFINITY
+					for (let k = 0; k <= axialSamples; k++) {
+						const sAt = (h.depth * k) / axialSamples
+						const p = ringPoint(h, sAt, cutterWallRadiusAt(h, sAt), phi)
+						const contained = insideSurfaceAware(p)
+						if (!entered) {
+							if (contained) {
+								entered = true
+								entryS = sAt
+							}
+						} else if (!contained) {
+							throw new HoleError(
+								`hole[${h.index}]: blind breakout — the curved entry wall leaves the solid at axial ${sAt}`
+							)
+						}
 					}
-					if (!insideSurfaceAware(p))
+					if (!entered)
 						throw new HoleError(
 							`hole[${h.index}]: blind breakout — the entry rim extends outside the solid`
 						)
+					curvedEntryS.set(i, entryS)
 				}
 			}
-			const levels: [number, number][] = []
+			const levels: [number, number, boolean][] = []
 			if (h.recess === 'counterbore') {
 				levels.push(
-					[h.recessDepth, h.recessDiameter / 2],
-					[h.recessDepth, (h.recessDiameter / 2 + h.entryR) / 2],
-					[h.recessDepth, h.entryR]
+					[h.recessDepth, h.recessDiameter / 2, false],
+					[h.recessDepth, (h.recessDiameter / 2 + h.entryR) / 2, false],
+					[h.recessDepth, h.entryR, false]
 				)
 			} else if (h.recess === 'countersink') {
 				const fs = firstSegment(h)
-				levels.push([h.recessDepth / 2, fs.a + fs.b * (h.recessDepth / 2)])
+				levels.push([h.recessDepth / 2, fs.a + fs.b * (h.recessDepth / 2), false])
 			}
 			for (const frac of [0.25, 0.5, 0.75, 1]) {
 				const s = h.depth * frac
-				if (s > h.recessDepth) levels.push([s, mainRadiusAt(h, s)])
+				if (s > h.recessDepth)
+					levels.push([s, mainRadiusAt(h, s), Math.abs(s - h.depth) <= surfaceTol])
 			}
-			for (const [sAt, rAt] of levels) {
+			for (const [sAt, rAt, isStop] of levels) {
 				for (let i = 0; i < h.segments; i += step) {
+					if (!isStop && curvedEntry && !rimOnEntryFace) {
+						const entryS = curvedEntryS.get(i)
+						if (entryS !== undefined && sAt < entryS - surfaceTol) continue
+					}
 					const p = ringPoint(h, sAt, rAt, (2 * Math.PI * i) / h.segments)
+					if (!isStop && aboveEntryPlane(p)) continue
 					if (!insideSurfaceAware(p))
 						throw new HoleError(
 							`hole[${h.index}]: blind breakout — the hole wall/shoulder/stop at axial ${sAt} extends outside the solid`
@@ -1387,8 +1623,11 @@ export function holesMesh(
 			)
 		return out
 	}
-	const subtractOne = (current: AMesh, h: NormHole): AMesh | Promise<AMesh> => {
-		const cutter = buildCutter(h)
+	const subtractCutter = (
+		current: AMesh,
+		h: NormHole,
+		cutter: MeshBase
+	): AMesh | Promise<AMesh> => {
 		const beforeVolume = analyzeGeometry(current).volume
 		let produced: AMesh | Promise<AMesh>
 		try {
@@ -1401,6 +1640,44 @@ export function holesMesh(
 		if ((produced as PromiseLike<AMesh>).then)
 			return (produced as Promise<AMesh>).then((m) => validateBooleanResult(m, h, beforeVolume))
 		return validateBooleanResult(produced as AMesh, h, beforeVolume)
+	}
+	const runCutterAttempt = (
+		current: AMesh,
+		h: NormHole,
+		cutters: MeshBase[]
+	): AMesh | Promise<AMesh> => {
+		let out: AMesh | Promise<AMesh> = current
+		for (const cutter of cutters) {
+			if ((out as PromiseLike<AMesh>).then) {
+				const prev = out as Promise<AMesh>
+				out = prev.then((m) => subtractCutter(m, h, cutter)) as Promise<AMesh>
+			} else {
+				out = subtractCutter(out as AMesh, h, cutter)
+			}
+		}
+		return out
+	}
+	const subtractOne = (current: AMesh, h: NormHole): AMesh | Promise<AMesh> => {
+		const candidates = buildCutterCandidates(h)
+		const tryCandidate = (idx: number): AMesh | Promise<AMesh> => {
+			let out: AMesh | Promise<AMesh>
+			try {
+				out = runCutterAttempt(current, h, candidates[idx])
+			} catch (e) {
+				if (e instanceof HoleError && idx + 1 < candidates.length) return tryCandidate(idx + 1)
+				throw e
+			}
+			if ((out as PromiseLike<AMesh>).then) {
+				const pending = out as Promise<AMesh>
+				if (idx + 1 >= candidates.length) return pending
+				return pending.catch((e: unknown) => {
+					if (e instanceof HoleError) return tryCandidate(idx + 1)
+					throw e
+				}) as Promise<AMesh>
+			}
+			return out as AMesh
+		}
+		return tryCandidate(0)
 	}
 	for (const h of holes) {
 		if ((result as PromiseLike<AMesh>).then) {

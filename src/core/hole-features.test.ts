@@ -3,7 +3,7 @@ import { generalSubtractStats } from '../algorithms/ts-csg'
 import { createDerivedComputation, isComputed } from './computed/base'
 import { computedRegistry } from './computed/registry'
 import type { Computed } from './computed/types'
-import { box } from './geometries'
+import { box, frustum } from './geometries'
 import { holeMesh, holesMesh } from './holes'
 import { frameBase } from './local-coordinate-frames'
 import { box as computedBox, frame as computedFrame } from './public'
@@ -88,6 +88,47 @@ describe('hole features', () => {
 		for (const v of wallVerts) expect(radial(v)).toBeCloseTo(9 - 0.02 * axial(v), 6)
 		const entryRim = wallVerts.filter((v) => Math.abs(v[2] - 30) < 1e-9)
 		expect(entryRim.length).toBeGreaterThan(0)
+	})
+
+	it('cuts a shallow blind bore on an inclined planar entry', async () => {
+		// The tilted entry plane meets the cutter generators at different
+		// axial s per direction; wall samples above that plane are cutter in
+		// air, not hole wall, and must not be rejected as a breakout.
+		const src = block()
+		const before = generalSubtractStats.calls
+		const tiltZ = v3(Math.sin(0.4), 0, -Math.cos(0.4))
+		const frame = frameBase({ origin: v3(0, 0, 30), z: tiltZ })
+		const result = await materialize(src.hole({ frame, diameter: 18, depth: 4, segments: 36 }))
+		expect(generalSubtractStats.calls - before).toBe(0)
+		const s = statsOf(result)
+		expect(s.isWatertight).toBe(true)
+		expect(s.isManifold).toBe(true)
+		expect(s.isConsistentOrientation).toBe(true)
+		expect(s.volume).toBeLessThan(src.analyze().volume)
+		expect(s.volume).toBeGreaterThan(0)
+	})
+
+	it('cuts a shallow inclined countersunk blind bore', async () => {
+		// Countersink cone meets the tilted entry plane at asymmetric per-phi
+		// axial offsets; the mid-cone ring must not be tested while above it.
+		const src = block()
+		const tiltZ = v3(Math.sin(0.4), 0, -Math.cos(0.4))
+		const frame = frameBase({ origin: v3(0, 0, 30), z: tiltZ })
+		const result = await materialize(
+			src.hole({
+				frame,
+				diameter: 8,
+				depth: 4,
+				segments: 36,
+				countersink: { diameter: 14, angle: 90 },
+			})
+		)
+		const s = statsOf(result)
+		expect(s.isWatertight).toBe(true)
+		expect(s.isManifold).toBe(true)
+		expect(s.isConsistentOrientation).toBe(true)
+		expect(s.volume).toBeLessThan(src.analyze().volume)
+		expect(s.volume).toBeGreaterThan(0)
 	})
 
 	it('cuts a batch counterbore + countersink through holes in one entry face', async () => {
@@ -402,6 +443,21 @@ describe('hole features', () => {
 		).toThrowError(/hole\[1\].*diameter/)
 		expect(src.faces.map((f) => [...f])).toEqual(facesBefore)
 		expect(src.vectors.map((v) => [...v])).toEqual(vectorsBefore)
+	})
+
+	it('rejects a blind entry rim crossing a widening flared face', () => {
+		// Frustum widening downward: the top face is planar and the rim beyond
+		// its edge would sit inside the flare a little below the entry.  The
+		// planar entry face loop must reject it instead of nudging into solid.
+		const src = frustum({ bottomRadius: 100, topRadius: 10, height: 6, segments: 4 })
+		expect(() =>
+			holeMesh(src, {
+				origin: v3(4.9, 4.9, 3),
+				z: v3(0, 0, -1),
+				diameter: 2,
+				depth: 5,
+			})
+		).toThrowError(/hole\[0\].*blind breakout/)
 	})
 
 	it('returns a copy for an empty batch', async () => {
