@@ -8,7 +8,7 @@
 [![npm downloads](https://img.shields.io/npm/dm/tsculpt.svg)](https://www.npmjs.com/package/tsculpt)
 [![Support on Ko-fi](https://img.shields.io/badge/Support-Ko--fi-ff5e5b?style=for-the-badge&logo=kofi&logoColor=white)](https://ko-fi.com/emedware)
 
-> 📚 [Documentation](https://zread.ai/emedware/tsculpt)
+> 📚 [Documentation](https://tsculpt.emedware.dev)
 
 
 A TypeScript-based 3D mesh generation library with CLI support for compiling sculpt files and a development server for interactive mesh editing with HMR model preview.
@@ -28,12 +28,11 @@ Requires Node.js 22.12 or later. TSculpt supports TypeScript projects using
 `moduleResolution: "bundler"` or `"NodeNext"`.
 
 ```bash
-npm install tsculpt
 npx tsculpt init
 npm run dev
 ```
 
-Open the printed URL and select a model from `src/**/*.sculpt.ts` to preview it or export it as STL or OBJ. If your project already has a `dev` script, start the viewer with `npx tsculpt dev`. The npm package includes the WASM backends, so consumers need only the npm install.
+`npx tsculpt init` adds tsculpt to `package.json` and runs `npm install`. Open the printed URL and select a model from `src/**/*.sculpt.ts` to preview it or export it as STL or OBJ. If your project already has a `dev` script, start the viewer with `npx tsculpt dev`. The npm package includes the WASM backends.
 
 ## Agent skills
 

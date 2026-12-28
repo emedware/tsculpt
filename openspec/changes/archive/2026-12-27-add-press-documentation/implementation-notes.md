@@ -98,7 +98,7 @@ fallback was needed.
   proposal/design wording was adjusted so only the normative spec sentence
   names the old backlog path.
 - README documentation link restored to the currently live third-party site
-  (`https://zread.ai/emedware/tsculpt`) until deployment; the change no longer
+  (`https://tsculpt.emedware.dev`) until deployment; the change no longer
   presents the undeployed URL as live. Task 3.3 covers the delivered pages;
   switching the README link is recorded in `deploy-press-site` task 1.4.
 - Follow-up changes created: `openspec/changes/translate-press-zh-hans/` for

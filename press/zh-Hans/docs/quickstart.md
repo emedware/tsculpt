@@ -11,12 +11,11 @@ title: 快速开始
 使用 Node.js 22.12 或更高版本。在含有 `package.json` 的项目中运行这些命令；目录为空时，先运行 `npm init -y`。tsculpt 支持 `moduleResolution` 为 `"bundler"` 或 `"NodeNext"` 的 TypeScript 项目。
 
 ```bash
-npm install tsculpt
 npx tsculpt init
 npm run dev
 ```
 
-`init` 生成一个脚手架项目，其 `dev` 脚本运行 tsculpt 查看器，因此 `npm run dev` 即可启动它。项目没有 `dev` 脚本——或其 `dev` 脚本运行的是其他命令——时，直接用 `npx tsculpt dev` 启动查看器。打开打印出的 URL（默认端口为 5573），从 `src/**/*.sculpt.ts` 中挑选一个模型。npm 包包含 WASM 后端，无需额外的原生环境配置。
+`init` 将 tsculpt 添加到 `package.json`，运行 `npm install`，并生成查看器的项目配置。项目没有 `dev` 脚本——或其 `dev` 脚本运行的是其他命令——时，直接用 `npx tsculpt dev` 启动查看器。打开打印出的 URL（默认端口为 5573），从 `src/**/*.sculpt.ts` 中挑选一个模型。npm 包包含 WASM 后端，无需额外的原生环境配置。
 
 ## 2. 编写参数化垫圈
 

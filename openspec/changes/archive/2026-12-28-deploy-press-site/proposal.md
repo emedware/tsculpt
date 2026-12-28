@@ -8,7 +8,7 @@ The `press/` documentation site builds as deployment-ready output, but live publ
 
 - Publish the built `press/` site to `tsculpt.emedware.dev` through the committed Vercel configuration (`press/vercel.json`), which installs both package roots, builds the three WASM targets and the site, and sets immutable cache headers for `/demos/*` and `/assets/*`.
 - Verify the site is live with a valid certificate, and that a second visit serves the runtime, viewer and WASM from cache without downloading their bodies again.
-- Switch the README documentation link from the third-party mirror (`https://zread.ai/emedware/tsculpt`) to the deployed site once it is live.
+- Switch the README documentation link from the third-party mirror (`https://tsculpt.emedware.dev`) to the deployed site once it is live.
 
 ## Capabilities
 

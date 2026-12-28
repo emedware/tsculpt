@@ -7,12 +7,11 @@ A complete first model: install tsculpt, write a parametric sculpt, preview it, 
 Use Node.js 22.12 or later. Run these commands in a project with a `package.json`. In an empty directory, run `npm init -y` first. tsculpt supports TypeScript projects with `moduleResolution: "bundler"` or `"NodeNext"`.
 
 ```bash
-npm install tsculpt
 npx tsculpt init
 npm run dev
 ```
 
-`init` scaffolds a project whose `dev` script runs the tsculpt viewer, so `npm run dev` starts it. When your project has no `dev` script — or its `dev` script runs something else — start the viewer directly with `npx tsculpt dev`. Open the printed URL — the default port is 5573 — and pick a model from `src/**/*.sculpt.ts`. The npm package includes the WASM backends, so no extra native setup is needed.
+`init` adds tsculpt to `package.json`, runs `npm install`, and scaffolds the viewer setup. When your project has no `dev` script — or its `dev` script runs something else — start the viewer directly with `npx tsculpt dev`. Open the printed URL — the default port is 5573 — and pick a model from `src/**/*.sculpt.ts`. The npm package includes the WASM backends, so no extra native setup is needed.
 
 ## 2. Write a parametric washer
 
