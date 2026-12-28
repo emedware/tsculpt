@@ -113,9 +113,9 @@ function dropBadEdgeSliverFaces(
 	const fc = Math.floor(faces.length / 3)
 	const edgeCounts = new Map<number, number>()
 	for (let i = 0; i < fc; i++) {
-		const a = faces[i * 3],
-			b = faces[i * 3 + 1],
-			c = faces[i * 3 + 2]
+		const a = faces[i * 3]
+		const b = faces[i * 3 + 1]
+		const c = faces[i * 3 + 2]
 		for (const [x, y] of [
 			[a, b],
 			[b, c],
@@ -128,9 +128,9 @@ function dropBadEdgeSliverFaces(
 	const kept: number[] = []
 	let dropped = 0
 	for (let i = 0; i < fc; i++) {
-		const a = faces[i * 3],
-			b = faces[i * 3 + 1],
-			c = faces[i * 3 + 2]
+		const a = faces[i * 3]
+		const b = faces[i * 3 + 1]
+		const c = faces[i * 3 + 2]
 		let bad = false
 		for (const [x, y] of [
 			[a, b],

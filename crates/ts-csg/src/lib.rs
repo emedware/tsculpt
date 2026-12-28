@@ -1,4 +1,11 @@
 mod bsp;
+pub mod coplanar;
+pub mod indexed_mesh;
+pub mod mesh_repair;
+pub mod mesh_validation;
+pub mod reduction;
+
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use wasm_bindgen::prelude::*;
 
@@ -302,6 +309,323 @@ fn flatten_result(vertices: &[[f32; 3]], faces: &[[u32; 3]]) -> MeshResult {
     }
 }
 
+/// Apply the Rust cleanup pipeline to a frozen raw result for differential tests.
+#[wasm_bindgen]
+pub fn debug_csg_cleanup(vertices: &[f32], faces: &[u32]) -> Result<MeshResult, JsError> {
+    let mesh = indexed_mesh::IndexedMesh::from_flat(vertices, faces)
+        .map_err(|error| JsError::new(&format!("Invalid indexed mesh: {error:?}")))?;
+    let result = mesh_repair::cleanup(mesh);
+    Ok(flatten_result(result.positions(), result.faces()))
+}
+
+fn json_number(value: f64) -> String {
+    if value.is_finite() {
+        format!("{value}")
+    } else {
+        "null".to_string()
+    }
+}
+
+/// Compact JSON diagnostics for a reduction: strategy identity, per-step and
+/// peak triangle growth, and the validation metrics of the cleaned result.
+fn reduction_diagnostics(
+    operation: reduction::Operation,
+    strategy: reduction::Strategy,
+    stats: &reduction::ReductionStats,
+    mesh: &mut indexed_mesh::IndexedMesh,
+) -> String {
+    use std::fmt::Write;
+    let metrics = mesh_validation::inspect(mesh);
+    let mut out = String::new();
+    let _ = write!(
+        out,
+        "{{\"operation\":\"{}\",\"strategy\":\"{}\",\"peakTriangles\":{},\"bspTruncations\":{},\"stepTriangles\":[",
+        operation.label(),
+        strategy.label(),
+        stats.peak_triangles,
+        stats.bsp_truncations
+    );
+    for (index, triangles) in stats.step_triangles.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        let _ = write!(out, "{triangles}");
+    }
+    let _ = write!(
+        out,
+        "],\"finalTriangles\":{},\"area\":{},\"signedVolume\":{},\"bounds\":",
+        mesh.faces().len(),
+        json_number(metrics.area),
+        json_number(metrics.signed_volume)
+    );
+    match metrics.bounds {
+        Some(bounds) => {
+            let _ = write!(
+                out,
+                "{{\"min\":[{},{},{}],\"max\":[{},{},{}]}}",
+                json_number(bounds.min[0]),
+                json_number(bounds.min[1]),
+                json_number(bounds.min[2]),
+                json_number(bounds.max[0]),
+                json_number(bounds.max[1]),
+                json_number(bounds.max[2])
+            );
+        }
+        None => out.push_str("null"),
+    }
+    let _ = write!(
+        out,
+        ",\"defects\":{{\"degenerateFaces\":{},\"duplicateFaces\":{},\"boundaryEdges\":{},\"nonManifoldEdges\":{},\"orientationEdges\":{}}}",
+        metrics.defects.degenerate_faces,
+        metrics.defects.duplicate_faces,
+        metrics.defects.boundary_edges,
+        metrics.defects.non_manifold_edges,
+        metrics.defects.orientation_edges
+    );
+    let repair = &stats.repair;
+    let _ = write!(
+        out,
+        ",\"repair\":{{\"passes\":{},\"droppedFaces\":{},\"weldedVertices\":{},\"splitFaces\":{},\"removedDuplicateFaces\":{},\"removedIncidentFaces\":{},\"collapsedSlivers\":{},\"flippedFaces\":{},\"simplifiedFaces\":{},\"rejections\":[",
+        repair.passes,
+        repair.dropped_faces,
+        repair.welded_vertices,
+        repair.split_faces,
+        repair.removed_duplicate_faces,
+        repair.removed_incident_faces,
+        repair.collapsed_slivers,
+        repair.flipped_faces,
+        repair.simplified_faces
+    );
+    for (index, (stage, rejection)) in repair.rejections.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        let _ = write!(out, "[\"{stage}\",\"{}\"]", rejection.label());
+    }
+    out.push_str("]}");
+    out.push('}');
+    out
+}
+
+/// Outcome of one packed multi-operand reduction: the cleaned mesh, the
+/// resolved operation and strategy, and the cumulative statistics.
+struct PackedOutcome {
+    operation: reduction::Operation,
+    strategy: reduction::Strategy,
+    stats: reduction::ReductionStats,
+    mesh: indexed_mesh::IndexedMesh,
+}
+
+/// Shared packed dispatch for the diagnostic and production entries. Every
+/// span and index is validated by `unpack_operands` before indexing; an empty
+/// operand count or an operation that resolves to nothing yields an empty mesh.
+fn reduce_packed(
+    positions: &[f32],
+    indices: &[u32],
+    operand_offsets: &[u32],
+    operation: u32,
+    strategy: u32,
+) -> Result<PackedOutcome, String> {
+    let operation = reduction::Operation::from_code(operation)
+        .ok_or_else(|| format!("Unknown operation code {operation}"))?;
+    let strategy = reduction::Strategy::from_code(strategy)
+        .ok_or_else(|| format!("Unknown strategy code {strategy}"))?;
+    let operands = reduction::unpack_operands(positions, indices, operand_offsets)
+        .map_err(|error| format!("Invalid packed operands: {error:?}"))?;
+    let (result, stats) = reduction::reduce(operands, operation, strategy)
+        .map_err(|error| format!("Reduction failed: {error:?}"))?;
+    let mesh = match result {
+        Some(mesh) => mesh,
+        None => indexed_mesh::IndexedMesh::new(Vec::new(), Vec::new())
+            .map_err(|error| format!("Empty result failed: {error:?}"))?,
+    };
+    Ok(PackedOutcome {
+        operation,
+        strategy,
+        stats,
+        mesh,
+    })
+}
+
+fn flat_mesh(mesh: &indexed_mesh::IndexedMesh) -> (Vec<f32>, Vec<u32>) {
+    (
+        mesh.positions()
+            .iter()
+            .flat_map(|p| p.iter().copied())
+            .collect(),
+        mesh.faces()
+            .iter()
+            .flat_map(|f| f.iter().copied())
+            .collect(),
+    )
+}
+
+/// Diagnostic multi-operand reduction for strategy benchmarks and parity tests.
+///
+/// `positions` holds concatenated XYZ coordinates, `indices` holds triangle
+/// triples indexing into `positions`, and `operand_offsets` holds
+/// `operand_count + 1` triangle boundaries delimiting each operand. Operations
+/// are coded 0 union, 1 intersect, 2 subtract; strategies are coded in
+/// [`reduction::Strategy`] declaration order. The returned `diagnostics` field
+/// is a compact JSON report of peak and per-step triangle counts, BSP
+/// truncations plus the cleaned result's validation metrics.
+#[wasm_bindgen]
+pub fn debug_csg_reduce(
+    positions: &[f32],
+    indices: &[u32],
+    operand_offsets: &[u32],
+    operation: u32,
+    strategy: u32,
+) -> Result<DebugMeshResult, JsError> {
+    let mut outcome = reduce_packed(positions, indices, operand_offsets, operation, strategy)
+        .map_err(|error| JsError::new(&error))?;
+    let diagnostics = reduction_diagnostics(
+        outcome.operation,
+        outcome.strategy,
+        &outcome.stats,
+        &mut outcome.mesh,
+    );
+    let (vertices, faces) = flat_mesh(&outcome.mesh);
+    Ok(DebugMeshResult {
+        vertices,
+        faces,
+        diagnostics,
+    })
+}
+
+/// Invocations of the packed production entry since the last reset (test
+/// instrumentation for one compute call per operation).
+static PACKED_CALLS: AtomicUsize = AtomicUsize::new(0);
+/// Live [`ReductionResult`] handles not yet released by `free()` (test
+/// instrumentation for released results).
+static LIVE_RESULTS: AtomicUsize = AtomicUsize::new(0);
+
+/// Result of one packed production boolean operation.
+///
+/// Each field moves to JavaScript exactly once: `take_vertices`, `take_faces`
+/// and `take_diagnostics` return the value and leave the handle empty, so a
+/// second call returns an empty buffer or string. Call `free()` once the
+/// buffers have been taken — or to discard a result that is not needed — to
+/// release the handle; typed arrays already transferred stay valid because the
+/// WASM allocation is freed by the transfer.
+#[wasm_bindgen]
+pub struct ReductionResult {
+    vertices: Option<Vec<f32>>,
+    faces: Option<Vec<u32>>,
+    diagnostics: Option<String>,
+}
+
+impl ReductionResult {
+    fn new(vertices: Vec<f32>, faces: Vec<u32>, diagnostics: String) -> Self {
+        LIVE_RESULTS.fetch_add(1, Ordering::Relaxed);
+        Self {
+            vertices: Some(vertices),
+            faces: Some(faces),
+            diagnostics: Some(diagnostics),
+        }
+    }
+}
+
+impl Drop for ReductionResult {
+    fn drop(&mut self) {
+        LIVE_RESULTS.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+#[wasm_bindgen]
+impl ReductionResult {
+    /// Move the final XYZ positions out of WASM. Returns an empty array after
+    /// the first call.
+    pub fn take_vertices(&mut self) -> Vec<f32> {
+        self.vertices.take().unwrap_or_default()
+    }
+
+    /// Move the final triangle indices out of WASM. Returns an empty array
+    /// after the first call.
+    pub fn take_faces(&mut self) -> Vec<u32> {
+        self.faces.take().unwrap_or_default()
+    }
+
+    /// Move the compact JSON diagnostics (same schema as `debug_csg_reduce`)
+    /// out of WASM. Returns an empty string after the first call.
+    pub fn take_diagnostics(&mut self) -> String {
+        self.diagnostics.take().unwrap_or_default()
+    }
+}
+
+/// Production entries must never return a model built from a truncated BSP
+/// tree: the depth cap silently drops subtrees, so a closed-looking mesh can
+/// bound the wrong solid. Profiling (`debug_csg_reduce`) still reports the
+/// truncation count in its diagnostics; production rejects the result.
+fn ensure_not_truncated(outcome: &PackedOutcome) -> Result<(), String> {
+    if outcome.stats.bsp_truncations == 0 {
+        return Ok(());
+    }
+    Err(format!(
+        "BSP depth cap truncated {} subtree(s) during {} reduction; result rejected",
+        outcome.stats.bsp_truncations,
+        outcome.operation.label()
+    ))
+}
+
+/// Production packed boolean entry: one compute call resolves a whole union,
+/// intersection or subtraction over all operands.
+///
+/// The buffers use the `debug_csg_reduce` layout: `positions` holds
+/// concatenated XYZ coordinates, `indices` holds triangle triples indexing
+/// into `positions`, and `operand_offsets` holds `operand_count + 1` triangle
+/// boundaries. Operations are coded 0 union, 1 intersect, 2 subtract. The
+/// measured default strategy ([`reduction::default_strategy`]) runs; grouping
+/// only ever folds proven separated union operands, so subtraction keeps its
+/// operand order. A single operand is returned unchanged and an empty operand
+/// list returns an empty mesh, preserving identity and empty-input behavior.
+/// Intermediate meshes stay in Rust; only the operands and the final mesh
+/// cross the boundary.
+#[wasm_bindgen]
+pub fn csg_reduce(
+    positions: &[f32],
+    indices: &[u32],
+    operand_offsets: &[u32],
+    operation: u32,
+) -> Result<ReductionResult, JsError> {
+    PACKED_CALLS.fetch_add(1, Ordering::Relaxed);
+    let mut outcome = reduce_packed(
+        positions,
+        indices,
+        operand_offsets,
+        operation,
+        reduction::default_strategy().code(),
+    )
+    .map_err(|error| JsError::new(&error))?;
+    ensure_not_truncated(&outcome).map_err(|error| JsError::new(&error))?;
+    let diagnostics = reduction_diagnostics(
+        outcome.operation,
+        outcome.strategy,
+        &outcome.stats,
+        &mut outcome.mesh,
+    );
+    let (vertices, faces) = flat_mesh(&outcome.mesh);
+    Ok(ReductionResult::new(vertices, faces, diagnostics))
+}
+
+/// Test instrumentation for the packed production entry: invocations of
+/// `csg_reduce` since the last reset and live (unreleased) result handles,
+/// as compact JSON.
+#[wasm_bindgen]
+pub fn debug_instrumentation() -> String {
+    format!(
+        "{{\"packedCalls\":{},\"liveResults\":{}}}",
+        PACKED_CALLS.load(Ordering::Relaxed),
+        LIVE_RESULTS.load(Ordering::Relaxed)
+    )
+}
+
+/// Reset the `csg_reduce` invocation counter read by `debug_instrumentation`.
+#[wasm_bindgen]
+pub fn debug_reset_instrumentation() {
+    PACKED_CALLS.store(0, Ordering::Relaxed);
+}
+
 /// CSG Union: A ∪ B
 #[wasm_bindgen]
 pub fn csg_union(
@@ -420,5 +744,263 @@ mod hull_boundary_tests {
         // Empty input.
         let result = csg_hull(&[], &[]);
         assert!(result.vertices.is_empty() && result.faces.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod packed_reduce_tests {
+    use super::*;
+
+    fn box_operand(x: f32, y: f32, z: f32, size: f32) -> (Vec<f32>, Vec<u32>) {
+        let corners = [
+            [x, y, z],
+            [x + size, y, z],
+            [x + size, y + size, z],
+            [x, y + size, z],
+            [x, y, z + size],
+            [x + size, y, z + size],
+            [x + size, y + size, z + size],
+            [x, y + size, z + size],
+        ];
+        let positions = corners.iter().flatten().copied().collect();
+        let faces = vec![
+            0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7,
+            6, 3, 0, 4, 3, 4, 7,
+        ];
+        (positions, faces)
+    }
+
+    fn pack_parts(parts: &[(Vec<f32>, Vec<u32>)]) -> (Vec<f32>, Vec<u32>, Vec<u32>) {
+        let mut positions = Vec::new();
+        let mut indices = Vec::new();
+        let mut offsets = vec![0u32];
+        for (part_positions, part_indices) in parts {
+            let base = (positions.len() / 3) as u32;
+            positions.extend_from_slice(part_positions);
+            indices.extend(part_indices.iter().map(|&vertex| vertex + base));
+            offsets.push((indices.len() / 3) as u32);
+        }
+        (positions, indices, offsets)
+    }
+
+    fn volume_of(outcome: &mut PackedOutcome) -> f64 {
+        mesh_validation::inspect(&mut outcome.mesh).signed_volume
+    }
+
+    fn diagnostics_of(outcome: &mut PackedOutcome) -> String {
+        reduction_diagnostics(
+            outcome.operation,
+            outcome.strategy,
+            &outcome.stats,
+            &mut outcome.mesh,
+        )
+    }
+
+    #[test]
+    fn packed_result_takes_each_buffer_once_and_releases_on_drop() {
+        let (positions, indices, offsets) = pack_parts(&[
+            box_operand(0.0, 0.0, 0.0, 1.0),
+            box_operand(2.0, 0.0, 0.0, 1.0),
+        ]);
+        let live_before = LIVE_RESULTS.load(Ordering::Relaxed);
+        let mut outcome = reduce_packed(
+            &positions,
+            &indices,
+            &offsets,
+            0,
+            reduction::default_strategy().code(),
+        )
+        .unwrap();
+        let diagnostics = diagnostics_of(&mut outcome);
+        let (vertices, faces) = flat_mesh(&outcome.mesh);
+        let vertex_count = vertices.len();
+        let triangles = faces.len() / 3;
+
+        // Separated operands concatenate; the default strategy reports itself.
+        assert_eq!(outcome.strategy, reduction::Strategy::Grouped);
+        assert_eq!(triangles, 24, "two boxes keep their 12 triangles each");
+        assert!(
+            diagnostics.starts_with(
+                "{\"operation\":\"union\",\"strategy\":\"grouped\",\"peakTriangles\":0,\"bspTruncations\":0,\"stepTriangles\":[]"
+            ),
+            "diagnostics header: {diagnostics}"
+        );
+        assert!(
+            diagnostics.contains(
+                ",\"defects\":{\"degenerateFaces\":0,\"duplicateFaces\":0,\"boundaryEdges\":0,\"nonManifoldEdges\":0,\"orientationEdges\":0}"
+            ),
+            "defect counters: {diagnostics}"
+        );
+        assert!(
+            diagnostics.contains(",\"repair\":{\"passes\":"),
+            "repair counters: {diagnostics}"
+        );
+
+        let mut result = ReductionResult::new(vertices, faces, diagnostics);
+        assert_eq!(LIVE_RESULTS.load(Ordering::Relaxed), live_before + 1);
+        assert_eq!(result.take_vertices().len(), vertex_count);
+        assert!(
+            result.take_vertices().is_empty(),
+            "vertices transfer once: the WASM buffer is moved out"
+        );
+        let taken_faces = result.take_faces();
+        assert_eq!(taken_faces.len() / 3, triangles);
+        assert!(result.take_faces().is_empty(), "faces transfer once");
+        let taken_diagnostics = result.take_diagnostics();
+        assert!(taken_diagnostics.contains("\"finalTriangles\":24"));
+        assert!(
+            result.take_diagnostics().is_empty(),
+            "diagnostics transfer once"
+        );
+        drop(result);
+        assert_eq!(LIVE_RESULTS.load(Ordering::Relaxed), live_before);
+    }
+
+    #[test]
+    fn packed_reduction_preserves_subtraction_order_and_identity() {
+        let a = box_operand(0.0, 0.0, 0.0, 10.0);
+        let b = box_operand(2.0, 2.0, 2.0, 2.0);
+        let c = box_operand(6.0, 2.0, 2.0, 2.0);
+
+        // A - B - C keeps order: two internal holes, volume 1000 - 8 - 8.
+        let (positions, indices, offsets) = pack_parts(&[a.clone(), b.clone(), c.clone()]);
+        let mut ordered = reduce_packed(
+            &positions,
+            &indices,
+            &offsets,
+            2,
+            reduction::default_strategy().code(),
+        )
+        .unwrap();
+        assert_eq!(ordered.operation, reduction::Operation::Subtract);
+        assert!((volume_of(&mut ordered) - 984.0).abs() < 1e-9);
+
+        // C - B - A is empty: C survives B, then lies inside A.
+        let (positions, indices, offsets) = pack_parts(&[c, b.clone(), a]);
+        let mut reversed = reduce_packed(
+            &positions,
+            &indices,
+            &offsets,
+            2,
+            reduction::default_strategy().code(),
+        )
+        .unwrap();
+        assert!(reversed.mesh.faces().is_empty(), "reversed order empties");
+
+        // One operand is the identity: unchanged, no reduction steps.
+        let (positions, indices, offsets) = pack_parts(&[b]);
+        let mut single = reduce_packed(
+            &positions,
+            &indices,
+            &offsets,
+            2,
+            reduction::default_strategy().code(),
+        )
+        .unwrap();
+        assert!(single.stats.step_triangles.is_empty());
+        assert_eq!(single.mesh.faces().len(), 12);
+        assert_eq!(single.mesh.positions().len(), 8);
+
+        // Zero operands yields an empty mesh with empty diagnostics metrics.
+        let mut empty =
+            reduce_packed(&[], &[], &[0], 0, reduction::default_strategy().code()).unwrap();
+        assert!(empty.mesh.faces().is_empty());
+        let diagnostics = diagnostics_of(&mut empty);
+        assert!(diagnostics.contains("\"finalTriangles\":0"));
+        assert!(diagnostics.contains("\"bounds\":null"));
+    }
+
+    #[test]
+    fn packed_reduction_rejects_malformed_buffers_before_indexing() {
+        let (positions, indices, offsets) = pack_parts(&[
+            box_operand(0.0, 0.0, 0.0, 1.0),
+            box_operand(2.0, 0.0, 0.0, 1.0),
+        ]);
+        let strategy = reduction::default_strategy().code();
+        assert_eq!(
+            reduce_packed(&positions, &indices, &offsets, 9, strategy)
+                .err()
+                .unwrap(),
+            "Unknown operation code 9"
+        );
+        assert_eq!(
+            reduce_packed(&positions, &indices, &offsets, 0, 7)
+                .err()
+                .unwrap(),
+            "Unknown strategy code 7"
+        );
+        assert_eq!(
+            reduce_packed(&positions, &indices, &[1, 24], 0, strategy)
+                .err()
+                .unwrap(),
+            "Invalid packed operands: InvalidOperandOffset { operand: 0 }"
+        );
+        assert_eq!(
+            reduce_packed(&positions, &indices, &[0, 25], 0, strategy)
+                .err()
+                .unwrap(),
+            "Invalid packed operands: InvalidOperandOffset { operand: 1 }"
+        );
+        let mut out_of_range = indices.clone();
+        out_of_range[3 * 13] = u32::MAX;
+        assert_eq!(
+            reduce_packed(&positions, &out_of_range, &offsets, 0, strategy)
+                .err()
+                .unwrap(),
+            "Invalid packed operands: InvalidIndex { face: 13, vertex: 4294967295 }"
+        );
+        assert_eq!(
+            reduce_packed(&[0.0], &indices, &offsets, 0, strategy)
+                .err()
+                .unwrap(),
+            "Invalid packed operands: IncompleteVertex"
+        );
+        let mut non_finite = positions.clone();
+        non_finite[0] = f32::NAN;
+        assert_eq!(
+            reduce_packed(&non_finite, &indices, &offsets, 0, strategy)
+                .err()
+                .unwrap(),
+            "Invalid packed operands: NonFiniteVertex { vertex: 0 }"
+        );
+    }
+
+    #[test]
+    fn production_rejects_bsp_truncated_outcome() {
+        let mesh = indexed_mesh::IndexedMesh::new(Vec::new(), Vec::new()).unwrap();
+        let outcome = PackedOutcome {
+            operation: reduction::Operation::Union,
+            strategy: reduction::Strategy::Grouped,
+            stats: reduction::ReductionStats {
+                bsp_truncations: 2,
+                ..Default::default()
+            },
+            mesh,
+        };
+        let error = ensure_not_truncated(&outcome).unwrap_err();
+        assert!(
+            error.contains("truncated 2 subtree(s) during union reduction"),
+            "error: {error}"
+        );
+    }
+
+    #[test]
+    fn diagnostics_report_bsp_truncations() {
+        let mut mesh = indexed_mesh::IndexedMesh::new(Vec::new(), Vec::new()).unwrap();
+        let mut stats = reduction::ReductionStats {
+            bsp_truncations: 3,
+            ..Default::default()
+        };
+        stats.step_triangles.push(4);
+        let diagnostics = reduction_diagnostics(
+            reduction::Operation::Union,
+            reduction::Strategy::Grouped,
+            &stats,
+            &mut mesh,
+        );
+        assert!(
+            diagnostics.contains("\"peakTriangles\":0,\"bspTruncations\":3,"),
+            "truncation flag: {diagnostics}"
+        );
     }
 }

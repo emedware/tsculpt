@@ -85,6 +85,33 @@ describe('accelerated planar box subtraction on the pointed hub', () => {
 			expect(found, `blind stop ${JSON.stringify(stop)}`).toBe(true)
 		}
 	}, 120_000)
+
+	it('retains the low side for a low-face spanning cut through the packed call', async () => {
+		const acceleratedBefore = planarSubtractStats.accelerated
+		const result: any = await tsCsg.subtract3!(
+			box({ radius: 1 }),
+			box([v3(-10, -10, 0), v3(10, 10, 10)])
+		)
+		expect(planarSubtractStats.accelerated).toBe(acceleratedBefore + 1)
+		expect(result.analyze().volume).toBeCloseTo(4, 6)
+		expect(result.analyze().isWatertight).toBe(true)
+		expect(Math.min(...result.vectors.map((p: any) => p.z))).toBeCloseTo(-1, 9)
+		expect(Math.max(...result.vectors.map((p: any) => p.z))).toBeCloseTo(0, 9)
+		expectClosedOriented(result)
+	}, 120_000)
+
+	it('applies ordered spanning cuts in sequence', async () => {
+		const acceleratedBefore = planarSubtractStats.accelerated
+		let result: any = box({ radius: 2 })
+		// First cutter keeps z >= 0, second keeps x >= 0.5: applied in order.
+		result = await tsCsg.subtract3!(result, box([v3(-10, -10, -10), v3(10, 10, 0)]))
+		result = await tsCsg.subtract3!(result, box([v3(-10, -10, -10), v3(0.5, 10, 10)]))
+		expect(planarSubtractStats.accelerated).toBe(acceleratedBefore + 2)
+		// (2 - 0.5) * 4 * 2 = 12
+		expect(signedVolume(result)).toBeCloseTo(12, 5)
+		expect(result.analyze().isWatertight).toBe(true)
+		expectClosedOriented(result)
+	}, 120_000)
 })
 
 /**

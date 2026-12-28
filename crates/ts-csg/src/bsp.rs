@@ -15,7 +15,7 @@ pub use geometry::Polygon;
 pub use hull::convex_hull;
 pub(crate) use mesh::arrays_to_polygons;
 pub use mesh::polygons_to_arrays;
-pub use tree::BspNode;
+pub use tree::{reset_truncations, take_truncations, BspNode};
 
 use cap::{planar_intersection, planar_truncation_cap, single_crossing_plane};
 use clipping::{

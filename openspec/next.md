@@ -1,4 +1,3 @@
-optimize-boolean-performance
 add-preview-progress-and-cancel
 add-parameter-workspace
 add-parameter-files

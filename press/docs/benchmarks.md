@@ -107,6 +107,8 @@ runs all fixtures in one process (diagnostic mode only).
 
 - **`solid-fillet-rim-direct`** / **`solid-fillet-rim-public`** — a paired direct/public fixture (`extend-solid-fillet-selection`): each sample runs the rim-radius sequence `[1, 2, 3]` (final step measured), filleting only the upper rim loop of a 96-segment diameter-50, height-8 cylinder at equal sampling (`segments: 4`, position seed plus connected-loop expansion), either through the `filletMesh` helper on a concrete cylinder or through the computed facade. Before timing, each build must pass the rim-setback (3 at the final step), bounds, volume (below the straight cylinder), winding, boundary (0) and non-manifold (0) gates, and is cross-compared untimed against the paired build. The report records triangle counts and Boolean calls (measured counter deltas, expected 0). Cold/warmed samples otherwise follow the parity protocol below.
 
+- **`standard-brick`** — the standard 48-segment 4×2 brick from `example/lego.sculpt.ts` (31.8 × 15.8 × 9.6 mm body, eight r = 2.4 mm studs on the 8 mm pitch with 0.5 mm overlap, 1.2 mm walls and 1 mm roof forming a 29.4 × 13.4 × 8.6 mm cavity, three ring tubes built as outer-minus-inner cylinder pairs at x = −8, 0, 8). Each sample computes the fixture graph from `src/integration/standard-brick-fixture.ts` once (nine-operand stud union, cavity subtraction, ring subtractions, four-operand union). Before timing is interpreted, the result must stay within the 5,000-triangle ceiling, be printable with zero boundary/non-manifold edges, and match the analytic 48-gon reference in volume (5e-6 relative) and area (1e-5 relative); the exact-coordinate binary STL must have no bad edges, same-direction edges or degenerate triangles. Cold/warmed samples follow the parity protocol below.
+
 For each fixture the report separates **cold** samples (first run in that
 fixture's own benchmark process, DI/WASM init still in flight) from
 **warmed** repeats, and breaks each
@@ -243,12 +245,13 @@ cost; the direct total (evaluate+pack+analyze) median was ≈50 ms per
 
 The pointed hub truncated by its spanning sole box can be computed three
 ways: an explicit capped plane cut (`hub.cutByPlane(v3(0,0,1), v3(0,0,-flatZ))`),
-the accelerated `subtract3` dispatch (which proves the box subtraction is a
-single plane cut and bypasses general CSG), and forced general ts-csg
-(`generalSubtract3`, the frozen reference route). Timings below are
-operation-only (hub and cutter prebuilt, WASM warmed), medians of warmed
-repeats on this machine — machine-dependent, compare only within the same
-environment:
+`subtract3` (which classifies the proven spanning-box cut and runs the whole
+subtraction in one packed Rust `csg_reduce` call, where Rust `csg_difference`
+applies its planar truncation cap), and forced general ts-csg
+(`generalSubtract3`, the frozen reference route). The timings below were
+recorded for the operation-only dispatch before the packed single-call
+rewrite (hub and cutter prebuilt, WASM warmed), medians of warmed repeats on
+this machine — machine-dependent, compare only within the same environment:
 
 | Path | Node median | Chromium median |
 | --- | --- | --- |
@@ -261,13 +264,40 @@ Topology/geometry checks for the accelerated result (asserted in
 8,248 triangles, volume 313,433.02 mm³ matching forced general CSG to
 better than 1e-6 relative, 0 boundary edges, 0 non-manifold edges,
 printable, sole faces in the plane `z = -flatZ`, and every blind socket
-stop present as a vertex. Because the accelerated path measured a
-~9× (Node) to ~33× (Chromium) speedup with equivalent solids, automatic
-dispatch is enabled in `subtract3` for proven spanning-box cuts only
-(`planarSubtractStats` counts accelerated bypasses and fallbacks);
-partial coverage, coplanar/ambiguous contact, impostor boxes and any
-cut failing the closed-topology check fall back to general CSG, and the
-frozen reference baseline keeps bound to `generalSubtract3`.
+stop present as a vertex. `subtract3` always makes one packed `csg_reduce`
+call — there is no TypeScript plane-cut shortcut — and
+`planarSubtractStats.accelerated` counts strictly proven spanning-box proofs
+classified by the adapter. Rust performs the planar truncation and validates
+closure inside that same call; partial coverage, coplanar/ambiguous contact,
+impostor boxes and cuts whose cap is not closed fall back to the general
+kernel there, and the frozen reference baseline keeps bound to
+`generalSubtract3`.
+
+## Standard brick boolean reduction
+
+The `optimize-boolean-performance` change routes public booleans through one
+packed `csg_reduce` call with Rust repair/simplification. Measured on the
+reference machine (Intel Core i9-12900, Linux x86_64, Node v26.13.1; wasm-pack
+release build; 3 samples after one warm-up for the graph, 5 fresh CLI
+processes, 3 fresh headless Chromium runs against the Vite dev server):
+
+| Stage | Baseline (9b3f502) | After |
+| --- | ---: | ---: |
+| Batched stud union, triangles | 148,352 | 1,634 |
+| Cavity subtraction, triangles | 149,330 | 1,636 |
+| Ring subtraction, triangles | 2,990 / 2,990 / 1,000 | 384 / 384 / 384 |
+| Complete brick, triangles | (cleanup stopped after 6 m 41 s) | 2,836 |
+| Complete brick volume / area | 2,036.802151 mm³ / 3,480.546316 mm² (reference) | 2,036.803215 mm³ / 3,480.5527 mm² |
+| Cold CLI (`tsculpt compile ... -f stl`) | 6 m 41 s timeout | 1.41 s median |
+| Preview with analysis (`/module/lego`) | — | 1.24 s median |
+
+The six-step graph makes six packed calls (272 KB packed input, 435 KB output
+across the graph), peaking at 31,527 raw triangles in the final union before
+Rust simplification. `analyzeGeometry` validation of the 2,836-triangle result
+takes 16.8 ms. The brick stays watertight, manifold, printable and matches the
+analytic volume to 5.2e-7 relative; budgets are cold CLI ≤ 2 s and preview
+with analysis ≤ 5 s. Full per-step counts, byte, invocation, memory and
+strategy tables are in the change's `stage-profile.md`.
 
 ## Parity protocol
 

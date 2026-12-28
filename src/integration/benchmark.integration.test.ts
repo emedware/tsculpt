@@ -23,12 +23,19 @@ import { v3 } from '../core/types/builders'
 import { Matrix4, Vector3 } from '../core/types/bunches'
 import { Contour, Polygon } from '../core/types/contour'
 import { Mesh } from '../core/types/mesh'
+import { type StlTriangle, serializeBinaryStl } from '../io/binary-stl'
+import { checkBinaryStl } from './boolean-quality-support'
 import {
 	coatRackBlindStops,
 	coatRackFlatZ,
 	generalSubtractStats,
 	referenceCoatRackHub,
 } from './coat-rack-reference'
+import {
+	standardBrickFixture,
+	standardBrickParameters,
+	standardBrickReference,
+} from './standard-brick-fixture'
 
 // add-geometry-benchmarks: repeatable geometry benchmark reports.
 //
@@ -67,6 +74,7 @@ interface GeometryMetrics {
 	nonManifoldEdges: number
 	printability: string
 	booleanCalls?: number
+	stl?: ReturnType<typeof checkBinaryStl>
 }
 
 interface Sample {
@@ -332,6 +340,42 @@ async function runFourCylinderCut(): Promise<Sample> {
 	}
 }
 
+async function runStandardBrick(): Promise<Sample> {
+	const stages: StageMap = {}
+	const reference = standardBrickReference().brick
+	const mesh = await timed(stages, 'computeMs', () => standardBrickFixture().brick.compute())
+	const geometry = await timed(stages, 'analyzeMs', () => metrics(mesh, reference.volume))
+	const bytes = await timed(stages, 'stlMs', () =>
+		serializeBinaryStl(mesh.verticed as unknown as readonly StlTriangle[])
+	)
+	const stl = await timed(stages, 'stlValidationMs', () => checkBinaryStl(new Uint8Array(bytes)))
+	// Assertions carried over from the brick diagnostics (tasks 1.2/4.3): the
+	// complete example must stay within the 5,000-triangle ceiling, be
+	// printable and match the analytic reference in volume and area.
+	expect(geometry.backend, 'brick backend').toBe('ts-csg-wasm')
+	expect(geometry.triangles, 'brick triangle ceiling').toBeLessThanOrEqual(5000)
+	expect(geometry.boundaryEdges, 'brick boundary edges').toBe(0)
+	expect(geometry.nonManifoldEdges, 'brick non-manifold edges').toBe(0)
+	expect(geometry.printability, 'brick printability').toBe('printable')
+	expect(geometry.volumeError, 'brick volume error').toBeLessThan(reference.volume * 5e-6)
+	expect(Math.abs((geometry.area ?? 0) - reference.area), 'brick area error').toBeLessThan(
+		reference.area * 1e-5
+	)
+	expect(stl, 'brick binary STL').toMatchObject({
+		triangleCount: geometry.triangles,
+		badEdges: 0,
+		boundaryEdges: 0,
+		nonManifoldEdges: 0,
+		sameDirectionEdges: 0,
+		degenerateTriangles: 0,
+	})
+	return {
+		stagesMs: stages,
+		totalMs: Object.values(stages).reduce((a, b) => a + b, 0),
+		geometry: { ...geometry, stl },
+	}
+}
+
 // --- Fixtures: repeated angled brackets (direct vs public frame) -----------
 
 const BRACKET_COUNT = 12
@@ -352,12 +396,11 @@ const bracketExpectedVolume = (): number => {
 
 /**
  * Measured Boolean (subtraction-dispatch) calls: delta of the general
- * ts-csg subtract counter plus the planar-cut accelerated/fallback
- * counters around a build. Both bracket builders run no Boolean at all,
- * so the measured delta must be 0 -- this is counted, not assumed.
+ * ts-csg subtract counter plus the proven planar-cut counter around a
+ * build. Both bracket builders run no Boolean at all, so the measured
+ * delta must be 0 -- this is counted, not assumed.
  */
-const booleanCallsNow = (): number =>
-	generalSubtractStats.calls + planarSubtractStats.accelerated + planarSubtractStats.fallbacks
+const booleanCallsNow = (): number => generalSubtractStats.calls + planarSubtractStats.accelerated
 
 function concatPlaced(copies: readonly AMesh[]): AMesh {
 	const vectors: Vector3[] = []
@@ -1137,10 +1180,17 @@ const ALL_FIXTURES: {
 		expectedBackend: 'Mesh',
 		run: () => runHolePlate(publicHolePlate, 'hole-plate-public'),
 	},
+	{
+		id: 'standard-brick',
+		description: 'Standard 48-segment brick from example/lego.sculpt.ts.',
+		parameters: standardBrickParameters,
+		expectedBackend: 'ts-csg-wasm',
+		run: runStandardBrick,
+	},
 ]
 
 describe('geometry benchmarks', () => {
-	it('reports cold/warm stage timings and correctness metrics for the fixed fixtures', async () => {
+	const reportBenchmarks = async () => {
 		expect(tsCsg.subtract3, 'ts-csg subtract3 (real WASM backend)').toBeTypeOf('function')
 		expect(tsCsg.union3, 'ts-csg union3 (real WASM backend)').toBeTypeOf('function')
 
@@ -1239,5 +1289,11 @@ describe('geometry benchmarks', () => {
 		console.log(
 			`[benchmark] fixtures: ${fixtures.map((f) => f.id).join(', ')}; backends: ${report.backends.join(', ')}; cold runs: ${COLD_RUNS}, warm runs: ${WARM_RUNS}${out ? `; report: ${out}` : '; set BENCHMARK_OUT (or run `npm run benchmark`) for the JSON report'}`
 		)
-	})
+	}
+	// The committed brick baseline can take minutes across cold and warm samples.
+	it(
+		'reports cold/warm stage timings and correctness metrics for the fixed fixtures',
+		reportBenchmarks,
+		120_000 + 180_000 * (COLD_RUNS + WARM_RUNS)
+	)
 })

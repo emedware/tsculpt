@@ -5,6 +5,9 @@ vi.mock('../../public/ts-csg-wasm/ts_csg.js', () => ({
 	default: async () => {
 		throw new Error('wasm unavailable')
 	},
+	csg_reduce: () => {
+		throw new Error('wasm unavailable')
+	},
 	csg_union: () => {
 		throw new Error('wasm unavailable')
 	},

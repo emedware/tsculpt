@@ -10,13 +10,13 @@ Combine solid meshes through the computed geometry API. Operands are already-tes
 
 ### Union and intersection
 
-`union` and `intersect` accept one or more mesh inputs and return a computed mesh. The ts-csg backend combines successive operands with the accumulated union or intersection.
+`union` and `intersect` accept one or more mesh inputs and return a computed mesh. The ts-csg backend resolves all operands in one packed reduction call: Rust folds provably separated operands without a boolean, runs the remaining groups through the BSP kernel, and cleans and validates the final mesh.
 
 When either operation is computed with one mesh, the resulting geometry is unchanged.
 
 When three mutually disjoint closed boxes are unioned, the resulting mesh contains all three solids.
 
-When three meshes A, B and C are intersected, the backend intersects A with B and uses that result as the first operand against C.
+When three meshes A, B and C are intersected, the result is the common intersection of all three.
 
 ### Ordered subtraction
 
@@ -28,11 +28,11 @@ When a centered cylinder of radius 3 and height 30 is subtracted from a centered
 
 ### Printable boolean results
 
-Every boolean result over closed solids in transverse contact is printable out of the box: closed, manifold and consistently oriented, with no degenerate, invalid-index or repeated-index faces. The ts-csg adapter runs a cleanup pass over each result — dropping invalid and zero-area faces (using the same scale-independent collinearity test as mesh repair), welding seam vertices that were computed independently on each side of a cut (with a tolerance scaled to the model size, so small models keep their distinct vertices), splitting faces at existing vertices that lie in the middle of a neighbour's edge (T-junctions/split edges), merging coplanar fragments, and repairing any remaining winding disagreements. Cleanup only ever reuses existing vertex coordinates — it never snaps vertices to a grid — so binary STL export writes identical float32 coordinates for shared edges and every undirected edge is shared by exactly two triangles traversed in opposite directions. Hull results get the degenerate-face cleanup only.
+Every boolean result over closed solids in transverse contact is printable out of the box: closed, manifold and consistently oriented, with no degenerate, invalid-index or repeated-index faces. The ts-csg WASM backend resolves each public union, intersection or subtraction in one packed `csg_reduce` call and runs the entire cleanup pass in Rust over the result — dropping invalid and zero-area faces (using the same scale-independent collinearity test as mesh repair), welding seam vertices that were computed independently on each side of a cut (with a tolerance scaled to the model size, so small models keep their distinct vertices), splitting faces at existing vertices that lie in the middle of a neighbour's edge (T-junctions/split edges), merging coplanar fragments, and repairing any remaining winding disagreements. No TypeScript cleanup or pairwise recomputation runs on the WASM path; TypeScript cleanup runs only on the JSCAD fallback path. Cleanup only ever reuses existing vertex coordinates — it never snaps vertices to a grid — so binary STL export writes identical float32 coordinates for shared edges and every undirected edge is shared by exactly two triangles traversed in opposite directions. Hull results get the degenerate-face cleanup only.
 
 When a boolean backend returns a valid triangle alongside a zero-area triangle, the resulting mesh keeps the valid face and exposes no zero-area, invalid-index or repeated-index faces.
 
-If a result still cannot be closed — for example because an operand was open or malformed, or because the contact is an exact coincidence (a cutter surface passing exactly through operand corners or edges, or surfaces tangent along an edge, where the kernel can emit a count-4 "kissing" edge that cleanup cannot always resolve) — the adapter logs a diagnostic naming the unresolved boundary, non-manifold, orientation and degenerate counts and returns the mesh instead of throwing, so you can inspect it with `analyze()` (see [Mesh validation](./mesh-validation.md)) and adjust the contact (a small overlap change usually moves the contact off the exact coincidence). You do not need a manual `repair()` call after a boolean over sound closed solids; reserve `repair()` for meshes that were already open or damaged before the boolean.
+If a result still cannot be closed — for example because an operand was open or malformed, or because the contact is an exact coincidence (a cutter surface passing exactly through operand corners or edges, or surfaces tangent along an edge, where the kernel can emit a count-4 "kissing" edge that cleanup cannot always resolve) — the adapter logs a diagnostic naming the unresolved boundary, non-manifold, orientation and degenerate counts and returns the Rust mesh instead of throwing, so you can inspect it with `analyze()` (see [Mesh validation](./mesh-validation.md)) and adjust the contact (a small overlap change usually moves the contact off the exact coincidence). A result whose BSP tree hit the depth cap is rejected rather than returned: a closed mesh built from dropped subtrees can still bound the wrong solid. You do not need a manual `repair()` call after a boolean over sound closed solids; reserve `repair()` for meshes that were already open or damaged before the boolean.
 
 ### Booleans consume tessellated operands
 

@@ -70,6 +70,7 @@ const FIXTURE_IDS = [
 	'solid-loft-duct-public',
 	'hole-plate-direct',
 	'hole-plate-public',
+	'standard-brick',
 ]
 // Per-fixture backend labels: the reference hub (original ID) and the
 // four-cylinder control run the real ts-csg WASM backend; the direct hub
@@ -86,6 +87,7 @@ const EXPECTED_BACKENDS = {
 	'solid-loft-duct-public': 'Mesh',
 	'hole-plate-direct': 'Mesh',
 	'hole-plate-public': 'Mesh',
+	'standard-brick': 'ts-csg-wasm',
 }
 const isWindows = process.platform === 'win32'
 // npm is a .cmd shim on Windows, which Node cannot exec without a shell.

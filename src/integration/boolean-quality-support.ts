@@ -291,14 +291,20 @@ export async function rawUnionCounts(
 	}
 	const A = toArrays(a)
 	const B = toArrays(b)
-	const r = wasmModule.csg_union(A.vertices, A.faces, B.vertices, B.faces)
-	const vertices: number[][] = []
-	for (let i = 0; i < r.vertices.length; i += 3)
-		vertices.push([r.vertices[i], r.vertices[i + 1], r.vertices[i + 2]])
-	const faces: number[][] = []
-	for (let i = 0; i < r.faces.length; i += 3)
-		faces.push([r.faces[i], r.faces[i + 1], r.faces[i + 2]])
-	return rawMeshCounts({ faces, vectors: vertices })
+	const result = wasmModule.csg_union(A.vertices, A.faces, B.vertices, B.faces)
+	try {
+		const rawVertices: Float32Array = result.vertices
+		const rawFaces: Uint32Array = result.faces
+		const vectors: number[][] = []
+		for (let i = 0; i < rawVertices.length; i += 3)
+			vectors.push([rawVertices[i], rawVertices[i + 1], rawVertices[i + 2]])
+		const faces: number[][] = []
+		for (let i = 0; i < rawFaces.length; i += 3)
+			faces.push([rawFaces[i], rawFaces[i + 1], rawFaces[i + 2]])
+		return rawMeshCounts({ faces, vectors })
+	} finally {
+		result.free()
+	}
 }
 
 export async function buildCavityBrick(segments = 48): Promise<BrickSteps> {

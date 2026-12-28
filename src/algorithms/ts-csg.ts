@@ -11,6 +11,17 @@ import { readWasmBytes } from './wasm'
 type CsgFactoryFunction = (init: { locateFile?: (file: string) => string }) => Promise<void>
 
 interface CsgModule {
+	/**
+	 * Packed production entry: one compute call resolves a whole union,
+	 * intersection or subtraction over all operands and returns a handle whose
+	 * buffers are moved out once with `take_*` and released with `free()`.
+	 */
+	csg_reduce(
+		positions: Float32Array,
+		indices: Uint32Array,
+		operand_offsets: Uint32Array,
+		operation: number
+	): CsgReductionResult
 	csg_union(
 		a_vertices: Float32Array,
 		a_faces: Uint32Array,
@@ -52,6 +63,49 @@ interface CsgResult {
 interface CsgDebugResult extends CsgResult {
 	diagnostics: string
 }
+
+/**
+ * Result handle of the packed production entry. Each `take_*` moves its value
+ * out of WASM exactly once (a second call returns an empty value) and `free()`
+ * releases the handle.
+ */
+interface CsgReductionResult {
+	take_diagnostics(): string
+	take_vertices(): Float32Array
+	take_faces(): Uint32Array
+	free(): void
+}
+
+/** Compact JSON diagnostics of the packed production entry. */
+interface ReductionDiagnostics {
+	operation: string
+	strategy: string
+	peakTriangles: number
+	bspTruncations: number
+	stepTriangles: number[]
+	finalTriangles: number
+	area: number
+	signedVolume: number
+	bounds: { min: [number, number, number]; max: [number, number, number] } | null
+	defects: {
+		degenerateFaces: number
+		duplicateFaces: number
+		boundaryEdges: number
+		nonManifoldEdges: number
+		orientationEdges: number
+	}
+	repair: {
+		passes: number
+		weldedVertices: number
+		removedDuplicateFaces: number
+		simplifiedFaces: number
+		rejections: [string, string][]
+	}
+}
+
+/** Operation codes of `csg_reduce` in `crates/ts-csg/src/reduction.rs`. */
+const OPERATION = { union: 0, intersect: 1, subtract: 2 } as const
+type BooleanOperation = keyof typeof OPERATION
 
 type CsgWasmModule = CsgModule & { default: CsgFactoryFunction }
 
@@ -113,6 +167,7 @@ async function initialize(): Promise<CsgModule> {
 	}
 
 	module = {
+		csg_reduce: wasmModule.csg_reduce,
 		csg_union: wasmModule.csg_union,
 		csg_intersect: wasmModule.csg_intersect,
 		csg_subtract: wasmModule.csg_subtract,
@@ -290,16 +345,18 @@ function withoutDegenerateFaces(vertices: Float32Array, faces: Uint32Array): Uin
 }
 
 /**
- * Wrap raw CSG arrays in a result mesh.
+ * Wrap raw CSG arrays in a result mesh for the TypeScript-owned paths.
  *
- * Boolean results run the full post-boolean cleanup pass (degenerate-face
- * removal, scale-aware vertex welding, T-junction/split-edge elimination,
- * guarded coplanar merging and orientation repair — see
- * `boolean-cleanup.ts`) so closed-solid booleans are printable out of the
- * box. Hulls keep the lighter degenerate-only cleaning. When counts remain
- * unresolved after cleanup (e.g. malformed/open operands), a diagnostic
- * naming them is logged and the mesh is returned without throwing, so
- * callers can inspect it with `analyze()`.
+ * WASM boolean results are cleaned and validated in Rust (`csg_reduce`) and
+ * reach `CsgResultMesh` directly — see `reductionResultMesh`. This helper
+ * remains for the JSCAD fallback (no WASM available) and for `hull3`, where
+ * Rust returns the hull and only degenerate faces are filtered here. Boolean
+ * fallback results run the full post-boolean TypeScript cleanup pass
+ * (degenerate-face removal, scale-aware vertex welding, T-junction/split-edge
+ * elimination, guarded coplanar merging and orientation repair — see
+ * `boolean-cleanup.ts`). When counts remain unresolved after cleanup (e.g.
+ * malformed/open operands), a diagnostic naming them is logged and the mesh is
+ * returned without throwing, so callers can inspect it with `analyze()`.
  */
 function toResultMesh(
 	vertices: Float32Array,
@@ -381,16 +438,105 @@ function ameshToArrays(mesh: AMesh): {
 }
 
 /**
- * Perform a pairwise boolean reduction over an array of meshes
+ * Pack operand meshes into the contiguous buffers of the `csg_reduce` entry:
+ * concatenated XYZ positions, triangle indices rebased per operand, and
+ * `operand_count + 1` triangle offsets. The kernel validates every span and
+ * index; nothing is copied in or out of WASM beyond these operands and the
+ * final result.
+ */
+function packOperands(meshes: readonly AMesh[]): {
+	positions: Float32Array
+	indices: Uint32Array
+	offsets: Uint32Array
+} {
+	const arrays = meshes.map((mesh) => ameshToArrays(mesh))
+	let vertexTotal = 0
+	let indexTotal = 0
+	for (const { vertices, faces } of arrays) {
+		vertexTotal += Math.floor(vertices.length / 3)
+		indexTotal += faces.length
+	}
+	const positions = new Float32Array(vertexTotal * 3)
+	const indices = new Uint32Array(indexTotal)
+	const offsets = new Uint32Array(arrays.length + 1)
+	let vertexBase = 0
+	let indexBase = 0
+	for (const [position, { vertices, faces }] of arrays.entries()) {
+		positions.set(vertices, vertexBase * 3)
+		for (let i = 0; i < faces.length; i++) {
+			indices[indexBase + i] = faces[i] + vertexBase
+		}
+		vertexBase += Math.floor(vertices.length / 3)
+		indexBase += faces.length
+		offsets[position + 1] = indexBase / 3
+	}
+	return { positions, indices, offsets }
+}
+
+/**
+ * Read a production result handle exactly once per buffer, release it, and
+ * report its diagnostics.
+ *
+ * The packed entry owns reduction, welding, repair, simplification and
+ * validation in Rust: its result is final, and no TypeScript cleanup or
+ * pairwise recomputation runs. A truncated BSP result is rejected (a closed
+ * mesh with dropped subtrees can still bound the wrong solid). Unresolved
+ * defect counts are reported and the mesh is returned for inspection without
+ * throwing, as the public diagnostics contract requires.
+ */
+function takeReductionResult(
+	result: CsgReductionResult,
+	operation: BooleanOperation
+): { vertices: Float32Array; faces: Uint32Array; diagnostics: ReductionDiagnostics } {
+	let diagnosticsText: string
+	let vertices: Float32Array
+	let faces: Uint32Array
+	try {
+		diagnosticsText = result.take_diagnostics()
+		vertices = result.take_vertices()
+		faces = result.take_faces()
+	} finally {
+		result.free()
+	}
+	const diagnostics = JSON.parse(diagnosticsText) as ReductionDiagnostics
+	const { defects, bspTruncations } = diagnostics
+	if (bspTruncations > 0) {
+		throw new Error(
+			`[ts-csg] ${operation} aborted: BSP depth cap truncated ${bspTruncations} subtree(s); result rejected`
+		)
+	}
+	const defectFree =
+		defects.boundaryEdges === 0 &&
+		defects.nonManifoldEdges === 0 &&
+		defects.orientationEdges === 0 &&
+		defects.degenerateFaces === 0 &&
+		defects.duplicateFaces === 0
+	if (defectFree) {
+		if ((globalThis as any).__TSCULPT_CSG_DEBUG) {
+			console.debug(
+				`[ts-csg] ${operation} Rust cleanup: defects clear, faces=${diagnostics.finalTriangles} ` +
+					`strategy=${diagnostics.strategy} peak=${diagnostics.peakTriangles}`
+			)
+		}
+	} else {
+		console.warn(
+			`[ts-csg] ${operation} Rust cleanup left unresolved defects: boundaryEdges=${defects.boundaryEdges} nonManifoldEdges=${defects.nonManifoldEdges} orientationEdges=${defects.orientationEdges} degenerateFaces=${defects.degenerateFaces} duplicateFaces=${defects.duplicateFaces}; returning mesh with unresolved counts after cleanup`
+		)
+	}
+	return { vertices, faces, diagnostics }
+}
+
+/**
+ * Resolve one multi-operand boolean through the packed production entry: all
+ * operands are packed once, a single compute call runs the whole reduction,
+ * topology, cleanup, simplification and validation in Rust, and only the
+ * final mesh buffers cross back. A single mesh is returned unchanged (public
+ * identity behavior).
  */
 async function booleanReduce(
 	meshes: AMesh[],
-	op: (
-		a: Float32Array,
-		aF: Uint32Array,
-		b: Float32Array,
-		bF: Uint32Array
-	) => { vertices: Float32Array; faces: Uint32Array }
+	operation: BooleanOperation,
+	mod: CsgModule
 ): Promise<AMesh> {
 	if (meshes.length === 0) {
 		throw new Error('At least one mesh required')
@@ -398,15 +544,10 @@ async function booleanReduce(
 	if (meshes.length === 1) {
 		return meshes[0]
 	}
-
-	let result = ameshToArrays(meshes[0])
-
-	for (let i = 1; i < meshes.length; i++) {
-		const next = ameshToArrays(meshes[i])
-		result = op(result.vertices, result.faces, next.vertices, next.faces)
-	}
-
-	return toResultMesh(result.vertices, result.faces)
+	const { positions, indices, offsets } = packOperands(meshes)
+	const reduction = mod.csg_reduce(positions, indices, offsets, OPERATION[operation])
+	const output = takeReductionResult(reduction, operation)
+	return new CsgResultMesh(output.vertices, output.faces)
 }
 
 // ── DI algorithm implementations ──
@@ -436,7 +577,7 @@ async function union3(mesh1: AMesh, ...meshes: AMesh[]): Promise<AMesh> {
 	const mod = await ensureInitialized()
 	if (mod === null)
 		return cleanupFallbackResult(await jscad.union3(mesh1, ...meshes), 'union (JSCAD fallback)')
-	return booleanReduce([mesh1, ...meshes], mod.csg_union)
+	return booleanReduce([mesh1, ...meshes], 'union', mod)
 }
 
 async function intersect3(mesh1: AMesh, ...meshes: AMesh[]): Promise<AMesh> {
@@ -446,7 +587,7 @@ async function intersect3(mesh1: AMesh, ...meshes: AMesh[]): Promise<AMesh> {
 			await jscad.intersect3(mesh1, ...meshes),
 			'intersect (JSCAD fallback)'
 		)
-	return booleanReduce([mesh1, ...meshes], mod.csg_intersect)
+	return booleanReduce([mesh1, ...meshes], 'intersect', mod)
 }
 
 /**
@@ -457,55 +598,29 @@ async function intersect3(mesh1: AMesh, ...meshes: AMesh[]): Promise<AMesh> {
 export const generalSubtractStats = { calls: 0 }
 
 /**
- * Raw general ts-csg subtraction: always the full WASM `csg_subtract`
- * kernel (JSCAD only on WASM init failure, as in `subtract3`). This is the
- * direct route to general CSG kept separate from `subtract3` so that a
- * future accelerated dispatch in `subtract3` (e.g. accelerate-planar-
- * boolean-cuts intercepting verified box truncations) cannot silently mask
+ * Raw general ts-csg subtraction: always the full WASM general subtraction
+ * through the packed `csg_reduce` entry (JSCAD only on WASM init failure, as
+ * in `subtract3`). This is the direct route to general CSG kept separate from
+ * `subtract3` so that the accelerated planar dispatch cannot silently mask
  * baselines that bind to this entry point instead of `subtract3`/mesh
- * `.subtract()`.
+ * `.subtract()`. Operand order is preserved; the packed entry validates every
+ * span and index before indexing and owns the cleanup and validation in Rust.
  */
 async function generalSubtract3(mesh1: AMesh, mesh2: AMesh): Promise<AMesh> {
 	generalSubtractStats.calls++
 	const mod = await ensureInitialized()
 	if (mod === null)
 		return cleanupFallbackResult(await jscad.subtract3(mesh1, mesh2), 'subtract (JSCAD fallback)')
-	const a = ameshToArrays(mesh1)
-	const b = ameshToArrays(mesh2)
-	// WASM getters clone the full arrays on every read. Snapshot once before validation.
-	const { vertices, faces } = mod.csg_subtract(a.vertices, a.faces, b.vertices, b.faces)
-
-	// Immediate validation: check face indices vs vertex count
-	const vc = vertices.length / 3
-	const fc = faces.length / 3
-	let oobFaces = 0
-	let firstOOB = -1
-	for (let i = 0; i < fc; i++) {
-		const fa = faces[i * 3]
-		const fb = faces[i * 3 + 1]
-		const fci = faces[i * 3 + 2]
-		if (fa >= vc || fb >= vc || fci >= vc) {
-			oobFaces++
-			if (firstOOB < 0) firstOOB = i
-		}
-	}
-	if (oobFaces > 0) {
-		console.error(
-			`[ts-csg] subtract OOB: ${oobFaces}/${fc} faces reference indices >= ${vc} vertices. First at face ${firstOOB}: [${faces[firstOOB * 3]}, ${faces[firstOOB * 3 + 1]}, ${faces[firstOOB * 3 + 2]}]`
-		)
-	}
-
-	return toResultMesh(vertices, faces)
+	return booleanReduce([mesh1, mesh2], 'subtract', mod)
 }
 
 /**
- * Invocation counters for the accelerated planar-box subtraction dispatch
- * in `subtract3` (accelerate-planar-boolean-cuts). `accelerated` counts
- * subtractions proven equivalent to a single capped plane cut;
- * `fallbacks` counts proven-looking cuts rejected by the post-cut
- * closed-topology check and routed to general CSG instead.
+ * Diagnostic counter for subtractions whose operands satisfy the strict
+ * spanning-box-cut proof. The computation itself is always the single packed
+ * `csg_reduce` call; Rust `csg_difference` owns planar truncation acceleration
+ * for convex single-crossing-plane cutters.
  */
-export const planarSubtractStats = { accelerated: 0, fallbacks: 0 }
+export const planarSubtractStats = { accelerated: 0 }
 
 /**
  * Recognize a subtraction `operand − cutter` that is provably a single
@@ -525,8 +640,10 @@ export const planarSubtractStats = { accelerated: 0, fallbacks: 0 }
  *   and `operand ∩ cutter` is exactly the operand clipped by the single
  *   crossing face's half-space.
  *
- * Returns the retaining-half-space normal/origin for `cutByPlane`, or
- * `null` whenever equivalence cannot be proven (caller uses general CSG).
+ * The result classifies the diagnostic counter only: `subtract3` always runs
+ * the subtraction in its single packed Rust call, where `csg_difference`
+ * performs the planar truncation when equivalent. Returns the retaining
+ * half-space record, or `null` when strict equivalence is not proven.
  */
 function recognizeSpanningBoxCut(
 	operand: AMesh,
@@ -686,44 +803,21 @@ function recognizeSpanningBoxCut(
 	}
 }
 
-/** Every undirected edge exactly twice, traversed in opposite directions. */
-function isClosedOrientedFaces(faces: readonly (readonly number[])[]): boolean {
-	if (faces.length === 0) return false
-	const undirected = new Map<string, number>()
-	const directed = new Set<string>()
-	for (const face of faces) {
-		if (!face.every((i) => Number.isInteger(i) && i >= 0)) return false
-		for (let e = 0; e < 3; e++) {
-			const a = face[e]
-			const b = face[(e + 1) % 3]
-			if (a === b) return false
-			const ukey = a < b ? `${a}:${b}` : `${b}:${a}`
-			undirected.set(ukey, (undirected.get(ukey) ?? 0) + 1)
-			const dkey = `${a}->${b}`
-			if (directed.has(dkey)) return false
-			directed.add(dkey)
-		}
-	}
-	return [...undirected.values()].every((c) => c === 2)
-}
-
 async function subtract3(mesh1: AMesh, mesh2: AMesh): Promise<AMesh> {
-	// Accelerated planar dispatch: only for a subtraction proven equivalent
-	// to one capped plane cut (see recognizeSpanningBoxCut). Operand order
-	// is preserved (mesh1 − mesh2, cut on mesh1) and anything unproven —
-	// partial coverage, ambiguous/coplanar contact, impostor boxes, or a
-	// cut whose cap fails the closed-topology check — falls through to the
-	// general kernel unchanged.
-	const proven = recognizeSpanningBoxCut(mesh1, mesh2)
-	if (proven) {
-		const cut = mesh1.cutByPlane(proven.normal, proven.origin)
-		if (isClosedOrientedFaces(cut.faces)) {
-			planarSubtractStats.accelerated++
-			return cut
-		}
-		planarSubtractStats.fallbacks++
+	// Every subtraction — including a proven spanning-box cut — is one packed
+	// compute call. The strict proof below only classifies the diagnostic
+	// counter; Rust `csg_difference` performs the planar truncation itself
+	// when the cutter is a convex single-crossing plane and falls back to the
+	// general kernel inside the same call otherwise.
+	const mod = await ensureInitialized()
+	if (mod === null)
+		return cleanupFallbackResult(await jscad.subtract3(mesh1, mesh2), 'subtract (JSCAD fallback)')
+	if (recognizeSpanningBoxCut(mesh1, mesh2)) {
+		planarSubtractStats.accelerated++
+	} else {
+		generalSubtractStats.calls++
 	}
-	return generalSubtract3(mesh1, mesh2)
+	return booleanReduce([mesh1, mesh2], 'subtract', mod)
 }
 
 async function hull3(mesh1: AMesh, ...meshes: AMesh[]): Promise<AMesh> {

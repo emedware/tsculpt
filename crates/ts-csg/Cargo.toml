@@ -7,4 +7,5 @@ edition = "2021"
 crate-type = ["cdylib"]
 
 [dependencies]
+earcutr = "0.5"
 wasm-bindgen.workspace = true

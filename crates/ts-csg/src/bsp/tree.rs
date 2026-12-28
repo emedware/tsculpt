@@ -1,8 +1,38 @@
+use std::cell::Cell;
+
 use super::clipping::{is_coplanar_with, Boundary};
-use super::geometry::{v3_dot, Plane};
+use super::geometry::{bbox_diagonal, v3_dot, Plane};
 use super::Polygon;
 
-const MAX_BSP_DEPTH: usize = 64;
+/// Depth cap for the splitter-tree recursion.
+///
+/// A convex shell needs one node per supporting plane, so a 48-segment
+/// cylinder is ~50 deep and a 48-segment ring (outer + inner walls, caps) is
+/// ~100 deep. Exceeding the cap drops the remaining subtree, which makes
+/// `clip_polygons` misclassify every polygon routed there (lost volume and
+/// boundary seams), so the cap must cover faceted shells with holes.
+const MAX_BSP_DEPTH: usize = 512;
+
+thread_local! {
+    /// Subtrees dropped by [`MAX_BSP_DEPTH`] since the last reset. Reduction
+    /// diagnostics read this counter so a truncated build is reported instead
+    /// of only appearing in the debug trace log.
+    static TRUNCATIONS: Cell<usize> = const { Cell::new(0) };
+}
+
+fn record_truncation() {
+    TRUNCATIONS.with(|count| count.set(count.get() + 1));
+}
+
+/// Reset the truncation counter before a measured reduction.
+pub fn reset_truncations() {
+    TRUNCATIONS.with(|count| count.set(0));
+}
+
+/// Read the truncation count and reset it to zero.
+pub fn take_truncations() -> usize {
+    TRUNCATIONS.with(|count| count.replace(0))
+}
 
 // ── BSP Node ──
 
@@ -12,9 +42,50 @@ pub struct BspNode {
     back: Option<Box<BspNode>>,
 }
 
+/// True when a triangle is thinner than `width_tol` at its smallest altitude.
+/// Splitting near-coplanar polygons can emit paper-thin slivers whose computed
+/// plane normal is unstable; recursing on those slivers can grow the tree
+/// without bound (each split shaving another sliver). Polygons below the
+/// model-scale tolerance are ignored while building the tree.
+fn is_sliver(poly: &Polygon, width_tol: f32) -> bool {
+    let [a, b, c] = poly.vertices.map(|v| v.map(f64::from));
+    let edge = |p: [f64; 3], q: [f64; 3]| {
+        let e = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
+        ([e[0], e[1], e[2]], e[0] * e[0] + e[1] * e[1] + e[2] * e[2])
+    };
+    let (ab, ab2) = edge(a, b);
+    let (ac, ac2) = edge(a, c);
+    let (_, bc2) = edge(b, c);
+    let cross = [
+        ab[1] * ac[2] - ab[2] * ac[1],
+        ab[2] * ac[0] - ab[0] * ac[2],
+        ab[0] * ac[1] - ab[1] * ac[0],
+    ];
+    let cross2 = cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2];
+    let max_edge2 = ab2.max(ac2).max(bc2);
+    let tol = f64::from(width_tol);
+    cross2 <= tol * tol * max_edge2
+}
+
+fn prune_slivers(polygons: &mut Vec<Polygon>, width_tol: f32) {
+    polygons.retain(|poly| !is_sliver(poly, width_tol));
+}
+
 impl BspNode {
-    fn build_with_depth(polygons: Vec<Polygon>, depth: usize) -> Option<Box<BspNode>> {
-        if polygons.is_empty() || depth > MAX_BSP_DEPTH {
+    fn build_with_depth(
+        mut polygons: Vec<Polygon>,
+        depth: usize,
+        width_tol: f32,
+    ) -> Option<Box<BspNode>> {
+        if polygons.is_empty() {
+            return None;
+        }
+        prune_slivers(&mut polygons, width_tol);
+        if polygons.is_empty() {
+            return None;
+        }
+        if depth > MAX_BSP_DEPTH {
+            record_truncation();
             return None;
         }
         let plane = polygons[0].plane;
@@ -35,29 +106,37 @@ impl BspNode {
         }
         Some(Box::new(BspNode {
             plane,
-            front: Self::build_with_depth(front_polys, depth + 1),
-            back: Self::build_with_depth(back_polys, depth + 1),
+            front: Self::build_with_depth(front_polys, depth + 1, width_tol),
+            back: Self::build_with_depth(back_polys, depth + 1, width_tol),
         }))
     }
     pub(super) fn build(polygons: Vec<Polygon>) -> Option<Box<BspNode>> {
-        Self::build_with_depth(polygons, 0)
+        let width_tol = (bbox_diagonal(&polygons) * 1e-5).max(super::geometry::EPSILON);
+        Self::build_with_depth(polygons, 0, width_tol)
     }
 
     /// Build a BSP tree with diagnostic logging
     pub fn build_with_log(polygons: Vec<Polygon>, log: &mut String) -> Option<Box<BspNode>> {
-        Self::build_with_depth_log(polygons, 0, log)
+        let width_tol = (bbox_diagonal(&polygons) * 1e-5).max(super::geometry::EPSILON);
+        Self::build_with_depth_log(polygons, 0, log, width_tol)
     }
 
     fn build_with_depth_log(
-        polygons: Vec<Polygon>,
+        mut polygons: Vec<Polygon>,
         depth: usize,
         log: &mut String,
+        width_tol: f32,
     ) -> Option<Box<BspNode>> {
         use std::fmt::Write;
         if polygons.is_empty() {
             return None;
         }
+        prune_slivers(&mut polygons, width_tol);
+        if polygons.is_empty() {
+            return None;
+        }
         if depth > MAX_BSP_DEPTH {
+            record_truncation();
             let _ = writeln!(
                 log,
                 "  BSP build HIT MAX DEPTH ({}), dropping {} polys",
@@ -90,8 +169,8 @@ impl BspNode {
         );
         Some(Box::new(BspNode {
             plane,
-            front: Self::build_with_depth_log(front_polys, depth + 1, log),
-            back: Self::build_with_depth_log(back_polys, depth + 1, log),
+            front: Self::build_with_depth_log(front_polys, depth + 1, log, width_tol),
+            back: Self::build_with_depth_log(back_polys, depth + 1, log, width_tol),
         }))
     }
 

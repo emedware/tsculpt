@@ -1,7 +1,10 @@
 use super::geometry::{plane_from_triangle, v3_cross, v3_dot, v3_sub, Tri, EPSILON, V3};
 use super::hull::{convex_hull, p3_len, p3_sub, HULL_DEDUP_TOL, P3};
-use super::mesh::polygons_to_arrays;
-use super::{csg_difference, csg_intersection, csg_union, Polygon};
+use super::mesh::{arrays_to_polygons, polygons_to_arrays};
+use super::{
+    csg_difference, csg_intersection, csg_union, reset_truncations, take_truncations, BspNode,
+    Polygon,
+};
 use std::collections::HashMap;
 
 // ── Diagnostics ──
@@ -3002,4 +3005,109 @@ fn fuzz_random_triangle_soups_are_well_formed() {
             );
         }
     }
+}
+
+#[test]
+fn union_of_deep_ring_shell_keeps_volume() {
+    // A 48-segment ring needs ~100 supporting planes, deeper than the old
+    // 64-node BSP cap: exceeding it silently dropped the subtree and the
+    // union lost the ring material above the cavity ceiling. The union must
+    // keep the volume of the ring below the ceiling and stay nearly closed.
+    fn prism(cx: f32, cy: f32, r: f32, z0: f32, z1: f32, segs: u32) -> (Vec<V3>, Vec<Tri>) {
+        let mut v = Vec::new();
+        let mut f = Vec::new();
+        for i in 0..segs {
+            let a = 2.0 * std::f32::consts::PI * i as f32 / segs as f32;
+            v.push([cx + r * a.cos(), cy + r * a.sin(), z0]);
+        }
+        for i in 0..segs {
+            let a = 2.0 * std::f32::consts::PI * i as f32 / segs as f32;
+            v.push([cx + r * a.cos(), cy + r * a.sin(), z1]);
+        }
+        v.push([cx, cy, z0]);
+        v.push([cx, cy, z1]);
+        let bc = (segs * 2) as u32;
+        let tc = bc + 1;
+        for i in 0..segs {
+            let j = (i + 1) % segs;
+            let (iu, ju, su) = (i as u32, j as u32, segs);
+            f.push([bc, ju, iu]);
+            f.push([tc, su + iu, su + ju]);
+            f.push([iu, ju, su + ju]);
+            f.push([iu, su + ju, su + iu]);
+        }
+        (v, f)
+    }
+    let (bv, bf) = box_mesh_for_tests([-15.9, -7.9, 0.0], [15.9, 7.9, 9.6]);
+    let (cv, cf) = box_mesh_for_tests([-14.7, -6.7, -1.0], [14.7, 6.7, 8.6]);
+    reset_truncations();
+    let (hv, hf) = csg_difference(&bv, &bf, &cv, &cf);
+    let (ov, of) = prism(-8.0, 0.0, 3.255, 2.6, 9.1, 48);
+    let (iv, inner_faces) = prism(-8.0, 0.0, 2.13, 1.6, 10.1, 48);
+    let (rv, rf) = csg_difference(&ov, &of, &iv, &inner_faces);
+    let annulus = 24.0 * (3.255f64.powi(2) - 2.13f64.powi(2))
+        * (2.0 * std::f64::consts::PI / 48.0).sin();
+    // The ring is embedded 0.5 mm into the 1 mm roof; 6 mm stays exposed.
+    let expected = signed_volume(&hv, &hf) as f64 + annulus * 6.0;
+    let (uv, uf) = csg_union(&hv, &hf, &rv, &rf);
+    let volume = signed_volume(&uv, &uf) as f64;
+    assert!(
+        (volume - expected).abs() <= expected * 1e-5,
+        "union volume {volume}, expected {expected}"
+    );
+    let mut counts: HashMap<(u32, u32), usize> = HashMap::new();
+    for f in &uf {
+        for i in 0..3 {
+            let (a, b) = (f[i], f[(i + 1) % 3]);
+            *counts.entry((a.min(b), a.max(b))).or_insert(0) += 1;
+        }
+    }
+    let boundary = counts.values().filter(|&&c| c == 1).count();
+    let non_manifold = counts.values().filter(|&&c| c > 2).count();
+    assert!(
+        boundary + non_manifold <= 16,
+        "union leaves {boundary} boundary and {non_manifold} non-manifold edges"
+    );
+    assert_eq!(
+        take_truncations(),
+        0,
+        "the ~100-plane ring tree must fit under the depth cap"
+    );
+}
+
+#[test]
+fn depth_cap_truncation_is_recorded() {
+    // A convex prism with one supporting plane per side: the tree is a single
+    // chain whose depth equals the side count, so more sides than
+    // MAX_BSP_DEPTH force the cap to drop a subtree. The drop must be counted
+    // so reduction diagnostics can flag it instead of hiding lost geometry.
+    let segs: u32 = 520;
+    let (mut vertices, mut faces) = (Vec::new(), Vec::new());
+    for i in 0..segs {
+        let a = 2.0 * std::f32::consts::PI * i as f32 / segs as f32;
+        vertices.push([5.0 * a.cos(), 5.0 * a.sin(), 0.0]);
+    }
+    for i in 0..segs {
+        let a = 2.0 * std::f32::consts::PI * i as f32 / segs as f32;
+        vertices.push([5.0 * a.cos(), 5.0 * a.sin(), 1.0]);
+    }
+    vertices.push([0.0, 0.0, 0.0]);
+    vertices.push([0.0, 0.0, 1.0]);
+    let bottom = segs * 2;
+    let top = bottom + 1;
+    for i in 0..segs {
+        let j = (i + 1) % segs;
+        faces.push([bottom, j, i]);
+        faces.push([top, segs + i, segs + j]);
+        faces.push([i, j, segs + j]);
+        faces.push([i, segs + j, segs + i]);
+    }
+    let polygons = arrays_to_polygons(&vertices, &faces);
+    reset_truncations();
+    let _ = BspNode::build(polygons);
+    assert!(
+        take_truncations() > 0,
+        "a {segs}-plane chain must record a truncation"
+    );
+    assert_eq!(take_truncations(), 0, "taking the count resets it");
 }
