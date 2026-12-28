@@ -122,6 +122,13 @@
     ],
     "demos": []
   },
+  "hole-features": {
+    "title": "hole-features",
+    "pages": [
+      "docs/geometry-model.md"
+    ],
+    "demos": []
+  },
   "local-coordinate-frames": {
     "title": "local-coordinate-frames",
     "pages": [
