@@ -12,7 +12,7 @@ import {
 	generalSubtractStats,
 	referenceCoatRackHub,
 } from './coat-rack-reference'
-import { bounds, signedVolume } from './helpers'
+import { bounds, distanceToSurface, signedVolume } from './helpers'
 
 // Analytic fixtures: two unit boxes (half-extent 1) offset by 1 along X.
 // A=[-1,1]³, B=[0,2]×[-1,1]². Union x∈[-1,2] (vol 12), intersect x∈[0,1]
@@ -264,18 +264,18 @@ describe('real ts-csg WASM booleans (fake op3.tester must not serve)', () => {
 		const bnd = bounds(mesh)
 		// Sole plane: nothing below it, and the cut faces lie exactly on it.
 		expect(bnd.minZ).toBeCloseTo(-flatZ, 3)
-		// Socket mouths (rim ring) and blind stops (floor centres) preserved:
-		// every socket frame must still have its rim vertices and stop centre.
+		// Socket mouths (rim ring) and blind stops (floor surfaces) preserved:
+		// every socket frame has its rim and stop on the (simplified) surfaces.
 		const { frames } = hubSocketFrames(depth, footDegrees)
 		for (const f of frames) {
 			const stop = socketPoint(f.azimuth, f.tilt, f.down, f.r, f.z, 0, 0, -depth)
-			expect(minVertexDistance(mesh, stop), `blind stop ${JSON.stringify(stop)}`).toBeLessThan(0.02)
+			expect(distanceToSurface(mesh, stop), `blind stop ${JSON.stringify(stop)}`).toBeLessThan(0.02)
 			for (const [x, y] of [
 				[11, 0],
 				[0, 11],
 			] as const) {
 				const rim = socketPoint(f.azimuth, f.tilt, f.down, f.r, f.z, x, y, 0)
-				expect(minVertexDistance(mesh, rim), `mouth rim ${JSON.stringify(rim)}`).toBeLessThan(0.02)
+				expect(distanceToSurface(mesh, rim), `mouth rim ${JSON.stringify(rim)}`).toBeLessThan(0.02)
 			}
 		}
 		// Cap footprint: the sole triangle from the manual construction —
@@ -394,8 +394,8 @@ describe('real ts-csg WASM booleans (fake op3.tester must not serve)', () => {
 		)
 		expect(relError).toBeLessThan(0.001)
 
-		// Socket sections preserved exactly as in the reference regression:
-		// every blind stop and mouth rim vertex present in the direct mesh.
+		// Socket sections preserved as in the reference regression: every blind
+		// stop and mouth rim lies on the simplified socket surfaces.
 		const { frames } = hubSocketFrames(depth, footDegrees)
 		// The shared helper used by the benchmark gate agrees with these frames.
 		const helperStops = coatRackBlindStops({
@@ -411,7 +411,7 @@ describe('real ts-csg WASM booleans (fake op3.tester must not serve)', () => {
 		}
 		for (const f of frames) {
 			const stop = socketPoint(f.azimuth, f.tilt, f.down, f.r, f.z, 0, 0, -depth)
-			expect(minVertexDistance(direct, stop), `blind stop ${JSON.stringify(stop)}`).toBeLessThan(
+			expect(distanceToSurface(direct, stop), `blind stop ${JSON.stringify(stop)}`).toBeLessThan(
 				0.02
 			)
 			for (const [x, y] of [
@@ -419,7 +419,7 @@ describe('real ts-csg WASM booleans (fake op3.tester must not serve)', () => {
 				[0, 11],
 			] as const) {
 				const rim = socketPoint(f.azimuth, f.tilt, f.down, f.r, f.z, x, y, 0)
-				expect(minVertexDistance(direct, rim), `mouth rim ${JSON.stringify(rim)}`).toBeLessThan(
+				expect(distanceToSurface(direct, rim), `mouth rim ${JSON.stringify(rim)}`).toBeLessThan(
 					0.02
 				)
 			}
@@ -543,12 +543,12 @@ describe('real ts-csg WASM booleans (fake op3.tester must not serve)', () => {
 			}
 		}
 		expect(capArea).toBeGreaterThan(0)
-		// Sockets preserved: every blind stop, and every rim point the tip
-		// clip does not reach, is still present as a mesh vertex.
+		// Sockets preserved: every blind stop and unclipped rim point lies on the
+		// simplified socket surfaces.
 		const { frames } = hubSocketFrames(depth, footDegrees)
 		for (const f of frames) {
 			const stop = socketPoint(f.azimuth, f.tilt, f.down, f.r, f.z, 0, 0, -depth)
-			expect(minVertexDistance(result, stop), `blind stop ${JSON.stringify(stop)}`).toBeLessThan(
+			expect(distanceToSurface(result, stop), `blind stop ${JSON.stringify(stop)}`).toBeLessThan(
 				0.02
 			)
 			for (const [x, y] of [
@@ -559,7 +559,7 @@ describe('real ts-csg WASM booleans (fake op3.tester must not serve)', () => {
 			] as const) {
 				const rim = socketPoint(f.azimuth, f.tilt, f.down, f.r, f.z, x, y, 0)
 				if (rim.z <= cutZ) continue // legitimately clipped by the tip cut
-				expect(minVertexDistance(result, rim), `mouth rim ${JSON.stringify(rim)}`).toBeLessThan(
+				expect(distanceToSurface(result, rim), `mouth rim ${JSON.stringify(rim)}`).toBeLessThan(
 					0.02
 				)
 			}

@@ -84,3 +84,64 @@ export function expectBounds(mesh: AMesh, expected: Partial<Bounds>, digits = 3)
 export function expectVolume(mesh: AMesh, expected: number, digits = 2): void {
 	expect(Math.abs(signedVolume(mesh))).toBeCloseTo(Math.abs(expected), digits)
 }
+
+/** Squared distance from `p` to the closest point on `mesh`'s surface. */
+export function distanceToSurface(mesh: AMesh, p: { x: number; y: number; z: number }): number {
+	const dot = (a: any, b: any) => a.x * b.x + a.y * b.y + a.z * b.z
+	const sub = (a: any, b: any) => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z })
+	const add = (a: any, b: any) => ({ x: a.x + b.x, y: a.y + b.y, z: a.z + b.z })
+	const scale = (a: any, s: number) => ({ x: a.x * s, y: a.y * s, z: a.z * s })
+	let best = Number.POSITIVE_INFINITY
+	for (const face of mesh.faces) {
+		const a = mesh.vectors[face[0]]
+		const b = mesh.vectors[face[1]]
+		const c = mesh.vectors[face[2]]
+		const ab = sub(b, a)
+		const ac = sub(c, a)
+		const ap = sub(p, a)
+		const d1 = dot(ab, ap)
+		const d2 = dot(ac, ap)
+		let closest: any
+		if (d1 <= 0 && d2 <= 0) {
+			closest = a
+		} else {
+			const bp = sub(p, b)
+			const d3 = dot(ab, bp)
+			const d4 = dot(ac, bp)
+			if (d3 >= 0 && d4 <= d3) {
+				closest = b
+			} else {
+				const vc = d1 * d4 - d3 * d2
+				if (vc <= 0 && d1 >= 0 && d3 <= 0) {
+					closest = add(a, scale(ab, d1 / (d1 - d3)))
+				} else {
+					const cp = sub(p, c)
+					const d5 = dot(ab, cp)
+					const d6 = dot(ac, cp)
+					if (d6 >= 0 && d5 <= d6) {
+						closest = c
+					} else {
+						const vb = d5 * d2 - d1 * d6
+						if (vb <= 0 && d2 >= 0 && d6 <= 0) {
+							closest = add(a, scale(ac, d2 / (d2 - d6)))
+						} else {
+							const va = d3 * d6 - d5 * d4
+							if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) {
+								const w = (d4 - d3) / (d4 - d3 + (d5 - d6))
+								closest = add(b, scale(sub(c, b), w))
+							} else {
+								const denom = 1 / (va + vb + vc)
+								closest = add(a, add(scale(ab, vb * denom), scale(ac, vc * denom)))
+							}
+						}
+					}
+				}
+			}
+		}
+		const dx = p.x - closest.x
+		const dy = p.y - closest.y
+		const dz = p.z - closest.z
+		best = Math.min(best, Math.hypot(dx, dy, dz))
+	}
+	return best
+}

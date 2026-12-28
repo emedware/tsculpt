@@ -4,9 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::coplanar;
 use crate::indexed_mesh::{IndexedMesh, Topology};
-use crate::mesh_validation::{
-    cross, dot, inspect, length, subtract, Defects, Metrics, Rejection,
-};
+use crate::mesh_validation::{cross, dot, inspect, length, subtract, Defects, Metrics, Rejection};
 
 /// Cumulative account of one cleanup: accepted repairs per stage and the
 /// reasons a guarded candidate was rejected.
@@ -540,7 +538,8 @@ fn collapse_sliver_faces_local(mesh: &mut IndexedMesh) -> usize {
             } else {
                 f64::INFINITY
             };
-            let Some((mut candidate, collapsed)) = collapse_sliver_faces(mesh, sin2, max_area) else {
+            let Some((mut candidate, collapsed)) = collapse_sliver_faces(mesh, sin2, max_area)
+            else {
                 continue;
             };
             if let Some((normalized, _)) = normalize(&candidate) {
@@ -590,7 +589,11 @@ fn seam_weld_stage(mesh: &mut IndexedMesh, metrics: &mut Metrics, stats: &mut Re
     progress
 }
 
-fn global_weld_stage(mesh: &mut IndexedMesh, metrics: &mut Metrics, stats: &mut RepairStats) -> bool {
+fn global_weld_stage(
+    mesh: &mut IndexedMesh,
+    metrics: &mut Metrics,
+    stats: &mut RepairStats,
+) -> bool {
     let Some(diagonal) = metrics.bounds.map(|b| b.diagonal()).filter(|&d| d > 0.0) else {
         return false;
     };
@@ -611,7 +614,11 @@ fn global_weld_stage(mesh: &mut IndexedMesh, metrics: &mut Metrics, stats: &mut 
     progress
 }
 
-fn bad_edge_sliver_stage(mesh: &mut IndexedMesh, metrics: &mut Metrics, stats: &mut RepairStats) -> bool {
+fn bad_edge_sliver_stage(
+    mesh: &mut IndexedMesh,
+    metrics: &mut Metrics,
+    stats: &mut RepairStats,
+) -> bool {
     let Some(diagonal) = metrics.bounds.map(|b| b.diagonal()).filter(|&d| d > 0.0) else {
         return false;
     };
@@ -624,7 +631,14 @@ fn bad_edge_sliver_stage(mesh: &mut IndexedMesh, metrics: &mut Metrics, stats: &
         let Some(candidate) = drop_bad_edge_sliver_faces(mesh, sin2) else {
             continue;
         };
-        if commit(mesh, metrics, "bad-edge-slivers", stats, candidate, tolerance) {
+        if commit(
+            mesh,
+            metrics,
+            "bad-edge-slivers",
+            stats,
+            candidate,
+            tolerance,
+        ) {
             progress = true;
         }
     }
@@ -1041,11 +1055,7 @@ fn collapse_sliver_faces(
         found = true;
         let w = subtract(pc, pb);
         let mut pairs = [(a, b, u2), (b, c, dot(w, w)), (c, a, v2)];
-        pairs.sort_by(|x, y| {
-            x.2.total_cmp(&y.2)
-                .then(x.0.cmp(&y.0))
-                .then(x.1.cmp(&y.1))
-        });
+        pairs.sort_by(|x, y| x.2.total_cmp(&y.2).then(x.0.cmp(&y.0)).then(x.1.cmp(&y.1)));
         let (x, y) = (pairs[0].0, pairs[0].1);
         let rx = find(&mut parent, x);
         let ry = find(&mut parent, y);
@@ -1251,7 +1261,6 @@ fn split_boundary_junctions(mesh: &mut IndexedMesh, tolerance: f64) -> Option<In
     IndexedMesh::new(positions, faces).ok()
 }
 
-
 /// Insert `interior` vertices into the faces owning each keyed undirected
 /// edge, splitting a face sequentially at each vertex. A triangle's own third
 /// vertex cannot split its edge (that would emit zero-area fragments).
@@ -1281,9 +1290,7 @@ fn split_face_edges_at(
             if ordered.is_empty() {
                 continue;
             }
-            let fragments = fragments_by_face
-                .entry(index)
-                .or_insert_with(|| vec![face]);
+            let fragments = fragments_by_face.entry(index).or_insert_with(|| vec![face]);
             let mut start = from;
             for split in ordered {
                 if split == start || split == to {
@@ -1484,7 +1491,7 @@ fn closing_seam_repair(mesh: &mut IndexedMesh, baseline: &Metrics, stats: &mut R
     let baseline_face_count = mesh.faces().len();
     let initial = inspect(mesh);
     let mut best_defects = initial.defects;
-    let mut best_volume = initial.signed_volume;
+    let mut best_metrics = initial;
     for _pass in 0..4 {
         if bad_total(best_defects) == 0 {
             break;
@@ -1496,80 +1503,90 @@ fn closing_seam_repair(mesh: &mut IndexedMesh, baseline: &Metrics, stats: &mut R
             }
             let seam_tol = diagonal * factor;
             let best_faces = mesh.faces().len();
-            let mut bases = vec![copy_mesh(mesh)];
+            let mut bases = vec![(copy_mesh(mesh), 0)];
             let mut scratch = copy_mesh(mesh);
-            if let Some((targeted, _)) = weld_bad_edge_vertices(&mut scratch, seam_tol) {
-                bases.push(targeted);
+            if let Some((targeted, welded)) = weld_bad_edge_vertices(&mut scratch, seam_tol) {
+                bases.push((targeted, welded));
             }
-            let mut chosen: Option<(IndexedMesh, Defects, f64, usize)> = None;
-            for base in &bases {
-                for (drop_slivers, sin2) in
-                    [(false, 0.0), (true, 1e-7), (true, 1e-5), (true, 1e-3)]
+            let mut chosen: Option<(IndexedMesh, Metrics, RepairStats)> = None;
+            for (base, welded) in &bases {
+                for (drop_slivers, sin2) in [(false, 0.0), (true, 1e-7), (true, 1e-5), (true, 1e-3)]
                 {
                     let mut candidate = copy_mesh(base);
+                    let mut repairs = RepairStats {
+                        welded_vertices: *welded,
+                        ..RepairStats::default()
+                    };
                     if drop_slivers {
                         if let Some(dropped) = drop_bad_edge_sliver_faces(&mut candidate, sin2) {
+                            repairs.dropped_faces +=
+                                candidate.faces().len() - dropped.faces().len();
                             candidate = dropped;
                         }
                     }
                     if let Some(split) = split_boundary_loop_chords(&mut candidate, diagonal) {
+                        repairs.split_faces +=
+                            split.faces().len().saturating_sub(candidate.faces().len());
                         candidate = split;
                     }
                     for _ in 0..2 {
                         if let Some(split) = split_boundary_junctions(&mut candidate, seam_tol) {
+                            repairs.split_faces +=
+                                split.faces().len().saturating_sub(candidate.faces().len());
                             candidate = split;
                         }
-                        let _ = remove_duplicate_faces(&mut candidate);
-                        let _ = remove_incident_faces(&mut candidate);
+                        repairs.removed_duplicate_faces += remove_duplicate_faces(&mut candidate);
+                        repairs.removed_incident_faces += remove_incident_faces(&mut candidate);
                     }
                     let mut metrics = inspect(&mut candidate);
                     if metrics.defects.orientation_edges > 0 {
                         let mut probe = copy_mesh(&candidate);
-                        if let Some((repaired, _)) = repair_orientation(&mut probe) {
+                        if let Some((repaired, flipped)) = repair_orientation(&mut probe) {
                             let mut repaired = repaired;
                             let repaired_metrics = inspect(&mut repaired);
                             if bad_total(repaired_metrics.defects) < bad_total(metrics.defects) {
+                                repairs.flipped_faces += flipped;
                                 candidate = repaired;
                                 metrics = repaired_metrics;
                             }
                         }
                     }
-                    let volume = metrics.signed_volume;
-                    let volume_tol = (best_volume.abs() * 1e-4).max(diagonal.powi(3) * 1e-12);
                     let faces = candidate.faces().len();
                     let face_count_ok = (faces as f64 >= best_faces as f64 * 0.9
                         || best_faces == 0)
                         && faces <= baseline_face_count * 2;
                     if !metrics.defects.no_worse_than(baseline.defects)
                         || bad_total(metrics.defects) >= bad_total(best_defects)
-                        || (volume - best_volume).abs() > volume_tol
                         || !face_count_ok
                     {
                         continue;
                     }
+                    if let Err(reason) = validate_repair_geometry(&best_metrics, &metrics) {
+                        stats.reject("closing-seam", reason);
+                        continue;
+                    }
+                    if (metrics.area - best_metrics.area).abs() > best_metrics.area * 1e-4 {
+                        stats.reject("closing-seam", Rejection::Area);
+                        continue;
+                    }
                     let better = match &chosen {
                         None => true,
-                        Some((_, defects, _, chosen_faces)) => {
-                            bad_total(metrics.defects) < bad_total(*defects)
-                                || (bad_total(metrics.defects) == bad_total(*defects)
-                                    && faces < *chosen_faces)
+                        Some((chosen_mesh, chosen_metrics, _)) => {
+                            bad_total(metrics.defects) < bad_total(chosen_metrics.defects)
+                                || (bad_total(metrics.defects) == bad_total(chosen_metrics.defects)
+                                    && faces < chosen_mesh.faces().len())
                         }
                     };
                     if better {
-                        chosen = Some((candidate, metrics.defects, volume, faces));
+                        chosen = Some((candidate, metrics, repairs));
                     }
                 }
             }
-            if let Some((candidate, defects, volume, faces)) = chosen {
-                let before = mesh.faces().len();
-                if faces >= before {
-                    stats.split_faces += faces - before;
-                } else {
-                    stats.dropped_faces += before - faces;
-                }
+            if let Some((candidate, metrics, repairs)) = chosen {
                 *mesh = candidate;
-                best_defects = defects;
-                best_volume = volume;
+                best_defects = metrics.defects;
+                best_metrics = metrics;
+                stats.merge(&repairs);
                 progressed = true;
             }
         }
@@ -1597,8 +1614,7 @@ pub fn cleanup_with_stats(mut mesh: IndexedMesh) -> (IndexedMesh, RepairStats) {
         // can turn a boundary seam into a temporary non-manifold edge); the
         // loop resolves the trade, and this snapshot guarantees the final
         // mesh never ends worse per category than the input.
-        let mut last_valid: Option<IndexedMesh> =
-            IndexedMesh::new(mesh.positions().to_vec(), mesh.faces().to_vec()).ok();
+        let mut last_valid = (copy_mesh(&mesh), stats.clone());
         for _ in 0..8 {
             let mut progress = false;
             let removed = remove_duplicate_faces(&mut mesh);
@@ -1632,8 +1648,7 @@ pub fn cleanup_with_stats(mut mesh: IndexedMesh) -> (IndexedMesh, RepairStats) {
             stats.passes += 1;
             let current = inspect(&mut mesh);
             if current.defects.no_worse_than(baseline.defects) {
-                last_valid =
-                    IndexedMesh::new(mesh.positions().to_vec(), mesh.faces().to_vec()).ok();
+                last_valid = (copy_mesh(&mesh), stats.clone());
             }
         }
         closing_seam_repair(&mut mesh, &baseline, &mut stats);
@@ -1662,15 +1677,17 @@ pub fn cleanup_with_stats(mut mesh: IndexedMesh) -> (IndexedMesh, RepairStats) {
         if !current.defects.no_worse_than(baseline.defects)
             || bad_total(current.defects) > bad_total(baseline.defects)
         {
-            if let Some(fallback) = last_valid {
-                mesh = fallback;
-            }
+            let (fallback, mut accepted_stats) = last_valid;
+            accepted_stats.rejections = stats.rejections;
+            mesh = fallback;
+            stats = accepted_stats;
         }
         (mesh, stats)
     } else {
         match coplanar::simplify_checked(&mut mesh, &baseline) {
             Ok(simplified) => {
-                stats.simplified_faces = mesh.faces().len().saturating_sub(simplified.faces().len());
+                stats.simplified_faces =
+                    mesh.faces().len().saturating_sub(simplified.faces().len());
                 (simplified, stats)
             }
             Err(rejection) => {
@@ -1794,12 +1811,7 @@ mod tests {
 
     #[test]
     fn propagates_orientation_across_manifold_edges() {
-        let mut mesh = tetrahedron(vec![
-            [0, 2, 1],
-            [0, 1, 3],
-            [0, 3, 2],
-            [1, 3, 2],
-        ]);
+        let mut mesh = tetrahedron(vec![[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 3, 2]]);
         assert_eq!(inspect(&mut mesh).defects.orientation_edges, 3);
         let (mut result, stats) = cleanup_with_stats(mesh);
         assert_eq!(result.faces().len(), 4);

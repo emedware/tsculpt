@@ -202,6 +202,14 @@ for (const relFile of scanFiles) {
 					// Keep the raw target so the existence check still reports it.
 				}
 				const resolved = resolve(dirname(file), decoded)
+				// Bundled skills link to the API reference generated at
+				// install/package time, not a file tracked in this repository.
+				if (
+					/^skills\/tsculpt-[\w-]+\/api-reference\.md$/.test(
+						relative(rootDir, resolved).split(/[\\/]/).join('/')
+					)
+				)
+					continue
 				if (!existsSync(resolved))
 					fail(
 						`broken relative link ${m[1].trim()} in ${relFile}:${lineIndex + 1} resolves to ${relative(rootDir, resolved).split(/[\\/]/).join('/')}`

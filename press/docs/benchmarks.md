@@ -291,13 +291,13 @@ processes, 3 fresh headless Chromium runs against the Vite dev server):
 | Cold CLI (`tsculpt compile ... -f stl`) | 6 m 41 s timeout | 1.41 s median |
 | Preview with analysis (`/module/lego`) | — | 1.24 s median |
 
-The six-step graph makes six packed calls (272 KB packed input, 435 KB output
+The six-step graph makes six packed calls (129 KB packed input, 131 KB output
 across the graph), peaking at 31,527 raw triangles in the final union before
 Rust simplification. `analyzeGeometry` validation of the 2,836-triangle result
 takes 16.8 ms. The brick stays watertight, manifold, printable and matches the
 analytic volume to 5.2e-7 relative; budgets are cold CLI ≤ 2 s and preview
 with analysis ≤ 5 s. Full per-step counts, byte, invocation, memory and
-strategy tables are in the change's `stage-profile.md`.
+strategy tables are in the change's `stage-profile.md`. The transfer totals here include subsequent vertex compaction.
 
 ## Parity protocol
 

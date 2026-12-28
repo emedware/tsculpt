@@ -11,7 +11,7 @@ import {
 	pointedCoatRackHub,
 	referenceCoatRackHub,
 } from './coat-rack-reference'
-import { bounds, signedVolume } from './helpers'
+import { bounds, distanceToSurface, signedVolume } from './helpers'
 
 function expectClosedOriented(mesh: AMesh) {
 	const directed = new Map<string, number>()
@@ -74,15 +74,12 @@ describe('accelerated planar box subtraction on the pointed hub', () => {
 		expectClosedOriented(accelerated)
 		expect(solePlaneDeviation(accelerated, flatZ)).toBeLessThan(1e-6)
 
-		// Socket geometry: every blind stop is present as a vertex.
+		// Socket geometry: every blind stop lies on the floor surface.
 		for (const stop of coatRackBlindStops()) {
-			const found = accelerated.vectors.some(
-				(p: any) =>
-					Math.abs(p.x - stop.x) < 1e-4 &&
-					Math.abs(p.y - stop.y) < 1e-4 &&
-					Math.abs(p.z - stop.z) < 1e-4
-			)
-			expect(found, `blind stop ${JSON.stringify(stop)}`).toBe(true)
+			expect(
+				distanceToSurface(accelerated, stop),
+				`blind stop ${JSON.stringify(stop)}`
+			).toBeLessThan(0.02)
 		}
 	}, 120_000)
 

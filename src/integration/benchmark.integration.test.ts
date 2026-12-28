@@ -31,6 +31,7 @@ import {
 	generalSubtractStats,
 	referenceCoatRackHub,
 } from './coat-rack-reference'
+import { distanceToSurface } from './helpers'
 import {
 	standardBrickFixture,
 	standardBrickParameters,
@@ -249,10 +250,10 @@ async function runHubSequence(
 		const flatZ = coatRackFlatZ(params)
 		const b = meshBounds(mesh)
 		expect(b.minZ, `${where} sole minZ`).toBeCloseTo(-flatZ, 2)
-		// Blind sockets: every socket stop centre is a mesh vertex.
+		// Blind sockets: every socket stop centre lies on the floor surface.
 		for (const stop of coatRackBlindStops(params)) {
 			expect(
-				minVertexDistance(mesh, stop),
+				distanceToSurface(mesh, stop),
 				`${where} blind stop ${JSON.stringify(stop)}`
 			).toBeLessThan(0.02)
 		}
