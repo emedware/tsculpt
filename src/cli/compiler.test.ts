@@ -273,6 +273,45 @@ describe('compileMesh temporary module handling', () => {
 		expect(signedVolume(tris)).toBeCloseTo(24, 3)
 	})
 
+	it('reconstructs nested arguments from a flat Rod diameter label (shared-label buckets)', async () => {
+		const dir = await scratch()
+		const file = join(dir, 'nested.sculpt.ts')
+		await writeFile(
+			file,
+			`import { box, v3 } from 'tsculpt'\n` +
+				`export default ({ Pin: { 'Rod diameter': d = 18 as import('tsculpt').Decimal<10, 30> } = {} } = {}) => box({ radius: v3(d / 2, d / 2, 1) })\n` +
+				`export function other({ Socket: { 'Rod diameter': e = 18 as import('tsculpt').Decimal<10, 30> } = {} } = {}) { return box({ radius: e }) }\n`
+		)
+		const output = join(dir, 'out.stl')
+		await compileMesh(file, { format: 'stl', output, params: { 'Rod diameter': 19 } })
+		// Default export selected: pin radius is 19/2 = 9.5, so extent is 19.
+		expect(stlExtent(await readFile(output))).toBeCloseTo(19, 3)
+	})
+
+	it('stops managed evaluation on conflicting shared declarations, naming both paths', async () => {
+		const dir = await scratch()
+		const file = join(dir, 'conflict.sculpt.ts')
+		await writeFile(
+			file,
+			`import { box } from 'tsculpt'\n` +
+				// Top-level side effect proves whether the module was imported at all.
+				'(globalThis.__bucketConflictEval = true)\n' +
+				`export default ({ 'Socket depth': a = 25 as import('tsculpt').Decimal<20, 30> } = {}) => box({ radius: a })\n` +
+				`export function foot({ 'Socket depth': b = 25 as import('tsculpt').Decimal<15, 30> } = {}) { return box({ radius: b }) }\n`
+		)
+		;(globalThis as { __bucketConflictEval?: boolean }).__bucketConflictEval = undefined
+		const output = join(dir, 'out.stl')
+		await expect(compileMesh(file, { format: 'stl', output })).rejects.toThrow(
+			/default > Socket depth/
+		)
+		await expect(compileMesh(file, { format: 'stl', output })).rejects.toThrow(
+			/foot > Socket depth/
+		)
+		// Conflict is detected before the sculpt module is ever imported.
+		expect((globalThis as { __bucketConflictEval?: boolean }).__bucketConflictEval).toBeUndefined()
+		expect((await readdir(dir)).filter((name) => name.endsWith('.mjs'))).toEqual([])
+	})
+
 	it('cleans up its own temp file when evaluation throws', async () => {
 		const dir = await scratch()
 		const file = join(dir, 'model.sculpt.ts')

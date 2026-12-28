@@ -105,14 +105,14 @@ const variants = [
 	[
 		'fillet-chamfer',
 		'selected',
-		{ 'Rim radius': 0, 'Arc segments': 1 },
-		{ 'Rim radius': 3, 'Arc segments': 8 },
+		{ 'Rim radius': 0, 'Rim arc segments': 1 },
+		{ 'Rim radius': 3, 'Rim arc segments': 8 },
 	],
 	[
 		'fillet-chamfer',
 		'recessed',
-		{ 'Edge radius': 0, 'Arc segments': 1 },
-		{ 'Edge radius': 0.5, 'Arc segments': 3 },
+		{ 'Edge radius': 0, 'Recess arc segments': 1 },
+		{ 'Edge radius': 0.5, 'Recess arc segments': 3 },
 	],
 	['shell', 'default', { Wall: 1 }, { Wall: 4 }],
 	['shell', 'complete', { Wall: 1 }, { Wall: 4 }],
@@ -131,8 +131,8 @@ const variants = [
 	[
 		'loft',
 		'squareToCircle',
-		{ 'Circle diameter': 4, 'Tilt (degrees)': -15, 'Seam twist (degrees)': 0 },
-		{ 'Circle diameter': 12, 'Tilt (degrees)': 15, 'Seam twist (degrees)': 45 },
+		{ 'Circle diameter': 4, 'Circle tilt (degrees)': -15, 'Seam twist (degrees)': 0 },
+		{ 'Circle diameter': 12, 'Circle tilt (degrees)': 15, 'Seam twist (degrees)': 45 },
 	],
 	[
 		'loft',

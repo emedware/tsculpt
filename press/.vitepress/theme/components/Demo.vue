@@ -141,7 +141,7 @@ async function run() {
 		const fn = exports.default
 		if (typeof fn !== 'function') throw new Error(`Demo "${props.name}" has no default export`)
 		const mesh = await boot.withGlobalsRoot(
-			async () => boot.resolveComputable(await fn({ ...params })),
+			async () => boot.resolveComputable(await fn(fn.paramBindings?.length ? boot.reconstructParameterArguments(fn.paramBindings, params) : { ...params })),
 			{ ...boot.defaultGlobals }
 		)
 		if (seq !== runSeq) return // a newer run superseded this one

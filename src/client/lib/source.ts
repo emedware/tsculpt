@@ -26,7 +26,13 @@ import { WorkerManager } from './worker-manager'
 export type SourceFiles = {
 	modules(): Promise<string[]>
 	entries(module: string): Promise<Record<string, ParametersConfig>>
-	render(module: string, entry: string, parameters: GenerationParameters): Promise<MeshPack>
+	/** Omit model for legacy flat parameters. An empty model supplies no overrides. */
+	render(
+		module: string,
+		entry: string,
+		parameters: GenerationParameters,
+		model?: Record<string, unknown>
+	): Promise<MeshPack>
 	analyzePack(pack: MeshPack): Promise<GeometryStats>
 }
 export type ModulesChangedEvent = {

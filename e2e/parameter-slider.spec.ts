@@ -310,3 +310,25 @@ for (const [label, first, second] of [
 		await expect(input).toHaveValue('')
 	})
 }
+
+test('a shared diameter follows export switches and stays local to its sculpt file', async ({
+	page,
+}) => {
+	await page.goto('/module/parameters/shared-parameters#pin')
+	const diameter = parameterControl(page, 'Rod diameter').getByRole('spinbutton')
+	await expect(diameter).toHaveValue('18')
+	await diameter.fill('19')
+	await diameter.press('Tab')
+	await page.evaluate(() => {
+		location.hash = 'socket'
+	})
+	await expect(parameterControl(page, 'Show pin')).toBeVisible()
+	await expect(diameter).toHaveValue('19')
+	await page.evaluate(() => {
+		location.hash = 'pin'
+	})
+	await expect(parameterControl(page, 'Pin length')).toBeVisible()
+	await expect(diameter).toHaveValue('19')
+	await page.goto('/module/coat-rack')
+	await expect(diameter).toHaveValue('18')
+})

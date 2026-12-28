@@ -14,6 +14,8 @@ import { algorithmModules } from '../algorithms/registry'
 import { type MeshType, type Vector3 } from '../core'
 import { registerRuntimeAlgorithms } from '../core/ts/algorithmOrder'
 import { resolveComputable } from '../core/ts/async'
+import { formatParameterConflicts, reconstructParameterArguments } from '../core/types/parameters'
+import { extractParameterMetadata } from '../vite/paramMetadata'
 
 // Use createRequire with __filename (will be transpiled correctly)
 const require = createRequire(__filename)
@@ -69,6 +71,13 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 	registerRuntimeAlgorithms(algorithmModules)
 	const resolvedPath = resolve(process.cwd(), filePath)
 	const fileContent = await readFile(resolvedPath, 'utf-8')
+
+	// Shared labels: extract the recursive binding tree (same code as the Vite
+	// plugin) and stop on conflicting declarations — naming both paths —
+	// before any transpilation, temp-module write, or import/evaluation of
+	// the sculpt file.
+	const extracted = extractParameterMetadata(fileContent)
+	if (extracted.conflicts.length > 0) throw new Error(formatParameterConflicts(extracted.conflicts))
 
 	// Create a temporary module to evaluate the sculpt file. It must sit
 	// beside the source so relative imports in the sculpt resolve exactly as
@@ -141,10 +150,22 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 			throw new Error(`Export "${options.exportName || 'default'}" is not a function`)
 		}
 
+		// The selected export receives only its own declared arguments,
+		// reconstructed from the flat label map (conflicts already reported
+		// above, before this module was imported).
+		const exportKey =
+			options.exportName ??
+			(typeof module.default === 'function'
+				? 'default'
+				: Object.keys(module).find((key) => module[key] === sceneFn))
+		const bindings = exportKey ? extracted.bindings[exportKey] : undefined
+
 		// Call the scene function with parameters
 		const params = options.params || {}
 		const mesh = await resolveComputable(
-			await (sceneFn as (params: Record<string, unknown>) => unknown)(params)
+			await (sceneFn as (params: Record<string, unknown>) => unknown)(
+				bindings && bindings.length > 0 ? reconstructParameterArguments(bindings, params) : params
+			)
 		)
 
 		if (!isMeshLike(mesh)) {

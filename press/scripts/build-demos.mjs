@@ -34,6 +34,7 @@ import { registerRuntimeAlgorithms } from ${JSON.stringify(relImport(join(rootDi
 ;(globalThis as any).__TSCULPT_CLIPPER_WASM__ = '__ASSET_DIR__/clipper2z.wasm'
 registerRuntimeAlgorithms(algorithmModules)
 export { defaultGlobals, withGlobals, withGlobalsRoot } from ${JSON.stringify(relImport(join(rootDir, 'src/core/globals.ts')))}
+export { reconstructParameterArguments } from ${JSON.stringify(relImport(join(rootDir, 'src/core/types/parameters.ts')))}
 export { resolveComputable } from ${JSON.stringify(relImport(join(rootDir, 'src/core/ts/async.ts')))}
 export { parameterizedExports } from ${JSON.stringify(relImport(join(rootDir, 'src/meta.ts')))}
 `

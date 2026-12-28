@@ -13,6 +13,7 @@
 		"src/**/*.d.ts",
 		"example/*.sculpt.ts",
 		"example/features/*.sculpt.ts",
+		"example/parameters/*.sculpt.ts",
 		"example/*.d.ts",
 		"example/features/*.d.mts"
 	],

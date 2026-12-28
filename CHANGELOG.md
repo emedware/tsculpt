@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Shared parameter labels now use one value per sculpt file across exports and nested groups. Managed evaluation stops when declarations of the same label disagree. Use matching declarations for a shared control or rename independent controls and update any saved overrides.
+
 ## 0.1.1
 
 - Expanded modeling with Bézier and spline curves, text contours, planar faces with holes, local coordinate frames, mirroring, and array patterns.

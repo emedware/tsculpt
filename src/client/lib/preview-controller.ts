@@ -1,3 +1,4 @@
+import { isRawDefault } from '@tsculpt'
 import type { GenerationParameters, GeometryStats, ParametersConfig, Printability } from '@tsculpt'
 import { type Ref, watch } from 'vue'
 
@@ -12,11 +13,16 @@ function paramEquals(a: unknown, b: unknown): boolean {
 	return Object.is(a, b)
 }
 
+// Model values have their own keys while controls share a single form.
+export const modelParameterPrefix = 'model:'
+
 /** Defaults declared by an entry config, cloned so callers cannot mutate config arrays. */
 export function configDefaults(config: ParametersConfig | null | undefined): GenerationParameters {
 	const defaults: GenerationParameters = {} as GenerationParameters
 	for (const [name, entry] of Object.entries(config ?? {})) {
-		if (entry && typeof entry === 'object' && 'default' in entry) {
+		// Unresolved {raw} defaults are skipped: seeding the store with the
+		// sentinel would corrupt reconstruction and the control itself.
+		if (entry && typeof entry === 'object' && 'default' in entry && !isRawDefault(entry.default)) {
 			defaults[name] = cloneParamValue(entry.default)
 		}
 	}
@@ -26,7 +32,7 @@ export function configDefaults(config: ParametersConfig | null | undefined): Gen
 /**
  * Resolve the parameters for dispatch in one step: globals, then entry
  * config defaults, then saved/user overrides. Resolving before dispatch is
- * what prevents a second render when Parameters.vue fills in defaults.
+ * what allows the viewer to submit once with the complete defaults.
  */
 export function mergePreviewParameters(
 	globals: GenerationParameters,
@@ -35,7 +41,14 @@ export function mergePreviewParameters(
 ): GenerationParameters {
 	const merged: GenerationParameters = { ...globals, ...configDefaults(config) }
 	for (const [name, value] of Object.entries(overrides ?? {})) {
-		if (value !== undefined) merged[name] = cloneParamValue(value)
+		if (
+			value !== undefined &&
+			!isRawDefault(value) &&
+			(Object.prototype.hasOwnProperty.call(globals, name) ||
+				Object.prototype.hasOwnProperty.call(config ?? {}, name))
+		) {
+			merged[name] = cloneParamValue(value)
+		}
 	}
 	return merged
 }
@@ -465,17 +478,27 @@ export interface PreviewDispatchWiring {
  * watch. Extracted so mount/initial-render counts are testable without a DOM.
  */
 export function wirePreviewDispatch(wiring: PreviewDispatchWiring): void {
+	const overridesByModule = new Map<string, Partial<GenerationParameters>>()
 	let snapshot = { module: wiring.entrySource()[0], entry: wiring.entrySource()[1] }
 	watch(
 		wiring.parameters,
 		(value) => {
-			wiring.userOverrides.value = overridesFromParameters(value, wiring.globals, wiring.config())
+			const overrides = { ...wiring.userOverrides.value }
+			for (const key of [...Object.keys(wiring.globals), ...Object.keys(wiring.config() ?? {})]) {
+				delete overrides[key]
+			}
+			Object.assign(overrides, overridesFromParameters(value, wiring.globals, wiring.config()))
+			wiring.userOverrides.value = overrides
 			wiring.submit()
 		},
 		{ immediate: true }
 	)
 	watch(wiring.entrySource, ([module, entry]) => {
 		if (module !== snapshot.module || entry !== snapshot.entry) wiring.onEntryChanged?.()
+		if (module !== snapshot.module) {
+			overridesByModule.set(snapshot.module, wiring.userOverrides.value)
+			wiring.userOverrides.value = overridesByModule.get(module) ?? {}
+		}
 		snapshot = { module, entry }
 		wiring.invalidate()
 		wiring.parameters.value = mergePreviewParameters(

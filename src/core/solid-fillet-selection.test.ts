@@ -4,14 +4,14 @@ import { isComputed } from './computed/base'
 import { box, cylinder, prism } from './geometries'
 import { box as computedBox } from './public'
 import {
+	type SolidEdgeInfo,
 	chamferMesh,
 	filletMesh,
 	selectSolidEdges,
-	type SolidEdgeInfo,
 } from './solid-fillet-chamfer'
 import { v3 } from './types/builders'
 import { Vector3 } from './types/bunches'
-import { MeshBase, type Mesh } from './types/mesh'
+import { type Mesh, MeshBase } from './types/mesh'
 
 function extrudeProfile(points: [number, number][], height: number) {
 	const bottom = points.map(([x, y]) => v3(x, y, 0))
@@ -58,8 +58,7 @@ const upperRimEdges = (mesh: MeshBase, edges: SolidEdgeInfo[]) => {
 	const topZ = Math.max(...mesh.vectors.map((v) => v[2]))
 	return edges.filter(
 		(e) =>
-			Math.abs(mesh.vectors[e.a][2] - topZ) < 1e-6 &&
-			Math.abs(mesh.vectors[e.b][2] - topZ) < 1e-6
+			Math.abs(mesh.vectors[e.a][2] - topZ) < 1e-6 && Math.abs(mesh.vectors[e.b][2] - topZ) < 1e-6
 	)
 }
 
@@ -199,7 +198,14 @@ describe('invalid selection and atomic failure', () => {
 		const src = box({ radius: 5 })
 		const before = JSON.stringify([src.vectors.map((v) => [...v]), src.faces])
 		expect(() => src.chamfer(1, { edges: [[0, 99]] })).toThrow(/unknown edge/)
-		expect(() => src.fillet(1, { edges: [[0, 1], [0, 99]] })).toThrow(/unknown edge/)
+		expect(() =>
+			src.fillet(1, {
+				edges: [
+					[0, 1],
+					[0, 99],
+				],
+			})
+		).toThrow(/unknown edge/)
 		expect(JSON.stringify([src.vectors.map((v) => [...v]), src.faces])).toBe(before)
 	})
 
@@ -471,7 +477,9 @@ describe('room clamping in the general path', () => {
 		expect(atHuge.analyze().printability).toBe('printable')
 		expect(atHuge.analyze().volume).toBeCloseTo(at5.analyze().volume, 3)
 		expect(at5.analyze().volume).toBeLessThan(tri.analyze().volume)
-		expect(at5.analyze().volume).toBeLessThan(tri.chamfer(0.5, { edges: [edge.endpoints] }).analyze().volume)
+		expect(at5.analyze().volume).toBeLessThan(
+			tri.chamfer(0.5, { edges: [edge.endpoints] }).analyze().volume
+		)
 	})
 
 	it('huge explicit fillet on a cube edge clamps instead of throwing', () => {

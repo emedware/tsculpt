@@ -62,6 +62,19 @@ describe('mergePreviewParameters (single initial render gate)', () => {
 		expect(configDefaults(config).Tags).toEqual(['a'])
 	})
 
+	it('skips unresolved {raw} defaults and overrides instead of seeding the sentinel', () => {
+		const rawConfig = {
+			Width: { default: 10, type: 'Decimal', args: [] },
+			Center: { default: { raw: 'v3(0, 0, 0)' }, type: 'Decimal', args: [] },
+		}
+		expect(configDefaults(rawConfig)).toEqual({ Width: 10 })
+		const merged = mergePreviewParameters(globals, rawConfig, {
+			Center: { raw: 'v3(0, 0, 0)' },
+		} as never)
+		expect(merged).not.toHaveProperty('Center')
+		expect(merged.Width).toBe(10)
+	})
+
 	it('overridesFromParameters keeps user values, drops values back at default', () => {
 		const params = mergePreviewParameters(globals, config, { Width: 26 })
 		expect(overridesFromParameters(params, globals, config)).toEqual({ Width: 26 })

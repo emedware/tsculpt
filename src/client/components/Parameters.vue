@@ -19,7 +19,7 @@
 					<Parameter
 						v-for="({ config, name }) in group.params"
 						:key="name"
-						:name="name"
+						:name="section.id === 'parameters' ? name.slice(modelParameterPrefix.length) : name"
 						:config="config"
 						:is-global="section.id === 'globals'"
 						:model-value="parameters[name] ?? config.default"
@@ -68,8 +68,10 @@
 
 <script setup lang="ts">
 import { canonicalStatusCounts } from '@client/lib/pack'
+import { modelParameterPrefix } from '@client/lib/preview-controller'
 import { localStored } from '@client/lib/stores'
 import { deepEqual } from '@client/lib/utils'
+import { isRawDefault } from '@tsculpt'
 import { repairReportText } from '@tsculpt'
 import type {
 	AMesh,
@@ -239,13 +241,12 @@ const sections = computed(() => {
 	const model = props.parametersConfig
 	if (!model) return []
 
-	// Model declarations take precedence over globals with the same name.
-	const globals = Object.fromEntries(
-		Object.entries(globalsConfig).filter(([name]) => !(name in model))
+	const visibleModel = Object.fromEntries(
+		Object.entries(model).filter(([, config]) => !isRawDefault(config.default))
 	)
 	return [
-		{ id: 'parameters', label: 'Model parameters', config: model },
-		{ id: 'globals', label: 'Global parameters', config: globals },
+		{ id: 'parameters', label: 'Model parameters', config: visibleModel },
+		{ id: 'globals', label: 'Global parameters', config: globalsConfig },
 	]
 		.map((section) => ({ ...section, groups: groupParams(section.config) }))
 		.filter((section) => section.groups.length > 0)
@@ -257,28 +258,6 @@ const updateParameter = (name: string, value: any) => {
 			...props.parameters,
 			[name]: value,
 		})
-}
-
-// Initialize undefined parameters with their defaults
-const ensureDefaults = () => {
-	const updates: Record<string, any> = {}
-	let hasUpdates = false
-
-	if (props.parametersConfig) {
-		for (const [name, config] of Object.entries(props.parametersConfig)) {
-			if (props.parameters[name] === undefined) {
-				updates[name] = Array.isArray(config.default) ? [...config.default] : config.default
-				hasUpdates = true
-			}
-		}
-	}
-
-	if (hasUpdates) {
-		emit('update:parameters', {
-			...props.parameters,
-			...updates,
-		})
-	}
 }
 
 function resetSection(config: ParametersConfig) {
@@ -295,9 +274,6 @@ function hasChanges(config: ParametersConfig) {
 		return current !== undefined && !deepEqual(current, param.default)
 	})
 }
-
-// Initialize defaults on mount
-ensureDefaults()
 </script>
 <style lang="sass">
 .right-button

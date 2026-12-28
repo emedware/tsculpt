@@ -138,9 +138,7 @@ describe('qualification', () => {
 	it('accepts curved tessellations by selecting only feature edges (rims), sphere unchanged', () => {
 		// Many-segment cylinder: side seams are below the 30° turn threshold
 		// and stay sharp; only the two rims are treated.
-		expect(cylinder({ radius: 2, height: 4 }).chamfer(0.5).analyze().printability).toBe(
-			'printable'
-		)
+		expect(cylinder({ radius: 2, height: 4 }).chamfer(0.5).analyze().printability).toBe('printable')
 		expect(cylinder({ radius: 2, height: 4 }).fillet(0.5, 2).analyze().printability).toBe(
 			'printable'
 		)
@@ -196,16 +194,12 @@ describe('qualification', () => {
 		}
 		// 13-sided prism => 27.7° side turns are below the feature
 		// threshold: only the cap rims are treated and the result is printable.
-		expect(prism({ sides: 13, radius: 1 }).chamfer(0.05).analyze().printability).toBe(
+		expect(prism({ sides: 13, radius: 1 }).chamfer(0.05).analyze().printability).toBe('printable')
+		expect(prism({ sides: 13, radius: 2, height: 4 }).fillet(0.05, 2).analyze().printability).toBe(
 			'printable'
 		)
-		expect(
-			prism({ sides: 13, radius: 2, height: 4 }).fillet(0.05, 2).analyze().printability
-		).toBe('printable')
 		// Many-segment cylinder => rim-only treatment succeeds.
-		expect(cylinder({ radius: 2, height: 4 }).chamfer(0.5).analyze().printability).toBe(
-			'printable'
-		)
+		expect(cylinder({ radius: 2, height: 4 }).chamfer(0.5).analyze().printability).toBe('printable')
 	})
 })
 

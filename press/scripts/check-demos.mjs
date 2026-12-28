@@ -66,6 +66,7 @@ import { registerRuntimeAlgorithms } from ${JSON.stringify(join(rootDir, 'src/co
 import { defaultGlobals, withGlobals } from ${JSON.stringify(join(rootDir, 'src/core/globals.ts'))}
 import { resolveComputable } from ${JSON.stringify(join(rootDir, 'src/core/ts/async.ts'))}
 import { parameterizedExports } from ${JSON.stringify(join(rootDir, 'src/meta.ts'))}
+import { reconstructParameterArguments } from ${JSON.stringify(join(rootDir, 'src/core/types/parameters.ts'))}
 import * as demoRaw from './${name}.sculpt.mjs'
 registerRuntimeAlgorithms(algorithmModules)
 const demo = parameterizedExports(demoRaw)
@@ -74,7 +75,7 @@ if (typeof fn !== 'function') throw new Error('demo has no default export functi
 const cases = JSON.parse(readFileSync(new URL('./cases.json', import.meta.url), 'utf8'))
 for (const c of cases) {
 	try {
-		const mesh = await withGlobals(async () => resolveComputable(await fn(c.params)), { ...defaultGlobals })
+		const mesh = await withGlobals(async () => resolveComputable(await fn(fn.paramBindings?.length ? reconstructParameterArguments(fn.paramBindings, c.params) : c.params)), { ...defaultGlobals })
 		const faces = mesh?.faces?.length ?? 0
 		if (!mesh || !faces) throw new Error('demo produced no faces')
 		const { isWatertight, signedVolume } = mesh.analyze()

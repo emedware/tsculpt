@@ -48,6 +48,18 @@ export default function block({
 
 Open the block in `npx tsculpt dev`, drag **Block radius**, and watch the numeric field follow the slider before the mesh recomputes on release.
 
+## Shared labels across exports
+
+Within one sculpt file, the exact label is the identity of a model value — not its group, export, or local binding name. Declare `'Rod diameter'` on several exports (flat, under `// @group`, or inside nested destructuring groups) and one edit drives all of them; the viewer and CLI reconstruct only each export's declared arguments from that shared label map. Distinct labels stay independent, and a label-only value survives group moves and binding renames.
+
+If two declarations of one label disagree on type, range, choices, unit, or default, evaluation stops and reports both declaration paths — neither wins by order. Declare a unit with a leading `// @unit mm` comment on the parameter; differing units conflict like differing ranges. Declare editable controls with a type assertion such as `as Decimal<10, 30>`, `as boolean`, or a union of string choices. Plain defaults remain ordinary function defaults. Metadata can resolve literal values, simple arithmetic, and supported expressions in top-level `const` declarations. Mutable variables and function calls remain runtime defaults. A single unresolved control is hidden in the viewer, and repeated declarations with unresolved metadata report both paths. The [dev viewer example](../../example/parameters/shared-parameters.sculpt.ts) lets you switch between the `pin` and `socket` exports. The embedded Press demo shows both parts together. The coat-rack (`example/coat-rack.sculpt.ts`) declares it on `hangerHub`, `foot`, `centerHooks`, and `sideHooks` at the Ø18 reference, while `Show rods` remains exclusive to the hub.
+
+Move **Rod diameter** in the demo to resize both parts together. When using the CLI, pass the exact label at the top level, for example `--params '{"Rod diameter":19}'`.
+
+<<< @/demos/shared-parameters.sculpt.ts
+
+<Demo name="shared-parameters" />
+
 ## See also
 
 - [Getting started](./quickstart.md)

@@ -102,7 +102,7 @@ const updateVectorComponent = (index: number, val: number) => {
 // Clone the default value to avoid mutations
 const defaultValue = computed(() => {
 	// For global parameters, use defaultGlobals
-	if (props.name in defaultGlobals) {
+	if (props.isGlobal && props.name in defaultGlobals) {
 		return defaultGlobals[props.name as keyof typeof defaultGlobals]
 	}
 	// For other parameters, use config default
@@ -113,7 +113,7 @@ const defaultValue = computed(() => {
 })
 
 const isDefault = computed(() => {
-	if (props.name in defaultGlobals) {
+	if (props.isGlobal && props.name in defaultGlobals) {
 		return props.modelValue === defaultGlobals[props.name as keyof typeof defaultGlobals]
 	}
 	if (Array.isArray(props.modelValue)) {
@@ -134,6 +134,7 @@ const resetToDefault = () => {
 	<div class="parameter">
 		<div class="parameter-header">
 			<label>{{ limit?.label ?? name }}</label>
+			<span v-if="config.unit">{{ config.unit }}</span>
 			<Button
 				icon="pi pi-refresh"
 				class="p-button-text p-button-sm"

@@ -10,6 +10,7 @@ import {
 	DelayedIndicator,
 	PreviewSession,
 	mergePreviewParameters,
+	modelParameterPrefix,
 	printabilityWarning,
 	wirePreviewDispatch,
 } from '@client/lib/preview-controller'
@@ -23,7 +24,7 @@ import type {
 	RepairReport,
 } from '@tsculpt'
 import { defaultGlobals } from '@tsculpt/globals'
-import { nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { getHandler } from '../../io/index'
 import { analyzePackRemote, render } from '../lib/source'
 
@@ -43,11 +44,18 @@ const displaySettings = localStored('viewer-display', {
 	showParameters: true,
 })
 
-// Resolved before first dispatch: globals + entry defaults (+ saved overrides
-// across entry switches), so startup renders exactly once instead of once
-// with bare globals and again when Parameters.vue fills in defaults.
+// Keep model labels distinct from generation keys in the shared form.
+const modelConfig = computed<ParametersConfig>(() =>
+	Object.fromEntries(
+		Object.entries(props.parametersConfig).map(([label, config]) => [
+			modelParameterPrefix + label,
+			config,
+		])
+	)
+)
+// Resolve complete defaults before dispatching the first preview.
 const parameters = ref<GenerationParameters>(
-	mergePreviewParameters(defaultGlobals, props.parametersConfig)
+	mergePreviewParameters(defaultGlobals, modelConfig.value)
 )
 const userOverrides = ref<Partial<GenerationParameters>>({})
 //watch(() => [props.module, props.entry], ()=> setTimeout(goHome), { immediate: true })
@@ -125,7 +133,19 @@ interface RenderSnapshot {
 // on a separate worker (see source.ts), one latest pending analysis. The
 // session drops late stats/results; this component only mirrors refs.
 const session = new PreviewSession<RenderSnapshot, MeshPack, GeometryStats, AMesh>(
-	(snapshot) => render(snapshot.module, snapshot.entry, snapshot.parameters),
+	(snapshot) => {
+		const generation = { ...snapshot.parameters }
+		const model = Object.fromEntries(
+			Object.keys(generation)
+				.filter((key) => key.startsWith(modelParameterPrefix))
+				.map((key) => {
+					const value = generation[key]
+					delete generation[key]
+					return [key.slice(modelParameterPrefix.length), value]
+				})
+		)
+		return render(snapshot.module, snapshot.entry, generation, model)
+	},
 	(pack) => analyzePackRemote(pack),
 	{
 		onBusyChange: (busy) => (busy ? cog.begin() : cog.end()),
@@ -193,7 +213,7 @@ function submitPreview() {
 wirePreviewDispatch({
 	parameters,
 	globals: defaultGlobals,
-	config: () => props.parametersConfig,
+	config: () => modelConfig.value,
 	entrySource: () => [props.module, props.entry, props.parametersConfig] as const,
 	userOverrides,
 	submit: submitPreview,
@@ -412,7 +432,7 @@ if (extraMenuItems) {
 							: undefined
 					"
 					v-model:parameters="parameters"
-					:parameters-config="parametersConfig"
+					:parameters-config="modelConfig"
 					:is-repaired="repairedMesh !== null"
 					:repair-report="repairReport"
 					@repair="handleRepair"

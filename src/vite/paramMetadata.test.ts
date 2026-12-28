@@ -1,0 +1,231 @@
+import { readFileSync } from 'node:fs'
+import { describe, expect, it } from 'vitest'
+import { parameterizedExports } from '../meta'
+import paramMetadataInjector, { extractParameterMetadata } from './paramMetadata'
+
+const sharedSource = `
+import { type Decimal } from 'tsculpt'
+export default function hangerHub({
+	Dimensions: {
+		'Rod diameter': diameter = 18 as Decimal<10, 30>,
+		'Socket depth': depth = 25 as Decimal<20, 30>,
+	} = {},
+	Assembly: { 'Show rods': showRods = false as boolean } = {},
+} = {}) {}
+export function foot({
+	Socket: {
+		'Rod diameter': rodDiameter = 18 as Decimal<10, 30>,
+		'Socket depth': socketDepth = 25 as Decimal<20, 30>,
+	} = {},
+} = {}) {}
+export function centerHooks({
+	// @group Hooks
+	'Rod diameter': rodDia = 18 as Decimal<10, 30>,
+} = {}) {}
+`
+
+describe('extractParameterMetadata (recursive binding tree)', () => {
+	it('leaves function calls unresolved and diagnoses repeated unverifiable defaults', () => {
+		const source = `
+			export function a({ Width = Math.random() as Decimal<0, 1> } = {}) {}
+			export function b({ Dimensions: { Width = Math.random() as Decimal<0, 1> } = {} } = {}) {}
+		`
+		const { bindings, conflicts } = extractParameterMetadata(source)
+		expect(bindings.a?.[0]?.config.default).toEqual({ raw: 'Math.random()' })
+		expect(conflicts[0]?.declarations.map(({ path }) => path)).toEqual([
+			'a > Width',
+			'b > Dimensions > Width',
+		])
+	})
+
+	it('resolves constant arithmetic and leaves mutable bindings unresolved', () => {
+		const { functions } = extractParameterMetadata(`
+			const width = 5 + 2 * 3
+			let height = 5
+			export function scene({ Width = width as Decimal<1, 20>, Height = height as Decimal<1, 20> } = {}) {}
+		`)
+		expect(functions.scene?.Width?.default).toBe(11)
+		expect(functions.scene?.Height?.default).toEqual({ raw: 'height' })
+	})
+
+	it('indexes nested leaves by exact label with per-export paths, renamed bindings and groups', () => {
+		const { functions, bindings, conflicts } = extractParameterMetadata(sharedSource)
+		expect(conflicts).toEqual([])
+
+		expect(functions.default!['Rod diameter']).toMatchObject({
+			default: 18,
+			type: 'Decimal',
+			args: [10, 30],
+		})
+		expect(functions.default!['Rod diameter']!.group).toBe('Dimensions')
+		expect(functions.foot!['Rod diameter']).toMatchObject({ default: 18, args: [10, 30] })
+		expect(functions.centerHooks!['Rod diameter']).toMatchObject({ default: 18 })
+
+		expect(bindings.default).toContainEqual(
+			expect.objectContaining({
+				label: 'Rod diameter',
+				path: ['Dimensions', 'Rod diameter'],
+				binding: 'diameter',
+			})
+		)
+		expect(bindings.foot).toContainEqual(
+			expect.objectContaining({
+				label: 'Rod diameter',
+				path: ['Socket', 'Rod diameter'],
+				binding: 'rodDiameter',
+			})
+		)
+		// @group presentation still honoured for flat leaves.
+		expect(bindings.centerHooks![0]).toMatchObject({
+			label: 'Rod diameter',
+			path: ['Rod diameter'],
+			config: { group: 'Hooks' },
+		})
+	})
+
+	it('keeps Show rods exclusive to the export that declares it', () => {
+		const { functions } = extractParameterMetadata(sharedSource)
+		expect(functions.default).toHaveProperty('Show rods')
+		expect(functions.foot).not.toHaveProperty('Show rods')
+		expect(functions.centerHooks).not.toHaveProperty('Show rods')
+	})
+
+	it('reports both paths when Socket depth ranges disagree, in either order', () => {
+		const conflicted = sharedSource.replace(
+			"'Socket depth': socketDepth = 25 as Decimal<20, 30>",
+			"'Socket depth': socketDepth = 25 as Decimal<15, 30>"
+		)
+		const footStart = conflicted.indexOf('export function foot')
+		const hooksStart = conflicted.indexOf('export function centerHooks')
+		const hubStart = conflicted.indexOf('export default')
+		const reordered =
+			conflicted.slice(0, hubStart) +
+			conflicted.slice(footStart, hooksStart) +
+			conflicted.slice(hubStart, footStart) +
+			conflicted.slice(hooksStart)
+		for (const source of [conflicted, reordered]) {
+			const { conflicts } = extractParameterMetadata(source)
+			expect(conflicts).toHaveLength(1)
+			expect(conflicts[0]!.label).toBe('Socket depth')
+			expect(conflicts[0]!.declarations.map((d) => d.path)).toEqual(
+				expect.arrayContaining([
+					'default > Dimensions > Socket depth',
+					'foot > Socket > Socket depth',
+				])
+			)
+		}
+	})
+
+	it('rejects the Vite transform with both paths before the module can run', async () => {
+		const conflicted = sharedSource.replace(
+			"'Socket depth': socketDepth = 25 as Decimal<20, 30>",
+			"'Socket depth': socketDepth = 25 as Decimal<15, 30>"
+		)
+		const transform = paramMetadataInjector().transform as (
+			code: string,
+			id: string
+		) => Promise<string>
+		await expect(transform(conflicted, '/test.sculpt.ts')).rejects.toThrow(
+			/default > Dimensions > Socket depth[\s\S]*foot > Socket > Socket depth/
+		)
+	})
+
+	it('coat-rack declares Rod diameter once per export (Ø18 reference) with Show rods hub-only and no conflicts', () => {
+		const source = readFileSync(
+			new URL('../../example/coat-rack.sculpt.ts', import.meta.url),
+			'utf8'
+		)
+		const { functions, conflicts } = extractParameterMetadata(source)
+		expect(conflicts).toEqual([])
+		for (const fn of ['default', 'foot', 'centerHooks', 'sideHooks']) {
+			expect(functions[fn]).toHaveProperty('Rod diameter')
+			expect(functions[fn]!['Rod diameter']).toMatchObject({
+				default: 18,
+				type: 'Decimal',
+				args: [10, 30],
+			})
+		}
+		expect(functions.default).toHaveProperty('Show rods')
+		for (const fn of ['foot', 'centerHooks', 'sideHooks'])
+			expect(functions[fn]).not.toHaveProperty('Show rods')
+	})
+
+	it('leaves uncast defaults unmanaged', () => {
+		const source = `
+import { type Decimal, v3 } from 'tsculpt'
+export default function scene({ radius = 5 as Decimal<1, 100>, center = v3(0, 0, 0), tilt = 3, label = 'x', offset = [1, 2] }) {}
+`
+		const { functions, bindings, conflicts } = extractParameterMetadata(source)
+		expect(conflicts).toEqual([])
+		// Only explicitly declared controls appear in the metadata.
+		expect(Object.keys(functions.default!)).toEqual(['radius'])
+		expect(bindings.default!.map((b) => b.label)).toEqual(['radius'])
+		expect(functions.default!.radius).toMatchObject({ default: 5, type: 'Decimal' })
+	})
+
+	it('threads a container @group through its subtree without leaking to siblings', () => {
+		const source = `
+import { type Decimal } from 'tsculpt'
+export default function scene({
+	'Before': before = 1 as Decimal<0, 5>,
+	// @group Outer
+	Group: {
+		'A': a = 1 as Decimal<0, 5>,
+		// @group Inner
+		'B': b = 2 as Decimal<0, 5>,
+		'C': c = 3 as Decimal<0, 5>,
+	} = {},
+	'After': after = 4 as Decimal<0, 5>,
+} = {}) {}
+`
+		const { functions, bindings } = extractParameterMetadata(source)
+		const groupOf = (label: string) =>
+			bindings.default!.find((b) => b.label === label)?.config.group
+		expect(groupOf('A')).toBe('Outer')
+		expect(groupOf('B')).toBe('Inner')
+		expect(groupOf('C')).toBe('Inner')
+		// No leak past the container, and no structural-path fallback inside it.
+		expect(groupOf('After')).toBeUndefined()
+		expect(groupOf('Before')).toBeUndefined()
+		expect(functions.default!.A!.group).toBe('Outer')
+	})
+
+	it('reads // @unit declarations and conflicts on differing units', () => {
+		const source = `
+import { type Decimal } from 'tsculpt'
+export default function a({
+	// @unit mm
+	'Rod diameter': d = 18 as Decimal<10, 30>,
+} = {}) {}
+export function b({
+	// @unit cm
+	'Rod diameter': d = 18 as Decimal<10, 30>,
+} = {}) {}
+`
+		const { functions, conflicts } = extractParameterMetadata(source)
+		expect(functions.default!['Rod diameter']).toMatchObject({ unit: 'mm' })
+		expect(functions.b!['Rod diameter']).toMatchObject({ unit: 'cm' })
+		expect(conflicts).toHaveLength(1)
+		expect(conflicts[0]!.label).toBe('Rod diameter')
+	})
+
+	it('attaches params and paramBindings to each export when declarations agree', () => {
+		const { functions, bindings } = extractParameterMetadata(
+			sharedSource + '\nexport function __bindings({ Size = 3 as Decimal<1, 5> } = {}) {}'
+		)
+		const fakeModule: Record<string, unknown> = {
+			default: () => {},
+			foot: () => {},
+			__bindings: () => {},
+			__helper: 1,
+			tsculptMetadata: { functions, bindings },
+		}
+		const out = parameterizedExports(fakeModule)
+		expect(out.default.params).toHaveProperty('Rod diameter')
+		expect(out.default.paramBindings).toHaveLength(3)
+		expect(out.foot.params).not.toHaveProperty('Show rods')
+		expect(out.__bindings.params.Size.default).toBe(3)
+		expect(out.__helper).toBe(1)
+		expect(out.tsculptMetadata).toBeUndefined()
+	})
+})

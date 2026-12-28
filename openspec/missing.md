@@ -139,7 +139,7 @@ Readable sculpt code and direct mesh performance are joint acceptance criteria. 
 
 **Planned changes in dependency order**
 
-- [Shared labels and nested function arguments](../openspec/changes/add-parameter-buckets/proposal.md)
+- [Shared labels and nested function arguments](../openspec/changes/archive/2026-12-28-add-parameter-buckets/proposal.md)
 - [Viewer discovery and dependency tracking](../openspec/changes/add-parameter-workspace/proposal.md)
 - [YAML and JSON parameter files](../openspec/changes/add-parameter-files/proposal.md)
 - [Presets, inheritance and batch variants](../openspec/changes/add-configuration-presets/proposal.md)
@@ -180,6 +180,8 @@ export function foot({
 - Declare `Rod diameter` on **hangerHub, foot, centerHooks and sideHooks**. One edit must update the rod preview, matching sockets and hook interfaces in all four exports. Derive radii from that diameter and keep fit allowances separate. Share socket depth and foot angle only among parts using those dimensions.
 - Show a shared value once with its consuming exports, or synchronize references across groups. Keep distinct labels independent even if their defaults match. No YAML references or repeated per-export overrides are required.
 - Proposed conflict rule — if matching labels disagree on type, unit, range, choices or default, report both declaration paths before evaluation. Use distinct labels for unrelated dimensions. Preserve saved values across group moves and variable renames. Support explicit migration aliases for label changes.
+
+Implemented (`add-parameter-buckets`): the extractor walks one recursive binding tree for both the Vite plugin and the CLI, indexes leaves by exact label, and stores each export's argument paths separately. Flat signatures, `// @group`, destructuring aliases, and nested groups coexist; the viewer and CLI reconstruct only the selected export's declared arguments from the shared label map, falling back to concrete declared defaults (unresolved `{raw}` defaults stay with their original function). Conflicting declarations stop managed evaluation and name both paths. The coat-rack declares `Rod diameter` (Ø18 reference) on all four exports and derives rod/bore/rim radii from it, and `example/parameters/shared-parameters.sculpt.ts` demonstrates the same label under different nested groups. Parameter files, presets, and manufacturing buckets remain separate changes below.
 
 ### Discovery and viewer behavior
 

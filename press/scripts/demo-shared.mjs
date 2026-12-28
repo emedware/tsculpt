@@ -28,11 +28,11 @@ export function numericDeclarationProblem(meta) {
 }
 
 export function metadataOf(transformed) {
-	const marker = 'export const tsculptMetadata = '
+	const marker = 'export const tsculptMetadata = JSON.parse('
 	const at = transformed.lastIndexOf(marker)
 	if (at < 0) return {}
-	const json = transformed.slice(at + marker.length).trim().replace(/;?\s*$/, '')
-	return JSON.parse(json)
+	const argument = transformed.slice(at + marker.length).trim().replace(/\);$/, '')
+	return JSON.parse(JSON.parse(argument)).functions
 }
 
 /** Same transpile recipe as src/cli/compiler.ts. */

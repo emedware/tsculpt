@@ -1,4 +1,3 @@
-25. add-parameter-buckets
 26. add-parameter-workspace
 27. add-parameter-files
 28. add-configuration-presets

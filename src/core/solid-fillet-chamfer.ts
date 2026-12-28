@@ -166,8 +166,7 @@ function normalizeSelection(
 ): NormalizedSelection {
 	let o: SolidEdgeSelectionOptions = {}
 	if (Array.isArray(input)) o = { edges: input as readonly SolidEdgeRef[] }
-	else if (typeof input === 'function')
-		o = { predicate: input as SolidEdgeSelectionPredicate }
+	else if (typeof input === 'function') o = { predicate: input as SolidEdgeSelectionPredicate }
 	else if (input && typeof input === 'object') o = input as SolidEdgeSelectionOptions
 	const edges = o.edges ? [...o.edges] : undefined
 	const seeds = o.connectedTo
@@ -648,7 +647,7 @@ class Builder {
 				const out: Numbers3[] = []
 				for (const f of this.faces) {
 					let splitPts: { pts: number[]; ei: number } | undefined
-					outer: for (let ei = 0; ei < 3; ei++) {
+					for (let ei = 0; ei < 3; ei++) {
 						const a = f[ei]
 						const b = f[(ei + 1) % 3]
 						const pa = toV3(this.verts[a])
@@ -668,7 +667,7 @@ class Builder {
 						if (found.length) {
 							found.sort((x, y) => x.t - y.t)
 							splitPts = { pts: found.map((x) => x.c), ei }
-							break outer
+							break
 						}
 					}
 					if (splitPts) {
@@ -1108,10 +1107,7 @@ function buildGeneral(mesh: AMesh): GeneralBuild {
 		}
 	})
 	for (const [k, arr] of edgeDirs) {
-		if (
-			arr.length !== 2 ||
-			!(arr[0].from === arr[1].to && arr[0].to === arr[1].from)
-		)
+		if (arr.length !== 2 || !(arr[0].from === arr[1].to && arr[0].to === arr[1].from))
 			throw new Error(
 				`chamfer/fillet rejected: a closed manifold solid is required (edge ${k} is not shared by exactly two consistently oriented faces)`
 			)
@@ -1194,7 +1190,7 @@ function buildGeneral(mesh: AMesh): GeneralBuild {
 				const pCur = to2(vectors[cur.b])
 				const rev = Math.atan2(-(pCur[1] - pPrev[1]), -(pCur[0] - pPrev[0]))
 				let best = cands[0]
-				let bestDelta = -Infinity
+				let bestDelta = Number.NEGATIVE_INFINITY
 				for (const cand of cands) {
 					const pc = to2(vectors[cand.b])
 					const ang = Math.atan2(pc[1] - pCur[1], pc[0] - pCur[0])
@@ -1260,8 +1256,7 @@ function buildGeneral(mesh: AMesh): GeneralBuild {
 			const mid = scale(add(vectors[a], vectors[b]), 0.5)
 			const inwardDir = norm(cross(facet.normal, norm(loopDir)))
 			const sample = add(mid, scale(inwardDir, len(sub(vectors[b], vectors[a])) * 1e-3))
-			if (dot(facets[otherId].normal, sample) - facets[otherId].offset > planeTol)
-				concave = true
+			if (dot(facets[otherId].normal, sample) - facets[otherId].offset > planeTol) concave = true
 		}
 		const cand: GCandidate = {
 			key: k,
@@ -1306,10 +1301,7 @@ function turnThresholdDegrees(build: GeneralBuild, degrees: number): number {
 	return (Math.acos(c) * 180) / Math.PI
 }
 
-function resolveSelection(
-	build: GeneralBuild,
-	sel: NormalizedSelection
-): Set<string> {
+function resolveSelection(build: GeneralBuild, sel: NormalizedSelection): Set<string> {
 	const selected = new Set<string>()
 	const candOf = (ref: SolidEdgeRef): GCandidate => {
 		const [a, b] = edgeRefPair(ref)
@@ -1408,10 +1400,7 @@ function resolveSelection(
 }
 
 /** Feature edges of a mesh under the given selection (public helper). */
-export function selectSolidEdges(
-	mesh: AMesh,
-	options?: SolidChamferOptions
-): SolidEdgeInfo[] {
+export function selectSolidEdges(mesh: AMesh, options?: SolidChamferOptions): SolidEdgeInfo[] {
 	const build = buildGeneral(mesh)
 	const sel = normalizeSelection(options)
 	const keys = resolveSelection(build, sel)
@@ -1435,10 +1424,7 @@ function solve3(rows: [V3, V3, V3], rhs: [number, number, number]): V3 {
 	const c12 = cross(r1, r2)
 	const det = dot(r1, c23)
 	if (Math.abs(det) < 1e-12) throw new Error('chamfer/fillet: degenerate facet planes at an edge')
-	return scale(
-		add(add(scale(c23, rhs[0]), scale(c31, rhs[1])), scale(c12, rhs[2])),
-		1 / det
-	)
+	return scale(add(add(scale(c23, rhs[0]), scale(c31, rhs[1])), scale(c12, rhs[2])), 1 / det)
 }
 
 function generalOperationOnce(
@@ -1466,10 +1452,7 @@ function generalOperationOnce(
 
 	const to2Of = (fid: number) => {
 		const f = facets[fid]
-		return (p: V3): [number, number] => [
-			dot(sub(p, f.origin), f.u),
-			dot(sub(p, f.origin), f.v),
-		]
+		return (p: V3): [number, number] => [dot(sub(p, f.origin), f.u), dot(sub(p, f.origin), f.v)]
 	}
 
 	// Trim every facet locally: each selected loop segment is replaced by
@@ -1549,8 +1532,7 @@ function generalOperationOnce(
 					if (off?.line) {
 						const vp = to2(pos[vtx])
 						const t =
-							(vp[0] - off.line.p[0]) * off.line.d[0] +
-							(vp[1] - off.line.p[1]) * off.line.d[1]
+							(vp[0] - off.line.p[0]) * off.line.d[0] + (vp[1] - off.line.p[1]) * off.line.d[1]
 						p2 = [off.line.p[0] + off.line.d[0] * t, off.line.p[1] + off.line.d[1] * t]
 					} else p2 = to2(pos[vtx])
 				}
@@ -1587,9 +1569,7 @@ function generalOperationOnce(
 	}
 	for (let fid = 0; fid < facets.length; fid++) {
 		const facet = facets[fid]
-		const areas0 = facet.loops.map((loop) =>
-			polygonArea2(loop.map((vi) => to2Of(fid)(pos[vi])))
-		)
+		const areas0 = facet.loops.map((loop) => polygonArea2(loop.map((vi) => to2Of(fid)(pos[vi]))))
 		const outerIdx = areas0.indexOf(Math.max(...areas0.map(Math.abs), 0))
 		const clipped: ClipPoint[][] = []
 		for (let li = 0; li < facet.loops.length; li++) {
@@ -1651,10 +1631,7 @@ function generalOperationOnce(
 					if (last && len(sub(pt.p3, last.p3)) <= tolP) continue
 					flatLoop.push(pt)
 				}
-			if (
-				flatLoop.length > 1 &&
-				len(sub(flatLoop[0].p3, flatLoop[flatLoop.length - 1].p3)) <= tolP
-			)
+			if (flatLoop.length > 1 && len(sub(flatLoop[0].p3, flatLoop[flatLoop.length - 1].p3)) <= tolP)
 				flatLoop.pop()
 			if (li === outerIdx) {
 				if (
@@ -1723,7 +1700,9 @@ function generalOperationOnce(
 		}
 		const tris = earcut(seqFlat, holes.length ? holes : undefined)
 		if (!tris.length)
-			throw new Error('chamfer/fillet rejected: colliding trims (failed to triangulate a trimmed facet)')
+			throw new Error(
+				'chamfer/fillet rejected: colliding trims (failed to triangulate a trimmed facet)'
+			)
 		const all = seq.flat()
 		for (let t = 0; t + 2 < tris.length; t += 3) {
 			b.tri(all[tris[t]], all[tris[t + 1]], all[tris[t + 2]])
@@ -1787,7 +1766,8 @@ function generalOperationOnce(
 			onLine.sort((x, y) => x.t - y.t)
 			const dedupOn: typeof onLine = []
 			for (const cc of onLine)
-				if (!dedupOn.length || Math.abs(cc.t - dedupOn[dedupOn.length - 1].t) > tolP) dedupOn.push(cc)
+				if (!dedupOn.length || Math.abs(cc.t - dedupOn[dedupOn.length - 1].t) > tolP)
+					dedupOn.push(cc)
 			if (dedupOn.length >= 2 && dedupOn[dedupOn.length - 1].t - dedupOn[0].t > tolP)
 				return [dedupOn[0].idx, dedupOn[dedupOn.length - 1].idx]
 		}
@@ -1841,8 +1821,7 @@ function generalOperationOnce(
 			if (typeof grain !== 'number' || !Number.isFinite(grain) || grain <= 0)
 				throw new Error('fillet: generation.grain must be a positive finite number')
 			let maxArc = 0
-			for (const c of selected)
-				maxArc = Math.max(maxArc, (size * c.turnDegrees * Math.PI) / 180)
+			for (const c of selected) maxArc = Math.max(maxArc, (size * c.turnDegrees * Math.PI) / 180)
 			arcS = Math.max(1, Math.ceil(maxArc / grain))
 		}
 	}
@@ -1871,8 +1850,14 @@ function generalOperationOnce(
 				const row: number[] = []
 				for (let sj = 0; sj <= arcS; sj++) {
 					const tf = sj / arcS
-					if (sj === 0) { row.push(getOrPush(pA)); continue }
-					if (sj === arcS) { row.push(getOrPush(pB)); continue }
+					if (sj === 0) {
+						row.push(getOrPush(pA))
+						continue
+					}
+					if (sj === arcS) {
+						row.push(getOrPush(pB))
+						continue
+					}
 					const mid = scale(add(pA, pB), 0.5)
 					const centre = solve3(
 						[facets[fa].normal, facets[fb].normal, edgeDir],
@@ -1976,8 +1961,7 @@ function generalOperationOnce(
 		// corner-cut point. It still bounds a junction hole; close the
 		// loop along the path (fan wrap-around edge) instead of sorting
 		// those non-planar points angularly.
-		const isSimplePath =
-			degrees.every((d) => d <= 2) && degrees.filter((d) => d === 1).length === 2
+		const isSimplePath = degrees.every((d) => d <= 2) && degrees.filter((d) => d === 1).length === 2
 		// A straight chain of selected sub-segments through a degree-2
 		// vertex where both strips share the same end-arc points: the
 		// strips already meet along the path, so there is no junction
@@ -1998,8 +1982,7 @@ function generalOperationOnce(
 				if (incident.length === 2) {
 					const [e1, e2] = incident
 					const samePair =
-						e1.facets[0] !== e1.facets[1] &&
-						e1.facets.every((f) => e2.facets.includes(f))
+						e1.facets[0] !== e1.facets[1] && e1.facets.every((f) => e2.facets.includes(f))
 					const o1 = e1.a === vIdx ? e1.b : e1.a
 					const o2 = e2.a === vIdx ? e2.b : e2.a
 					const straight =
@@ -2010,8 +1993,7 @@ function generalOperationOnce(
 						!!r1 &&
 						!!r2 &&
 						r1.length === r2.length &&
-						(r1.every((x, i) => x === r2[i]) ||
-							r1.every((x, i) => x === r2[r2.length - 1 - i]))
+						(r1.every((x, i) => x === r2[i]) || r1.every((x, i) => x === r2[r2.length - 1 - i]))
 					straightShared = samePair && straight && rowsEqual
 				}
 			}
@@ -2109,7 +2091,9 @@ function generalOperationOnce(
 					chainsOk &&
 					fids.every((_fid, i) => {
 						const cp = ptsMap.get(cornerIdxOf[i]!)
-						return cp !== undefined && len(sub(cp, tangentPts[i])) <= Math.max(tolP * 10, diag * 1e-9)
+						return (
+							cp !== undefined && len(sub(cp, tangentPts[i])) <= Math.max(tolP * 10, diag * 1e-9)
+						)
 					})
 				if (tangentsOk) {
 					const chainFor = (fa: number, fb: number): number[] | undefined => {
@@ -2140,9 +2124,7 @@ function generalOperationOnce(
 							// Edge f1-f2: ib steps from f1 toward f2.
 							idx = chainFor(fids[0], fids[1])![ib]
 						} else {
-							const dir = norm(
-								add(add(scale(dirs[0], ia), scale(dirs[1], ib)), scale(dirs[2], ic))
-							)
+							const dir = norm(add(add(scale(dirs[0], ia), scale(dirs[1], ib)), scale(dirs[2], ic)))
 							idx = getOrPush(add(centre, scale(dir, size)))
 						}
 						lattice.set(key, idx)
@@ -2153,7 +2135,11 @@ function generalOperationOnce(
 							if (ib + ic < S)
 								b.tri(latticeVertex(ib, ic), latticeVertex(ib + 1, ic), latticeVertex(ib, ic + 1))
 							if (ib + ic + 2 <= S)
-								b.tri(latticeVertex(ib + 1, ic), latticeVertex(ib, ic + 1), latticeVertex(ib + 1, ic + 1))
+								b.tri(
+									latticeVertex(ib + 1, ic),
+									latticeVertex(ib, ic + 1),
+									latticeVertex(ib + 1, ic + 1)
+								)
 						}
 					continue
 				}
@@ -2198,8 +2184,8 @@ function generalOperation(
 	const diagOf = (): number => {
 		const vs = mesh.vectors
 		if (!vs.length) return 1
-		const mn = [Infinity, Infinity, Infinity]
-		const mx = [-Infinity, -Infinity, -Infinity]
+		const mn = [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY]
+		const mx = [Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY]
 		for (const v of vs)
 			for (let i = 0; i < 3; i++) {
 				mn[i] = Math.min(mn[i], v[i])
@@ -2271,19 +2257,13 @@ export function chamferMesh(
 }
 
 /** Fillet selected feature edges of a solid (general selected-edge form). */
-export function filletMesh(
-	mesh: AMesh,
-	radius: number,
-	segments?: SolidFilletOptions
-): MeshBase {
+export function filletMesh(mesh: AMesh, radius: number, segments?: SolidFilletOptions): MeshBase {
 	assertSize(radius, 'fillet radius')
 	const segObj =
 		segments !== null && typeof segments === 'object' && !Array.isArray(segments)
 			? (segments as { segments?: number })
 			: undefined
-	const segCount = assertSegments(
-		typeof segments === 'number' ? segments : segObj?.segments
-	)
+	const segCount = assertSegments(typeof segments === 'number' ? segments : segObj?.segments)
 	const sel = normalizeSelection(segments)
 	if (!sel.hasCriteria && sel.crease === 30) {
 		const analysis = legacyAnalysis(mesh)

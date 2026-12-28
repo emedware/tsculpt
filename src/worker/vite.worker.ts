@@ -1,7 +1,13 @@
 import { modules } from 'virtual:sculpt-modules'
 import type { SourceFiles } from '@client/lib/source'
 import { type Module, parameterizedExports } from '@meta'
-import { AMesh, GenerationParameters, GeometryStats, ParametersConfig } from '@tsculpt'
+import {
+	AMesh,
+	GenerationParameters,
+	GeometryStats,
+	ParametersConfig,
+	reconstructParameterArguments,
+} from '@tsculpt'
 import { invalidateComputationsForParameters, invalidatePreviewCache } from '@tsculpt/computed'
 import { withGlobalsRoot } from '@tsculpt/globals'
 import { registerRuntimeAlgorithms } from '@tsculpt/ts/algorithmOrder'
@@ -100,8 +106,9 @@ async function readModule(path: string): Promise<Module> {
 	const evaluate = modules[path] as () => Promise<Module>
 	if (!evaluate) throw new Error(`Module ${path} not found`)
 	if (moduleCache.has(evaluate)) return moduleCache.get(evaluate)!
-	const module = evaluate()
-	moduleCache.set(evaluate, module)
+	// Cache the decorated module so every reader receives the same metadata.
+	const parameterized = (async () => parameterizedExports(await evaluate()))()
+	moduleCache.set(evaluate, parameterized)
 	import.meta.hot?.accept(() => {
 		self.postMessage({
 			type: 'module-changed',
@@ -111,7 +118,7 @@ async function readModule(path: string): Promise<Module> {
 		// Reloaded source must not restore snapshots from the previous module.
 		invalidatePreviewCache()
 	})
-	return parameterizedExports(await module)
+	return parameterized
 }
 expose<SourceFiles>({
 	modules() {
@@ -128,13 +135,23 @@ expose<SourceFiles>({
 			])
 		)
 	},
-	async render(path: string, entry: string, parameters: GenerationParameters): Promise<MeshPack> {
+	async render(
+		path: string,
+		entry: string,
+		parameters: GenerationParameters,
+		model?: Record<string, unknown>
+	): Promise<MeshPack> {
 		const module = await readModule(path)
 		entry ??= 'default'
 		if (!module[entry]) throw new Error(`Entry ${entry} not found in module ${path}`)
 		const generate = module[entry] as RenderableEntry
 		const renderKey = `${path}#${entry}`
-		const parametersKey = JSON.stringify(parameters, Object.keys(parameters).sort())
+		const modelValues = model ?? parameters
+		const sortedEntries = (values: Record<string, unknown>) =>
+			Object.keys(values)
+				.sort()
+				.map((key) => [key, values[key]])
+		const parametersKey = JSON.stringify([sortedEntries(parameters), sortedEntries(modelValues)])
 		const mesh = await withGlobalsRoot(() => {
 			// Parameter comparison + selective invalidation must happen inside
 			// withGlobalsRoot: it serializes renders, so an overlapping render
@@ -148,7 +165,15 @@ expose<SourceFiles>({
 				lastRenderParameters.set(renderKey, parametersKey)
 				if (isComputation(generate)) invalidateComputationsForParameters(generate, parameters)
 			}
-			const generated = typeof generate === 'function' ? generate(parameters) : generate
+			const bindings = (
+				generate as unknown as { paramBindings?: import('@tsculpt').ParameterBinding[] }
+			).paramBindings
+			const generated =
+				typeof generate === 'function'
+					? bindings && bindings.length > 0
+						? generate(reconstructParameterArguments(bindings, modelValues) as GenerationParameters)
+						: generate({ ...parameters, ...model })
+					: generate
 			return resolveComputable(generated)
 		}, parameters)
 		// Worker-owned copies, transferred zero-copy; source mesh/cache buffers

@@ -222,6 +222,15 @@
     ],
     "demos": []
   },
+  "parameter-buckets": {
+    "title": "parameter-buckets",
+    "pages": [
+      "docs/parameter-controls.md"
+    ],
+    "demos": [
+      "shared-parameters"
+    ]
+  },
   "parameter-controls": {
     "title": "parameter-controls",
     "pages": [
