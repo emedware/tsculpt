@@ -1,7 +1,7 @@
 {
 	"name": "tsculpt",
 	"private": false,
-	"version": "0.1.0",
+	"version": "0.1.1",
 	"description": "TypeScript 3D mesh generation library with a dev server and CLI for .sculpt.ts sculpt files",
 	"author": {
 		"name": "François Marie De Mey",

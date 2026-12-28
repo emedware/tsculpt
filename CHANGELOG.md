@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.1
+
+- Expanded modeling with Bézier and spline curves, text contours, planar faces with holes, local coordinate frames, mirroring, and array patterns.
+- Added solid lofting, hollowing, and edge fillets and chamfers. Loft sections support explicit correspondence, and edge finishing supports selective application.
+- Added controls for tessellation and mesh editing, including sectioning, smoothing, projection, thickening, subdivision, and decimation.
+- Improved boolean cut closure, mesh repair, and printability reporting. Added AMF and X3D to the viewer's export menu.
+- Improved the preview pipeline with caching across parameter changes, a reference grid, and an updated viewer.
+- Published a documentation site with interactive examples and refreshed the bundled modeling and validation skills.
+
 ## 0.1.0
 
 - Generate parametric meshes with TypeScript primitives, contours, extrusions and solid operations.

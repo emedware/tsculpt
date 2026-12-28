@@ -78,6 +78,13 @@ export {
 } from './solid-fillet-chamfer'
 export { shellMesh } from './shell'
 export {
+	holeMesh,
+	holesMesh,
+	type HoleCounterboreSpec,
+	type HoleCountersinkSpec,
+	type HoleSpec,
+} from './holes'
+export {
 	decimateMesh,
 	decimateMeshDetailed,
 	subdivideMesh,

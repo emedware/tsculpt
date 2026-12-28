@@ -12,6 +12,7 @@ import {
 	smoothMesh,
 	vertexNormals,
 } from '../geometry-utils'
+import { type HoleSpec, holesMesh } from '../holes'
 import { projectMesh, thickenMesh } from '../mesh-projection-thickening'
 import {
 	type MeshDecimationOptions,
@@ -527,6 +528,25 @@ export abstract class AMesh {
 	shell(thickness: number): Mesh {
 		return shellMesh(this, thickness)
 	}
+
+	/**
+	 * Cut one dimensioned hole (see `HoleSpec`): along the inward Z of the
+	 * entry frame, by `diameter`/`endDiameter`, blind by `depth` or through
+	 * to the last exit, with an optional counterbore or countersink recess.
+	 * Clear isolated cuts on planar faces are bridged directly without a
+	 * Boolean; interacting cuts and curved entries fall back to Boolean
+	 * subtraction of an equivalent cutter. Invalid dimensions, blind
+	 * breakout and missed targets throw naming the feature index, and the
+	 * source mesh is never mutated.
+	 */
+	hole(spec: HoleSpec): MaybePromise<Mesh> {
+		return holesMesh(this, [spec]) as MaybePromise<Mesh>
+	}
+
+	/** Cut a batch of dimensioned holes; see {@link AMesh.hole}. */
+	holes(specs: readonly HoleSpec[]): MaybePromise<Mesh> {
+		return holesMesh(this, specs) as MaybePromise<Mesh>
+	}
 }
 
 export type MeshSpecification =
@@ -789,5 +809,7 @@ markComputedMethod(AMesh.prototype, 'cutByPlane')
 markComputedMethod(AMesh.prototype, 'chamfer')
 markComputedMethod(AMesh.prototype, 'fillet')
 markComputedMethod(AMesh.prototype, 'shell')
+markComputedMethod(AMesh.prototype, 'hole')
+markComputedMethod(AMesh.prototype, 'holes')
 
 export { Mesh as MeshBase }

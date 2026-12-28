@@ -19,7 +19,6 @@ The [feature demo specification](specs/feature-demos/spec.md) records shipped fe
 
 | Demo artifact | OpenSpec change | What to demonstrate and verify |
 |---|---|---|
-| `features/holes.sculpt.ts` | `add-hole-features` | Compare blind, tapered, through, countersunk and counterbored cuts on one plate, including a batch. |
 | `parameters/shared-parameters.sculpt.ts` | `add-parameter-buckets` | Change one labeled diameter across pin and socket exports with different nested groups and local names. |
 | `parameters/controls.sculpt.ts` | `add-parameter-workspace` | Toggle a curved branch, switch exports and inspect active, conditional and disabled controls, derived units and validation. |
 | `parameters/parameter-files.sculpt.ts` | `add-parameter-files` | Supply matching `rack.yaml` and `rack.json` beside the demo. Round-trip inactive controls and compare --params-file with inline overrides. |

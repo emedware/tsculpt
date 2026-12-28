@@ -7,3 +7,4 @@
 - [x] src/core/solid-fillet-selection.test.ts | low | "rounds both rims of a Ø50 pad" takes ~4.8s against Vitest's 5s default timeout and timed out under parallel e2e CPU load; give it an explicit timeout or a smaller mesh.
 - [x] press/vercel.json | low | Untracked Vercel deployment config present in the working tree; outside the translate-press-zh-hans scope (proposal limits changes to press/zh-Hans/**/*.md).
 - [x] press/.vitepress/theme/components/Demo.vue | low | Browser demo runner entered public `withGlobals` instead of the internal root-scope path, so a demo sculpt calling nested `withGlobals` could deadlock under the browser fallback. (Fixed: demo boot exports and Demo now call `withGlobalsRoot`.)
+- [ ] src/algorithms/ts-csg.ts | high | WASM csg_subtract returns non-watertight/non-manifold results for some cylinder-side intersections (e.g., plain Ø8/Ø10 radial through-cuts on a 48-segment R20 cylinder), independent of hole features.

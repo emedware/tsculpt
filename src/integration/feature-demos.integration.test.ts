@@ -147,6 +147,12 @@ const variants = [
 		{ 'Em size': 32, Depth: 6, Alignment: 'right' },
 	],
 	['text', 'letterB', { Depth: 1 }, { Depth: 6 }],
+	[
+		'holes',
+		'default',
+		{ 'Bore diameter': 4, 'Blind depth': 2 },
+		{ 'Bore diameter': 12, 'Blind depth': 5 },
+	],
 ] as const
 
 it.each(variants)('compiles %s#%s with defaults and range limits', (file, name, min, max) => {

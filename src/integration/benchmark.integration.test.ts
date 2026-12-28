@@ -7,8 +7,8 @@ import tsCsg, { planarSubtractStats } from '../algorithms/ts-csg'
 import { summarize, summarizeStages } from '../benchmarks/stats'
 import { box, cylinder } from '../core/geometries'
 import { analyzeGeometry } from '../core/geometry-utils'
+import { holesMesh } from '../core/holes'
 import { planarFaceBase } from '../core/planar-face'
-import { filletMesh } from '../core/solid-fillet-chamfer'
 import {
 	box as publicBox,
 	cylinder as publicCylinder,
@@ -16,6 +16,7 @@ import {
 	loftSolid as publicLoftSolid,
 	planarFace as publicPlanarFace,
 } from '../core/public'
+import { filletMesh } from '../core/solid-fillet-chamfer'
 import type { AMesh } from '../core/types'
 import { v2 } from '../core/types/builders'
 import { v3 } from '../core/types/builders'
@@ -831,7 +832,9 @@ const rimBuilderFor = (label: string): RimBuilder =>
 	label.includes('public') ? publicRimFillet : directRimFillet
 const rimComparatorCache = new Map<string, AMesh>()
 async function rimComparator(label: string): Promise<AMesh> {
-	const counterpart = label.includes('public') ? 'solid-fillet-rim-direct' : 'solid-fillet-rim-public'
+	const counterpart = label.includes('public')
+		? 'solid-fillet-rim-direct'
+		: 'solid-fillet-rim-public'
 	const key = `${counterpart}@${FINAL_RIM_RADIUS}`
 	let mesh = rimComparatorCache.get(key)
 	if (!mesh) {
@@ -863,7 +866,9 @@ async function runRimFillet(buildOneStep: RimBuilder, label: string): Promise<Sa
 	expect(stats.boundaryEdges, `${label} boundary edges`).toBe(0)
 	expect(stats.nonManifoldEdges, `${label} non-manifold edges`).toBe(0)
 	expect(stats.isConsistentOrientation, `${label} consistent orientation`).toBe(true)
-	expect(stats.volume, `${label} volume below straight cylinder`).toBeLessThan(straight.analyze().volume)
+	expect(stats.volume, `${label} volume below straight cylinder`).toBeLessThan(
+		straight.analyze().volume
+	)
 	expect(geometry.triangles, `${label} triangles recorded`).toBeGreaterThan(0)
 	const topRadii = mesh.vectors
 		.filter((v) => Math.abs(v[2] - 4) < 1e-6)
@@ -882,6 +887,120 @@ async function runRimFillet(buildOneStep: RimBuilder, label: string): Promise<Sa
 	expect(other.faces.length, `${label} cross-compare triangles`).toBe(mesh.faces.length)
 	expect(otherStats.boundaryEdges, `${label} cross-compare boundary`).toBe(0)
 	expect(otherStats.nonManifoldEdges, `${label} cross-compare non-manifold`).toBe(0)
+	return { stagesMs: stages, totalMs: Object.values(stages).reduce((a, b) => a + b, 0), geometry }
+}
+
+// --- Fixtures: dimensioned hole plate (direct vs public) -------------------
+
+const HOLE_DIAMETER_STEPS = [6, 8, 10] as const
+const FINAL_HOLE_DIAMETER = HOLE_DIAMETER_STEPS[HOLE_DIAMETER_STEPS.length - 1]
+const holePlateSpecs = (bore: number) => [
+	{
+		origin: v3(-24, -12, 3),
+		z: v3(0, 0, -1),
+		diameter: bore + 4,
+		endDiameter: bore + 3,
+		depth: 4,
+		segments: 24,
+	},
+	{
+		origin: v3(-24, 12, 3),
+		z: v3(0, 0, -1),
+		diameter: bore,
+		through: true,
+		counterbore: { diameter: bore + 6, depth: 2 },
+		segments: 24,
+	},
+	{
+		origin: v3(0, 12, 3),
+		z: v3(0, 0, -1),
+		diameter: bore,
+		through: true,
+		countersink: { diameter: bore + 6, angle: 90 },
+		segments: 24,
+	},
+	{
+		origin: v3(24, 0, 3),
+		z: v3(0, 0, -1),
+		diameter: bore,
+		through: true,
+		segments: 24,
+	},
+]
+/** Direct version: concrete plate through the holesMesh helper. */
+function directHolePlate(bore: number): AMesh {
+	return holesMesh(box({ radius: v3(40, 30, 3) }), holePlateSpecs(bore)) as AMesh
+}
+/** Public version: computed plate through the Mesh facade. */
+async function publicHolePlate(bore: number): Promise<AMesh> {
+	return (await publicBox({ radius: v3(40, 30, 3) })
+		.holes(holePlateSpecs(bore))
+		.compute()) as AMesh
+}
+type HolePlateBuilder = (bore: number) => Promise<AMesh> | AMesh
+const holePlateBuilderFor = (label: string): HolePlateBuilder =>
+	label.includes('public') ? publicHolePlate : directHolePlate
+
+const holePlateComparatorCache = new Map<string, AMesh>()
+async function holePlateComparator(label: string): Promise<AMesh> {
+	const counterpart = label.includes('public') ? 'hole-plate-direct' : 'hole-plate-public'
+	const key = `${counterpart}@${FINAL_HOLE_DIAMETER}`
+	let mesh = holePlateComparatorCache.get(key)
+	if (!mesh) {
+		mesh = await holePlateBuilderFor(counterpart)(FINAL_HOLE_DIAMETER)
+		holePlateComparatorCache.set(key, mesh)
+	}
+	return mesh
+}
+
+async function runHolePlate(build: HolePlateBuilder, label: string): Promise<Sample> {
+	const stages: StageMap = {}
+	const booleanBefore = booleanCallsNow()
+	const mesh = await timed(stages, 'computeMs', async () => {
+		let last: AMesh | undefined
+		for (const bore of HOLE_DIAMETER_STEPS) last = await build(bore)
+		return last as AMesh
+	})
+	const measuredBooleanCalls = booleanCallsNow() - booleanBefore
+	await timed(stages, 'packMs', () => packStage(mesh))
+	const geometry = await timed(stages, 'analyzeMs', () => metrics(mesh))
+	geometry.booleanCalls = measuredBooleanCalls
+	// Correctness gate before timing: dimensions, winding, boundary and
+	// non-manifold counts; Boolean calls recorded (direct planar path: 0).
+	const stats = analyzeGeometry(mesh)
+	const plateOnly = box({ radius: v3(40, 30, 3) })
+	expect(geometry.backend, `${label} backend`).toBe('Mesh')
+	expect(measuredBooleanCalls, `${label} measured Boolean calls`).toBe(0)
+	expect(stats.printability, `${label} printability`).toBe('printable')
+	expect(stats.boundaryEdges, `${label} boundary edges`).toBe(0)
+	expect(stats.nonManifoldEdges, `${label} non-manifold edges`).toBe(0)
+	expect(stats.isConsistentOrientation, `${label} consistent orientation`).toBe(true)
+	expect(stats.volume, `${label} volume below plain plate`).toBeLessThan(plateOnly.analyze().volume)
+	expect(geometry.triangles, `${label} triangles recorded`).toBeGreaterThan(0)
+	const b = meshBounds(mesh)
+	expect(b.minX, `${label} minX`).toBeCloseTo(-40, 6)
+	expect(b.maxX, `${label} maxX`).toBeCloseTo(40, 6)
+	expect(b.minZ, `${label} minZ`).toBeCloseTo(-3, 6)
+	expect(b.maxZ, `${label} maxZ`).toBeCloseTo(3, 6)
+	// Plain through-hole exit radius at the final diameter step.
+	const exitRadii = mesh.vectors
+		.filter((v) => Math.abs(v[2] + 3) < 1e-9)
+		.map((v) => Math.hypot(v[0] - 24, v[1]))
+		.filter((r) => r > 0.5 && r < 12)
+	expect(exitRadii.length, `${label} exit vertices`).toBeGreaterThan(0)
+	for (const r of exitRadii)
+		expect(r, `${label} exit radius`).toBeCloseTo(FINAL_HOLE_DIAMETER / 2, 6)
+	// Cross-compare vs paired build at equal sampling (untimed, cached):
+	// dimensions/area/volume, winding, boundary and non-manifold counts are
+	// gated here before any timing is interpreted.
+	const other = await holePlateComparator(label)
+	const otherStats = analyzeGeometry(other)
+	expect(otherStats.volume, `${label} cross-compare volume`).toBeCloseTo(stats.volume, 6)
+	expect(otherStats.surfaceArea, `${label} cross-compare area`).toBeCloseTo(stats.surfaceArea, 6)
+	expect(other.faces.length, `${label} cross-compare triangles`).toBe(mesh.faces.length)
+	expect(otherStats.boundaryEdges, `${label} cross-compare boundary`).toBe(0)
+	expect(otherStats.nonManifoldEdges, `${label} cross-compare non-manifold`).toBe(0)
+	expect(otherStats.isConsistentOrientation, `${label} cross-compare winding`).toBe(true)
 	return { stagesMs: stages, totalMs: Object.values(stages).reduce((a, b) => a + b, 0), geometry }
 }
 
@@ -985,7 +1104,8 @@ const ALL_FIXTURES: {
 		parameters: { holeSizeSteps: DUCT_STEPS },
 		expectedBackend: 'Mesh',
 		run: () => runDuctReducer(publicDuct, 'solid-loft-duct-public'),
-	},	{
+	},
+	{
 		id: 'solid-fillet-rim-direct',
 		description:
 			'Direct selected rim fillet: concrete 96-segment cylinder (diameter 50, height 8) through filletMesh with the upper rim loop selected by position seed plus connected expansion (segments 4); each sample runs the rim-radius sequence [1, 2, 3] and the final step is measured and cross-compared untimed against the public build at equal sampling. Dimensions, volume, winding, boundary and non-manifold counts are gated before timing; triangle counts and measured Boolean calls (expected 0) are recorded. Paired with solid-fillet-rim-public.',
@@ -1000,6 +1120,22 @@ const ALL_FIXTURES: {
 		parameters: { rimRadiusSteps: RIM_RADIUS_STEPS },
 		expectedBackend: 'Mesh',
 		run: () => runRimFillet(publicRimFillet, 'solid-fillet-rim-public'),
+	},
+	{
+		id: 'hole-plate-direct',
+		description:
+			'Direct dimensioned hole plate: concrete 80x60x6 plate through holesMesh with a tapered blind bore, a counterbored through hole, a 90-degree countersunk through hole and a plain through hole (24 segments each); each sample runs the bore-diameter sequence [6, 8, 10] and the final step is measured and cross-compared untimed against the public build at equal sampling. Dimensions, area, volume, winding, boundary and non-manifold counts are gated before timing; triangle counts and measured Boolean calls (expected 0, direct planar path) are recorded. Paired with hole-plate-public.',
+		parameters: { boreDiameterSteps: HOLE_DIAMETER_STEPS },
+		expectedBackend: 'Mesh',
+		run: () => runHolePlate(directHolePlate, 'hole-plate-direct'),
+	},
+	{
+		id: 'hole-plate-public',
+		description:
+			'Public dimensioned hole plate: the same plate and hole batch through the computed Mesh facade (box(...).holes(specs)); each sample runs the bore-diameter sequence [6, 8, 10] and the final step is measured and cross-compared untimed against the direct build at equal sampling. Dimensions, area, volume, winding, boundary and non-manifold counts are gated before timing; triangle counts and measured Boolean calls (expected 0, direct planar path) are recorded. Paired with hole-plate-direct.',
+		parameters: { boreDiameterSteps: HOLE_DIAMETER_STEPS },
+		expectedBackend: 'Mesh',
+		run: () => runHolePlate(publicHolePlate, 'hole-plate-public'),
 	},
 ]
 
