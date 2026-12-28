@@ -23,6 +23,35 @@ function fakeCsgResult() {
 	}
 }
 
+/**
+ * WASM `MeshResult.vertices` / `.faces` are getters that clone the whole
+ * array on every read (see crates/ts-csg/src/lib.rs). Build a result whose
+ * getters count reads so tests can pin the number of copies per operation.
+ */
+function countingResult(vertices: Float32Array, faces: Uint32Array) {
+	const reads = { vertices: 0, faces: 0 }
+	const result = Object.defineProperties(
+		{},
+		{
+			vertices: {
+				enumerable: true,
+				get() {
+					reads.vertices++
+					return vertices
+				},
+			},
+			faces: {
+				enumerable: true,
+				get() {
+					reads.faces++
+					return faces
+				},
+			},
+		}
+	) as { vertices: Float32Array; faces: Uint32Array }
+	return { result, reads }
+}
+
 function wasmFactory() {
 	const op = () => {
 		if (state.computeThrows) throw new Error('geometry exploded')
@@ -352,5 +381,63 @@ describe('ts-csg fallback to JSCAD (fix-algorithm-fallback)', () => {
 		// (2 - 0.5) * 4 * 2 = 12
 		expect(result.analyze().volume).toBeCloseTo(12, 6)
 		expect(result.analyze().isWatertight).toBe(true)
+	})
+})
+
+describe('ts-csg general subtract result reads', () => {
+	afterEach(() => {
+		state.initMode = 'fail'
+		state.overrideResult = null
+		state.subtractCalls = 0
+	})
+
+	it('snapshots each WASM result array once regardless of face count', async () => {
+		state.initMode = 'ok'
+		const debug = vi.spyOn(console, 'debug').mockImplementation(() => {})
+		try {
+			for (const faceCount of [1, 1024]) {
+				const { result, reads } = countingResult(
+					new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+					new Uint32Array(faceCount * 3).map((_, i) => [0, 1, 2][i % 3])
+				)
+				state.overrideResult = result
+				const tsCsg = await loadTsCsg()
+				await settle()
+				const out = await tsCsg.subtract3!(mesh, mesh)
+				expect(reads.vertices).toBe(1)
+				expect(reads.faces).toBe(1)
+				expect(out.faces).toHaveLength(faceCount)
+				expect((out as unknown as { rawFaces: Uint32Array }).rawFaces.length).toBe(faceCount * 3)
+			}
+		} finally {
+			debug.mockRestore()
+		}
+	})
+
+	it('snapshots each array once on the out-of-bounds diagnostic path', async () => {
+		state.initMode = 'ok'
+		const debug = vi.spyOn(console, 'debug').mockImplementation(() => {})
+		const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+		try {
+			const { result, reads } = countingResult(
+				new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+				new Uint32Array([0, 1, 2, 0, 1, 99, 0, 1, 2])
+			)
+			state.overrideResult = result
+			const tsCsg = await loadTsCsg()
+			await settle()
+			const out = await tsCsg.subtract3!(mesh, mesh)
+			expect(reads.vertices).toBe(1)
+			expect(reads.faces).toBe(1)
+			expect(error).toHaveBeenCalledTimes(1)
+			const message = String(error.mock.calls[0][0])
+			expect(message).toContain('subtract OOB: 1/3 faces')
+			expect(message).toContain('First at face 1: [0, 1, 99]')
+			// The out-of-bounds face never reaches the result mesh.
+			expect(out.faces).toHaveLength(2)
+		} finally {
+			debug.mockRestore()
+			error.mockRestore()
+		}
 	})
 })

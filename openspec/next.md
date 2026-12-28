@@ -1,29 +1,32 @@
-26. add-parameter-workspace
-27. add-parameter-files
-28. add-configuration-presets
-29. add-manufacturing-profiles
-30. add-mating-fits
-31. add-surface-sewing
-32. add-persistent-selection
-33. add-guided-sweep
-34. add-surface-patches
-35. add-wall-draft
-36. add-variable-fillets
-37. add-branching-lofts
-38. add-target-extrusion
-39. add-feature-patterns
-40. add-local-mesh-edits
-41. add-nurbs-surfaces
-42. add-solid-deformation
-43. add-geometric-constraints
-44. add-assembly-checks
-45. add-print-joints
-46. add-fastener-seats
-47. add-printable-threads
-48. add-captive-mechanisms
-49. add-print-feature-analysis
-50. add-build-orientation
-51. add-build-volume-splitting
-52. add-cavity-drainage
-53. add-multipart-export
-55. add-integration-demos
+fix-boolean-mesh-quality
+optimize-boolean-performance
+add-preview-progress-and-cancel
+add-parameter-workspace
+add-parameter-files
+add-configuration-presets
+add-manufacturing-profiles
+add-mating-fits
+add-surface-sewing
+add-persistent-selection
+add-guided-sweep
+add-surface-patches
+add-wall-draft
+add-variable-fillets
+add-branching-lofts
+add-target-extrusion
+add-feature-patterns
+add-local-mesh-edits
+add-nurbs-surfaces
+add-solid-deformation
+add-geometric-constraints
+add-assembly-checks
+add-print-joints
+add-fastener-seats
+add-printable-threads
+add-captive-mechanisms
+add-print-feature-analysis
+add-build-orientation
+add-build-volume-splitting
+add-cavity-drainage
+add-multipart-export
+add-integration-demos

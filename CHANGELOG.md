@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Shared parameter labels now use one value per sculpt file across exports and nested groups. Managed evaluation stops when declarations of the same label disagree. Use matching declarations for a shared control or rename independent controls and update any saved overrides.
+- Parameter metadata extraction no longer evaluates arbitrary expressions when resolving defaults and bounds. Literals, top-level `const` references, arithmetic on resolved values, and standard numeric constants (`Math.PI`, `Math.E`, and the other `Math` constants, `Infinity`, `Number.POSITIVE_INFINITY`/`NEGATIVE_INFINITY`) still resolve; any other expression is left unresolved, stays executable only in its original function, and its control is hidden in the viewer. Previously resolvable expressions beyond those (e.g. arbitrary global or call expressions) no longer become managed controls.
 
 ## 0.1.1
 

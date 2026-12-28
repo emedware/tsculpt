@@ -209,9 +209,32 @@ export function b({
 		expect(conflicts[0]!.label).toBe('Rod diameter')
 	})
 
+	it('resolves standard numeric constants in defaults and bounds (Math.PI, Infinity)', () => {
+		const source = `
+import { type Decimal } from 'tsculpt'
+export default function scene({
+	'Pi': pi = Math.PI as Decimal<0, Infinity>,
+	'E': e = Math.E as Decimal<0, Number.POSITIVE_INFINITY>,
+	'Neg': neg = 1 as Decimal<Number.NEGATIVE_INFINITY, 10>,
+	'Twice pi': twice = Math.PI * 2 as Decimal<0, 10>,
+} = {}) {}
+export function other({
+	'Pi': pi = Math.PI as Decimal<0, Infinity>,
+} = {}) {}
+`
+		const { functions, conflicts } = extractParameterMetadata(source)
+		expect(conflicts).toEqual([])
+		expect(functions.default!.Pi!.default).toBeCloseTo(Math.PI)
+		expect(functions.default!.Pi!.args).toEqual([0, Number.POSITIVE_INFINITY])
+		expect(functions.default!.E!.default).toBeCloseTo(Math.E)
+		expect(functions.default!.E!.args).toEqual([0, Number.POSITIVE_INFINITY])
+		expect(functions.default!.Neg!.args).toEqual([Number.NEGATIVE_INFINITY, 10])
+		expect(functions.default!['Twice pi']!.default).toBeCloseTo(Math.PI * 2)
+	})
+
 	it('attaches params and paramBindings to each export when declarations agree', () => {
 		const { functions, bindings } = extractParameterMetadata(
-			sharedSource + '\nexport function __bindings({ Size = 3 as Decimal<1, 5> } = {}) {}'
+			`${sharedSource}\nexport function __bindings({ Size = 3 as Decimal<1, 5> } = {}) {}`
 		)
 		const fakeModule: Record<string, unknown> = {
 			default: () => {},

@@ -170,28 +170,28 @@ function ensureGitignore(root: string): InitAction {
 	return { item: '.gitignore', status: 'updated', detail: `added ${missing.join(', ')}` }
 }
 
-function defaultRunInstall(cwd: string): void {
-	const result = spawnSync('npm', ['install'], {
+function runNpm(cwd: string, args: string[]): void {
+	const command = `npm ${args.join(' ')}`
+	const result = spawnSync('npm', args, {
 		cwd,
 		stdio: 'inherit',
 		shell: process.platform === 'win32',
 	})
-	if (result.error) throw new Error(`Failed to run npm install: ${result.error.message}`)
+	if (result.error) throw new Error(`Failed to run ${command}: ${result.error.message}`)
 	if (result.status !== 0) {
-		throw new Error(`npm install failed in ${cwd} (exit code ${result.status ?? 'unknown'})`)
+		throw new Error(`${command} failed in ${cwd} (exit code ${result.status ?? 'unknown'})`)
 	}
 }
 
 export async function initProject(options: InitOptions = {}): Promise<InitResult> {
 	const root = resolve(options.cwd ?? process.cwd())
 	const pkgPath = join(root, 'package.json')
+	const actions: InitAction[] = []
 	if (!existsSync(pkgPath)) {
-		throw new Error(
-			`No package.json found in ${root}. Run \`npm init\` there first, or scaffold a new project with \`tsculpt create <directory>\`.`
-		)
+		runNpm(root, ['init', '-y'])
+		actions.push({ item: 'package.json', status: 'created', detail: 'npm init -y' })
 	}
 	const { pkg, raw } = readPackageJsonFile(pkgPath)
-	const actions: InitAction[] = []
 
 	// 1. package.json: tsculpt dependency + dev script (never clobber existing entries).
 	const selfPackage = pkg.name === 'tsculpt'
@@ -305,7 +305,7 @@ export async function initProject(options: InitOptions = {}): Promise<InitResult
 			actions.push({ item: 'npm install', status: 'skipped', detail: '--no-install' })
 			nextSteps.push('npm install')
 		} else {
-			await (options.runInstall ?? defaultRunInstall)(root)
+			await (options.runInstall ?? ((cwd) => runNpm(cwd, ['install'])))(root)
 			actions.push({ item: 'npm install', status: 'installed' })
 		}
 	}

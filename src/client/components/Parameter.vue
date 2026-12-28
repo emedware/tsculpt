@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { validateNumericValue } from '@client/lib/numeric-parameter'
+import { resolveNumericBound, validateNumericValue } from '@client/lib/numeric-parameter'
 import type { ParameterConfig } from '@tsculpt'
 import { defaultGlobals } from '@tsculpt/globals'
 import { computed } from 'vue'
@@ -19,22 +19,22 @@ const value = computed({
 	set: (val) => emit('update:modelValue', val),
 })
 
+// Unresolved ({raw} sentinel), missing, null (JSON Infinity) and non-finite
+// bounds collapse to unbounded — never leak an object into slider min/max.
 const min = computed(() => {
-	if (props.config.type === 'Exponential') return -Math.log(props.config.args[0] || 10)
+	if (props.config.type === 'Exponential')
+		return -Math.log(resolveNumericBound(props.config.args[0], 10) || 10)
 	if (props.config.type === 'Decimal' || props.config.type === 'Integer') {
-		return [Number.POSITIVE_INFINITY, undefined].includes(props.config.args[0])
-			? Number.NEGATIVE_INFINITY
-			: props.config.args[0]
+		return resolveNumericBound(props.config.args[0], Number.NEGATIVE_INFINITY)
 	}
 	return Number.NEGATIVE_INFINITY
 })
 
 const max = computed(() => {
-	if (props.config.type === 'Exponential') return Math.log(props.config.args[0] || 10)
+	if (props.config.type === 'Exponential')
+		return Math.log(resolveNumericBound(props.config.args[0], 10) || 10)
 	if (props.config.type === 'Decimal' || props.config.type === 'Integer') {
-		return [Number.POSITIVE_INFINITY, undefined].includes(props.config.args[1])
-			? Number.POSITIVE_INFINITY
-			: props.config.args[1]
+		return resolveNumericBound(props.config.args[1], Number.POSITIVE_INFINITY)
 	}
 	return Number.POSITIVE_INFINITY
 })

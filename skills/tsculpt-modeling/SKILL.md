@@ -5,7 +5,11 @@ description: "Create or revise a complete tsculpt TypeScript model from a descri
 
 # Build a model from a dimensional brief
 
-Read nearby sculpt files, package scripts and `tsculpt.config.json`. Use the project's installed version and sculpt directory. For a new npm project add `tsculpt` as a dependency. Import from 'tsculpt' directly. The CLI transpiles a single scene file, so keep helpers there unless the project already handles external modules.
+Use the local [tsculpt API reference](api-reference.md) to look up public exports, signatures, option types, and methods for this release. The other skills explain modeling workflows and conventions.
+
+Read nearby sculpt files, package scripts and `tsculpt.config.json`. Use the project's installed version and sculpt directory. Run `npx tsculpt init` to set up a project that does not already use tsculpt. Import from 'tsculpt' directly. The CLI transpiles a single scene file, so keep helpers there unless the project already handles external modules.
+
+For common solids, use `box({ radius: v3(width / 2, depth / 2, height / 2), center: v3(x, y, z) })` or `cylinder({ radius, height, center: v3(x, y, z), segments })`. Both are centered on `center` (the origin by default). In both calls, `height` denotes the full Z extent. Read the local [primitive API reference](../tsculpt-primitives/SKILL.md#primitive-api) for other shapes and transforms.
 
 1. Record units, reference origin, outer dimensions, symmetry and mating faces. Follow project units or state an assumption such as millimeters. Separate fixed dimensions from derived ones.
 2. Start with a function returning one solid. Use named functions for separately manufactured parts. Keep the default export useful for preview. Build in local coordinates and place each finished feature once.

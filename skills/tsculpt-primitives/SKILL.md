@@ -5,9 +5,26 @@ description: "Choose tsculpt primitives, correct half-size or axis errors, and p
 
 # Size and position tsculpt solids
 
-For a centered box use `radius: v3(width/2, depth/2, height/2)`. A scalar radius gives a cube with twice that side radius. A sphere takes a radius. A Z-axis cylinder takes a radius and full height. Convert diameters once at the input boundary.
+Look up signatures, option types, and methods in the local [tsculpt API reference](../tsculpt-modeling/api-reference.md).
 
-For a feature spanning [a,b] use center (a+b)/2 and extent b-a. Translate with `.translate(v3(x,y,z))` and retain the result. Rotate about the intended local origin before translating: `rotateX/Y/Z(angle)`, or `rotate(axis, angle?)` where the axis direction is the axis and, when angle is omitted, its magnitude is the angle (`rotate(v3(-Math.PI/2,0,0))` equals `rotateX(-Math.PI/2)`). Check the installed type declarations for rotation signatures.
+## Primitive API
+
+Import the constructors and `v3(x, y, z)` from `tsculpt`. The options below are optional. `center` defaults to `v3(0, 0, 0)` and `segments` defaults to automatic tessellation where supported. Dimensions use the model's units.
+
+| Call | Dimensions and orientation |
+| --- | --- |
+| `box({ radius, center })` | `radius` is the half-size on each axis. A number makes a cube, and `v3(width / 2, depth / 2, height / 2)` makes a rectangular box. Default radius 1. |
+| `box([a, b])` | Two opposite corners, each a `v3`. Useful when the design specifies bounds. |
+| `sphere({ radius, center })` | A numeric radius makes a sphere. A `v3` supplies the three semiaxes of an ellipsoid. Default radius 1. |
+| `cylinder({ radius, height, center, segments })` | Circular radius and full height along Z. Defaults to radius 1 and height 2. |
+| `cone({ radius, height, center, segments })` | Base radius and full height along Z, with the tip at the upper end. Defaults to radius 1 and height 2. |
+| `torus({ radius, thickness, center, segments, ringSegments })` | Ring in the XY plane. `radius` measures to the center of the tube and `thickness` is the tube radius. Defaults to 2 and 0.5. |
+
+For a feature spanning `[a, b]` along one axis, use center `(a + b) / 2` and full extent `b - a`. A cylinder of height 10 resting on Z=0 uses `center: v3(0, 0, 5)`. Convert diameter inputs to radius at the input boundary.
+
+## Placement
+
+Keep the mesh returned by each transform. Use `.translate(v3(x, y, z))` for an offset. Use `.rotateX(angle)`, `.rotateY(angle)`, or `.rotateZ(angle)` with radians, or `.rotate(v3(x, y, z), angle)` for a custom axis. With the angle omitted, the vector's magnitude sets the angle and its direction sets the axis. Rotate about the local origin before translating to the desired position.
 
 To repeat a feature N times at pitch p about zero, place index i at (i-(N-1)/2)*p by hand, or use the mesh patterns (copies include the original at offset 0): `linearArray(count, step)`, `gridArray(counts, spacing)`, and `circularArray(count, {axis, center, angle, mode})`. A full turn (default `angle = 2π`) spaces copies by `angle/count` with no duplicate at the end; a partial angle spaces 0..angle inclusive. All take `mode: 'union'` (default boolean union) or `'merge'` (concatenate without booleans, only for non-overlapping copies). `count` must be a positive integer; a count of 1 returns the mesh unchanged. Contours have the same patterns — `linearArray(count, step)`, `gridArray(counts, spacing)`, `circularArray(count, {center, angle})` on a 2D contour (default center origin, full-turn default `2π`) — but copies are always combined with the 2D contour boolean backend (union), with no `'merge'` mode.
 

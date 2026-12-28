@@ -8,7 +8,7 @@ title: 快速开始
 
 ## 1. 安装与脚手架
 
-使用 Node.js 22.12 或更高版本。在含有 `package.json` 的项目中运行这些命令；目录为空时，先运行 `npm init -y`。tsculpt 支持 `moduleResolution` 为 `"bundler"` 或 `"NodeNext"` 的 TypeScript 项目。
+使用 Node.js 22.12 或更高版本。在项目目录中运行这些命令。如果缺少 `package.json`，`tsculpt init` 会先运行 `npm init -y`。tsculpt 支持 `moduleResolution` 为 `"bundler"` 或 `"NodeNext"` 的 TypeScript 项目。
 
 ```bash
 npx tsculpt init

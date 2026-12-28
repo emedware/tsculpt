@@ -5,6 +5,8 @@ description: "Build tsculpt shapes from 2D contours: linear/rotational extrusion
 
 # Extrude and revolve tsculpt profiles
 
+Look up signatures, option types, and methods in the local [tsculpt API reference](../tsculpt-modeling/api-reference.md).
+
 Use `v2` for XY contours. Pass an options object to `linearExtrude`. Set `center: true` for symmetric Z placement. Add `scale: 0.7` for a smaller end or `twist: Math.PI / 2` for a quarter turn. Inspect intermediate sections for self-intersection.
 
 For a turned part use profile X as radius and Y as axial position. Keep the profile on one side of the axis. Omit angle for a full turn or pass `{ angle: Math.PI }` for half. Compile the ring below with `-e ring`.

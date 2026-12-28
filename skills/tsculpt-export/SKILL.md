@@ -5,6 +5,8 @@ description: "Use the npm tsculpt CLI to select scene functions, override parame
 
 # Compile and export tsculpt models
 
+Look up signatures, option types, and methods in the local [tsculpt API reference](../tsculpt-modeling/api-reference.md).
+
 Run in the consuming project. Check `tsculpt.config.json` for default parameters. Create output directories first. Specify both format and filename. Avoid redirecting binary stdout into logs.
 
 ```sh

@@ -534,17 +534,17 @@ export function tube(spec: TubeSpec): Mesh {
 		ti.push(v3(inner * Math.cos(a), inner * Math.sin(a), height / 2))
 	}
 	const faces: [Vector3, Vector3, Vector3][] = []
-	// bottom annulus (viewed from below, keep winding consistent with outside)
+	// bottom annulus (normal -Z, away from the solid)
 	for (let i = 0; i < segs; i++) {
 		const next = (i + 1) % segs
-		faces.push([bo[i], bo[next], bi[next]])
-		faces.push([bo[i], bi[next], bi[i]])
+		faces.push([bo[i], bi[next], bo[next]])
+		faces.push([bo[i], bi[i], bi[next]])
 	}
-	// top annulus (viewed from above)
+	// top annulus (normal +Z, away from the solid)
 	for (let i = 0; i < segs; i++) {
 		const next = (i + 1) % segs
-		faces.push([to[i], ti[next], to[next]])
-		faces.push([to[i], ti[i], ti[next]])
+		faces.push([to[i], to[next], ti[next]])
+		faces.push([to[i], ti[next], ti[i]])
 	}
 	// outer side
 	for (let i = 0; i < segs; i++) {

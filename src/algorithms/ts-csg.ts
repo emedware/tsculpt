@@ -415,17 +415,18 @@ async function generalSubtract3(mesh1: AMesh, mesh2: AMesh): Promise<AMesh> {
 	if (mod === null) return jscad.subtract3(mesh1, mesh2)
 	const a = ameshToArrays(mesh1)
 	const b = ameshToArrays(mesh2)
-	const result = mod.csg_subtract(a.vertices, a.faces, b.vertices, b.faces)
+	// WASM getters clone the full arrays on every read. Snapshot once before validation.
+	const { vertices, faces } = mod.csg_subtract(a.vertices, a.faces, b.vertices, b.faces)
 
 	// Immediate validation: check face indices vs vertex count
-	const vc = result.vertices.length / 3
-	const fc = result.faces.length / 3
+	const vc = vertices.length / 3
+	const fc = faces.length / 3
 	let oobFaces = 0
 	let firstOOB = -1
 	for (let i = 0; i < fc; i++) {
-		const fa = result.faces[i * 3]
-		const fb = result.faces[i * 3 + 1]
-		const fci = result.faces[i * 3 + 2]
+		const fa = faces[i * 3]
+		const fb = faces[i * 3 + 1]
+		const fci = faces[i * 3 + 2]
 		if (fa >= vc || fb >= vc || fci >= vc) {
 			oobFaces++
 			if (firstOOB < 0) firstOOB = i
@@ -433,11 +434,11 @@ async function generalSubtract3(mesh1: AMesh, mesh2: AMesh): Promise<AMesh> {
 	}
 	if (oobFaces > 0) {
 		console.error(
-			`[ts-csg] subtract OOB: ${oobFaces}/${fc} faces reference indices >= ${vc} vertices. First at face ${firstOOB}: [${result.faces[firstOOB * 3]}, ${result.faces[firstOOB * 3 + 1]}, ${result.faces[firstOOB * 3 + 2]}]`
+			`[ts-csg] subtract OOB: ${oobFaces}/${fc} faces reference indices >= ${vc} vertices. First at face ${firstOOB}: [${faces[firstOOB * 3]}, ${faces[firstOOB * 3 + 1]}, ${faces[firstOOB * 3 + 2]}]`
 		)
 	}
 
-	return toResultMesh(result.vertices, result.faces)
+	return toResultMesh(vertices, faces)
 }
 
 /**

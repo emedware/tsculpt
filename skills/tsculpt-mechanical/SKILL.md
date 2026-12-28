@@ -5,6 +5,8 @@ description: "Model tsculpt enclosures, plates, holes, posts, clearances and mat
 
 # Design fitted tsculpt parts and mounts
 
+Look up signatures, option types, and methods in the local [tsculpt API reference](../tsculpt-modeling/api-reference.md).
+
 Choose a shared datum for the part and its mate. Drive hole patterns from the same centers. For four corner holes use ±(width/2-inset) and ±(depth/2-inset). Verify inset exceeds the hole radius plus the required edge material. Check screw head and tool access as well as shaft clearance.
 
 For a tray subtract an inner box reduced by twice the wall in X and Y. Start the cavity at floor thickness and overshoot the rim. For a lid lip subtract twice the per-side clearance from each cavity dimension. Keep the lid and tray as separate functions. Inspect their assembled sections for interference. Use the specified process tolerance or document an assumed clearance.

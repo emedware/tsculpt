@@ -3,6 +3,7 @@ import {
 	type ParameterBinding,
 	findParameterConflicts,
 	formatParameterConflicts,
+	hasUnresolvedMetadata,
 	reconstructParameterArguments,
 } from './parameters'
 
@@ -139,6 +140,35 @@ describe('shared parameter declarations (parameter-buckets)', () => {
 		expect(findParameterConflicts([base, diffType])).toHaveLength(1)
 		expect(findParameterConflicts([rawA, rawB])).toHaveLength(1)
 		expect(findParameterConflicts([rawA, { ...rawA }])).toHaveLength(1)
+	})
+
+	it('formats unresolved bounds and Infinity readably in conflict diagnostics (never [object Object])', () => {
+		const rawBound = rod({
+			config: { default: 5, type: 'Decimal', args: [0, { raw: 'MAX' }] },
+		})
+		const concrete = rod({
+			exportName: 'foot',
+			config: { default: 5, type: 'Decimal', args: [0, 10] },
+		})
+		const text = formatParameterConflicts(findParameterConflicts([rawBound, concrete]))
+		expect(text).toContain('Decimal<0, MAX>')
+		expect(text).not.toContain('[object Object]')
+
+		const infinite = rod({
+			config: { default: 5, type: 'Decimal', args: [0, Number.POSITIVE_INFINITY] },
+		})
+		const infiniteText = formatParameterConflicts(findParameterConflicts([infinite, concrete]))
+		expect(infiniteText).toContain('Decimal<0, Infinity>')
+	})
+
+	it('flags unresolved bounds (not only defaults) as unresolved metadata', () => {
+		expect(hasUnresolvedMetadata({ default: 5, type: 'Decimal', args: [0, { raw: 'MAX' }] })).toBe(
+			true
+		)
+		expect(hasUnresolvedMetadata({ default: 5, type: 'Decimal', args: [0, 10] })).toBe(false)
+		expect(
+			hasUnresolvedMetadata({ default: 5, type: 'Decimal', args: [0, Number.POSITIVE_INFINITY] })
+		).toBe(false)
 	})
 
 	it('treats differing units as a conflict naming both paths', () => {

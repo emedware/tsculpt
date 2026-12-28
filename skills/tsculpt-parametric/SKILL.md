@@ -5,6 +5,8 @@ description: "Add tsculpt parameter controls, Decimal ranges, named inputs and C
 
 # Expose editable tsculpt dimensions
 
+Look up signatures, option types, and methods in the local [tsculpt API reference](../tsculpt-modeling/api-reference.md).
+
 Use literal property labels and numeric defaults in the exported function parameter. Keep labels stable because CLI JSON uses them exactly. Place `// @group Dimensions` above related inputs. Derive radii, offsets and wall thicknesses inside the function. Validate coupled constraints in code. Type assertions alone cannot enforce runtime ranges.
 
 Within a sculpt file, an exact label identifies a shared model value across exports, including declarations in different nested destructuring groups. Give shared declarations matching defaults, types, bounds, choices and units. Use different labels for independent controls. Keep CLI JSON flat even when the function argument is nested, for example `--params '{"Rod diameter":19}'`. Generation controls such as `grain` have their own viewer settings.

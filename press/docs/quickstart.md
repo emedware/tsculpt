@@ -4,7 +4,7 @@ A complete first model: install tsculpt, write a parametric sculpt, preview it, 
 
 ## 1. Install and scaffold
 
-Use Node.js 22.12 or later. Run these commands in a project with a `package.json`. In an empty directory, run `npm init -y` first. tsculpt supports TypeScript projects with `moduleResolution: "bundler"` or `"NodeNext"`.
+Use Node.js 22.12 or later. Run these commands in your project directory. `tsculpt init` runs `npm init -y` if `package.json` is missing. tsculpt supports TypeScript projects with `moduleResolution: "bundler"` or `"NodeNext"`.
 
 ```bash
 npx tsculpt init

@@ -14,7 +14,7 @@ export function printInitResult(result: InitResult, nextSteps?: string[]): void 
 }
 
 export const initCommand = new Command('init')
-	.description('Set up tsculpt in an existing npm package')
+	.description('Set up tsculpt in the current directory')
 	.option('--no-install', 'skip npm install')
 	.option('--no-skills', 'skip installing bundled agent skills')
 	.option('--skills-dir <directory>', 'skills directory', '.agents/skills')

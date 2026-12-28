@@ -71,7 +71,7 @@ import { canonicalStatusCounts } from '@client/lib/pack'
 import { modelParameterPrefix } from '@client/lib/preview-controller'
 import { localStored } from '@client/lib/stores'
 import { deepEqual } from '@client/lib/utils'
-import { isRawDefault } from '@tsculpt'
+import { hasUnresolvedMetadata } from '@tsculpt'
 import { repairReportText } from '@tsculpt'
 import type {
 	AMesh,
@@ -241,8 +241,10 @@ const sections = computed(() => {
 	const model = props.parametersConfig
 	if (!model) return []
 
+	// Controls with unresolved metadata (raw default OR raw bound/choice) are
+	// hidden: they stay executable only in their original function.
 	const visibleModel = Object.fromEntries(
-		Object.entries(model).filter(([, config]) => !isRawDefault(config.default))
+		Object.entries(model).filter(([, config]) => !hasUnresolvedMetadata(config))
 	)
 	return [
 		{ id: 'parameters', label: 'Model parameters', config: visibleModel },

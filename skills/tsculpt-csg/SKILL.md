@@ -5,6 +5,8 @@ description: "Cut and join tsculpt solids with mesh booleans (union, difference,
 
 # Cut and join solids with tsculpt booleans
 
+Look up signatures, option types, and methods in the local [tsculpt API reference](../tsculpt-modeling/api-reference.md).
+
 Interpolate actual meshes in the tagged template. Use | for union, - for difference and & for intersection. Parenthesize mixed expressions. Group cutters with `union(a,b)` when they affect the same stock. Choose whether a cut should pass through added bosses before ordering the operations. The function forms `union(...)`, `subtract(a,b)`, `intersect(a,b)` and `hull(...)` (and mesh methods `.union()/.subtract()/.intersect()/.hull()`) are equivalent; use whichever reads clearer for multi-operand work.
 
 Extend through-cutters beyond both faces. Keep blind cut bottoms at the specified depth. Give joined solids real overlap inside the intended envelope. If a boolean fails, compile the stock and cutters separately, verify shared coordinates, then restore one operation at a time. Avoid coincident walls and tangent-only joints. Operands are already-tessellated meshes: booleans consume their triangles and inherit their approximation. Set `grain` or per-shape `segments` before cutting; to smooth a curved result, rebuild the operands at a finer density instead of expecting the boolean to refine them.

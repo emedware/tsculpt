@@ -3,6 +3,7 @@ import {
 	numericDeclarationProblem,
 	numericStep,
 	parseNumericField,
+	resolveNumericBound,
 	sanitizeNumericValue,
 	validateNumericValue,
 } from './numeric-parameter'
@@ -55,10 +56,27 @@ describe('sanitizeNumericValue (slider positions)', () => {
 	})
 })
 
+describe('resolveNumericBound (slider bound guard)', () => {
+	it('passes finite bounds through and collapses unresolved/non-finite args to unbounded', () => {
+		expect(resolveNumericBound(4, Number.NEGATIVE_INFINITY)).toBe(4)
+		expect(resolveNumericBound(0, Number.NEGATIVE_INFINITY)).toBe(0)
+		for (const raw of [{ raw: 'MAX' }, null, undefined, Number.POSITIVE_INFINITY, 'x', Number.NaN])
+			expect(resolveNumericBound(raw, Number.POSITIVE_INFINITY)).toBe(Number.POSITIVE_INFINITY)
+	})
+})
+
 describe('numericDeclarationProblem', () => {
 	it('accepts consistent declarations', () => {
 		expect(numericDeclarationProblem('Integer', [4, 24], 12)).toBeNull()
 		expect(numericDeclarationProblem('Decimal', [2, 20], 8)).toBeNull()
+	})
+
+	it('accepts infinite/null sides as unbounded but flags raw bounds', () => {
+		expect(numericDeclarationProblem('Decimal', [0, Number.POSITIVE_INFINITY], 5)).toBeNull()
+		expect(numericDeclarationProblem('Decimal', [Number.NEGATIVE_INFINITY, 10], 5)).toBeNull()
+		// null is what JSON round-tripping makes of an Infinity bound.
+		expect(numericDeclarationProblem('Decimal', [0, null], 5)).toBeNull()
+		expect(numericDeclarationProblem('Decimal', [0, { raw: 'MAX' }], 5)).toContain('max')
 	})
 
 	it('names the problem for invalid declarations', () => {

@@ -47,12 +47,24 @@ export function isRawDefault(value: unknown): value is { raw: string } {
 	)
 }
 
+/**
+ * Format one metadata value for diagnostics/normalization: `{raw}` sentinels
+ * print their source text (never `[object Object]`), and non-finite numbers
+ * keep their identity (`Infinity` ≠ JSON `null`, which JSON round-trips produce).
+ */
+export function formatParameterValue(value: unknown): string {
+	if (isRawDefault(value)) return value.raw
+	if (typeof value === 'number') return String(value)
+	if (typeof value === 'string') return JSON.stringify(value)
+	return JSON.stringify(value) ?? String(value)
+}
+
 /** Normalized identity of a declaration: everything except presentation (`group`). */
 export function normalizeParameterConfig(config: ParameterConfig): string {
 	return JSON.stringify({
-		default: config.default,
+		default: formatParameterValue(config.default),
 		type: config.type,
-		args: config.args ?? [],
+		args: (config.args ?? []).map(formatParameterValue),
 		unit: config.unit,
 	})
 }
@@ -66,12 +78,15 @@ export function formatParameterPath(
 
 function describeConfig(config: ParameterConfig): string {
 	const type =
-		config.type && config.args?.length ? `${config.type}<${config.args.join(', ')}>` : config.type
-	const def = isRawDefault(config.default) ? config.default.raw : JSON.stringify(config.default)
+		config.type && config.args?.length
+			? `${config.type}<${config.args.map(formatParameterValue).join(', ')}>`
+			: config.type
+	const def = formatParameterValue(config.default)
 	return `${type} = ${def}${config.unit ? ` (${config.unit})` : ''}`
 }
 
-function hasUnresolvedMetadata(config: ParameterConfig): boolean {
+/** True when the default or any declared bound/choice could not be resolved statically (`{raw}` sentinel). */
+export function hasUnresolvedMetadata(config: ParameterConfig): boolean {
 	return isRawDefault(config.default) || (config.args ?? []).some(isRawDefault)
 }
 

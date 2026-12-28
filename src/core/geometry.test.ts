@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { linearExtrude, rotateExtrude } from './extrusions'
-import { box, cone, cylinder, sphere, torus } from './geometries'
+import { box, cone, cylinder, sphere, torus, tube } from './geometries'
+import { analyzeGeometry, faceNormals } from './geometry-utils'
 import { circle, square } from './shapes'
 import { v2, v3 } from './types'
 import { Vector2, Vector3 } from './types/bunches'
@@ -282,6 +283,41 @@ describe('Geometry Primitives', () => {
 				const maxRadius = Math.max(...extruded.vectors.map((v) => Math.sqrt(v.x * v.x + v.y * v.y)))
 				expect(maxRadius).toBeGreaterThanOrEqual(0.5) // Circle radius is 0.5, so max radius should be >= 0.5
 			})
+		})
+	})
+
+	describe('tube', () => {
+		it('caps both ends outward with consistent winding (printable)', () => {
+			const height = 4
+			const half = height / 2
+			const segments = 48
+			const mesh = tube({ inner: 2, outer: 3, height, segments })
+
+			// Outward cap normals: bottom faces -Z, top faces +Z.
+			const normals = faceNormals(mesh)
+			const faces = mesh.faces
+			const vectors = mesh.vectors
+			let bottomCaps = 0
+			let topCaps = 0
+			for (let i = 0; i < faces.length; i++) {
+				const zs = faces[i].map((index) => vectors[index].z)
+				if (zs.every((z) => Math.abs(z + half) < 1e-9)) {
+					bottomCaps++
+					expect(normals[i].z).toBeLessThan(-0.999)
+				} else if (zs.every((z) => Math.abs(z - half) < 1e-9)) {
+					topCaps++
+					expect(normals[i].z).toBeGreaterThan(0.999)
+				}
+			}
+			expect(bottomCaps).toBe(segments * 2)
+			expect(topCaps).toBe(segments * 2)
+
+			// Every shared edge is traversed in opposite directions.
+			const stats = analyzeGeometry(mesh)
+			expect(stats.isWatertight).toBe(true)
+			expect(stats.inconsistentOrientationEdges).toBe(0)
+			expect(stats.signedVolume).toBeGreaterThan(0)
+			expect(stats.printability).toBe('printable')
 		})
 	})
 })

@@ -18,11 +18,31 @@ import {
 } from '../core/types/parameters'
 import { isSculptFileName } from '../sculptFile'
 
+/** Standard numeric globals the extractor resolves without evaluating arbitrary code. */
+const MATH_CONSTANTS: Record<string, number> = Object.fromEntries(
+	(['PI', 'E', 'LN2', 'LN10', 'LOG2E', 'LOG10E', 'SQRT1_2', 'SQRT2'] as const).map(
+		(name) => [name, Math[name]] as [string, number]
+	)
+)
+const GLOBAL_CONSTANTS: Record<string, unknown> = {
+	Infinity: Number.POSITIVE_INFINITY,
+	NaN: Number.NaN,
+	'Number.POSITIVE_INFINITY': Number.POSITIVE_INFINITY,
+	'Number.NEGATIVE_INFINITY': Number.NEGATIVE_INFINITY,
+	'Number.MAX_VALUE': Number.MAX_VALUE,
+	'Number.MIN_VALUE': Number.MIN_VALUE,
+}
+
 function constantResolver(sourceFile: SourceFile) {
 	const resolving = new Set<Node>()
 
 	function read(node: Node): unknown {
 		if (Node.isLiteralTypeNode(node)) return read(node.getLiteral())
+		if (node.getKind() === SyntaxKind.TypeReference) {
+			// `Infinity`/`NaN` in type-argument position (Decimal<0, Infinity>)
+			const name = node.asKind(SyntaxKind.TypeReference)?.getTypeName().getText()
+			if (name && name in GLOBAL_CONSTANTS) return GLOBAL_CONSTANTS[name]
+		}
 		if (Node.isStringLiteral(node) || Node.isNoSubstitutionTemplateLiteral(node)) {
 			return node.getLiteralText()
 		}
@@ -64,6 +84,16 @@ function constantResolver(sourceFile: SourceFile) {
 				if (result !== undefined && Number.isFinite(result)) return result
 			}
 		}
+		if (Node.isPropertyAccessExpression(node)) {
+			// Standard numeric constants: Math.PI, Math.E, Number.POSITIVE_INFINITY, …
+			const object = node.getExpression()
+			if (Node.isIdentifier(object)) {
+				const key = `${object.getText()}.${node.getName()}`
+				if (object.getText() === 'Math' && node.getName() in MATH_CONSTANTS)
+					return MATH_CONSTANTS[node.getName()]
+				if (key in GLOBAL_CONSTANTS) return GLOBAL_CONSTANTS[key]
+			}
+		}
 		if (Node.isIdentifier(node)) {
 			const declaration = node.getSymbol()?.getValueDeclaration()
 			if (
@@ -82,6 +112,9 @@ function constantResolver(sourceFile: SourceFile) {
 					return value
 				}
 			}
+			// Bare standard globals used as bounds/defaults: Infinity, NaN.
+			const name = node.getText()
+			if (name in GLOBAL_CONSTANTS) return GLOBAL_CONSTANTS[name]
 		}
 		if (Node.isArrayLiteralExpression(node)) {
 			const values = node.getElements().map(read)

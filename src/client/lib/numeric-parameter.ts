@@ -58,6 +58,17 @@ export function sanitizeNumericValue(raw: unknown, bounds: NumericBounds): numbe
 	return value
 }
 
+/**
+ * Resolve a declared bound argument to a usable slider bound: finite numbers
+ * pass through; ±Infinity and every unresolved/non-numeric argument (`{raw}`
+ * sentinel, `null` from a JSON round-trip of Infinity, missing) collapse to
+ * the unbounded fallback instead of leaking an object into slider min/max.
+ */
+export function resolveNumericBound(value: unknown, unbounded: number): number {
+	if (typeof value === 'number' && Number.isFinite(value)) return value
+	return unbounded
+}
+
 /** Declared-metadata sanity for a demo parameter; returns a problem or null. */
 export function numericDeclarationProblem(
 	kind: unknown,
@@ -67,10 +78,18 @@ export function numericDeclarationProblem(
 	if (kind !== 'Integer' && kind !== 'Decimal') return null
 	if (!Array.isArray(args) || args.length < 2) return `missing [min, max] range for ${kind}`
 	const [min, max] = args as [unknown, unknown]
-	if (typeof min !== 'number' || !Number.isFinite(min)) return `${kind} min is not a finite number`
-	if (typeof max !== 'number' || !Number.isFinite(max)) return `${kind} max is not a finite number`
-	if (min > max) return `${kind} min (${min}) is greater than max (${max})`
-	const check = validateNumericValue(defaultValue, { kind, min, max })
+	// ±Infinity (and null, its JSON round-trip) is a legitimate unbounded side;
+	// anything else non-numeric — notably a {raw} sentinel — is a problem.
+	const isBound = (v: unknown, infinite: number) =>
+		v === null || v === infinite || (typeof v === 'number' && Number.isFinite(v))
+	if (!isBound(min, Number.NEGATIVE_INFINITY))
+		return `${kind} min is not a finite number or -Infinity`
+	if (!isBound(max, Number.POSITIVE_INFINITY))
+		return `${kind} max is not a finite number or Infinity`
+	const minBound = min === null ? Number.NEGATIVE_INFINITY : (min as number)
+	const maxBound = max === null ? Number.POSITIVE_INFINITY : (max as number)
+	if (minBound > maxBound) return `${kind} min (${minBound}) is greater than max (${maxBound})`
+	const check = validateNumericValue(defaultValue, { kind, min: minBound, max: maxBound })
 	if (!check.ok)
 		return `${kind} default ${String(defaultValue)} is not admissible (${check.reason})`
 	return null

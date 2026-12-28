@@ -43,6 +43,11 @@ npx tsculpt skills install
 ```
 
 This copies eight bundled skills to `.agents/skills/` in the current directory.
+Start with `tsculpt-modeling/SKILL.md` for the workflow. The versioned reference
+at `.agents/skills/tsculpt-modeling/api-reference.md` documents the public
+`tsculpt` and `tsculpt/core` exports, including signatures, option types,
+overloads and public class members. It also ships at
+`node_modules/tsculpt/dist/api-reference.md`.
 For Claude Code use `npx tsculpt skills install --dir .claude/skills`.
 Choose any project skills directory with `--dir`. Reload your agent if necessary.
 Try “Use $tsculpt-modeling to create an 80 × 50 × 4 mm mounting plate
@@ -253,7 +258,8 @@ cd my-part
 npm run dev
 ```
 
-`tsculpt init` prepares an existing npm package (a directory with a `package.json`):
+`tsculpt init` prepares the current directory. If there is no `package.json`,
+it runs `npm init -y` first. It then performs the following setup.
 
 - Adds `tsculpt` to `dependencies` (unless already listed) and runs `npm install`
   when it is not installed in `node_modules`. The dependency is written as

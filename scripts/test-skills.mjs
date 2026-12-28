@@ -20,6 +20,13 @@ try {
 	const root = '.agents/skills'
 	const names = readdirSync(join(cwd, root))
 	assert.equal(names.length, 8)
+	const referencePath = 'tsculpt-modeling/api-reference.md'
+	const reference = read(root + '/' + referencePath)
+	assert.equal(reference, read('node_modules/tsculpt/dist/api-reference.md'))
+	for (const name of ['loftSolid', 'HoleSpec', 'Mesh', 'Contour', 'withGlobals', 'register']) {
+		assert.ok(reference.includes(`### ${name}\n`), name)
+	}
+	assert.match(reference, /rotateX\(angle: number\)/)
 	for (const name of names) {
 		const example = read(root + '/' + name + '/SKILL.md').match(/```ts\n([\s\S]+?)\n```/)
 		assert.ok(example, name)
@@ -45,6 +52,7 @@ try {
 	)
 	run(process.execPath, checker, 'small.stl', '8', '8', '8')
 	cli('skills', 'install', '--dir', '.claude/skills')
+	assert.equal(read('.claude/skills/' + referencePath), reference)
 	const path = '.claude/skills/tsculpt-modeling/SKILL.md'
 	const original = read(path)
 	write(path, 'local edits')

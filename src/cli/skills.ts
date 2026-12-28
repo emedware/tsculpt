@@ -1,4 +1,4 @@
-import { cpSync, existsSync, readdirSync } from 'node:fs'
+import { copyFileSync, cpSync, existsSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { bundledSkillsDir } from './package'
 
@@ -32,6 +32,7 @@ export function bundledSkillNames(source: string = bundledSkillsDir()): string[]
  */
 export function installBundledSkills(options: InstallSkillsOptions = {}): InstalledSkill[] {
 	const source = bundledSkillsDir()
+	const reference = resolve(source, '../dist/api-reference.md')
 	const names = bundledSkillNames(source)
 	if (!names.length) throw new Error(`No bundled tsculpt skills found at ${source}`)
 
@@ -46,6 +47,9 @@ export function installBundledSkills(options: InstallSkillsOptions = {}): Instal
 			continue
 		}
 		cpSync(join(source, name), target, { recursive: true })
+		if (name === 'tsculpt-modeling' && existsSync(reference)) {
+			copyFileSync(reference, join(target, 'api-reference.md'))
+		}
 		results.push({ name, target, status: existed ? 'updated' : 'installed' })
 	}
 	return results

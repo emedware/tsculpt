@@ -188,9 +188,18 @@ describe('initProject', () => {
 		expect(result.actions.find((a) => a.item === 'skills')?.detail).toBe('disabled')
 	})
 
-	it('throws when package.json is missing and points at create', async () => {
+	it('initializes a missing package.json even when dependency installation is skipped', async () => {
 		const dir = scratch()
-		await expect(initProject({ cwd: dir })).rejects.toThrow(/No package\.json[\s\S]*tsculpt create/)
+		const result = await initProject({ cwd: dir, skipInstall: true })
+		expect(result.actions).toContainEqual({
+			item: 'package.json',
+			status: 'created',
+			detail: 'npm init -y',
+		})
+		expect(readPkg(dir)).toMatchObject({
+			dependencies: { tsculpt: expect.any(String) },
+			scripts: { dev: 'tsculpt dev' },
+		})
 	})
 
 	it('reports invalid package.json', async () => {
