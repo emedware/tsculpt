@@ -162,6 +162,7 @@ export default defineConfig({
 	base: '/',
 	title: 'tsculpt',
 	description: 'tsculpt documentation — TypeScript 3D mesh generation',
+	head: [['link', { rel: 'icon', type: 'image/svg+xml', href: '/tsculpt.svg' }]],
 	sitemap: { hostname: 'https://tsculpt.emedware.dev' },
 	vite: { plugins: [redirectPlugin(), demoAssetsPlugin()] },
 	locales: {
