@@ -26,7 +26,7 @@ mkdirSync(workDir, { recursive: true })
 // must match the English one (after example-link depth normalisation), so
 // the two locales cannot drift apart unnoticed.
 const entries = [
-	['quickstart.md', '2. Write a parametric washer', '2. 编写参数化垫圈（代码与英文版相同）', null,
+	['quickstart.md', '2. Write a parametric washer', '2. 编写参数化垫圈', null,
 		'near(bb.min[0], -15); near(bb.max[0], 15); near(bb.min[2], -2); near(bb.max[2], 2)'],
 	['parametric-curves.md', 'Compare closed splines', '比较闭合样条曲线', null,
 		`near(bb.min[2], 0); near(bb.max[2], 2)
@@ -65,13 +65,13 @@ const entries = [
 		const fbb = filleted.analyze().boundingBox
 		near(fbb.min[0], -5); near(fbb.max[0], 5)
 		if (!(filleted.analyze().volume > mesh.analyze().volume)) throw new Error('filleted pad should keep more volume than chamfered pad')`],
-	['solid-booleans.md', 'Trimming with intersection', 'Trimming with intersection', null,
+	['solid-booleans.md', 'Trimming with intersection', '用交集修剪', null,
 		'near(bb.min[0], 2); near(bb.max[0], 3); near(mesh.analyze().volume, 4, 0.05)'],
-	['local-coordinate-frames.md', 'Rotating about an arbitrary axis', 'Rotating about an arbitrary axis', null,
+	['local-coordinate-frames.md', 'Rotating about an arbitrary axis', '绕任意轴旋转', null,
 		'near(bb.min[0], 1); near(bb.max[0], 3); near(bb.min[1], -3); near(bb.max[1], 3); near(bb.min[2], -2); near(bb.max[2], 2)'],
-	['mesh-projection.md', 'From footprint to plate', 'From footprint to plate', null,
+	['mesh-projection.md', 'From footprint to plate', '从足迹到板材：先投影，再加厚', null,
 		'near(bb.min[0], 0); near(bb.max[0], 30); near(bb.min[1], 0); near(bb.max[1], 24, 0.5); near(bb.max[2] - bb.min[2], 2)'],
-	['solid-loft.md', 'Square-to-circle: correspondence and seam placement', 'Square-to-circle: correspondence and seam placement', null,
+	['solid-loft.md', 'Square-to-circle: correspondence and seam placement', '方到圆：对应关系与接缝安置', null,
 		"if (mesh.analyze().printability !== 'printable') throw new Error('square-to-circle loft not printable'); near(bb.min[0], -5); near(bb.max[0], 5); if (!(bb.max[2] > 6.5)) throw new Error('expected tilted top above z=6.5, got ' + bb.max[2])"],
 ]
 

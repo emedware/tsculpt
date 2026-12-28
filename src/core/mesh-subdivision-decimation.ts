@@ -275,39 +275,18 @@ function compact(
 	return { faces: remap, positions: outP }
 }
 
-function tryCollapse(
-	faces: readonly Face[],
-	positions: readonly Pos[],
-	survivor: number,
-	removed: number
-): { faces: Face[]; positions: Pos[] } | null {
-	const trials: Face[] = []
-	for (const face of faces) {
-		if (face.includes(survivor) && face.includes(removed)) continue // faces on the edge vanish
-		const mapped = face.map((i) => (i === removed ? survivor : i))
-		const next = [mapped[0], mapped[1], mapped[2]] as Face
-		if (next[0] === next[1] || next[1] === next[2] || next[0] === next[2]) return null
-		trials.push(next)
-	}
-	if (trials.length === 0) return null // a collapse never empties the mesh
-	// No duplicated faces and the result stays manifold with single fans.
-	const seen = new Set<string>()
-	for (const f of trials) {
-		const key = [...f].sort((a, b) => a - b).join('-')
-		if (seen.has(key)) return null
-		seen.add(key)
-	}
-	try {
-		validateManifold(trials, positions.length)
-	} catch {
-		return null
-	}
-	const sp = positions[survivor]
-	const rp = positions[removed]
-	const nextPositions = positions.map((p, i) =>
-		i === survivor ? ([(sp[0] + rp[0]) / 2, (sp[1] + rp[1]) / 2, (sp[2] + rp[2]) / 2] as Pos) : p
-	)
-	return compact(trials, nextPositions)
+/** Sorted vertex triple of a face, as a Map key for duplicate detection. */
+function faceKeyOf(face: Face): string {
+	const [x, y, z] = face
+	const a = Math.min(x, y, z)
+	const c = Math.max(x, y, z)
+	return `${a}-${x + y + z - a - c}-${c}`
+}
+
+interface EdgeHeapEntry {
+	a: number
+	b: number
+	d2: number
 }
 
 /**
@@ -319,18 +298,22 @@ function tryCollapse(
  * edge remains. Edges incident to a boundary vertex are never collapsed, so
  * boundary loops (their vertex positions and edge count) are preserved
  * exactly. Closed meshes stay closed; genus/fan structure is preserved by
- * the link-condition + manifold revalidation. Use {@link decimateMeshDetailed}
- * for the achieved count and stopping reason; this returns only the mesh.
- * Inputs at or below the target return an unchanged (compacted) copy.
- * Non-manifold/inconsistently oriented input throws. Never mutates input.
+ * the link condition and the duplicate-face check. Use
+ * {@link decimateMeshDetailed} for the achieved count and stopping reason;
+ * this returns only the mesh. Inputs at or below the target return an
+ * unchanged (compacted) copy. Non-manifold/inconsistently oriented input
+ * throws. Never mutates input.
  *
- * Known complexity debt: adjacency, edge sorting and (per candidate
- * attempt) a full copy + `validateManifold` pass are rebuilt from scratch
- * after every accepted collapse, so a collapse round costs O(F log F) plus
- * O(F) per rejected candidate and O(F) faces overall can mean O(F^3) work
- * on large meshes. Incremental adjacency with a lazy edge heap and local
- * link-condition checks would fix this; it is deferred until large-mesh
- * decimation is a measured need.
+ * One manifold pass validates the input. Decimation then keeps face,
+ * vertex-face and edge-face adjacency incrementally and holds candidate
+ * edges in a lazy min-heap ordered by (squared length, min endpoint, max
+ * endpoint): a pop is used only while its edge still exists and its stored
+ * squared length matches the current positions, and an accepted collapse
+ * re-pushes the edges whose endpoints moved. Each candidate is checked
+ * locally — boundary endpoints, the link condition, and duplicated faces —
+ * instead of rebuilding and revalidating the whole mesh per attempt, and an
+ * edge rejected on its neighbourhood is retried only once a collapse
+ * changes that neighbourhood.
  */
 export function decimateMeshDetailed(
 	mesh: AMesh,
@@ -339,72 +322,242 @@ export function decimateMeshDetailed(
 	const targetTriangles = resolveTarget(options)
 	const snapshotData = snapshot(mesh)
 	validateManifold(snapshotData.faces, snapshotData.positions.length)
-	let { faces, positions } = compact(snapshotData.faces, snapshotData.positions)
+	const start = compact(snapshotData.faces, snapshotData.positions)
+	const positions: Pos[] = start.positions.slice()
+	const faces: (Face | null)[] = start.faces.slice()
 	const sourceTriangles = faces.length
+	let aliveFaces = sourceTriangles
 	let collapses = 0
 
-	while (faces.length > targetTriangles) {
-		const edgeCount = new Map<string, number>()
-		const neighbours = positions.map(() => new Set<number>())
-		const boundary = new Set<number>()
-		for (const face of faces) {
-			for (let k = 0; k < 3; k++) {
-				const a = face[k]
-				const b = face[(k + 1) % 3]
-				edgeCount.set(edgeKey(a, b), (edgeCount.get(edgeKey(a, b)) ?? 0) + 1)
-				neighbours[a].add(b)
-				neighbours[b].add(a)
-			}
-		}
-		for (const [key, count] of edgeCount)
-			if (count === 1) {
-				const [a, b] = key.split('-').map(Number)
-				boundary.add(a)
-				boundary.add(b)
-			}
-
-		const candidates: [number, number][] = []
-		for (const key of edgeCount.keys())
-			candidates.push(key.split('-').map(Number) as [number, number])
-		const dist2 = (a: number, b: number) => {
-			const pa = positions[a]
-			const pb = positions[b]
-			return (pa[0] - pb[0]) ** 2 + (pa[1] - pb[1]) ** 2 + (pa[2] - pb[2]) ** 2
-		}
-		candidates.sort((x, y) => dist2(x[0], x[1]) - dist2(y[0], y[1]) || x[0] - y[0] || x[1] - y[1])
-
-		let applied: ReturnType<typeof tryCollapse> = null
-		for (const [a, b] of candidates) {
-			if (boundary.has(a) || boundary.has(b)) continue
-			const common = [...neighbours[a]].filter((n) => neighbours[b].has(n))
-			const opposite = new Set<number>()
-			let incidentFaces = 0
-			for (const face of faces)
-				if (face.includes(a) && face.includes(b)) {
-					incidentFaces++
-					for (const i of face) if (i !== a && i !== b) opposite.add(i)
-				}
-			// Exactly one distinct opposite vertex per incident face (two
-			// for an interior edge): a duplicated reverse-wound face would
-			// collapse the Set below the incident count and must not pass.
-			if (opposite.size !== incidentFaces) continue
-			if (common.length !== opposite.size || common.some((c) => !opposite.has(c))) continue
-			applied = tryCollapse(faces, positions, a, b)
-			if (applied) break
-		}
-		if (!applied) break
-		faces = applied.faces
-		positions = applied.positions
-		collapses++
+	const stride = positions.length
+	const edgeId = (a: number, b: number) => (a < b ? a * stride + b : b * stride + a)
+	const dist2 = (a: number, b: number): number => {
+		const pa = positions[a]
+		const pb = positions[b]
+		return (pa[0] - pb[0]) ** 2 + (pa[1] - pb[1]) ** 2 + (pa[2] - pb[2]) ** 2
 	}
 
+	const faceKeys = new Map<string, number>()
+	const vertexFaces: Set<number>[] = positions.map(() => new Set<number>())
+	const edgeFaces = new Map<number, number[]>()
+	/** Number of boundary (single-face) edges incident to each vertex. */
+	const boundaryEdges = new Array<number>(stride).fill(0)
+
+	const addFace = (fid: number, face: Face): void => {
+		faces[fid] = face
+		faceKeys.set(faceKeyOf(face), fid)
+		for (const v of face) vertexFaces[v].add(fid)
+		for (let k = 0; k < 3; k++) {
+			const a = face[k]
+			const b = face[(k + 1) % 3]
+			const key = edgeId(a, b)
+			const list = edgeFaces.get(key)
+			if (list) {
+				list.push(fid)
+				// Second face: the edge stops being a boundary edge.
+				boundaryEdges[a]--
+				boundaryEdges[b]--
+			} else {
+				edgeFaces.set(key, [fid])
+				boundaryEdges[a]++
+				boundaryEdges[b]++
+			}
+		}
+	}
+	const removeFace = (fid: number): void => {
+		const face = faces[fid] as Face
+		faces[fid] = null
+		faceKeys.delete(faceKeyOf(face))
+		for (const v of face) vertexFaces[v].delete(fid)
+		for (let k = 0; k < 3; k++) {
+			const a = face[k]
+			const b = face[(k + 1) % 3]
+			const key = edgeId(a, b)
+			const list = edgeFaces.get(key) as number[]
+			if (list.length === 2) {
+				// The remaining face makes it a boundary edge.
+				boundaryEdges[a]++
+				boundaryEdges[b]++
+				list.splice(list.indexOf(fid), 1)
+			} else {
+				edgeFaces.delete(key)
+				boundaryEdges[a]--
+				boundaryEdges[b]--
+			}
+		}
+	}
+	for (let fid = 0; fid < start.faces.length; fid++) addFace(fid, start.faces[fid])
+	// Min-heap by (squared length, min endpoint, max endpoint). Entries are
+	// lazy: a pop is used only while the edge exists and its stored length is
+	// still current, so moved endpoints simply push a fresh entry.
+	const heap: EdgeHeapEntry[] = []
+	const before = (x: EdgeHeapEntry, y: EdgeHeapEntry): boolean =>
+		x.d2 < y.d2 || (x.d2 === y.d2 && (x.a < y.a || (x.a === y.a && x.b < y.b)))
+	const heapPush = (a: number, b: number, d2: number): void => {
+		const entry: EdgeHeapEntry = { a, b, d2 }
+		let i = heap.length
+		heap.push(entry)
+		while (i > 0) {
+			const parent = (i - 1) >> 1
+			if (!before(entry, heap[parent])) break
+			heap[i] = heap[parent]
+			i = parent
+		}
+		heap[i] = entry
+	}
+	const heapPop = (): EdgeHeapEntry | undefined => {
+		const top = heap[0]
+		const last = heap.pop() as EdgeHeapEntry | undefined
+		if (last && heap.length > 0) {
+			let i = 0
+			for (;;) {
+				const left = 2 * i + 1
+				if (left >= heap.length) break
+				const right = left + 1
+				const child = right < heap.length && before(heap[right], heap[left]) ? right : left
+				if (!before(heap[child], last)) break
+				heap[i] = heap[child]
+				i = child
+			}
+			heap[i] = last
+		}
+		return top
+	}
+	for (const key of edgeFaces.keys()) {
+		const a = Math.floor(key / stride)
+		const b = key - a * stride
+		heapPush(a, b, dist2(a, b))
+	}
+
+	/** Vertices sharing a face with `v`. */
+	const neighboursOf = (v: number): Set<number> => {
+		const out = new Set<number>()
+		for (const fid of vertexFaces[v]) {
+			const face = faces[fid] as Face
+			for (let k = 0; k < 3; k++) if (face[k] !== v) out.add(face[k])
+		}
+		return out
+	}
+
+	/**
+	 * Local collapse check: the common neighbours of `a` and `b` must be
+	 * exactly the vertices opposite their shared edge (the link condition),
+	 * and no face moved onto `a` may duplicate an existing face or another
+	 * moved face. Boundary endpoints and a collapse that would empty the mesh
+	 * are rejected before this.
+	 */
+	const canCollapse = (a: number, b: number): boolean => {
+		if (aliveFaces <= 2) return false // a collapse never empties the mesh
+		const onEdge = edgeFaces.get(edgeId(a, b)) as number[]
+		const opposite = new Set<number>()
+		for (const fid of onEdge) {
+			const face = faces[fid] as Face
+			for (const i of face) if (i !== a && i !== b) opposite.add(i)
+		}
+		// Exactly one distinct opposite vertex per edge face (two for an
+		// interior edge): a duplicated reverse-wound face would shrink the
+		// Set below the face count and must not pass.
+		if (opposite.size !== onEdge.length) return false
+		const nearA = neighboursOf(a)
+		const nearB = neighboursOf(b)
+		let common = 0
+		for (const n of nearA)
+			if (nearB.has(n)) {
+				if (!opposite.has(n)) return false
+				common++
+			}
+		if (common !== opposite.size) return false
+		const created = new Set<string>()
+		for (const fid of vertexFaces[b]) {
+			const face = faces[fid] as Face
+			if (face.includes(a)) continue // faces on the collapsed edge vanish
+			const key = faceKeyOf(face.map((i) => (i === b ? a : i)) as unknown as Face)
+			if (faceKeys.has(key) || created.has(key)) return false
+			created.add(key)
+		}
+		return true
+	}
+
+	// Edges rejected on their current neighbourhood. A collapse retries the
+	// ones touching a vertex whose incident faces changed; the rest keep the
+	// same rejection. Boundary-blocked edges are never retried: collapses
+	// touch no boundary edge and never create one, so boundary vertices and
+	// boundary edges are invariant.
+	const deferred = new Map<number, { a: number; b: number }>()
+	const changed = new Set<number>()
+	for (;;) {
+		if (aliveFaces <= targetTriangles) break
+		const entry = heapPop()
+		if (!entry) break
+		const { a, b, d2 } = entry
+		const key = edgeId(a, b)
+		if (!edgeFaces.has(key)) continue // the edge is gone
+		if (dist2(a, b) !== d2) continue // stale entry; the fresh one is queued
+		if (boundaryEdges[a] > 0 || boundaryEdges[b] > 0) continue
+		if (!canCollapse(a, b)) {
+			deferred.set(key, { a, b })
+			continue
+		}
+
+		// Apply: faces on the edge vanish, faces of b move onto a, and a
+		// becomes the midpoint. Only faces touching a or b change.
+		changed.clear()
+		const moved: { fid: number; face: Face }[] = []
+		const gone: number[] = []
+		for (const fid of new Set([...vertexFaces[a], ...vertexFaces[b]])) {
+			const face = faces[fid] as Face
+			for (const i of face) changed.add(i)
+			if (face.includes(a)) {
+				if (face.includes(b)) gone.push(fid)
+				continue
+			}
+			if (face.includes(b))
+				moved.push({ fid, face: face.map((i) => (i === b ? a : i)) as unknown as Face })
+		}
+		for (const { fid } of moved) removeFace(fid)
+		for (const fid of gone) {
+			removeFace(fid)
+			aliveFaces--
+		}
+		for (const { fid, face } of moved) addFace(fid, face)
+		const pa = positions[a]
+		const pb = positions[b]
+		positions[a] = [(pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2, (pa[2] + pb[2]) / 2]
+		collapses++
+
+		// Edges incident to `a` changed length (or appeared) with the midpoint.
+		const repushed = new Set<number>()
+		for (const fid of vertexFaces[a]) {
+			const face = faces[fid] as Face
+			for (let k = 0; k < 3; k++) {
+				const u = face[k]
+				const v = face[(k + 1) % 3]
+				if (u !== a && v !== a) continue
+				const other = u === a ? v : u
+				const ekey = edgeId(a, other)
+				if (repushed.has(ekey)) continue
+				repushed.add(ekey)
+				heapPush(Math.min(a, other), Math.max(a, other), dist2(a, other))
+			}
+		}
+		// Retry rejected edges whose neighbourhood this collapse changed.
+		for (const [ekey, edge] of deferred) {
+			if (!changed.has(edge.a) && !changed.has(edge.b)) continue
+			deferred.delete(ekey)
+			if (edgeFaces.has(ekey)) heapPush(edge.a, edge.b, dist2(edge.a, edge.b))
+		}
+	}
+
+	const remaining: Face[] = []
+	for (const face of faces) if (face) remaining.push(face)
+	const result = compact(remaining, positions)
 	return {
-		mesh: buildMesh(faces, positions),
+		mesh: buildMesh(result.faces, result.positions),
 		sourceTriangles,
 		targetTriangles,
-		achievedTriangles: faces.length,
-		reachedTarget: faces.length <= targetTriangles,
-		stoppedReason: faces.length <= targetTriangles ? 'target' : 'topology',
+		achievedTriangles: remaining.length,
+		reachedTarget: remaining.length <= targetTriangles,
+		stoppedReason: remaining.length <= targetTriangles ? 'target' : 'topology',
 		collapses,
 	}
 }

@@ -47,18 +47,44 @@ function extent2Of(pts: readonly V2[]): number {
 	return pts.length ? Math.hypot(maxX - minX, maxY - minY) : 0
 }
 function validateLoopBasic(pts: readonly V3[], label: string, tol: number): void {
-	for (let i = 0; i < pts.length; i++) {
+	const n = pts.length
+	// Spatial hash of the loop's points (cell edge 4*tol, so a point within tol
+	// sits in the 3x3x3 cell neighbourhood): the duplicate scan is no longer
+	// all-pairs, while still naming the same first (i, j) pair as before.
+	const cellSize = tol > 0 ? tol * 4 : 1
+	const cellOf = (v: number) => Math.floor(v / cellSize)
+	const grid = new Map<string, number[]>()
+	for (let i = 0; i < n; i++) {
+		const k = `${cellOf(pts[i][0])}:${cellOf(pts[i][1])}:${cellOf(pts[i][2])}`
+		const bucket = grid.get(k)
+		if (bucket) bucket.push(i)
+		else grid.set(k, [i])
+	}
+	for (let i = 0; i < n; i++) {
 		const a = pts[i]
-		const b = pts[(i + 1) % pts.length]
+		const b = pts[(i + 1) % n]
 		if (dist(a, b) <= tol)
 			throw new Error(
 				`planarFace: ${label} is degenerate at vertex ${i}: zero-length edge (duplicate/coincident vertices)`
 			)
-		for (let j = i + 1; j < pts.length; j++)
-			if (dist(a, pts[j]) <= tol)
-				throw new Error(
-					`planarFace: ${label} is degenerate at vertex ${j}: duplicate/coincident vertex (repeated vertex ${i})`
-				)
+		const cx = cellOf(a[0])
+		const cy = cellOf(a[1])
+		const cz = cellOf(a[2])
+		let nearest = -1
+		for (let dx = -1; dx <= 1; dx++)
+			for (let dy = -1; dy <= 1; dy++)
+				for (let dz = -1; dz <= 1; dz++) {
+					const bucket = grid.get(`${cx + dx}:${cy + dy}:${cz + dz}`)
+					if (!bucket) continue
+					for (const j of bucket) {
+						if (j <= i || (nearest >= 0 && j >= nearest)) continue
+						if (dist(a, pts[j]) <= tol) nearest = j
+					}
+				}
+		if (nearest >= 0)
+			throw new Error(
+				`planarFace: ${label} is degenerate at vertex ${nearest}: duplicate/coincident vertex (repeated vertex ${i})`
+			)
 	}
 }
 
@@ -153,6 +179,170 @@ function pointStrictlyInside(p: V2, poly: readonly V2[], tolDist: number): boole
 			inside = !inside
 	}
 	return inside
+}
+
+interface SegBox {
+	minX: number
+	maxX: number
+	minY: number
+	maxY: number
+}
+
+const segmentBox = (a: V2, b: V2, tol: number): SegBox => ({
+	minX: Math.min(a.x, b.x) - tol,
+	maxX: Math.max(a.x, b.x) + tol,
+	minY: Math.min(a.y, b.y) - tol,
+	maxY: Math.max(a.y, b.y) + tol,
+})
+
+const boxesOverlap = (p: SegBox, q: SegBox): boolean =>
+	p.minX <= q.maxX && q.minX <= p.maxX && p.minY <= q.maxY && q.minY <= p.maxY
+
+interface SegmentGrid {
+	cellSize: number
+	cells: Map<string, number[]>
+	boxes: SegBox[]
+	wide: number[]
+}
+
+/** Visit the cells of a box when the range is small and safe to enumerate. */
+function visitSegmentCells(cellSize: number, box: SegBox, visit: (key: string) => void): boolean {
+	const x0 = Math.floor(box.minX / cellSize)
+	const x1 = Math.floor(box.maxX / cellSize)
+	const y0 = Math.floor(box.minY / cellSize)
+	const y1 = Math.floor(box.maxY / cellSize)
+	if (![x0, x1, y0, y1].every(Number.isSafeInteger) || (x1 - x0 + 1) * (y1 - y0 + 1) > 256)
+		return false
+	for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) visit(`${x}:${y}`)
+	return true
+}
+
+/** Store edge boxes in average-edge-sized cells, with a fallback for wide boxes. */
+function buildSegmentGrid(
+	segments: readonly { a: V2; b: V2 }[],
+	tol: number,
+	extent: number
+): SegmentGrid {
+	let total = 0
+	for (const s of segments) total += Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y)
+	const avgEdge = segments.length > 0 ? total / segments.length : extent
+	const cellSize = Math.max(avgEdge, tol * 4, Number.MIN_VALUE)
+	const cells = new Map<string, number[]>()
+	const boxes: SegBox[] = []
+	const wide: number[] = []
+	for (let i = 0; i < segments.length; i++) {
+		const s = segments[i]
+		const box = segmentBox(s.a, s.b, tol)
+		boxes.push(box)
+		const indexed = visitSegmentCells(cellSize, box, (key) => {
+			const bucket = cells.get(key)
+			if (bucket) bucket.push(i)
+			else cells.set(key, [i])
+		})
+		if (!indexed) wide.push(i)
+	}
+	return { cellSize, cells, boxes, wide }
+}
+
+/** Segment indices whose stored box overlaps `box`, ascending. */
+function querySegmentGrid(grid: SegmentGrid, box: SegBox): number[] {
+	const found = new Set<number>()
+	const consider = (i: number) => {
+		if (boxesOverlap(grid.boxes[i], box)) found.add(i)
+	}
+	const indexed = visitSegmentCells(grid.cellSize, box, (key) => {
+		const bucket = grid.cells.get(key)
+		if (bucket) for (const i of bucket) consider(i)
+	})
+	if (!indexed) {
+		for (let i = 0; i < grid.boxes.length; i++) consider(i)
+		return [...found]
+	}
+	for (const i of grid.wide) consider(i)
+	return [...found].sort((a, b) => a - b)
+}
+
+function loopBox2D(pts: readonly V2[], tol: number): SegBox {
+	let minX = Number.POSITIVE_INFINITY
+	let minY = Number.POSITIVE_INFINITY
+	let maxX = Number.NEGATIVE_INFINITY
+	let maxY = Number.NEGATIVE_INFINITY
+	for (const pt of pts) {
+		if (pt.x < minX) minX = pt.x
+		if (pt.x > maxX) maxX = pt.x
+		if (pt.y < minY) minY = pt.y
+		if (pt.y > maxY) maxY = pt.y
+	}
+	return { minX: minX - tol, maxX: maxX + tol, minY: minY - tol, maxY: maxY + tol }
+}
+
+/**
+ * Batch form of {@link pointStrictlyInside}: the same distance-to-boundary
+ * rejection and even-odd parity for many query points against one polygon,
+ * answered by sweeping y over the polygon's edges. Only edges whose y-interval
+ * (expanded by `tol`) covers a query point are evaluated for it, so a large
+ * polygon is not rescanned per point.
+ */
+function pointsStrictlyInside(points: readonly V2[], poly: readonly V2[], tol: number): boolean[] {
+	const m = poly.length
+	const edges: { a: V2; b: V2; minY: number; maxY: number }[] = new Array(m)
+	for (let i = 0; i < m; i++) {
+		const a = poly[i]
+		const b = poly[(i + 1) % m]
+		edges[i] = { a, b, minY: Math.min(a.y, b.y), maxY: Math.max(a.y, b.y) }
+	}
+	const edgeOrder = edges.map((_, i) => i).sort((i, j) => edges[i].minY - edges[j].minY)
+	const queryOrder = points.map((_, i) => i).sort((i, j) => points[i].y - points[j].y)
+	const result: boolean[] = new Array(points.length).fill(false)
+	// Active edges (those spanning the current y within tol), min-heap by maxY.
+	const heap: number[] = []
+	const heapPush = (edge: number): void => {
+		let pos = heap.length
+		heap.push(edge)
+		while (pos > 0) {
+			const parent = (pos - 1) >> 1
+			if (edges[heap[parent]].maxY <= edges[edge].maxY) break
+			heap[pos] = heap[parent]
+			pos = parent
+		}
+		heap[pos] = edge
+	}
+	const heapPop = (): void => {
+		const last = heap.pop() as number
+		if (heap.length === 0) return
+		let pos = 0
+		for (;;) {
+			const left = 2 * pos + 1
+			if (left >= heap.length) break
+			const right = left + 1
+			const child =
+				right < heap.length && edges[heap[right]].maxY < edges[heap[left]].maxY ? right : left
+			if (edges[last].maxY <= edges[heap[child]].maxY) break
+			heap[pos] = heap[child]
+			pos = child
+		}
+		heap[pos] = last
+	}
+	let next = 0
+	for (const qi of queryOrder) {
+		const p = points[qi]
+		while (next < m && edges[edgeOrder[next]].minY - tol <= p.y) heapPush(edgeOrder[next++])
+		while (heap.length > 0 && edges[heap[0]].maxY + tol < p.y) heapPop()
+		let inside = false
+		let touching = false
+		for (const ei of heap) {
+			const { a, b } = edges[ei]
+			if (pointSegDist(p, a, b) <= tol) {
+				touching = true
+				break
+			}
+			// Match the endpoint order used by pointStrictlyInside for parity.
+			if (b.y > p.y !== a.y > p.y && p.x < ((a.x - b.x) * (p.y - b.y)) / (a.y - b.y) + b.x)
+				inside = !inside
+		}
+		result[qi] = inside && !touching
+	}
+	return result
 }
 
 /**
@@ -318,82 +508,107 @@ export async function planarFaceBase(options: PlanarFaceOptions): Promise<MeshBa
 
 	// Simplicity per loop (2D, after projection; coplanarity already
 	// checked), with tolerances from THIS loop's extent — the outer
-	// tolerance would falsely spike tiny/acute holes.
+	// tolerance would falsely spike tiny/acute holes. Candidate non-adjacent
+	// edge pairs come from a spatial hash over the loop's edges, so large
+	// loops are not all-pairs, while the checks run in the same (i, j) order
+	// the all-pairs scan used and report the same first offending pair.
+	const loopGrids: SegmentGrid[] = []
 	for (const loop of loops) {
 		const pts = loop.p2
 		const tolDistL = loop.extent2 * 1e-9
 		const tolAreaL = loop.extent2 * loop.extent2 * 1e-12
 		const n = pts.length
-		for (let i = 0; i < n; i++) {
+		const segments = pts.map((p, i) => ({ a: p, b: pts[(i + 1) % n] }))
+		const grid = buildSegmentGrid(segments, tolDistL, loop.extent2)
+		loopGrids.push(grid)
+		const checkAdjacent = (i: number, j: number): void => {
 			const a = pts[i]
 			const b = pts[(i + 1) % n]
-			for (let j = i + 1; j < n; j++) {
-				const c = pts[j]
-				const d = pts[(j + 1) % n]
-				const adjacent = j === i + 1 || (i === 0 && j === n - 1)
-				if (!adjacent) {
-					if (segmentsTouch(a, b, c, d, tolDistL, tolAreaL))
-						throw new Error(
-							`planarFace: ${loop.label} is not simple: edges ${i} and ${j} intersect or touch`
-						)
-				} else {
-					// Adjacent edges share a vertex; reject backtracking overlap (spike).
-					// Shared vertex is b/c for j=i+1, and a/d for wrap pair.
-					const isWrap = i === 0 && j === n - 1
-					const shared = isWrap ? a : b
-					const other1 = isWrap ? b : a
-					const other2 = isWrap ? c : d
-					// Overlap beyond shared point: other1 and other2 on same ray from shared, and segments overlap in interior.
-					const v1: V2 = { x: other1.x - shared.x, y: other1.y - shared.y }
-					const v2: V2 = { x: other2.x - shared.x, y: other2.y - shared.y }
-					const cr = v1.x * v2.y - v1.y * v2.x
-					const dt = v1.x * v2.x + v1.y * v2.y
-					if (Math.abs(cr) <= tolAreaL && dt > 0)
-						throw new Error(
-							`planarFace: ${loop.label} is degenerate at vertex ${isWrap ? 0 : j}: backtracking/spiked edge (adjacent edges overlap)`
-						)
-				}
+			const c = pts[j]
+			const d = pts[(j + 1) % n]
+			// Adjacent edges share a vertex; reject backtracking overlap (spike).
+			// Shared vertex is b/c for j=i+1, and a/d for wrap pair.
+			const isWrap = i === 0 && j === n - 1
+			const shared = isWrap ? a : b
+			const other1 = isWrap ? b : a
+			const other2 = isWrap ? c : d
+			// Overlap beyond shared point: other1 and other2 on same ray from shared, and segments overlap in interior.
+			const v1: V2 = { x: other1.x - shared.x, y: other1.y - shared.y }
+			const v2: V2 = { x: other2.x - shared.x, y: other2.y - shared.y }
+			const cr = v1.x * v2.y - v1.y * v2.x
+			const dt = v1.x * v2.x + v1.y * v2.y
+			if (Math.abs(cr) <= tolAreaL && dt > 0)
+				throw new Error(
+					`planarFace: ${loop.label} is degenerate at vertex ${isWrap ? 0 : j}: backtracking/spiked edge (adjacent edges overlap)`
+				)
+		}
+		for (let i = 0; i < n - 1; i++) {
+			checkAdjacent(i, i + 1)
+			for (const j of querySegmentGrid(grid, grid.boxes[i])) {
+				if (j <= i + 1 || (i === 0 && j === n - 1)) continue
+				if (segmentsTouch(pts[i], pts[(i + 1) % n], pts[j], pts[(j + 1) % n], tolDistL, tolAreaL))
+					throw new Error(
+						`planarFace: ${loop.label} is not simple: edges ${i} and ${j} intersect or touch`
+					)
 			}
+			if (i === 0) checkAdjacent(0, n - 1)
 		}
 	}
 
 	const outer = loops[0]
-	// Holes: strict containment + no touching outer.
+	const outerGrid = loopGrids[0]
+	// Holes: strict containment + no touching outer. Outside/touching is
+	// answered for all of a hole's vertices and edge midpoints in one y-sweep
+	// over the outer loop, and candidate outer edges for each hole edge come
+	// from the outer loop's grid.
 	for (let hi = 1; hi < loops.length; hi++) {
 		const hole = loops[hi]
-		for (let i = 0; i < hole.p2.length; i++) {
+		const hn = hole.p2.length
+		const queries: V2[] = []
+		for (let i = 0; i < hn; i++) {
 			const p = hole.p2[i]
-			const q = hole.p2[(i + 1) % hole.p2.length]
-			const mid = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }
-			if (
-				!pointStrictlyInside(p, outer.p2, tolDist) ||
-				!pointStrictlyInside(mid, outer.p2, tolDist)
-			)
+			const q = hole.p2[(i + 1) % hn]
+			queries.push(p, { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 })
+		}
+		const inside = pointsStrictlyInside(queries, outer.p2, tolDist)
+		for (let i = 0; i < hn; i++) {
+			const p = hole.p2[i]
+			const q = hole.p2[(i + 1) % hn]
+			if (!inside[2 * i] || !inside[2 * i + 1])
 				throw new Error(
 					`planarFace: ${hole.label} is not strictly inside outer loop 0 (hole vertex ${i} is outside or touching the outer boundary)`
 				)
-			for (let j = 0; j < outer.p2.length; j++)
+			for (const j of querySegmentGrid(outerGrid, segmentBox(p, q, tolDist)))
 				if (segmentsTouch(p, q, outer.p2[j], outer.p2[(j + 1) % outer.p2.length], tolDist, tolArea))
 					throw new Error(
 						`planarFace: ${hole.label} touches or crosses outer loop 0 (hole edge ${i} meets outer edge ${j})`
 					)
 		}
 	}
-	// Hole-hole: disjoint, non-touching, non-nested.
+	// Hole-hole: disjoint, non-touching, non-nested. Bounding boxes that do not
+	// overlap (each expanded by its own loop tolerance) can neither touch nor
+	// nest, and candidate edge pairs come from the later hole's grid.
+	const loopBoxes = loops.map((loop) => loopBox2D(loop.p2, loop.extent2 * 1e-9))
 	for (let a = 1; a < loops.length; a++) {
 		for (let b = a + 1; b < loops.length; b++) {
 			const A = loops[a]
 			const B = loops[b]
+			if (!boxesOverlap(loopBoxes[a], loopBoxes[b])) continue
+			const tolPair = Math.min(A.extent2, B.extent2) * 1e-9
+			const tolAreaPair = Math.min(A.extent2, B.extent2) ** 2 * 1e-12
 			for (let i = 0; i < A.p2.length; i++)
-				for (let j = 0; j < B.p2.length; j++)
+				for (const j of querySegmentGrid(
+					loopGrids[b],
+					segmentBox(A.p2[i], A.p2[(i + 1) % A.p2.length], tolPair)
+				))
 					if (
 						segmentsTouch(
 							A.p2[i],
 							A.p2[(i + 1) % A.p2.length],
 							B.p2[j],
 							B.p2[(j + 1) % B.p2.length],
-							Math.min(A.extent2, B.extent2) * 1e-9,
-							Math.min(A.extent2, B.extent2) ** 2 * 1e-12
+							tolPair,
+							tolAreaPair
 						)
 					)
 						throw new Error(
@@ -425,20 +640,41 @@ export async function planarFaceBase(options: PlanarFaceOptions): Promise<MeshBa
 	const contour = new Contour(shape)
 	const surface = await contour.triangulate('ccw')
 
-	// Map triangulated 2D vertices back to original global indices (nearest).
+	// Map triangulated 2D vertices back to original global indices (nearest),
+	// through a uniform grid over the input vertices: O(1) candidates per
+	// triangle vertex instead of a scan of every input vertex. Cell edge is
+	// 2*mapTol so any vertex within mapTol lies in the 3x3 neighbourhood.
 	const allP2 = loops.flatMap((l) => l.p2)
 	const allGlobal = loops.flatMap((l) => l.global)
+	const p2ByGlobal = new Map<number, V2>()
+	for (const l of loops) l.global.forEach((g, i) => p2ByGlobal.set(g, l.p2[i]))
 	const mapTol = Math.max(tolDist * 10, diag * 1e-7)
+	const mapCell = (v: number) => Math.floor(v / (mapTol * 2))
+	const vertexCells = new Map<string, number[]>()
+	for (let i = 0; i < allP2.length; i++) {
+		const k = `${mapCell(allP2[i].x)}:${mapCell(allP2[i].y)}`
+		const bucket = vertexCells.get(k)
+		if (bucket) bucket.push(i)
+		else vertexCells.set(k, [i])
+	}
 	const indexOf2 = (v: V2, triHint: string): number => {
+		const cx = mapCell(v.x)
+		const cy = mapCell(v.y)
 		let best = -1
 		let bestD = Number.POSITIVE_INFINITY
-		for (let i = 0; i < allP2.length; i++) {
-			const d = Math.hypot(v.x - allP2[i].x, v.y - allP2[i].y)
-			if (d < bestD) {
-				bestD = d
-				best = i
+		for (let dx = -1; dx <= 1; dx++)
+			for (let dy = -1; dy <= 1; dy++) {
+				const bucket = vertexCells.get(`${cx + dx}:${cy + dy}`)
+				if (!bucket) continue
+				for (const i of bucket) {
+					const d = Math.hypot(v.x - allP2[i].x, v.y - allP2[i].y)
+					// Same winner as the linear scan: nearest, ties to the lowest index.
+					if (d < bestD || (d === bestD && i < best)) {
+						bestD = d
+						best = i
+					}
+				}
 			}
-		}
 		if (best < 0 || bestD > mapTol)
 			throw new Error(
 				`planarFace: triangulated vertex (${v.x}, ${v.y}) does not correspond to an input vertex (${triHint})`
@@ -454,9 +690,9 @@ export async function planarFaceBase(options: PlanarFaceOptions): Promise<MeshBa
 			number,
 		]
 		if (idx[0] === idx[1] || idx[1] === idx[2] || idx[2] === idx[0]) continue
-		const p0 = allP2[allGlobal.indexOf(idx[0])]
-		const p1 = allP2[allGlobal.indexOf(idx[1])]
-		const p2 = allP2[allGlobal.indexOf(idx[2])]
+		const p0 = p2ByGlobal.get(idx[0]) as V2
+		const p1 = p2ByGlobal.get(idx[1]) as V2
+		const p2 = p2ByGlobal.get(idx[2]) as V2
 		const triArea = Math.abs(cross2(p0, p1, p2)) / 2
 		// Skip triangles degenerate relative to THEIR OWN edge lengths, never
 		// the outer loop's area tolerance: a tiny hole's local triangles are
@@ -480,9 +716,6 @@ export async function planarFaceBase(options: PlanarFaceOptions): Promise<MeshBa
 		for (let i = 0; i < loop.global.length; i++)
 			boundarySegments.push([loop.global[i], loop.global[(i + 1) % loop.global.length]])
 	const edgeKey = (a: number, b: number) => (a < b ? `${a}-${b}` : `${b}-${a}`)
-	// local 2D lookup by global index
-	const p2ByGlobal = new Map<number, V2>()
-	for (const l of loops) l.global.forEach((g, i) => p2ByGlobal.set(g, l.p2[i]))
 
 	const segmentPresent = () => {
 		const present = new Set<string>()

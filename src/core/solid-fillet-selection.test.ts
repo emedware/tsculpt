@@ -237,16 +237,20 @@ describe('invalid selection and atomic failure', () => {
 })
 
 describe('coat-rack pad rims without manual triangle loops', () => {
+	// The 96-segment pad selects both full 96-edge rims; chamfer plus a
+	// 4-segment fillet take ~4s locally and crossed Vitest's 5s default
+	// under CI load, so the explicit timeout below matches the neighbours.
 	it('rounds both rims of a Ø50 pad by default selection', () => {
 		const pad = cylinder({ radius: 25, height: 5, segments: 96 })
+		const sourceVolume = pad.analyze().volume
 		for (const out of [pad.chamfer(3), pad.fillet(3, { segments: 4 })]) {
 			const stats = out.analyze()
 			expect(stats.printability).toBe('printable')
-			expect(stats.volume).toBeLessThan(pad.analyze().volume)
+			expect(stats.volume).toBeLessThan(sourceVolume)
 			expect(stats.boundingBox.max[2]).toBeCloseTo(2.5, 6)
 			expect(stats.boundingBox.min[2]).toBeCloseTo(-2.5, 6)
 		}
-	})
+	}, 30000)
 })
 
 describe('direct and computed agreement', () => {

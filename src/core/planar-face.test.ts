@@ -134,6 +134,14 @@ describe('planarFace (concrete)', () => {
 		expect(faceNormalDots(same, [0, 0, 1]).every((d) => d > 0)).toBe(true)
 	})
 
+	it('keeps every boundary segment with a long diagonal opposite a finely split edge', async () => {
+		const outer: P[] = Array.from({ length: 128 }, (_, i) => [i / 32, 0, 0])
+		outer.push([4, 0, 0], [4, 4, 0])
+		const mesh = await planarFaceBase({ outer })
+		expect(analyzeGeometry(mesh).surfaceArea).toBeCloseTo(8, 9)
+		expectBoundaryOnce(mesh, [outer])
+	})
+
 	it('subdivided straight edge: every input segment occurs once (collinear splits restored)', async () => {
 		const outer: P[] = [
 			[0, 0, 0],
