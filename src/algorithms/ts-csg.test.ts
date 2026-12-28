@@ -9,6 +9,7 @@ const state = vi.hoisted(() => ({
 	initCalls: 0,
 	computeThrows: false,
 	jscadCalls: [] as string[],
+	jscadResult: null as unknown,
 	sentinel: { id: 'jscad-result' },
 	unionCalls: 0,
 	subtractCalls: 0,
@@ -87,7 +88,7 @@ function wasmFactory() {
 function jscadFactory() {
 	const record = (name: string) => () => {
 		state.jscadCalls.push(name)
-		return state.sentinel
+		return state.jscadResult ?? state.sentinel
 	}
 	return {
 		default: {
@@ -122,6 +123,7 @@ describe('ts-csg fallback to JSCAD (fix-algorithm-fallback)', () => {
 		state.computeThrows = false
 		state.initCalls = 0
 		state.jscadCalls.length = 0
+		state.jscadResult = null
 		state.unionCalls = 0
 		state.subtractCalls = 0
 		state.hullCalls.length = 0
@@ -161,6 +163,32 @@ describe('ts-csg fallback to JSCAD (fix-algorithm-fallback)', () => {
 			String(msg).includes('falling back to JSCAD')
 		)
 		expect(fallbackWarnings).toHaveLength(1)
+	})
+
+	it('runs JSCAD fallback results through cleanup and the unresolved-count diagnostic', async () => {
+		// WASM init fails; JSCAD returns an open single-triangle mesh. The
+		// fallback path must clean it and log unresolved counts (not return
+		// it silently), exactly like a WASM boolean result.
+		const p0 = v3(0, 0, 0)
+		const p1 = v3(1, 0, 0)
+		const p2 = v3(0, 1, 0)
+		state.jscadResult = { faces: [[0, 1, 2]], vectors: [p0, p1, p2], verticed: [[p0, p1, p2]] }
+		const tsCsg = await loadTsCsg()
+		await settle()
+		const debug = vi.spyOn(console, 'debug').mockImplementation(() => {})
+		try {
+			const result: any = await tsCsg.union3!(mesh, mesh)
+			expect(result).not.toBe(state.sentinel)
+			expect(result.faces).toHaveLength(1)
+			const messages = warn.mock.calls.map(([msg]) => String(msg)).join('\n')
+			expect(messages).toContain(
+				'union (JSCAD fallback) result has unresolved counts after cleanup'
+			)
+			expect(messages).toContain('boundaryEdges=3')
+			expect(result.analyze().boundaryEdges).toBe(3)
+		} finally {
+			debug.mockRestore()
+		}
 	})
 
 	it('uses the WASM backend and caches initialization when init succeeds', async () => {
@@ -286,6 +314,29 @@ describe('ts-csg fallback to JSCAD (fix-algorithm-fallback)', () => {
 			expect(Array.from((result as unknown as { rawFaces: Uint32Array }).rawFaces)).toEqual([
 				0, 1, 2,
 			])
+		} finally {
+			debug.mockRestore()
+		}
+	})
+
+	it('logs unresolved counts and returns the mesh for an open result instead of throwing', async () => {
+		state.initMode = 'ok'
+		// The mocked kernel returns a single open triangle: cleanup cannot
+		// close it, so the adapter must diagnose the remaining counts and
+		// hand back an analyzable mesh rather than throwing or staying silent.
+		const tsCsg = await loadTsCsg()
+		await settle()
+		const debug = vi.spyOn(console, 'debug').mockImplementation(() => {})
+		try {
+			const result: any = await tsCsg.union3!(mesh, mesh)
+			expect(result.faces).toHaveLength(1)
+			const messages = warn.mock.calls.map(([msg]) => String(msg)).join('\n')
+			expect(messages).toContain('unresolved counts after cleanup')
+			expect(messages).toContain('boundaryEdges=3')
+			expect(messages).toContain('nonManifoldEdges=0')
+			expect(messages).toContain('degenerateFaces=0')
+			// Still analyzable by callers.
+			expect(result.analyze().boundaryEdges).toBe(3)
 		} finally {
 			debug.mockRestore()
 		}

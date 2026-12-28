@@ -15,6 +15,7 @@ import { type MeshType, type Vector3 } from '../core'
 import { registerRuntimeAlgorithms } from '../core/ts/algorithmOrder'
 import { resolveComputable } from '../core/ts/async'
 import { formatParameterConflicts, reconstructParameterArguments } from '../core/types/parameters'
+import { serializeBinaryStl } from '../io/binary-stl'
 import { extractParameterMetadata } from '../vite/paramMetadata'
 
 // Use createRequire with __filename (will be transpiled correctly)
@@ -172,26 +173,37 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 			throw new Error('Scene function must return a Mesh')
 		}
 
-		// Convert mesh to JSCAD format
-		const jscadMesh = meshToJSCAD(mesh)
+		// Binary STL is written verbatim at exact vertex coordinates (no
+		// epsilon-grid snapping, which could collapse thin triangles and
+		// break shared-edge identity — see fix-boolean-mesh-quality). Other
+		// formats go through the JSCAD serializers as before.
+		let outputBuffer: Buffer
+		if (options.format === 'stl') {
+			const meshLike = mesh as unknown as {
+				verticed: readonly (readonly [JSCADVertex, JSCADVertex, JSCADVertex])[]
+			}
+			outputBuffer = Buffer.from(serializeBinaryStl(meshLike.verticed))
+		} else {
+			// Convert mesh to JSCAD format
+			const jscadMesh = meshToJSCAD(mesh)
 
-		// Serialize to the requested format
-		const serializer = serializers[options.format]
-		if (!serializer) {
-			throw new Error(`Unsupported format: ${options.format}`)
+			// Serialize to the requested format
+			const serializer = serializers[options.format]
+			if (!serializer) {
+				throw new Error(`Unsupported format: ${options.format}`)
+			}
+
+			const serialized = (
+				serializer as (...args: unknown[]) => ArrayBuffer | ArrayBuffer[] | Buffer
+			)({}, jscadMesh)
+
+			// Convert ArrayBuffer to Buffer for output
+			outputBuffer = Array.isArray(serialized)
+				? Buffer.concat(serialized.map((item) => Buffer.from(item)))
+				: serialized instanceof ArrayBuffer
+					? Buffer.from(serialized)
+					: serialized
 		}
-
-		const serialized = (serializer as (...args: unknown[]) => ArrayBuffer | ArrayBuffer[] | Buffer)(
-			{},
-			jscadMesh
-		)
-
-		// Convert ArrayBuffer to Buffer for output
-		const outputBuffer = Array.isArray(serialized)
-			? Buffer.concat(serialized.map((item) => Buffer.from(item)))
-			: serialized instanceof ArrayBuffer
-				? Buffer.from(serialized)
-				: serialized
 
 		// Output the result
 		if (options.output) {

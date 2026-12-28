@@ -1,4 +1,3 @@
-fix-boolean-mesh-quality
 optimize-boolean-performance
 add-preview-progress-and-cancel
 add-parameter-workspace
@@ -30,3 +29,4 @@ add-build-volume-splitting
 add-cavity-drainage
 add-multipart-export
 add-integration-demos
+fix-viewer-crease-shading

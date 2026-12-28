@@ -42,6 +42,8 @@ console.log(report.printability, report.volume, report.boundingBox.size) // 'pri
 
 Run it as a script (for example `npx tsx check.ts`) and read the printed classification. The viewer Status panel shows the same analysis and offers repair when a mesh is not printable.
 
+Boolean results over closed solids in transverse contact need no repair pass before this check: the ts-csg adapter cleans each result (seam welding, T-junction/split-edge elimination, coplanar merging and degenerate-face removal, reusing exact vertex coordinates) so `analyze()` reports `printable` and binary STL export keeps every edge shared by exactly two oppositely traversed triangles at identical float32 coordinates — see [Solid booleans](./solid-booleans.md). The exception is visible rather than silent: if a result over open or malformed operands — or over an exact-coincidence contact, such as a cutter surface passing exactly through operand corners — still has unresolved counts after cleanup, the adapter logs them (`boundaryEdges`, `nonManifoldEdges`, `inconsistentOrientationEdges`, `degenerateFaces`) and returns the mesh for inspection instead of throwing. Treat such a diagnostic as a sign to fix the operand, then re-check.
+
 ## See also
 
 - [Getting started](./quickstart.md)

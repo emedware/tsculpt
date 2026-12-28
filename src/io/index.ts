@@ -61,5 +61,31 @@ registerHandler(jscadGen('dxf', dxfSerialize, dxfDeserialize))
 registerHandler(jscadGen('svg', svgSerialize, svgDeserialize))
 registerHandler(jscadGen('x3d', x3dSerialize, x3dDeserialize))
 
+// Binary STL write goes through the exact-coordinate serializer instead of
+// the JSCAD one (whose generalize step snaps vertices to an epsilon grid,
+// which can collapse thin triangles — see binary-stl.ts). Reading keeps
+// using the JSCAD deserializer above.
+import { type StlPoint, type StlTriangle, serializeBinaryStl } from './binary-stl.js'
+
+const stlJscadHandler = getHandler('stl')!
+registerHandler({
+	extension: 'stl',
+	read: (data) => stlJscadHandler.read(data),
+	write: (meshData) => {
+		const { vertices } = meshData
+		const point = (v: Vector3Data | number): StlPoint =>
+			vertices ? (vertices[v as number] as StlPoint) : (v as StlPoint)
+		const triangles: StlTriangle[] = meshData.faces.map(
+			(face) =>
+				[
+					point((face as Vector3Data[])[0] as Vector3Data),
+					point((face as Vector3Data[])[1] as Vector3Data),
+					point((face as Vector3Data[])[2] as Vector3Data),
+				] as StlTriangle
+		)
+		return serializeBinaryStl(triangles)
+	},
+})
+
 // Export generator functions
 export * from './generator.js'

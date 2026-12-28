@@ -1,6 +1,7 @@
 import { isDegenerateTriangle } from '@tsculpt/geometry-utils'
 import { Algorithms } from '@tsculpt/ts/di'
 import { type AMesh, IntermediateMesh, type MeshSpecification, Vector3 } from '@tsculpt/types'
+import { cleanupBooleanMesh } from './boolean-cleanup'
 import jscad from './jscad'
 import { readWasmBytes } from './wasm'
 
@@ -288,9 +289,44 @@ function withoutDegenerateFaces(vertices: Float32Array, faces: Uint32Array): Uin
 	return degenerate === 0 ? faces : new Uint32Array(kept)
 }
 
-/** Wrap raw CSG arrays in a result mesh, cleaning degenerate faces once. */
-function toResultMesh(vertices: Float32Array, faces: Uint32Array): CsgResultMesh {
-	return new CsgResultMesh(vertices, withoutDegenerateFaces(vertices, faces))
+/**
+ * Wrap raw CSG arrays in a result mesh.
+ *
+ * Boolean results run the full post-boolean cleanup pass (degenerate-face
+ * removal, scale-aware vertex welding, T-junction/split-edge elimination,
+ * guarded coplanar merging and orientation repair — see
+ * `boolean-cleanup.ts`) so closed-solid booleans are printable out of the
+ * box. Hulls keep the lighter degenerate-only cleaning. When counts remain
+ * unresolved after cleanup (e.g. malformed/open operands), a diagnostic
+ * naming them is logged and the mesh is returned without throwing, so
+ * callers can inspect it with `analyze()`.
+ */
+function toResultMesh(
+	vertices: Float32Array,
+	faces: Uint32Array,
+	operation = 'boolean'
+): CsgResultMesh {
+	if (operation === 'hull') {
+		return new CsgResultMesh(vertices, withoutDegenerateFaces(vertices, faces))
+	}
+	const cleaned = cleanupBooleanMesh(vertices, faces)
+	const { counts } = cleaned
+	if (
+		counts.boundaryEdges > 0 ||
+		counts.nonManifoldEdges > 0 ||
+		counts.inconsistentOrientationEdges > 0 ||
+		counts.degenerateFaces > 0
+	) {
+		console.warn(
+			`[ts-csg] ${operation} result has unresolved counts after cleanup: boundaryEdges=${counts.boundaryEdges} nonManifoldEdges=${counts.nonManifoldEdges} inconsistentOrientationEdges=${counts.inconsistentOrientationEdges} degenerateFaces=${counts.degenerateFaces}; returning the mesh without throwing — inspect it with analyze()`
+		)
+	} else if ((globalThis as any).__TSCULPT_CSG_DEBUG) {
+		console.debug(
+			`[ts-csg] ${operation} cleanup: dropped=${cleaned.droppedFaces} welded=${cleaned.weldedVertices} ` +
+				`split=${cleaned.splitFaces} merged=${cleaned.mergedFaces} faces=${counts.faceCount}`
+		)
+	}
+	return new CsgResultMesh(cleaned.vertices, cleaned.faces)
 }
 
 /**
@@ -381,15 +417,35 @@ async function booleanReduce(
 // `null`). Errors thrown by the WASM ops themselves are geometry computation
 // errors: they propagate to the caller and never reroute to JSCAD.
 
+/**
+ * Run a JSCAD fallback result through the same cleanup + unresolved-count
+ * diagnostic as a WASM boolean result, so the printable-output guarantee is
+ * not silently void on the fallback backend. Non-mesh results (no
+ * faces/vectors arrays) pass through untouched.
+ */
+async function cleanupFallbackResult(result: unknown, operation: string): Promise<AMesh> {
+	const candidate = result as { faces?: unknown; vectors?: unknown }
+	if (!Array.isArray(candidate.faces) || !Array.isArray(candidate.vectors)) {
+		return result as AMesh
+	}
+	const { vertices, faces } = ameshToArrays(result as AMesh)
+	return toResultMesh(vertices, faces, operation)
+}
+
 async function union3(mesh1: AMesh, ...meshes: AMesh[]): Promise<AMesh> {
 	const mod = await ensureInitialized()
-	if (mod === null) return jscad.union3(mesh1, ...meshes)
+	if (mod === null)
+		return cleanupFallbackResult(await jscad.union3(mesh1, ...meshes), 'union (JSCAD fallback)')
 	return booleanReduce([mesh1, ...meshes], mod.csg_union)
 }
 
 async function intersect3(mesh1: AMesh, ...meshes: AMesh[]): Promise<AMesh> {
 	const mod = await ensureInitialized()
-	if (mod === null) return jscad.intersect3(mesh1, ...meshes)
+	if (mod === null)
+		return cleanupFallbackResult(
+			await jscad.intersect3(mesh1, ...meshes),
+			'intersect (JSCAD fallback)'
+		)
 	return booleanReduce([mesh1, ...meshes], mod.csg_intersect)
 }
 
@@ -412,7 +468,8 @@ export const generalSubtractStats = { calls: 0 }
 async function generalSubtract3(mesh1: AMesh, mesh2: AMesh): Promise<AMesh> {
 	generalSubtractStats.calls++
 	const mod = await ensureInitialized()
-	if (mod === null) return jscad.subtract3(mesh1, mesh2)
+	if (mod === null)
+		return cleanupFallbackResult(await jscad.subtract3(mesh1, mesh2), 'subtract (JSCAD fallback)')
 	const a = ameshToArrays(mesh1)
 	const b = ameshToArrays(mesh2)
 	// WASM getters clone the full arrays on every read. Snapshot once before validation.
@@ -671,7 +728,7 @@ async function subtract3(mesh1: AMesh, mesh2: AMesh): Promise<AMesh> {
 
 async function hull3(mesh1: AMesh, ...meshes: AMesh[]): Promise<AMesh> {
 	const mod = await ensureInitialized()
-	if (mod === null) return jscad.hull3(mesh1, ...meshes)
+	if (mod === null) return cleanupFallbackResult(await jscad.hull3(mesh1, ...meshes), 'hull')
 
 	// The hull depends only on vertex coordinates, so gather every mesh's
 	// transformed vertices directly and call csg_hull once — no boolean
@@ -686,7 +743,7 @@ async function hull3(mesh1: AMesh, ...meshes: AMesh[]): Promise<AMesh> {
 		offset += v.length
 	}
 	const result = mod.csg_hull(allVertices, new Uint32Array(0))
-	return toResultMesh(result.vertices, result.faces)
+	return toResultMesh(result.vertices, result.faces, 'hull')
 }
 
 // Pre-initialize on module load (non-blocking). Initialization is cached, so

@@ -26,11 +26,13 @@ When a box is subtracted from a second box separated from it by a gap, the secon
 
 When a centered cylinder of radius 3 and height 30 is subtracted from a centered 20×20×20 box using ts-csg, the resulting mesh has a through-hole and no degenerate triangles; every undirected edge has exactly two incident faces with opposite traversal.
 
-### Degenerate-face cleanup
+### Printable boolean results
 
-The ts-csg adapter omits zero-area faces and faces with invalid or repeated indices from union, intersection, subtraction and hull results, using the same scale-independent collinearity test as mesh repair.
+Every boolean result over closed solids in transverse contact is printable out of the box: closed, manifold and consistently oriented, with no degenerate, invalid-index or repeated-index faces. The ts-csg adapter runs a cleanup pass over each result — dropping invalid and zero-area faces (using the same scale-independent collinearity test as mesh repair), welding seam vertices that were computed independently on each side of a cut (with a tolerance scaled to the model size, so small models keep their distinct vertices), splitting faces at existing vertices that lie in the middle of a neighbour's edge (T-junctions/split edges), merging coplanar fragments, and repairing any remaining winding disagreements. Cleanup only ever reuses existing vertex coordinates — it never snaps vertices to a grid — so binary STL export writes identical float32 coordinates for shared edges and every undirected edge is shared by exactly two triangles traversed in opposite directions. Hull results get the degenerate-face cleanup only.
 
 When a boolean backend returns a valid triangle alongside a zero-area triangle, the resulting mesh keeps the valid face and exposes no zero-area, invalid-index or repeated-index faces.
+
+If a result still cannot be closed — for example because an operand was open or malformed, or because the contact is an exact coincidence (a cutter surface passing exactly through operand corners or edges, or surfaces tangent along an edge, where the kernel can emit a count-4 "kissing" edge that cleanup cannot always resolve) — the adapter logs a diagnostic naming the unresolved boundary, non-manifold, orientation and degenerate counts and returns the mesh instead of throwing, so you can inspect it with `analyze()` (see [Mesh validation](./mesh-validation.md)) and adjust the contact (a small overlap change usually moves the contact off the exact coincidence). You do not need a manual `repair()` call after a boolean over sound closed solids; reserve `repair()` for meshes that were already open or damaged before the boolean.
 
 ### Booleans consume tessellated operands
 

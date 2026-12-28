@@ -43,6 +43,8 @@ console.log(report.printability, report.volume, report.boundingBox.size) // 'pri
 
 把它作为脚本运行（例如 `npx tsx check.ts`），阅读打印出的判定。查看器状态面板显示同一分析结果，网格不可打印时提供修复操作。
 
+对横贯接触的闭合实体进行的布尔结果在检查前无需修复：ts-csg 适配器清理每个结果（接缝焊接、消除 T 型接合/分割边、合并共面碎片、移除退化面，并复用精确顶点坐标），因此 `analyze()` 报告 `printable`，二进制 STL 导出中每条边都由两个方向相反的面以相同的 float32 坐标共享——见[实体布尔运算](./solid-booleans.md)。例外情形是可见而非静默的：如果对开放或畸形操作数、或精确重合接触（如切刀表面恰好穿过操作数角点）的运算在清理后仍有未解决计数，适配器会记录这些计数（`boundaryEdges`、`nonManifoldEdges`、`inconsistentOrientationEdges`、`degenerateFaces`）并返回网格供检查，而不是抛出错误。把这类诊断视为修复操作数的信号，然后重新检查。
+
 ## 另请参阅
 
 - [快速开始](./quickstart.md)
