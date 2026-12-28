@@ -1,9 +1,8 @@
 // Runs every test type for a tier through one command.
 //
 // Usage:
-//   npm run test:smoke   # fast developer/openspec-loop tier (~20-30s)
-//   npm run test:ci      # full CI tier (unit, integration, e2e, packaged, Rust)
-//   npm run test:all     # both tiers in sequence (smoke, then full CI)
+//   npm run test:smoke   # local fast developer/openspec-loop tier (~20s)
+//   npm run test:ci      # full tier, run by GitHub Actions on push/PR
 //
 // The tier selects the fast/complete variant of each test type; the Vitest
 // configs read TSCULPT_TEST_TIER through the individual `test:*:smoke`

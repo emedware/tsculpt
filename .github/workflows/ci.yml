@@ -28,7 +28,7 @@ jobs:
       - run: npm run check:type
       - run: npm run build -- --outDir "$(mktemp -d)"
       - run: npx playwright install --with-deps chromium
-      - run: npm run test:ci
+      - run: npm run test:ci # full tier: only GitHub Actions runs this
   docs:
     runs-on: ubuntu-latest
     steps:

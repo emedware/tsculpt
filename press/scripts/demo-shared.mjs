@@ -72,6 +72,13 @@ export function aliasPlugin(rootDir) {
 				path: resolveFile(join(core, 'index.ts')),
 			}))
 			build.onResolve({ filter: /^@meta$/ }, () => ({ path: join(rootDir, 'src/meta.ts') }))
+			// yaml's node entry (dist/index.js, CJS) requires `process` and
+			// fails under esbuild's platform:node ESM output ("Dynamic
+			// require of process"). Its browser entry is pure ESM and works
+			// in both the browser demo bundle and the Node check bundle.
+			build.onResolve({ filter: /^yaml$/ }, () => ({
+				path: join(rootDir, 'node_modules/yaml/browser/index.js'),
+			}))
 		},
 	}
 }

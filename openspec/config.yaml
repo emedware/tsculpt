@@ -2,6 +2,7 @@ schema: spec-driven
 
 context: |
   Geometry is mesh-native: primitives and curves are tessellated into vertices before operations, and operations consume those vertices rather than exact analytic curves. Precision is controlled up front through `generation.grain`, per-constructor `segments` and `generation.maxEdgeLength`; there is no B-rep or exact-curve representation. See press/docs/geometry-model.md. Do not add analytic curve or B-rep retention without an explicit design change.
+  Testing is tiered: agents use `npm run test:smoke` locally during implementation, review fixes and OpenSpec loops, plus targeted test files for changed areas. `npm run test:ci` is the full CI tier reserved for GitHub Actions; do not run it locally and do not write it into tasks as a local verification step.
 
 rules:
   tasks:
@@ -15,10 +16,10 @@ rules:
       whenever the change updates Press or OpenSpec documentation or the
       capability map.
     - >-
-      Verification tasks must use the test tiers: npm run test:smoke during
-      implementation and review fixes, and npm run test:ci for final
-      verification before completing the change. Do not make every review
-      round run the full integration/benchmark sweep.
+      Verification tasks must require npm run test:smoke locally during
+      implementation and review fixes, plus targeted tests for changed areas.
+      Never include npm run test:ci as a local verification step: that full
+      tier is reserved for GitHub Actions and must not be run locally.
 
 operations:
   apply:
@@ -36,6 +37,11 @@ operations:
         Update affected Press pages in the same change and run
         npm --prefix press run check:docs whenever Press or OpenSpec documentation
         or the capability map changes.
+      - >-
+        Testing: run npm run test:smoke locally during implementation and
+        targeted test files for changed areas. npm run test:ci is reserved for
+        GitHub Actions; do not run the full CI tier locally during apply or
+        review loops.
       - >-
         Update affected skills/*/SKILL.md guides in the same change when shipped
         features or changes to public APIs, CLI commands, configuration, defaults,

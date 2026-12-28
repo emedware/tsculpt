@@ -201,15 +201,15 @@ nothing and can be retried.
 
 #### Real-backend integration tests
 
-Test types are split into two tiers, each runnable through one command across
-every type (unit, integration, browser e2e, Rust, and — in CI — the packaged
-release suites):
+Test types are split into two tiers:
 
 | Tier | Command | What runs |
 |---|---|---|
-| Smoke | `npm run test:smoke` | fast tier: unit tests (skips `*.ci.test.ts`), non-heavy integration files, two browser smoke specs, Rust workspace (~20s) |
-| CI | `npm run test:ci` | full tier: all unit + integration tests (including benchmark/profile/feature-demo suites), full e2e, packaged skills/init/CLI suites, Rust workspace |
-| All | `npm run test:all` | smoke tier followed by the full CI tier |
+| Smoke | `npm run test:smoke` | local fast tier: unit tests (skips `*.ci.test.ts`), non-heavy integration files, two browser smoke specs, Rust workspace (~20s) |
+| CI | `npm run test:ci` | full tier, run by GitHub Actions on push/PR: all unit + integration tests (including benchmark/profile/feature-demo suites), full e2e, packaged skills/init/CLI suites, Rust workspace |
+
+Use `npm run test:smoke` and targeted test files locally; leave `npm run test:ci`
+to GitHub Actions.
 
 The underlying suites never overlap:
 
@@ -419,10 +419,6 @@ npm run dev
 # Run the fast smoke tier across all test types (unit, smoke integration,
 # two browser smoke specs and Rust)
 npm run test:smoke
-
-# Run the full CI tier across all test types (all unit/integration, e2e,
-# packaged skills/init/CLI suites and Rust)
-npm run test:ci
 
 # Run tests (fast facade suite only, fake backends — no WASM needed)
 npm test

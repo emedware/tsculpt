@@ -136,7 +136,7 @@ Readable sculpt code and direct mesh performance are joint acceptance criteria. 
 | Selection | Viewport picking for objects, faces, edges, and vertices, with multi-select and filters. | Unplanned |
 | Model organization | Layers, named objects, groups, components, and transform hierarchies. | Unplanned |
 | Preview progress and cancellation | Elapsed pending time, cancel through worker restart, and a finite request timeout instead of an indefinite cog. | Implemented: [add-preview-progress-and-cancel](../openspec/changes/archive/2026-12-28-add-preview-progress-and-cancel/proposal.md) |
-| Parameter editor | [Shared labels, nested controls, presets and parameter files](#parameter-buckets-and-configurations). | Planned |
+| Parameter editor | [Shared labels, nested controls, presets and parameter files](#parameter-buckets-and-configurations). | Partially delivered (parameter files shipped; presets pending) |
 
 ## Parameter buckets and configurations
 
@@ -144,7 +144,7 @@ Readable sculpt code and direct mesh performance are joint acceptance criteria. 
 
 - [Shared labels and nested function arguments](../openspec/changes/archive/2026-12-28-add-parameter-buckets/proposal.md)
 - [Viewer discovery and dependency tracking](../openspec/changes/archive/2026-12-28-add-parameter-workspace/proposal.md) — implemented: static reachability through imports/helpers combined with per-evaluation reads classifies controls active/conditional/unrelated/hidden (unused libraries hidden, box-only exports omit curved globals), with search, a relevant-only toggle, recursive collapsible groups, namespaced library buckets + scoped reads, independent preview/final quality profiles, and pure-expression derived values/cross-field validation that report cycles and retain the last valid result. Demo: `example/parameters/controls.sculpt.ts`.
-- [YAML and JSON parameter files](../openspec/changes/add-parameter-files/proposal.md)
+- [YAML and JSON parameter files](../openspec/changes/add-parameter-files/proposal.md) — implemented: version-1 YAML/JSON documents (`model`/`generation`/`libraries` buckets (keyed by label/control/package) with one strict data-only decoder (duplicate keys, tags, non-finite, unsafe keys rejected with paths), layered resolution (defaults < project `defaultParams` < ordered profiles < document < `--params`) exposing the winning source, viewer Save…/Load… (atomic, bucket-aware) and CLI `--params-file`/`--save-params` with separate atomic geometry/settings paths. Demo: `example/parameters/parameter-files.sculpt.ts` with matching `rack.yaml`/`rack.json`; press page `parameter-files.md`.
 - [Presets, inheritance and batch variants](../openspec/changes/add-configuration-presets/proposal.md)
 - [Optional manufacturing profiles](../openspec/changes/add-manufacturing-profiles/proposal.md)
 - [Mating fits and clearances](../openspec/changes/add-mating-fits/proposal.md)
@@ -221,8 +221,8 @@ tsculpt compile example/coat-rack.sculpt.ts --params-file rack.yaml -o hub.stl
 tsculpt compile example/coat-rack.sculpt.ts --params-file rack.json -o hub.stl
 ```
 
-- Support selected exports, batch generation and variant matrices. Require equivalent results from YAML, JSON and the viewer for identical inputs. Test round trips across all four coat-rack exports and verify an inactive value survives export switching.
-- Proposed precedence from lowest to highest is declaration defaults, project defaults, imported profiles in declared order, saved model values and explicit CLI `--params` overrides. Show the effective source. Reject unknown or duplicate keys, incompatible versions, invalid types, ranges and cycles with paths before applying any changes.
+- [Delivered (`add-parameter-files`)]: selected exports round-trip YAML/JSON/viewer identically and inactive values survive export switching (foot receives `Rod diameter` without `Show rods`; the hub restores it). Batch/variant matrices remain with `add-configuration-presets`.
+- [Delivered]: precedence (lowest→highest) declaration defaults, project `defaultParams`, ordered profiles, document values, explicit `--params`, with the winning source exposed (`resolveParameterSources`, `--save-params`). Unknown/duplicate keys, incompatible versions, invalid types/units/bounds and conflicting aliases are rejected with paths before any state change or output write. Dependency cycles in derived/validation expressions remain reported by the workspace evaluator.
 - Save, compare and reload entire configurations or individual buckets. Compose named presets with inheritance, lock values against preset changes, reset a field, bucket or file and optionally restore last-used values per model. Keep last-used viewer state out of unattended CLI builds.
 
 ### Optional manufacturing library

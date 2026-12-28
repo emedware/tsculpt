@@ -19,7 +19,6 @@ The [feature demo specification](specs/feature-demos/spec.md) records shipped fe
 
 | Demo artifact | OpenSpec change | What to demonstrate and verify |
 |---|---|---|
-| `parameters/parameter-files.sculpt.ts` | `add-parameter-files` | Supply matching `rack.yaml` and `rack.json` beside the demo. Round-trip inactive controls and compare --params-file with inline overrides. |
 | `parameters/presets.sculpt.ts` | `add-configuration-presets` | Include parent and child presets plus a size × material matrix. Compare locked values, reset behavior and the batch manifest. |
 | `manufacturing/calibration.sculpt.ts` | `add-manufacturing-profiles` | Generate labeled gap coupons. Save a printer, material and orientation profile and compare nominal and compensated dimensions. |
 | `manufacturing/clearance.sculpt.ts` | `add-mating-fits` | Compare round and keyed pairs, signed allowance, axial play and calibrated fits. A fixed 10 mm pin at +0.15 mm per side needs a 10.30 mm bore. |

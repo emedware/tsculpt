@@ -238,6 +238,15 @@
     ],
     "demos": []
   },
+  "parameter-files": {
+    "title": "parameter-files",
+    "pages": [
+      "docs/parameter-files.md"
+    ],
+    "demos": [
+      "parameter-files"
+    ]
+  },
   "parameter-workspace": {
     "title": "parameter-workspace",
     "pages": [

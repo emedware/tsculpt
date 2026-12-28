@@ -16,7 +16,7 @@
 ## 3. Delivery
 
 - [ ] 3.1 Document defaults, failure behavior and a runnable example for reusable presets and batch variants. Update openspec/missing.md.
-- [ ] 3.2 Run npm run check:type, npm run test:smoke during implementation and npm run test:ci before completion. Exercise the public workflow in viewer parameter workspace and CLI compile orchestration and record results.
+- [ ] 3.2 Run npm run check:type, npm run test:smoke during implementation and targeted tests for changed areas; leave npm run test:ci to GitHub Actions. Exercise the public workflow in viewer parameter workspace and CLI compile orchestration and record results.
 
 ## 4. Demo
 

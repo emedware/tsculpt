@@ -1,6 +1,7 @@
 export * from './types'
 export * from './computed'
 export * from './parameter-workspace'
+export * from './parameter-files'
 export { Contour, LocalFrame, Mesh } from './facades'
 export type { ContourType, LocalFrameType, MeshType } from './facades'
 export {

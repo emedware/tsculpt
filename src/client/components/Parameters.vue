@@ -11,6 +11,63 @@
 			<input v-model="relevantOnly" type="checkbox" />
 			Relevant only
 		</label>
+		<div class="parameter-file-actions">
+			<select
+				v-model="parameterSaveScope"
+				class="parameter-file-scope"
+				data-testid="parameter-save-scope"
+				aria-label="Save parameters scope"
+				title="Save the full document or a single bucket (model / generation / libraries)"
+			>
+				<option value="full">Full</option>
+				<option value="model">Model</option>
+				<option value="generation">Generation</option>
+				<option value="libraries">Libraries</option>
+			</select>
+			<Button
+				icon="pi pi-save"
+				label="Save…"
+				size="small"
+				text
+				data-testid="parameter-save"
+				aria-label="Save parameters…"
+				title="Save parameters as a portable YAML/JSON document (full or the selected bucket)"
+				@click="() => saveParameters(parameterSaveScope)"
+			/>
+			<select
+				v-model="parameterLoadScope"
+				class="parameter-file-scope"
+				data-testid="parameter-load-scope"
+				aria-label="Load parameters scope"
+				title="Apply a full document or only the selected bucket from it"
+			>
+				<option value="full">Full</option>
+				<option value="model">Model</option>
+				<option value="generation">Generation</option>
+				<option value="libraries">Libraries</option>
+			</select>
+			<Button
+				icon="pi pi-folder-open"
+				label="Load…"
+				size="small"
+				text
+				data-testid="parameter-load"
+				aria-label="Load parameters…"
+				title="Load a portable YAML/JSON parameter document (prior settings retained on error)"
+				@click="loadParameters"
+			/>
+			<input
+				ref="parameterFileInput"
+				type="file"
+				accept=".yaml,.yml,.json"
+				class="parameter-file-input"
+				aria-label="Parameter file"
+				@change="onParameterFile"
+			/>
+		</div>
+	</div>
+	<div v-if="parameterFileError" class="parameter-validation-errors" role="alert">
+		{{ parameterFileError }}
 	</div>
 	<div v-if="validationErrors.length" class="parameter-validation-errors" role="alert">
 		<div v-for="(err, i) in validationErrors" :key="i">{{ err }}</div>
@@ -82,6 +139,13 @@
 
 <script setup lang="ts">
 import { canonicalStatusCounts } from '@client/lib/pack'
+import {
+	type ParameterBucket,
+	decodeStoreParameters,
+	downloadParameterText,
+	encodeStoreParameters,
+	readParameterFile,
+} from '@client/lib/parameter-files'
 import { modelParameterPrefix } from '@client/lib/preview-controller'
 import { localStored } from '@client/lib/stores'
 import { deepEqual } from '@client/lib/utils'
@@ -147,6 +211,8 @@ const props = defineProps<{
 	parametersConfig: ParametersConfig | false
 	/** Optional namespaced library buckets (`lib:<pkg>:<label>` keys). */
 	libraryConfig?: ParametersConfig
+	/** Optional alias migrations for renamed model labels (old -> new) applied on load. */
+	paramAliases?: Record<string, string>
 	selectedExport?: string
 	reachability?: Record<string, WorkspaceReachability>
 	/** Keys read by the host's last render evaluation (per-evaluation generation/model read set from the worker); merged only with active-context derived reads — never the raw config-dependency closure. */
@@ -258,6 +324,72 @@ const search = ref('')
 const relevantOnly = ref(false)
 const validationErrors = ref<string[]>([])
 const lastValidLabels = ref<Record<string, unknown> | null>(null)
+const parameterFileInput = ref<HTMLInputElement | null>(null)
+const parameterFileError = ref<string | null>(null)
+/** Full save/load by default; the scope selectors switch to a single bucket. */
+const parameterSaveScope = ref<ParameterBucket>('full')
+const parameterLoadScope = ref<ParameterBucket>('full')
+
+type ParameterFileScope = 'full' | ParameterBucket
+
+function saveParameters(scope: ParameterFileScope = parameterSaveScope.value) {
+	parameterFileError.value = null
+	try {
+		const format =
+			window.prompt('Save parameters as YAML or JSON?', 'yaml') === 'json' ? 'json' : 'yaml'
+		const bucket: ParameterBucket = scope === 'full' ? 'full' : scope
+		const text = encodeStoreParameters(props.parameters, format, bucket)
+		const suffix = bucket === 'full' ? 'parameters' : bucket
+		downloadParameterText(text, `${suffix}.${format === 'json' ? 'json' : 'yaml'}`)
+	} catch (error) {
+		parameterFileError.value = error instanceof Error ? error.message : String(error)
+	}
+}
+
+function loadParameters() {
+	parameterFileError.value = null
+	parameterFileInput.value?.click()
+}
+
+async function onParameterFile(event: Event) {
+	const input = event.target as HTMLInputElement
+	const file = input.files?.[0]
+	input.value = ''
+	if (!file) return
+	parameterFileError.value = null
+	try {
+		const text = await readParameterFile(file)
+		// Atomic + semantic: decode and validate against the declared
+		// model/library/generation configs first; only a valid document emits
+		// new parameters (unknown labels, wrong types, unit/bound violations
+		// report the document path and retain prior settings). The load scope
+		// selects the full document or a single bucket to apply. The model
+		// config is the union across exports (inactive labels from other
+		// exports are valid and preserved), not just the selected entry.
+		const parts = splitParameterConfigs(unionModelConfig.value, props.libraryConfig)
+		const modelConfig: ParametersConfig = {}
+		for (const [key, cfg] of Object.entries(parts.model)) {
+			modelConfig[
+				key.startsWith(modelParameterPrefix) ? key.slice(modelParameterPrefix.length) : key
+			] = cfg
+		}
+		const next = decodeStoreParameters(
+			text,
+			file.name,
+			props.parameters,
+			parameterLoadScope.value,
+			{
+				modelConfig,
+				libraryConfig: parts.library,
+				generationConfig: globalsConfig,
+				aliases: props.paramAliases,
+			}
+		)
+		emit('update:parameters', next as typeof props.parameters)
+	} catch (error) {
+		parameterFileError.value = error instanceof Error ? error.message : String(error)
+	}
+}
 
 function discoveryFor(label: string, kind: 'label' | 'global') {
 	return reachabilityDiscovery(props.reachability, label, kind)
@@ -301,7 +433,10 @@ watch(
 		const errs = validationErrorsForEvaluation(ev)
 		if (JSON.stringify(errs) !== JSON.stringify(validationErrors.value))
 			validationErrors.value = errs
-		if (ev.ok && parameterSnapshotKey(ev.values) !== parameterSnapshotKey(lastValidLabels.value ?? {}))
+		if (
+			ev.ok &&
+			parameterSnapshotKey(ev.values) !== parameterSnapshotKey(lastValidLabels.value ?? {})
+		)
 			lastValidLabels.value = { ...ev.values }
 	},
 	{ immediate: true }
@@ -337,14 +472,13 @@ const sections = computed(() => {
 		config,
 		source: 'model' as const,
 	}))
-	const libraryEntries = Object.entries(visibleLibrary)
-		.map(([key, config]) => ({
-			key,
-			label: key.replace(/^lib:[^:]+:/, ''),
-			config,
-			source: 'library' as const,
-			namespace: config.namespace ?? key.split(':')[1],
-		}))
+	const libraryEntries = Object.entries(visibleLibrary).map(([key, config]) => ({
+		key,
+		label: key.replace(/^lib:[^:]+:/, ''),
+		config,
+		source: 'library' as const,
+		namespace: config.namespace ?? key.split(':')[1],
+	}))
 	const globalEntries = Object.entries(globalsConfig).map(([key, config]) => ({
 		key,
 		label: key,
@@ -360,7 +494,9 @@ const sections = computed(() => {
 		// Library controls are classified by package source (reachability.sources),
 		// not by label: an export that never references the package hides them.
 		const pkg = e.namespace ?? e.key.split(':')[1]
-		const d = pkg ? libraryReachabilityDiscovery(props.reachability, pkg) : discoveryFor(e.label, 'label')
+		const d = pkg
+			? libraryReachabilityDiscovery(props.reachability, pkg)
+			: discoveryFor(e.label, 'label')
 		if (d) discovery[e.key] = d
 	}
 	for (const e of globalEntries) {
@@ -485,6 +621,19 @@ function hasChanges(config: ParametersConfig) {
 .parameter-search
 	flex: 1
 	min-width: 0
+
+.parameter-file-actions
+	display: flex
+	gap: 0.25rem
+	align-items: center
+
+.parameter-file-scope
+	font-size: 0.75rem
+	padding: 0.25rem
+	max-width: 7rem
+
+.parameter-file-input
+	display: none
 
 .relevant-only
 	font-size: 0.8rem

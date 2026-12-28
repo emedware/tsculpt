@@ -82,7 +82,6 @@
 		"test:integration:smoke": "TSCULPT_REAL_BACKENDS=1 TSCULPT_TEST_TIER=smoke vitest run --config vitest.integration.config.ts",
 		"test:smoke": "node scripts/run-tests.mjs smoke",
 		"test:ci": "node scripts/run-tests.mjs ci",
-		"test:all": "npm run test:smoke && npm run test:ci",
 		"test:rust": "cd crates && cargo test -p ts-extrude -p ts-math",
 		"test:rust:workspace": "cd crates && cargo test --workspace --locked",
 		"test:packaged": "node scripts/test-packaged.mjs",
@@ -134,7 +133,8 @@
 		"unplugin-vue-components": "^29.0.0",
 		"vite": "^6.4.6",
 		"vue": "^3.5.48",
-		"vue-router": "^4.5.1"
+		"vue-router": "^4.5.1",
+		"yaml": "^2.9.1"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^1.9.4",

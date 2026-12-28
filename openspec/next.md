@@ -1,4 +1,3 @@
-add-parameter-files
 add-configuration-presets
 add-manufacturing-profiles
 add-mating-fits
