@@ -1,73 +1,72 @@
 ---
-translationPending: true
 title: 实体布尔运算
 ---
 
 # 实体布尔运算
 
-对实体网格做并集、交集、差集等布尔组合。
+通过计算式几何 API 组合实体网格。操作数是已经细分好的三角网格；结果继承操作数的细分，不保留解析曲线。本页描述操作数的处理方式与基本集合运算。交集的鲁棒性单独记录。
 
-## 使用说明
+## 工作原理
 
-### Union and intersection
+### 并集与交集
 
-`union` and `intersect` accept one or more mesh inputs and return a computed mesh. The ts-csg backend combines successive operands with the accumulated union or intersection.
+`union` 与 `intersect` 接受一个或多个网格输入，返回一个计算式网格。ts-csg 后端把连续操作数与累积的并集或交集结合起来。
 
-When either operation is computed with one mesh, the resulting geometry is unchanged.
+任一操作只以一个网格计算时，结果几何保持不变。
 
-When three mutually disjoint closed boxes are unioned, the resulting mesh contains all three solids.
+三个互不相交的闭合盒做并集时，结果网格包含全部三个实体。
 
-When three meshes A, B and C are intersected, the backend intersects A with B and uses that result as the first operand against C.
+三个网格 A、B、C 做交集时，后端先对 A 与 B 求交，再以结果作为第一个操作数对 C 求交。
 
-### Ordered subtraction
+### 有序差集
 
-`subtract(A, B)` returns a computed mesh representing the part of A outside B for simple closed solids.
+对简单闭合实体，`subtract(A, B)` 返回代表 A 在 B 之外部分的计算式网格。
 
-When a box is subtracted from a second box separated from it by a gap, the second box remains unchanged and the cutter is absent.
+当从第二个盒中减去与之隔有间隙的盒时，第二个盒保持不变，切刀盒不在结果中。
 
-When a centered cylinder of radius 3 and height 30 is subtracted from a centered 20×20×20 box using ts-csg, the resulting mesh has a through-hole and no degenerate triangles; every undirected edge has exactly two incident faces with opposite traversal.
+使用 ts-csg 把半径 3、高 30 的居中圆柱从居中的 20×20×20 盒中减去时，结果网格有贯通孔且没有退化三角形；每条无向边恰好关联两个方向相反的面。
 
-### Degenerate-face cleanup
+### 退化面清理
 
-The ts-csg adapter omits zero-area faces and faces with invalid or repeated indices from union, intersection, subtraction and hull results, using the same scale-independent collinearity test as mesh repair.
+ts-csg 适配器从并集、交集、差集与凸包结果中省略零面积面，以及索引无效或重复的面，采用与网格修复相同的、与尺度无关的共线判定。
 
-When a boolean backend returns a valid triangle alongside a zero-area triangle, the resulting mesh keeps the valid face and exposes no zero-area, invalid-index or repeated-index faces.
+当布尔后端返回一个有效三角形和一个零面积三角形时，结果网格保留有效面，不出现零面积面、无效索引面或重复索引面。
 
-### Booleans consume tessellated operands
+### 布尔运算消耗已细分的操作数
 
-Boolean operands are treated as already-tessellated triangle meshes. Union, intersection, subtraction and hull consume the operands' existing vertices and faces without resampling or refining operand curves, and yield results that inherit operand tessellation with additional vertices only from boolean intersection and splitting.
+布尔操作数按已经细分的三角网格处理。并集、交集、差集与凸包都消耗操作数现有的顶点与面，不对操作数的曲线重新采样或细化；结果继承操作数的细分，只因布尔求交与切分而新增顶点。
 
-When a through-cylinder is subtracted from a box, the curved wall of the result is bounded by the cylinder's sampled segments and boolean intersection vertices; the operation does not resample the cylinder at higher resolution.
+从盒中减去贯通圆柱时，结果的曲面壁界由圆柱的采样分段与布尔交点限定；操作不按更高分辨率重新采样圆柱。
 
-When a boolean is computed from low-density curved operands, the result's curved boundaries follow those operands' straight segments and are not replaced by a smoother analytic boundary.
+当布尔运算以低密度曲面操作数计算时，结果的曲面边界沿操作数的直线分段走，不被替换为更平滑的解析边界。
 
-### Closed planar truncation by a box
+### 用盒做闭合平面截断
 
-To truncate a tip along one box face, subtract the box from a closed, consistently oriented solid: the surface above the cut is retained and the result closes along the cut plane. This only works cleanly when the plane crosses the tip in a simple loop and clears the solid's other features.
+要沿某个盒面截断尖端，可从闭合、朝向一致的实体中减去该盒：截面以上的表面保留，结果在截面上封闭。平面以简单环穿过尖端、且避开实体其他特征时，这种方法才干净地奏效。
 
-For the pointed coat-rack hub, span a box from the underside up to the intended horizontal sole plane and subtract it with ts-csg. The hub comes out flattened — a triangular sole lies on the cut plane, the removed tip is gone, and the socket mouths, walls and blind stops are preserved, with every undirected edge still having exactly two incident faces with opposite traversal. If the sole is not flat or a socket is cut, the box is probably not clearing the hub or the plane is not crossing the tip in a simple loop; adjust the box instead of accepting the result.
+对于尖头衣帽架毂，从下侧起搭一个盒子，一直延伸到目标水平基面，再用 ts-csg 减去它。毂被削平——三角形基底落在截面上，被切掉的尖端消失，插口口部、壁与盲挡保留，每条无向边仍恰好关联两个方向相反的面。若基底不平或插口被切到，说明盒子没有避开毂，或平面没有以简单环穿过尖端；应调整盒子，而不是接受结果。
 
-### Deterministic closed subtraction with disconnected cutters
+### 带不连通切刀的确定性闭合差集
 
-Subtracting a disconnected union of separated cylinders from a closed plate produces a deterministic closed mesh for equivalent cutter component orders.
+从闭合板中减去由分离圆柱构成的不连通并集时，等价的切刀分量顺序给出确定性的闭合网格。
 
-When a plate is cut by the union of four separated through-cylinders, all four bores are clear, each edge has two oppositely directed incidences, and component order does not change canonical geometry.
+当板被四个分离的贯通圆柱并集切开时，四个孔全部通透，每条边有两个方向相反的关联面，分量顺序不改变规范几何。
 
-### Capped plane clipping
+### 带封盖的平面裁剪
 
-Mesh and computed mesh cutByPlane(normal, origin?) retains the closed portion on the positive side of the plane including its boundary, defaulting the origin to zero. A zero or nonfinite normal or nonfinite origin raises a descriptive error.
+网格与计算式网格的 `cutByPlane(normal, origin?)` 保留平面正侧（含边界）的闭合部分，`origin` 默认为零。法线为零或非有限值，或原点为非有限值时，抛出描述明确的错误。
 
-When a horizontal plane through the cavity cuts a closed hollow box with upward normal, the upper half has a downward-facing annular cap and every edge has two opposite incidences.
+当水平面穿过空腔、以向上法线切开一个闭合空心盒时，上半部分有一个朝下的环形封盖，每条边有两个方向相反的关联面。
 
-When the solid lies strictly on one side, the positive side returns the unchanged solid and the negative side returns an empty mesh.
+当实体严格位于一侧时，正侧返回不变的实体，负侧返回空网格。
 
-### Equivalent planar subtraction
+### 等价平面差集
 
-Optimized box subtraction preserves ordered subtraction and uses general CSG whenever a single clipping plane cannot be proven equivalent.
+优化后的盒差集保持有序差集语义；当单个裁剪平面无法证明等价时，使用一般 CSG。
 
-When a cutter side also crosses the operand, the bounded cut preserves material outside the cutter footprint.
+当切刀的一侧同时穿过操作数时，有界切割保留切刀 footprint 之外的材料。
 
-When only the top face of a spanning box crosses the pointed hub transversely, the accelerated result matches the general cut in volume, sole plane, closed topology and socket geometry.
+当只有跨越盒子的顶面横切尖头毂时，加速结果在体积、基底平面、闭合拓扑与插口几何上与一般切割一致。
 
 ## 示例
 
@@ -75,9 +74,9 @@ When only the top face of a spanning box crosses the pointed hub transversely, t
 
 <Demo name="plate" />
 
-## Trimming with intersection
+## 用交集修剪
 
-Keep only the part of a solid that lies inside a second solid, for example trimming a hub tip with a keep-box: `intersect(a, b)` (also exposed as `a & b` in a `mesh` expression). The result is a closed solid bounded by the keep-box face, so intersecting is the way to flatten a tip at an exact plane while preserving features above it. Save the snippet as a `.sculpt.ts` file — the CLI compiler needs a default (or function) export, not a bare computed const.
+只保留实体中位于第二个实体内的部分，例如用保留盒修剪毂尖端：`intersect(a, b)`（在 `mesh` 表达式中也可写作 `a & b`）。结果是被保留盒面限界的闭合实体，因此求交是在精确平面处削平尖端、同时保留其上方特征的方法。把代码片段保存为 `.sculpt.ts` 文件——CLI 编译器需要默认导出（或函数导出），不能只是一个裸露的计算式常量。
 
 ```ts
 import { box, intersect, v3 } from 'tsculpt'
@@ -92,5 +91,8 @@ export default function slab() {
 }
 ```
 
-Preview it with `npx tsculpt dev` or compile it with `npx tsculpt compile slab.sculpt.ts -o slab.stl`; observe that the result spans only the overlap (x from 2 to 3) and `analyze()` reports it printable.
+用 `npx tsculpt dev` 预览，或用 `npx tsculpt compile slab.sculpt.ts -o slab.stl` 编译；可看到结果只跨越重叠部分（x 从 2 到 3），`analyze()` 报告可打印。
 
+## 另见
+
+- [快速开始](./quickstart.md)

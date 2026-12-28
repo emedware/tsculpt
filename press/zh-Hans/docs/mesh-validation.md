@@ -1,38 +1,38 @@
 ---
-translationPending: true
 title: 网格验证
 ---
 
 # 网格验证
 
-在判定网格可打印之前检查索引、坐标、面积与绕序。
+在支持的几何工作流及其使用者之间，提供可预测的网格验证行为。
 
 ## 使用说明
 
-### Reliable mesh validation
-Mesh analysis check face indices, vertex coordinates, triangle area, and local winding before classifying a mesh as printable.
+### 可靠的网格验证
 
-When an otherwise consistently wound closed cube contains one reversed triangle, analysis reports inconsistent orientation on three edges regardless of translation or total signed volume.
+网格分析在判定网格可打印之前检查面索引、顶点坐标、三角形面积和局部绕序。
 
-When a face references a negative, fractional, or out-of-range vertex index, analysis counts that face once, excludes it from geometric totals, and reports degenerate status.
+当一个绕序其余一致的封闭立方体含有一个反向三角形时，无论平移位置或总有符号体积如何，分析都在三条边上报告方向不一致。
 
-When a vertex has a non-finite coordinate, analysis counts that vertex, excludes its incident faces from geometric totals, and reports degenerate status.
+当某个面引用了负数、非整数或超出范围的顶点索引时，分析把该面计数一次，将其排除在几何总量之外，并报告退化状态。
 
-When a triangle has repeated or collinear vertices, analysis counts and excludes the face and reports degenerate status.
+当某个顶点坐标非有限时，分析计入该顶点，把其关联面排除在几何总量之外，并报告退化状态。
 
-When more than two faces share an edge, analysis counts that edge as non-manifold and excludes it from the local winding conflict count.
+当某个三角形顶点重复或共线时，分析计入并排除该面，并报告退化状态。
 
-### Status panel reporting
+当边被两个以上的面共享时，分析把该边计为非流形，并将其排除在局部绕序冲突计数之外。
 
-The viewer's Status panel reports the analyzed mesh's vertices, faces, watertight and manifold flags, printability classification, bounding-box dimensions, surface area, volume and issue counts, and offer repair and revert actions when the mesh is not printable.
+### 状态面板报告
 
-When a 2×2×2 cube is displayed, the Status panel shows dimensions 2.00 × 2.00 × 2.00 together with its surface area and volume.
+查看器的状态面板报告所分析网格的顶点、面、水密与流形标志、可打印性判定、包围盒尺寸、表面积、体积和问题计数，网格不可打印时提供修复与还原操作。
 
-When a mesh with holes is displayed, the Status panel reports it as not watertight and offers repair.
+显示 2×2×2 立方体时，状态面板显示尺寸 2.00 × 2.00 × 2.00，以及表面积和体积。
+
+显示带孔网格时，状态面板报告其不水密，并提供修复操作。
 
 ## 动手试试
 
-Check printability before exporting: `analyze()` reports vertices, faces, watertight/manifold flags, area, volume, bounds and issue counts. Faces with invalid indices or non-finite vertices are excluded from the geometric totals and classify the mesh `degenerate`. A merely *reversed* triangle is different: it stays in the totals and is counted in `inconsistentOrientationEdges`, classifying the mesh `inconsistent-orientation`. The public `box(...)` is a computed facade, so resolve it with `.compute()` before calling `analyze()` on the concrete mesh.
+导出前检查可打印性：`analyze()` 报告顶点、面、水密/流形标志、面积、体积、包围盒和问题计数。索引无效或顶点非有限的面被排除在几何总量之外，使网格判定为 `degenerate`。仅是*反向*的三角形不同：它保留在总量中，并计入 `inconsistentOrientationEdges`，使网格判定为 `inconsistent-orientation`。公开的 `box(...)` 是计算门面，先用 `.compute()` 解析，在具体网格上调用 `analyze()`。
 
 ```ts
 import { box } from 'tsculpt'
@@ -41,5 +41,8 @@ const report = (await box({ radius: 1 }).compute()).analyze()
 console.log(report.printability, report.volume, report.boundingBox.size) // 'printable' for a good box
 ```
 
-Run it as a script (for example `npx tsx check.ts`) and read the printed classification. The viewer Status panel shows the same analysis and offers repair when a mesh is not printable.
+把它作为脚本运行（例如 `npx tsx check.ts`），阅读打印出的判定。查看器状态面板显示同一分析结果，网格不可打印时提供修复操作。
 
+## 另请参阅
+
+- [快速开始](./quickstart.md)

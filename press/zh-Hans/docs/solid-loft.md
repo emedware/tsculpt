@@ -1,51 +1,50 @@
 ---
-translationPending: true
 title: 实体放样
 ---
 
 # 实体放样
 
-通过有序的二维截面构建封闭实体。
+通过有序的二维截面列表构建封闭实体，连接对应截面顶点并封住两端，使多截面形状用轮廓表达，而不是手工拼装网格拓扑。
 
-## 使用说明
+## 工作原理
 
-### Solid loft through ordered sections
+### 通过有序截面的实体放样
 
-`loftSolid(sections, options?)` returns a closed, outward-oriented triangle mesh connecting the given sections in order. Each section places its 2D contour in 3D with `origin + u·xAxis + v·yAxis`, and consecutive sections connect matched boundary samples with side faces.
+`loftSolid(sections, options?)` 返回连接给定截面的闭合、向外朝向的三角网格。各截面用 `origin + u·xAxis + v·yAxis` 把其二维轮廓置于三维空间，相邻截面之间以侧面连接匹配的边界采样点。
 
-When two 10×10 squares are lofted 4 apart with parallel axes, the result has positive volume of 400, its bounds span the two sections, and `analyze()` reports `printable`.
+当两个 10×10 正方形沿平行轴相距 4 放样时，结果体积为正 400，界跨越两个截面，`analyze()` 报告 `printable`。
 
-When three sections with matching vertex counts have different origins and axes, every consecutive section pair is connected and the result is closed, consistently oriented and printable.
+当三个顶点数匹配、原点与轴不同的截面放样时，每对相邻截面都连接起来，结果封闭、朝向一致且可打印。
 
-When `caps: false` is passed, the first and last sections have no cap faces and their boundary edges appear once each.
+传入 `caps: false` 时，首末截面没有封盖面，其边界边各出现一次。
 
-### Section correspondence and validation
+### 截面对应与验证
 
-loftSolid pairs equal counts by index and unequal counts automatically by default, support forced automatic or strict index matching and paired seam anchors, and preserve through holes matched by stable ID. Each section has one simple outer loop and the same set of hole IDs. Computed inputs resolve with the same semantics as concrete inputs.
+`loftSolid` 默认按索引配对顶点数相等的截面、自动匹配顶点数不等的截面，支持强制自动匹配或严格索引匹配与成对接缝锚点，并按稳定 ID 匹配保留贯通孔。每个截面有一个简单外环，孔 ID 集合相同。计算式输入与具体输入解析语义相同。
 
-When a square transitions to a shifted 96-point circle through a tilted hexagon, the capped result is printable, keeps every source boundary vertex and repeated evaluations choose identical seams.
+当正方形经倾斜六边形过渡到平移后的 96 点圆时，带封盖结果可打印，保留每个源边界顶点，重复求值选出的接缝一致。
 
-When two bores swap list order while retaining IDs across three sections, each bore connects to its own ID and caps leave both passages open.
+当两个孔在三个截面间保持 ID 却交换列表顺序时，每个孔连向自身 ID，封盖让两条通道都保持通透。
 
-When the caller supplies missing hole IDs, crossed anchors, intersecting strips or unequal counts in strict index mode, the operation identifies the offending input and returns no partial geometry.
+当调用方给出缺失孔 ID、交叉锚点、相交条带，或严格索引模式下顶点数不等时，操作指出有问题的输入，不返回任何残缺几何。
 
-When zero or one section is passed, an error stating that lofting needs at least two sections is thrown.
+传入零个或一个截面时，抛出错误说明放样至少需要两个截面。
 
-When two sections with the same vertex count traverse their polygons in opposite directions, an error naming the winding inconsistency is thrown.
+当两个顶点数相同的截面沿多边形反向遍历时，抛出指出绕向不一致的错误。
 
-When a section has a non-finite origin, a zero-length axis, or axes that are not parallel to distinct directions, a descriptive error naming the section and the invalid frame field is thrown.
+当截面原点非有限、轴长度为零，或两轴不平行于不同方向时，抛出描述明确的错误，指出该截面与无效的坐标架字段。
 
-When two consecutive sections place every vertex of the same profile at the same position, an error naming the coincident section pair is thrown.
+当两个相邻截面把同一轮廓的每个顶点放在相同位置时，抛出指出重合截面对的错误。
 
-### Computed loft access
+### 计算式放样访问
 
-`loftSolid` is exported through the public API as a computed function so section contours and options may themselves be computed values, like other public constructors.
+`loftSolid` 通过公开 API 以计算式函数导出，截面轮廓与选项本身可为计算式值，与其他公开构造器相同。
 
-When `loftSolid` is called with computed contours and resolved options, the result is computed geometry that resolves to the lofted mesh.
+用计算式轮廓与已解析选项调用 `loftSolid` 时，结果为计算式几何，解析后得到放样网格。
 
-## Square-to-circle: correspondence and seam placement
+## 方到圆：对应关系与接缝安置
 
-When sections have different vertex counts, `loftSolid` matches them automatically, but you can pin the correspondence with `anchors` — pairs of vertex indices, one per section. The worked example below is the `squareToCircle` export of the repository sculpt [`example/features/loft.sculpt.ts`](https://github.com/emedware/tsculpt/blob/main/example/features/loft.sculpt.ts): a 10-unit square flows into a tilted circle. Thirty-two segments put a circle vertex on each corner diagonal; anchoring each square corner to its diagonal circle vertex decides where the seam travels, and the twist control rotates every anchor around the circle without crossing strips. Equal counts pair by index; unequal counts without anchors are matched automatically (repeated evaluations choose identical seams).
+当截面顶点数不同时，`loftSolid` 自动匹配，但可用 `anchors`——每截面一个顶点索引组成的配对——把对应关系固定下来。下面的完整示例是仓库 sculpt [`example/features/loft.sculpt.ts`](https://github.com/emedware/tsculpt/blob/main/example/features/loft.sculpt.ts) 的 `squareToCircle` 导出：一个 10 单位正方形流向倾斜圆。32 分段让每个角对角线上都有一个圆顶点；把每个正方形角锚定到其对角线上的圆顶点，即决定接缝走向，扭转控制则让每个锚点绕圆旋转而不交叉条带。顶点数相等时按索引配对；没有锚点且顶点数不等时自动匹配（重复求值接缝一致）。
 
 ```ts
 import { type Decimal, circle, loftSolid, square, v3 } from 'tsculpt'
@@ -81,16 +80,20 @@ export function squareToCircle({
 }
 ```
 
-In the dev viewer, select the `squareToCircle` export. From a repository checkout with tsculpt available, export that same variant from the root:
+在开发查看器中选择 `squareToCircle` 导出。在已检出仓库且 tsculpt 可用的情况下，从根目录按如下方式导出同一变体：
 
 ```bash
 npx tsculpt compile example/features/loft.sculpt.ts --export squareToCircle -o loft.stl
 ```
 
-Every circle vertex is kept and each square corner joins its anchored circle vertex. Increase the twist to rotate the seam around the circle. The same file's `reducer` export shows hole IDs keeping two bores matched when upper sections list them in swapped order.
+每个圆顶点都保留，每个正方形角连向其锚定的圆顶点。增大扭转即可让接缝绕圆旋转。同一文件的 `reducer` 导出展示了上截面交换两个孔的列表顺序时，孔 ID 如何让两个孔保持匹配。
 
 ## 示例
 
 <<< @/demos/loft.sculpt.ts
 
 <Demo name="loft" />
+
+## 另见
+
+- [快速开始](./quickstart.md)

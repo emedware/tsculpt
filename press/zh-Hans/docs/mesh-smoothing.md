@@ -1,55 +1,54 @@
 ---
-translationPending: true
 title: 网格平滑
 ---
 
 # 网格平滑
 
-拉普拉斯顶点平均式平滑，并可选择钉住开放边界。
+用拉普拉斯顶点平均平滑网格几何，保留面拓扑，并可选择钉住开放边界。
 
 ## 使用说明
 
-### Laplacian smoothing
+### 拉普拉斯平滑
 
-`AMesh.smooth(options)` moves each vertex toward the average of its edge-connected neighbours by `factor` per iteration and returns a new mesh with unchanged face topology; the input mesh is not mutated.
+`AMesh.smooth(options)` 每轮迭代把每个顶点按 `factor` 向其边连接邻居的平均位置移动，返回面拓扑不变的新网格；输入网格不被修改。
 
-When a subdivided planar patch with an interior vertex is smoothed with default options, the interior vertex moves toward the average of its neighbours and the boundary vertices stay fixed.
+用默认选项平滑一个带有内部顶点的细分平面面片时，内部顶点向邻居平均位置移动，边界顶点保持固定。
 
-When `factor` is 0, all vertex coordinates are unchanged.
+当 `factor` 为 0 时，所有顶点坐标保持不变。
 
-When `iterations` is 0, the result has the same vertices and faces as the source.
+当 `iterations` 为 0 时，结果的顶点和面与源网格相同。
 
-When any mesh is smoothed, the face index list is unchanged and the input mesh's vertices are unchanged.
+对任意网格平滑时，面索引列表保持不变，输入网格的顶点保持不变。
 
-### Boundary handling
+### 边界处理
 
-By default boundary vertices (incident to edges shared by exactly one face) remain fixed; with `boundary: 'smooth'` they is smoothed using their existing neighbours.
+默认情况下，边界顶点（关联到恰好被一个面共享的边）保持固定；传入 `boundary: 'smooth'` 时，它们用已有邻居参与平滑。
 
-When an open planar patch is smoothed with default options, boundary vertices keep their original coordinates.
+用默认选项平滑开放平面面片时，边界顶点保持原始坐标。
 
-When a closed cube is smoothed with default options, every vertex moves inward, the mesh stays watertight and its volume decreases.
+用默认选项平滑封闭立方体时，每个顶点向内移动，网格保持水密，体积减小。
 
-When a closed cube is smoothed with `boundary: 'smooth'`, boundary handling does not pin vertices and the mesh still has the same face count.
+用 `boundary: 'smooth'` 平滑封闭立方体时，边界处理不钉住顶点，网格的面数保持相同。
 
-### Parameter validation
+### 参数校验
 
-`factor` is a finite number in `[0, 1]` and `iterations` a non-negative integer; invalid values throw descriptive errors.
+`factor` 是 `[0, 1]` 内的有限数，`iterations` 是非负整数；无效值抛出描述性的错误。
 
-When `factor` is greater than 1 or negative, a descriptive error is thrown.
+当 `factor` 大于 1 或为负时，抛出描述性的错误。
 
-When `iterations` is negative or fractional, a descriptive error is thrown.
+当 `iterations` 为负或不是整数时，抛出描述性的错误。
 
-When `factor` is NaN or infinite, a descriptive error is thrown.
+当 `factor` 为 NaN 或无穷大时，抛出描述性的错误。
 
-### Computed smoothing access
+### 计算后平滑访问
 
-`smooth` is exposed on the computed mesh facade with the same behavior as the base mesh.
+计算后网格门面提供 `smooth`，行为与基础网格相同。
 
-When `box({}).smooth({ iterations: 1 })` is called, the result is computed geometry that resolves to a mesh with the same face count.
+调用 `box({}).smooth({ iterations: 1 })` 时，结果是计算几何，解析后为面数相同的网格。
 
 ## 动手试试
 
-Smooth a noisy mesh by moving each vertex toward its neighbours' average. Factor 0 or 0 iterations leave the mesh unchanged; boundary vertices of open patches stay fixed unless `boundary: 'smooth'` is passed. The input is never mutated and face topology is unchanged.
+让每个顶点向邻居平均位置移动，从而平滑有噪声的网格。`factor` 为 0 或迭代次数为 0 时网格保持不变；开放面片的边界顶点保持固定，除非传入 `boundary: 'smooth'`。输入从不被修改，面拓扑保持不变。
 
 ```ts
 import { box } from 'tsculpt'
@@ -59,5 +58,8 @@ export default function softenedBox() {
 }
 ```
 
-Expect a closed mesh to shrink slightly and stay watertight; check with `analyze()`.
+预期封闭网格略微缩小并保持水密；用 `analyze()` 检查。
 
+## 另请参阅
+
+- [快速开始](./quickstart.md)

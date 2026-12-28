@@ -1,15 +1,14 @@
 ---
-translationPending: true
 title: 网格投影
 ---
 
 # 网格投影
 
-将网格三角形投影到平面并得到轮廓并集。
+投影可把网格三角形投影到所请求的平面坐标系中的并集作为轮廓返回。
 
-## From footprint to plate: projection, then thickening
+## 从足迹到板材：先投影，再加厚
 
-Projection answers "what footprint does this solid cast?" — `project(normal)` returns the union of its triangles projected into the plane frame perpendicular to `normal`, as a contour, with no duplicate regions. Thickening answers the follow-up "give that flat shape a wall": `thicken(thickness)` turns a supported planar open patch into a closed solid whose two sides are separated along the normal, with rim walls preserving holes. The example below combines both steps: it projects an L-bracket onto an inclined plane, lays the footprint flat, and thickens it into a 2-unit plate. It is adapted from the repository sculpt [`example/features/projection.sculpt.ts`](https://github.com/emedware/tsculpt/blob/main/example/features/projection.sculpt.ts); the interactive demo on this page is the press-owned copy of the same workflow.
+投影回答的是“这个实体投下什么足迹”——`project(normal)` 把其三角形投影到与 `normal` 垂直的平面坐标系中，以轮廓形式返回这些三角形投影的并集，不含重复区域。加厚解决的是随之而来的问题“给这个平面形状加上壁厚”：`thicken(thickness)` 把受支持的平面开放面片变成封闭实体，两侧沿法线分隔，边缘壁保留孔洞。下面的示例组合了这两个步骤：把 L 形支架投影到斜面，把足迹铺平，再加厚成厚度为 2 个单位的板材。示例改编自仓库雕塑 [`example/features/projection.sculpt.ts`](https://github.com/emedware/tsculpt/blob/main/example/features/projection.sculpt.ts)；本页的交互演示是同一工作流的页面自有副本。
 
 ```ts
 import { ContourBase, MeshBase, linearExtrude, v2, v3 } from 'tsculpt'
@@ -32,13 +31,13 @@ export async function plate({ tilt = 30, thickness = 2 } = {}) {
 }
 ```
 
-Save the snippet as `src/parts/footprint.sculpt.ts` and select the `plate` export in the dev viewer, or compile it:
+把片段保存为 `src/parts/footprint.sculpt.ts`，在开发查看器中选中 `plate` 导出，或编译它：
 
 ```bash
 npx tsculpt compile src/parts/footprint.sculpt.ts --export plate -o footprint.stl
 ```
 
-In this workflow, step 1 yields the L-shaped footprint in the inclined plane frame (use it to measure or lay out a mating part); step 2 yields a flat plate of the requested thickness with the L outline.
+在这个工作流中，第 1 步得到斜面坐标系中的 L 形足迹（可用来测量或为配合件布局）；第 2 步得到厚度符合要求、带 L 形外廓的平板。
 
 <<< @/demos/projection-plate.sculpt.ts
 
@@ -46,9 +45,12 @@ In this workflow, step 1 yields the L-shaped footprint in the inclined plane fra
 
 ## 使用说明
 
-### Orthographic mesh projection
+### 正交网格投影
 
-Projection returns the union of mesh triangles projected into the requested plane frame as a contour.
+投影把网格三角形投影到所请求的平面坐标系中的并集作为轮廓返回。
 
-When a box is projected onto a plane parallel to a face, the contour is that face’s footprint without duplicate regions.
+当把一个立方体投影到与某个面平行的平面上时，轮廓就是那个面的足迹，不含重复区域。
 
+## 另请参阅
+
+- [快速开始](./quickstart.md)

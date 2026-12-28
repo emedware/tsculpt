@@ -2,7 +2,7 @@
 
 ## Why
 
-The `add-press-documentation` change delivered the bilingual site structure with a complete `zh-Hans` page set, but 43 pages still carry `translationPending: true`. Their headings or summaries are available in Chinese, with English instructions or links to the English guide.
+The `add-press-documentation` change delivered the bilingual site structure with a complete `zh-Hans` page set, but 42 pages still carry `translationPending: true`. Their headings or summaries are available in Chinese, with English instructions or links to the English guide.
 
 ## What Changes
 

@@ -1,31 +1,33 @@
 ---
-translationPending: true
 title: 计算门面
 ---
 
 # 计算门面
 
-在保持基础类可直接用于普通已解析输入的同时，让调用链延迟求值。
+让调用方可以链式调用几何运算，同时保持基础类可直接用于普通的已解析输入。
 
-## 使用说明
+## 工作原理
 
-### Deferred construction and calls
+### 延迟构造与调用
 
-`computedClass(Base)` defers construction and exposes marked base methods. Constructors, methods and functions wrapped by `lift` resolve direct plain, promised and computed arguments in order before invocation.
+`computedClass(Base)` 延迟构造，并暴露已标记的基础方法。构造器、方法以及用 `lift` 包装的函数在调用前按顺序解析直接的普通值、承诺和计算参数。
 
-When a computed counter starting at 2 chains marked multiply by 3 and add 1 operations, computing the chain yields a base counter with value 7.
+当一个从 2 开始的计算计数器链式调用已标记的乘以 3 和加 1 运算时，计算该链得到值为 7 的基础计数器。
 
-When a known counter facade marks add but leaves hidden unmarked, the facade exposes add and hides hidden.
+当一个已知计数器门面标记了 add 而让 hidden 未被标记时，该门面暴露 add 并隐藏 hidden。
 
-When a lifted difference function receives a promise for 8 and a computation for 3, computing the result yields 5 and invalidating the second input invalidates the difference.
+当被提升的差值函数接收来自 8 的承诺和来自 3 的计算时，计算结果得到 5，令第二个输入失效会使差值失效。
 
-### Result wrapping
+### 结果包装
 
-The facade supports same-class chaining, resolves registered result types through their prototype chain, and keeps plain results computable.
+门面支持同类链式调用，通过原型链解析已注册的结果类型，并保持普通结果可计算。
 
-When a lifted function asynchronously returns a subclass of a registered counter base, the caller can chain the registered counter methods before awaiting the result.
+当被提升的函数异步返回已注册计数器基类的子类时，调用方可以在等待结果之前链式调用已注册的计数器方法。
 
-When a marked value method returns a number, computing its wrapper resolves to that number.
+当已标记的值方法返回数字时，计算其包装器得到该数字。
 
-When a lifted object resolves to a registered class and a queued call targets an unexposed method, computing the queued call rejects without invoking the method.
+当被提升的对象解析为已注册的类、且排队的调用指向未暴露的方法时，计算该排队调用会被拒绝，不会调用该方法。
 
+## 另请参阅
+
+- [快速入门](./quickstart.md)

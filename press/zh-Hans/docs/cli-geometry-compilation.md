@@ -1,27 +1,29 @@
 ---
-translationPending: true
 title: CLI 几何编译
 ---
 
 # CLI 几何编译
 
-通过已打包 CLI 编译 sculpt 文件得到几何结果的可预测行为。
+在支持的几何工作流及其使用者面前提供可预测的 CLI 几何编译行为，包括已打包（安装后）的 CLI 入口。
 
-## 使用说明
+## 工作原理
 
-### Reliable cli geometry compilation
+### 可靠的 CLI 几何编译
 
-The system satisfies the following observable behavior for supported inputs.
+对于支持的输入，系统满足以下可观察行为。
 
-When users compile a sculpt containing subtraction — a centered box with radius 10 minus a centered through-cylinder with radius 3 and height 30 — through the packaged CLI (`npm pack` → install → `tsculpt compile`), the process exits 0 with no `No registration done/pending` DI error; the output is a valid nonempty binary STL (`84 + 50 × triangles` bytes); its bounding box is 20×20×20 within 1e-3; its volume is within 2% of the analytic box-minus-cylinder volume.
+当用户通过已打包的 CLI（`npm pack` → 安装 → `tsculpt compile`）编译一个包含减法运算的 sculpt（一个半径为 10 的居中方块减去一个半径为 3、高为 30 的居中贯通圆柱）时，进程退出码为 0，不出现 `No registration done/pending` DI 错误；输出是有效的非空二进制 STL（`84 + 50 × triangles` 字节）；其包围盒在 1e-3 以内为 20×20×20；体积与解析的方块减圆柱体积的误差在 2% 以内。
 
-When users compile a primitive-only sculpt (no boolean) through the packaged CLI, the process succeeds and exports the primitive's STL (registration must not break the no-DI path).
+当用户通过已打包的 CLI 编译一个仅由基本体构成的 sculpt（无布尔运算）时，进程成功并导出该基本体的 STL（注册过程不得破坏无 DI 路径）。
 
-When the packaged CLI exports the subtraction fixture using ts-csg, the STL has no degenerate triangles; every undirected edge has exactly two incident faces with opposite traversal after matching coincident STL vertices; topology is asserted as its own check, separately from the CLI registration assertions.
+当已打包的 CLI 使用 ts-csg 导出减法测试件时，STL 不包含退化三角形；在匹配 STL 中重合的顶点之后，每条无向边恰好关联两个朝向相反的面；拓扑作为独立检查进行断言，与 CLI 注册断言分开。
 
-### Packaged planar mesh repair
+### 已打包 CLI 的平面网格修复
 
-The packaged CLI compiles a sculpt that repairs a supported planar hole and returns the repaired geometry.
+已打包的 CLI 编译一个修复受支持平面孔洞的 sculpt，并返回修复后的几何。
 
-When an installed CLI runs a sculpt that repairs a simple concave planar hole, compilation succeeds and the exported cap is nonoverlapping and consistently wound.
+当已安装的 CLI 运行一个修复简单凹平面孔洞的 sculpt 时，编译成功，导出的盖面不重叠且绕序一致。
 
+## 另请参阅
+
+- [快速入门](./quickstart.md)

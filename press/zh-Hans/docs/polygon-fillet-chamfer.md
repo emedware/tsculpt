@@ -1,59 +1,58 @@
 ---
-translationPending: true
 title: 多边形圆角与倒角
 ---
 
 # 多边形圆角与倒角
 
-对多边形与轮廓拐角做圆弧或直切倒角。
+以相切圆弧或直切处理多边形与轮廓的拐角，同时保持闭合环有效，供拉伸与布尔运算使用。
 
-## 使用说明
+## 工作原理
 
-### Polygon chamfer
+### 多边形倒角
 
-`APolygon.chamfer(distance)` replaces every vertex with two points at `distance` along its two adjacent edges, clamped to half the shorter adjacent edge, returning a new polygon with winding preserved.
+`APolygon.chamfer(distance)` 把每个顶点替换为沿其两条相邻边距该顶点 `distance` 处的两个点，并把距离钳制为较短相邻边的一半，返回保留绕向的新多边形。
 
-When a 4-vertex square is chamfered with distance 0.2, the result has 8 vertices, its area is smaller than the source and its winding is unchanged.
+当对具有 4 个顶点的正方形以距离 0.2 做倒角时，结果有 8 个顶点，面积小于源多边形，绕向不变。
 
-When the chamfer distance exceeds half the shorter adjacent edge, the distance is clamped so no self-intersection or negative edge length is produced.
+当倒角距离超过较短相邻边的一半时，距离被钳制，不产生自交或负边长。
 
-When `distance` is 0, the result has the same vertices as the source.
+当 `distance` 为 0 时，结果顶点与源多边形相同。
 
-When `distance` is negative, NaN or infinite, a descriptive error is thrown.
+当 `distance` 为负数、NaN 或无穷大时，抛出描述明确的错误。
 
-### Polygon fillet
+### 多边形圆角
 
-`APolygon.fillet(radius, segments?)` replaces every vertex with a tangent circular arc of the given radius clamped to half the shorter adjacent edge, sampled by `segments` or by `generation.grain`, returning a new polygon with winding preserved.
+`APolygon.fillet(radius, segments?)` 把每个顶点替换为给定半径的相切圆弧，半径同样钳制为较短相邻边的一半；圆弧按 `segments` 采样，未给出时按 `generation.grain` 采样，返回保留绕向的新多边形。
 
-When a square is filleted with radius 0.2 and `segments: 4`, each corner is replaced by a 4-segment arc, the result stays inside the original square and its area is smaller.
+当以半径 0.2、`segments: 4` 对正方形做圆角时，每个拐角被一段 4 分段圆弧替换，结果仍位于原正方形内部，面积更小。
 
-When an L-shaped (concave) polygon is filleted, the reflex vertex is also replaced by a tangent circular arc (with its centre on the exterior/notch side of the corner, adding material into the notch), rather than being left sharp — in either winding.
+当对 L 形（凹）多边形做圆角时，优角顶点同样被相切圆弧替换（圆心位于拐角的外侧/缺口侧，向缺口内增加材料），而不是保持尖锐——两种绕向都如此。
 
-When no `segments` value is supplied and `generation.grain` is reduced, the fillet arcs have more vertices.
+未给出 `segments` 且降低 `generation.grain` 时，圆角圆弧的顶点更多。
 
-When the radius exceeds half the shorter adjacent edge, or is 0, large radii are clamped without self-intersection and radius 0 returns the source vertices.
+当半径超过较短相邻边的一半或为 0 时，过大半径被钳制且不自交，半径为 0 时返回源顶点。
 
-When `radius` is negative, NaN or infinite, a descriptive error is thrown.
+当 `radius` 为负数、NaN 或无穷大时，抛出描述明确的错误。
 
-### Contour fillet and chamfer
+### 轮廓圆角与倒角
 
-`AContour.fillet(...)` and `AContour.chamfer(...)` applies to every shape's outer polygon and holes, preserving shape count, hole count and winding so triangulation remains valid. If a shape's treated rings would move a hole outside its treated outer polygon, that shape keep copies of its source rings.
+`AContour.fillet(...)` 与 `AContour.chamfer(...)` 作用于每个图形的外多边形与孔洞，保持图形数量、孔洞数量与绕向，使三角剖分保持有效。若某图形经处理后的环会让孔洞跑出经处理的外多边形，该图形保留其源环的副本。
 
-When a square contour is filleted, the resulting contour triangulates successfully.
+当对正方形轮廓做圆角时，结果轮廓三角剖分成功。
 
-When an annulus contour is chamfered, outer and hole rings are chamfered, the hole remains inside and triangulation succeeds.
+当对环形轮廓做倒角时，外环与孔环都做了倒角，孔仍位于内部，三角剖分成功。
 
-When a 10×10 square contour with a hole at its `(0.1, 0.1)` corner is chamfered with distance 2 or filleted with radius 2, the shape keeps copies of its source rings, the hole stays inside the outer polygon and triangulation succeeds.
+当一个 10×10 正方形轮廓在 `(0.1, 0.1)` 角落处带有孔洞，以距离 2 做倒角或以半径 2 做圆角时，该图形保留其源环的副本，孔仍位于外多边形内部，三角剖分成功。
 
-### Computed corner treatment access
+### 计算式拐角处理访问
 
-`fillet` and `chamfer` is exposed on computed polygon and contour facades with the same behavior as the base classes.
+计算式多边形与轮廓门面同样提供 `fillet` 与 `chamfer`，行为与基础类一致。
 
-When `square({ size: 2 }).fillet(0.2, 4)` is called, the result is computed geometry that resolves to a filleted contour.
+调用 `square({ size: 2 }).fillet(0.2, 4)` 时，结果为计算式几何，解析后得到做了圆角的轮廓。
 
 ## 动手试试
 
-Soften profile corners before extrusion: `chamfer(distance)` slices each corner with a straight cut, `fillet(radius, segments?)` replaces it with a tangent arc. Both clamp to half the shorter adjacent edge, so an oversized request degrades gracefully instead of self-intersecting. The snippet exports both variants of the same 10×10 pad:
+拉伸前柔化轮廓拐角：`chamfer(distance)` 以直切削掉每个拐角，`fillet(radius, segments?)` 以相切圆弧替换拐角。两者都钳制为较短相邻边的一半，请求过大时平滑降级而非自交。下面的代码导出同一个 10×10 垫片的两种版本：
 
 ```ts
 import { linearExtrude, square } from 'tsculpt'
@@ -67,5 +66,8 @@ export function filletedPad() {
 }
 ```
 
-Preview or compile either export: `chamferedPad` is an octagonal plate, `filletedPad` has rounded corners. Both keep the 10×10 outer bounds, but the fillet's arc cuts away less than the chamfer's straight slice, so the filleted pad has the larger volume.
+预览或编译任一导出：`chamferedPad` 是一块八边形板，`filletedPad` 带圆角。两者都保持 10×10 外界，但圆角圆弧切掉的材料比倒角直切更少，因此圆角垫片体积更大。
 
+## 另见
+
+- [快速开始](./quickstart.md)

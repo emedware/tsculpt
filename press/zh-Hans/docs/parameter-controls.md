@@ -1,41 +1,40 @@
 ---
-translationPending: true
 title: 参数控件
 ---
 
 # 参数控件
 
-参数滑杆与数值输入的可预测显示与提交。
+让用户用滑杆和数值输入调整生成参数，数值以可预测的方式显示与提交。
 
 ## 使用说明
 
-### Live slider value
+### 实时的滑杆数值
 
-While a parameter slider is being interacted with, its numeric input displays the slider's current value instead of the last committed value.
+用户操作参数滑杆时，数值输入显示滑杆的当前值，而非上次提交的值。
 
-When a user drags a parameter slider, the numeric input shows the value at the slider's current position before the drag is released.
+用户拖动参数滑杆时，数值输入在拖动释放之前就显示滑杆当前位置的值。
 
-When a user changes a parameter slider with the keyboard or by clicking its track, the numeric input shows the new value immediately.
+用户用键盘或点击轨道更改参数滑杆时，数值输入立即显示新值。
 
-### Commit on interaction
+### 操作时提交
 
-A drag commits the parameter value when the drag ends; track clicks and keyboard changes commit on the change itself, so the owning viewer re-renders with the new value.
+拖动在拖动结束时提交参数值；点击轨道和键盘更改在变更本身触发提交，因此所属查看器以新值重新渲染。
 
-When a user clicks a parameter slider track, the new value is committed to the parent and the rendered mesh updates.
+用户点击参数滑杆轨道时，新值提交给父组件，渲染的网格更新。
 
-When a user changes a parameter slider with the keyboard, the new value is committed to the parent and the rendered mesh updates.
+用户用键盘更改参数滑杆时，新值提交给父组件，渲染的网格更新。
 
-When a user drags a parameter slider and releases it, the new value is committed on release and the rendered mesh updates.
+用户拖动参数滑杆并释放时，新值在释放时提交，渲染的网格更新。
 
-### Committed value display
+### 已提交值的显示
 
-After the parent applies a committed value, the numeric input displays the committed model value and stops showing the slider preview.
+父组件应用已提交的值之后，数值输入显示已提交的模型值，不再显示滑杆预览值。
 
-When the parent updates the parameter to the committed value, the numeric input shows that value as the model value.
+父组件把参数更新为已提交的值时，数值输入把该值显示为模型值。
 
 ## 动手试试
 
-Drive viewer controls from a sculpt's declared parameters: label a property with a string key and give it a `Decimal`/`Integer` range; the viewer renders a slider plus numeric input, shows the live drag value, and commits on release (track clicks and keyboard edits commit immediately).
+用雕塑中声明的参数驱动查看器控件：用字符串键标记一个属性，并为它指定 `Decimal`/`Integer` 范围；查看器渲染滑杆加数值输入，拖动时显示实时值，释放时提交（点击轨道和键盘编辑立即提交）。
 
 ```ts
 import { type Decimal, box } from 'tsculpt'
@@ -47,4 +46,8 @@ export default function block({
 }
 ```
 
-Open the block in `npx tsculpt dev`, drag **Block radius**, and watch the numeric field follow the slider before the mesh recomputes on release.
+在 `npx tsculpt dev` 中打开方块，拖动 **Block radius**，观察数值字段跟随滑杆，释放后网格才重新计算。
+
+## 另请参阅
+
+- [快速开始](./quickstart.md)

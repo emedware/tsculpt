@@ -1,61 +1,63 @@
 ---
-translationPending: true
 title: 计算运行时
 ---
 
 # 计算运行时
 
-昂贵的几何求值如何共享工作、仅在输入变化时重新计算。
+让昂贵的几何求值共享工作，仅当输入变化或调用方使其失效时才重新计算。缓存的节点结果是由细分优先的运算产生的具体已解析几何（顶点和面）。
 
-## 使用说明
+## 工作原理
 
-### Lazy, shared evaluation
+### 懒求值与共享求值
 
-A computation defers its synchronous or asynchronous work until `compute()` and reuse the same promise while pending or successful until invalidated.
+计算把它的同步或异步工作延迟到 `compute()`，并在挂起或成功期间复用同一承诺，直到被使其失效为止。
 
-When two callers compute a new node before it settles, both receive the same promise and the computer runs once.
+当两个调用方在新节点落定之前都请求计算时，两者得到同一承诺，计算器只运行一次。
 
-When a caller computes a previously resolved node without invalidating it, the caller receives the original fulfilled promise.
+当调用方在不使其失效的情况下计算先前已解析的节点时，调用方得到最初那个已兑现的承诺。
 
-### Dependency invalidation
+### 依赖失效
 
-Invalidating a node clears its cache and notify subscribed dependents transitively without starting new work.
+使节点失效会清除其缓存，并传递性通知订阅的依赖者，不启动新的工作。
 
-When two derived nodes depend on a source that is invalidated, both become stale and computing one refreshes the source and that branch only.
+当两个派生节点都依赖一个被使其失效的来源时，两者都变旧；计算其中一个只刷新来源和那条分支。
 
-When an earlier run settles after invalidation and a successful second run, the earlier caller receives its own outcome and subsequent calls reuse the second promise.
+当较早一次运行在失效以及成功的第二次运行之后才落定时，较早的调用方得到它自己的结果，后续调用复用第二个承诺。
 
-### Failure and retry
+### 失败与重试
 
-The runtime propagates thrown errors and promise rejections and allow retry without explicit invalidation.
+运行时传播抛出的错误和承诺拒绝，并允许不显式使其失效就重试。
 
-When a computer rejects on its first call and succeeds on its second, the first compute rejects with the original error and the next compute resolves successfully.
+当计算器第一次调用被拒绝、第二次调用成功时，第一次计算以原始错误被拒绝，下一次计算成功解析。
 
-### Dependency-tree invalidation
+### 依赖树失效
 
-`invalidateComputations(root)` invalidates the root and every computation reachable through its dependencies, so a cached computation that read an implicit external input such as `generation` globals recomputes from the new input. Dependents still be notified through normal invalidation.
+`invalidateComputations(root)` 使根节点以及通过其依赖可达的每个计算失效，于是读取了 `generation` 全局量等隐式外部输入的缓存计算会用新输入重新计算。依赖者仍通过正常失效得到通知。
 
-When a cached computation reads `generation.grain`, the globals change, and its dependency tree is invalidated, the next compute returns the new grain instead of the cached value.
+当一个缓存计算读取 `generation.grain`、全局量发生改变、且其依赖树被使其失效时，下一次计算返回新的 grain，而不是缓存值。
 
-When a derived computation is invalidated together with its dependencies, both the dependency and the derived computation run again on the next compute.
+当派生计算与其依赖一起被使其失效时，下一次计算时依赖和派生计算都会再次运行。
 
-### Parameter-driven invalidation
+### 参数驱动的失效
 
-When generation parameters change, the renderer updates affected computations before resolving the preview. It reuses eligible resolved computations whose inputs and observed generation settings are unchanged. Function exports continue receiving the current parameters, and computations without safe reuse information is evaluated afresh as needed.
+当生成参数变化时，渲染器在解析预览之前更新受影响的计算。它复用输入和观察到的生成设置都没有变化、且符合复用条件的已解析计算。函数导出继续接收当前参数，没有安全复用信息的计算按需重新求值。
 
-When a sculpt module exports a module-level computed mesh derived from `circle` and the render `grain` changes, the re-rendered mesh reflects the new grain.
+当 sculpt 模块导出一个由 `circle` 派生的模块级计算网格、且渲染 `grain` 发生变化时，重新渲染的网格反映新的 grain。
 
-When a sculpt module exports a function taking a parameter and the parameter value changes, re-rendering calls the function with the new value and reflects it.
+当 sculpt 模块导出一个接受参数的函数、参数值发生变化时，重新渲染以新值调用该函数并反映该值。
 
-When a parameter edit affects only one branch of a preview with two eligible branches, the unchanged branch is reused and the resulting geometry matches a fresh evaluation.
+当参数编辑只影响包含两个符合复用条件分支的预览中的一条分支时，未变化的分支被复用，得到的几何与全新求值一致。
 
-### Geometry results are cached as resolved vertices
+### 几何结果以已解析顶点形式缓存
 
-Geometry computation nodes cache the concrete vertex or mesh result they resolve to, so an unchanged node is reused without repeating tessellation or boolean work. Invalidating a node clears its cached geometry.
+几何计算节点缓存它们解析到的具体顶点或网格结果，于是未变化的节点可以被复用，不必重复细分或布尔运算。使节点失效会清除其缓存几何。
 
-When a geometry node with a resolved contour or mesh is computed again without invalidation, the caller receives the cached resolved geometry without rerunning its constructor or operation.
+当一个已解析出轮廓或网格的几何节点在不使其失效的情况下再次被计算时，调用方得到缓存的已解析几何，不再重跑其构造器或运算。
 
-When a geometry node is invalidated, its cached geometry is cleared and the next compute produces a new result.
+当几何节点被使其失效时，其缓存几何被清除，下一次计算产生新结果。
 
-When a derived geometry node is invalidated directly while its upstream operand node is not, recomputing the derived node reuses the upstream node's cached resolved geometry.
+当派生几何节点被直接使其失效、而其上游操作数节点没有失效时，重新计算派生节点会复用上游节点缓存的已解析几何。
 
+## 另请参阅
+
+- [快速入门](./quickstart.md)

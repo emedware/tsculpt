@@ -1,27 +1,26 @@
 ---
-translationPending: true
 title: 带孔平面面片
 ---
 
 # 带孔平面面片
 
-从空间环构建带朝向的表面面片（含可选孔洞）。
+轮廓三角剖分在二维完成。把带孔面片贴合到相邻的三维表面，仍需手工拼接。可通过公开建模 API 从空间环构建带朝向的表面面片。
 
-## 使用说明
+## 工作原理
 
-### Build oriented surface patches from spatial loops
+### 从空间环构建带朝向的表面面片
 
-planarFace({outer,holes,normal}) produce an oriented open mesh from simple coplanar spatial loops with optional disjoint interior holes, preserving every boundary segment. Without a normal the outer winding determines orientation. Computed inputs resolve with the same semantics as concrete inputs.
+`planarFace({outer,holes,normal})` 从简单共面空间环生成带朝向的开放网格，环可带可选的、互不相交的内部孔洞，并保留每条边界边。没有法线时，外环的绕向决定面片朝向。计算式输入与具体输入解析方式相同。
 
-When a tilted concave plate has two disjoint cutouts with mixed winding, area equals outer minus cutouts, normals agree and every input boundary segment occurs once.
+当一块倾斜的凹板带有两个绕向混合、互不相交的镂空时，面积等于外环面积减去镂空面积，法线一致，每条输入边界边恰好出现一次。
 
-When a patch with a subdivided straight edge joins matching walls and a bottom, the assembled solid has zero unmatched edges without welding or Boolean cuts.
+当一块带细分直边的面片与匹配的侧壁和底面拼接时，组装出的实体没有未匹配的边，无需焊接或布尔切割。
 
-When the caller supplies a nonplanar outline, touching boundaries or nested holes, the operation identifies the offending input and returns no partial geometry.
+当调用方给出非平面轮廓、互相触碰的边界或嵌套孔洞时，操作指出有问题的输入，不返回任何残缺几何。
 
 ## 动手试试
 
-Build an inclined perforated plate from spatial loops: give the outer loop, disjoint hole loops, and optionally an explicit normal; winding alone orients the patch when no normal is given. All points must lie in one plane (here `z = 0.2x + 1`).
+从空间环构建一块倾斜的带孔板：给出外环、互不相交的孔环，并可显式给出法线；没有法线时，面片朝向仅由绕向决定。所有点必须位于同一平面（此处为 `z = 0.2x + 1`）。
 
 ```ts
 import { planarFace, v3 } from 'tsculpt'
@@ -33,5 +32,8 @@ export default function inclinedPlate() {
 }
 ```
 
-Preview it in `npx tsculpt dev` and observe one open patch whose area is the outer area minus the hole; stitch it to neighbouring walls along the shared boundary segments.
+在 `npx tsculpt dev` 中预览，可看到一块开放面片，其面积为外环面积减去孔面积；沿共享边界边把它与相邻侧壁拼合。
 
+## 另见
+
+- [快速开始](./quickstart.md)

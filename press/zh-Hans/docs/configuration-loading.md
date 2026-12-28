@@ -1,22 +1,22 @@
 ---
-translationPending: true
 title: 配置加载
 ---
 
 # 配置加载
 
-tsculpt 配置文件发现、解析与校验的可预测行为。
+在支持的几何工作流及其使用者面前提供可预测的配置加载行为。
 
-## 使用说明
+## 工作原理
 
-### Reliable configuration loading
-The system satisfies the following observable behavior for supported inputs.
+### 可靠的配置加载
 
-When users select a nondefault config filename with custom defaults, the selected file supplies settings and a later different config does not reuse cached values.
+对于支持的输入，系统满足以下可观察行为。
+
+当用户为带着自定义默认值选择非默认配置文件名时，所选文件提供设置，后续换用不同配置时不复用缓存的值。
 
 ## 动手试试
 
-Give a project durable defaults in `tsculpt.config.json` at the project root; a nondefault filename selects a different config without reusing cached values from another.
+在项目根目录的 `tsculpt.config.json` 中为项目提供持久的默认值；非默认文件名选择另一份配置，不复用其它配置的缓存值。
 
 ```json
 {
@@ -25,4 +25,8 @@ Give a project durable defaults in `tsculpt.config.json` at the project root; a 
 }
 ```
 
-Then `npx tsculpt compile src/parts/washer.sculpt.ts` exports with those defaults, and `--params` overrides still win for one run. See the [quickstart](./quickstart.md) for the keys.
+然后运行 `npx tsculpt compile src/parts/washer.sculpt.ts` 就按这些默认值导出，单次运行的 `--params` 覆盖仍然优先。各键的含义见[快速入门](./quickstart.md)。
+
+## 另请参阅
+
+- [快速入门](./quickstart.md)

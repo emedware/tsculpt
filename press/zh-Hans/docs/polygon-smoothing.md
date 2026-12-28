@@ -1,55 +1,54 @@
 ---
-translationPending: true
 title: 多边形平滑
 ---
 
 # 多边形平滑
 
-Chaikin 角切割平滑。
+用 Chaikin 角切割圆化多边形与轮廓拐角，同时保持闭合环有效，供拉伸、三角剖分与布尔运算使用。
 
-## 使用说明
+## 工作原理
 
-### Chaikin corner cutting
+### Chaikin 角切割
 
-`APolygon.smooth(iterations)` replaces every edge of a closed polygon with its quarter points (`0.75·p + 0.25·q` and `0.25·p + 0.75·q`) for the given number of iterations, returning a new polygon with `2^iterations × n` vertices and unchanged winding.
+`APolygon.smooth(iterations)` 按给定的迭代次数，把闭合多边形的每条边替换为其四分点（`0.75·p + 0.25·q` 与 `0.25·p + 0.75·q`），返回一个有 `2^iterations × n` 个顶点、绕向不变的新多边形。
 
-When a 4-vertex square is smoothed once, the result has 8 vertices located at the quarter points of the original edges.
+当把一个 4 顶点正方形平滑一次时，结果有 8 个顶点，位于原各边的四分点处。
 
-When the square is smoothed twice, the result has 16 vertices.
+把该正方形平滑两次，结果有 16 个顶点。
 
-When a convex polygon is smoothed, every smoothed vertex lies inside the original polygon bounds.
+平滑凸多边形时，每个平滑顶点都位于原多边形界内。
 
-When `iterations` is 0, the result has the same vertices as the source.
+当 `iterations` 为 0 时，结果顶点与源多边形相同。
 
-### Contour smoothing
+### 轮廓平滑
 
-`AContour.smooth(iterations)` smooth every shape's outer polygon and every hole, preserving shape count, hole count and winding (outer CCW, holes CW) so triangulation remains valid. If a shape's smoothed rings would move a hole outside its smoothed outer polygon, that shape keep copies of its source rings so hole containment is preserved.
+`AContour.smooth(iterations)` 平滑每个图形的外多边形与每个孔洞，保持图形数量、孔洞数量与绕向（外环逆时针、孔顺时针），使三角剖分保持有效。若某图形经平滑后的环会让孔洞跑出平滑后的外多边形，该图形保留其源环的副本，以保持孔洞包含关系。
 
-When a square contour is smoothed once, the outer polygon has 8 vertices and triangulation succeeds.
+当把正方形轮廓平滑一次时，外多边形有 8 个顶点，三角剖分成功。
 
-When an annulus contour (outer polygon plus hole) is smoothed, both rings are smoothed, the hole remains inside the outer polygon and triangulation succeeds.
+当平滑环形轮廓（外多边形加孔洞）时，两个环都被平滑，孔仍位于外多边形内部，三角剖分成功。
 
-When a 10×10 square contour with a hole at its `(0.1, 0.1)` corner is smoothed once (the corner cut would expose the hole), the result has one shape with copies of the source outer and hole rings, the hole stays inside the outer polygon and triangulation succeeds.
+当一个 10×10 正方形轮廓在 `(0.1, 0.1)` 角落处带有孔洞并被平滑一次（角切割会露出孔洞）时，结果只有一个图形，其外环与孔环均为源环副本，孔仍位于外多边形内部，三角剖分成功。
 
-### Invalid iteration counts
+### 无效迭代次数
 
-Non-integer or negative iteration counts throw a descriptive error, and smoothing does not mutate the source polygon or contour.
+非整数或负的迭代次数抛出描述明确的错误，且平滑不修改源多边形或轮廓。
 
-When `smooth(-1)` is called, a descriptive error is thrown.
+调用 `smooth(-1)` 时，抛出描述明确的错误。
 
-When `smooth(1.5)` is called, a descriptive error is thrown.
+调用 `smooth(1.5)` 时，抛出描述明确的错误。
 
-When a contour is smoothed, the original contour's vertices are unchanged.
+轮廓被平滑后，原轮廓的顶点保持不变。
 
-### Computed smoothing access
+### 计算式平滑访问
 
-`smooth` is exposed on computed polygon and contour facades with the same behavior as the base classes.
+计算式多边形与轮廓门面同样提供 `smooth`，行为与基础类一致。
 
-When `square({ size: 2 }).smooth(1)` is called, the result is computed geometry that resolves to an 8-vertex polygon contour.
+调用 `square({ size: 2 }).smooth(1)` 时，结果为计算式几何，解析后得到有 8 个顶点的多边形轮廓。
 
 ## 动手试试
 
-Round a jagged profile by Chaikin corner-cutting: `smooth(iterations)` replaces every edge with its quarter points, doubling the vertex count per iteration (a square smoothed once has 8 vertices, twice 16) and keeping holes inside their outlines.
+用 Chaikin 角切割圆化粗糙轮廓：`smooth(iterations)` 把每条边替换为其四分点，每迭代一次顶点数翻倍（正方形平滑一次有 8 个顶点，两次有 16 个），并让孔洞保持在其外轮廓内部。
 
 ```ts
 import { linearExtrude, square } from 'tsculpt'
@@ -59,5 +58,8 @@ export default function roundedPad() {
 }
 ```
 
-Extrude the result and observe a pad whose corners are cut by the smoothing rather than sharp.
+拉伸结果，可看到垫片拐角被平滑切割而非保持尖锐。
 
+## 另见
+
+- [快速开始](./quickstart.md)

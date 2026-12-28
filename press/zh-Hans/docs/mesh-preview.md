@@ -1,54 +1,61 @@
 ---
-translationPending: true
 title: 网格预览
 ---
 
 # 网格预览
 
-预览如何直接消费可转移的几何数据。
+网格预览可直接使用可转移的类型化几何数据，同时保留显示模式、统计信息和导出功能。
 
 ## 使用说明
 
-### Typed mesh preview transport
+### 类型化网格预览传输
 
-The mesh preview consumes transferable typed geometry data directly while preserving display modes, statistics and export.
+网格预览直接使用可转移的类型化几何数据，同时保留显示模式、统计信息和导出功能。
 
-When a user changes a mesh parameter and then exports the preview, the viewer updates from transferred attributes, displays statistics and exports the latest geometry without detaching reusable data.
+当用户更改网格参数后导出预览时，查看器从已转移的属性更新画面，显示统计信息，并导出最新几何，不分离可复用的数据。
 
-### Conditional preview rebuilds
+### 按条件重建预览
 
-The viewer updates geometry-dependent overlays only when their inputs change or the active display mode requests them.
+查看器仅在相关输入发生变化，或当前显示模式需要时，才更新依赖于几何的叠加层。
 
-When new geometry arrives with the same effective grid and edges hidden, the grid is reused and hidden edge geometry is deferred.
+当新几何到来且有效网格相同、边处于隐藏状态时，网格得到复用，隐藏的边几何不做处理。
 
-### Single initial render
-The viewer renders each newly selected entry once with resolved defaults and overrides.
+### 初始只渲染一次
 
-When entry parameters arrive after global settings, only the combined values trigger a render.
+查看器对每个新选中的入口只渲染一次，渲染时使用解析后的默认值与覆盖值。
 
-### Latest pending edit
-Each viewer keeps at most one running and one pending preview, and ignores superseded results and errors. If you need every intermediate result, wait for each preview to finish before editing again; rapid edits deliberately drop all but the latest pending one.
+当入口参数晚于全局设置到达时，只用合并后的值触发渲染。
 
-When B and C arrive while A is running, C runs next and B never starts; an export requested after C uses C, the latest pending edit. Discard B's result rather than waiting for it; B is never shown.
+### 只保留最新待处理编辑
 
-### Deferred preview statistics
-Geometry is displayable before analysis completes and only matching statistics appear.
+每个查看器最多同时保留一个正在运行的预览和一个待处理的预览，并忽略已被取代的结果与错误。如果需要每个中间结果，请等待当前预览完成后再编辑；快速连续编辑时，只保留最新待处理的一项，其余中间结果舍弃。
 
-When analysis of A finishes after B appears, A statistics stay hidden and B receives its own analysis.
+当 A 正在运行时 B 和 C 到达时，接下来运行 C，B 从不启动；在 C 之后提出的导出使用 C，也就是最新待处理的编辑。舍弃 B 的结果而不必等待它，B 始终不会显示。
 
-### Delayed progress
-The cog appears only after 100 ms of continuous pending geometry and clears on completion, failure or navigation.
+### 延迟呈现预览统计信息
 
-When geometry arrives after 60 ms while statistics remain pending, the cog never appears.
+几何在分析完成之前即可显示，统计信息只在与当前几何匹配时才出现。
 
-When a refresh remains pending past 100 ms, the cog appears over the previous mesh until the latest geometry settles.
+当 B 出现之后 A 的分析才完成时，A 的统计信息保持隐藏，B 获得自己的分析结果。
+
+### 延迟显示进度指示
+
+齿轮图标只在几何持续待处理 100 ms 后才出现，并在完成、失败或页面跳转时清除。
+
+当几何在 60 ms 后到达而统计信息仍在待处理时，齿轮图标从不出现。
+
+当刷新持续待处理超过 100 ms 时，齿轮图标覆盖在上一个网格之上，直到最新几何确定。
 
 ## 动手试试
 
-Preview a sculpt interactively and export what you see: start the viewer, select the entry, and the preview renders once with resolved defaults; edits show one running and one pending render (superseded results are ignored), statistics appear when analysis matches the displayed geometry, and **Export** downloads the currently displayed mesh.
+交互式预览雕塑并导出所见内容：启动查看器，选中入口，预览以解析后的默认值渲染一次；编辑时显示一个正在运行的渲染和一个待处理的渲染（已被取代的结果会被忽略），当分析结果与显示中的几何匹配时统计信息随之出现，**Export** 下载当前显示的网格。
 
 ```bash
 npx tsculpt dev   # default port 5573; open the printed URL
 ```
 
-Change a parameter, export STL from the viewer, and compare with `npx tsculpt compile` of the same file — both use the latest geometry.
+更改参数，在查看器中导出 STL，并与同一文件的 `npx tsculpt compile` 结果比较——两者都使用最新几何。
+
+## 另请参阅
+
+- [快速开始](./quickstart.md)

@@ -1,78 +1,81 @@
 ---
-translationPending: true
 title: 实体圆角与倒角
 ---
 
 # 实体圆角与倒角
 
-对符合 qualifying 条件的平面多面实体做均匀圆角或倒角。
+对符合条件的平面多面实体，以统一尺寸倒角或圆化每条边，用平面带或相切弧面替换尖锐边与顶点，同时保持结果封闭、可打印。
 
-## 使用说明
+## 工作原理
 
-### Solid chamfer
+### 实体倒角
 
-On a qualifying solid, `AMesh.chamfer(distance)` replaces selected feature edges with planar bevel bands and closes all affected junctions into a printable solid.
+在符合条件的实体上，`AMesh.chamfer(distance)` 用平面倒角带替换选定的特征边，并把所有受影响的接合处封闭成可打印实体。
 
-When a 10×10×10 cube is chamfered with distance 1, the result has 24 vertices and 44 triangles, `analyze()` reports `printable`, and its volume is smaller than 1000.
+当以距离 1 对 10×10×10 立方体做倒角时，结果有 24 个顶点和 44 个三角形，`analyze()` 报告 `printable`，体积小于 1000。
 
-When a convex straight-sided prism has a shortest edge of length 4 and is chamfered with distance 5, the distance is clamped to 2 and the operation succeeds.
+当一个凸直边棱柱最短边长为 4、以距离 5 做倒角时，距离被钳制为 2，操作成功。
 
-When a tetrahedron is chamfered with a distance far larger than its edges, the effective size is clamped to the available in-plane room (so inset/tangent segments keep non-negative length; this bound can be smaller than half the shortest edge) and the operation succeeds with a `printable` result.
+当以远大于边长的距离对四面体做倒角时，有效尺寸被钳制到平面内可用空间，使内缩/相切线段保持非负长度（该界可小于最短边的一半），操作成功且结果为 `printable`。
 
-When `distance` is 0, the result has the same vertices and faces as the source without an error.
+当 `distance` 为 0 时，结果与源网格顶点与面相同，不报错。
 
-### Solid fillet
+### 实体圆角
 
-On a qualifying solid, `AMesh.fillet(radius, segments?)` replaces selected feature edges with tangent arc strips with explicit or grain-derived sampling and closes all affected junctions into a printable solid.
+在符合条件的实体上，`AMesh.fillet(radius, segments?)` 用相切弧条带替换选定的特征边，采样可显式指定或由粒度导出，并把所有受影响的接合处封闭成可打印实体。
 
-When a 10×10×10 cube is filleted with radius 1 and `segments: 4`, `analyze()` reports `printable` and the volume lies between a chamfer of size 1 and the source cube.
+当以半径 1、`segments: 4` 对 10×10×10 立方体做圆角时，`analyze()` 报告 `printable`，体积介于尺寸 1 的倒角与源立方体之间。
 
-When no `segments` value is supplied and `generation.grain` is reduced, the fillet surfaces have more faces.
+未给出 `segments` 且降低 `generation.grain` 时，圆角表面面数更多。
 
-When `radius` is 0, the result has the same vertices and faces as the source without an error.
+当 `radius` 为 0 时，结果与源网格顶点与面相同，不报错。
 
-### Qualification and rejection
+### 资格与拒绝
 
-Both operations accept closed oriented manifold solids including curved tessellations, concave edges and arbitrary vertex valence. Selection supports position, angle, connected chains, loops and explicit edge sets. Default selection includes all feature edges and excludes smooth seams and coplanar diagonals. Unselected edges remain sharp outside junction trims. Rim size is independent of sampling chord length.
+两种操作都接受闭合、朝向、流形的实体，包括曲面细分、凹边与任意顶点价数。选边支持按位置、角度、连通链、环与显式边集合。默认选择包含全部特征边，排除平滑接缝与共面三角对角线。未选中的边在接合修剪之外保持尖锐。缘尺寸与采样弦长无关。
 
-When a radius 3 fillet or distance 3 bevel targets only the upper loop of a 96-sided diameter 50 cylinder of height 8, the lower rim stays sharp, the upper setback is 3 within sampling tolerance and the solid remains printable.
+当半径 3 的圆角或距离 3 的倒角只针对直径 50、高 8 的 96 边圆柱的上环时，下缘保持尖锐，上缘退距在采样容差内为 3，实体仍可打印。
 
-When both operations run separately on an L recess and a four-edge pyramid apex, concave bands add material where appropriate, junctions close and no internal triangulation diagonal becomes a crease.
+当两种操作分别作用于 L 形凹槽与四棱锥顶点时，适当之处的凹带增加材料，接合处封闭，内部三角剖分对角线不会变成折痕。
 
-When the caller supplies open or nonmanifold input, an unknown edge or colliding trims after size resolution, the operation identifies the offending input and returns no partial geometry.
+当调用方给出开放或非流形输入、未知边，或尺寸解析后修剪冲突时，操作指出有问题的输入，不返回任何残缺几何。
 
-When the operation is called on a prism whose caps have fan-centre vertices, or on a cube whose edges are midpoint-subdivided, the operation succeeds and matches the result for the same solid without those vertices.
+当操作作用于盖带扇形中心顶点的棱柱，或边被中点细分的立方体时，操作成功，结果与同一实体去掉这些顶点的结果一致。
 
-When the operation is called on a mesh whose faces reference out-of-range vertices, an error states that a closed manifold solid is required.
+当对面引用越界顶点的网格调用该操作时，错误说明需要闭合流形实体。
 
-### Chamfer and fillet input validation
+### 倒角与圆角输入验证
 
-`chamfer` and `fillet` throw a descriptive error for negative or non-finite sizes and for `segments` values that are not positive integers, returning no geometry.
+`chamfer` 与 `fillet` 对负尺寸或非有限尺寸、以及不是正整数的 `segments` 值抛出描述明确的错误，不返回几何。
 
-When `chamfer(-1)` or `fillet(Number.NaN)` is called, an error naming the size is thrown.
+调用 `chamfer(-1)` 或 `fillet(Number.NaN)` 时，抛出指出该尺寸的错误。
 
-When `fillet(1, 0)` or `fillet(1, 1.5)` is called, an error stating that segments must be a positive integer is thrown.
+调用 `fillet(1, 0)` 或 `fillet(1, 1.5)` 时，抛出说明分段数须为正整数的错误。
 
-### Computed chamfer and fillet access
+### 计算式倒角与圆角访问
 
-The computed `Mesh` facade exposes `chamfer` and `fillet` with the same behavior as the base class, as computed methods like `smooth` and `section`.
+计算式 `Mesh` 门面以与 `smooth`、`section` 相同的计算式方法提供 `chamfer` 与 `fillet`，行为与基础类一致。
 
-When `box({}).chamfer(0.1)` is called on a public constructor result, the result is computed geometry that resolves to the chamfered mesh.
+在公开构造器结果上调用 `box({}).chamfer(0.1)` 时，结果为计算式几何，解析后得到做了倒角的网格。
 
-### Feature edge classification
+### 特征边分类
 
-Both methods use the 30° threshold with the existing coordinate tolerance to exclude shallow tessellation seams from default selection while retaining sharper edges. Explicit selection allows shallow creases. Computed and concrete inputs agree. Results pass post-validation.
+两种方法都用 30° 阈值配合既有的坐标容差，把浅的细分接缝排除在默认选择之外，保留更锐利的边。显式选择可包含浅折痕。计算式输入与具体输入结果一致。结果通过后验证。
 
-When default selection examines a finely tessellated cylinder or a sphere with no qualifying creases, the cylinder rims qualify without side seams and the sphere returns an unchanged copy.
+当默认选择检查细分后的圆柱或无合格折痕的球体时，圆柱缘边合格且不含侧面接缝，球体返回原样副本。
 
-When either operation runs with feasible size on a 10-segment cylinder or 12-sided prism, the 36° and 30° turns qualify and the result is printable.
+当两种操作以可行尺寸作用于 10 分段圆柱或 12 边棱柱时，36° 与 30° 转折合格，结果可打印。
 
-When the built result fails post-build validation, the operation throws an error stating that the result failed validation and returns no geometry.
+当构建结果未通过构建后验证时，操作抛出说明结果验证失败的错误，不返回几何。
 
-When the operation is called on a mesh with a missing face or an edge shared by more than two faces, an error states that a closed manifold solid is required.
+当对缺失面或有边被多于两个面共享的网格调用该操作时，错误说明需要闭合流形实体。
 
 ## 示例
 
 <<< @/demos/edge-rounding.sculpt.ts
 
 <Demo name="edge-rounding" />
+
+## 另见
+
+- [快速开始](./quickstart.md)

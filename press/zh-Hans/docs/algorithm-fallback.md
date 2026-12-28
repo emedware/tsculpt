@@ -1,24 +1,27 @@
 ---
-translationPending: true
 title: 算法回退
 ---
 
 # 算法回退
 
-当首选的 CSG WASM 后端无法加载或初始化时，3D 布尔与凸包运算如何回退到 JSCAD。
+在支持的 3D 运算中，当 WASM 加载或初始化失败时，提供可预测的回退：从首选的 CSG WASM 后端回退到 JSCAD。
 
-## 使用说明
+## 工作原理
 
-### Reliable algorithm fallback
-For `union3`, `intersect3`, `subtract3`, and `hull3`, the system uses the preferred CSG WASM backend and falls back to JSCAD only if WASM loading or initialization fails.
+### 可靠的算法回退
 
-When a user calls any of `union3`, `intersect3`, `subtract3`, or `hull3` and the preferred CSG WASM module cannot initialize, the operation executes using JSCAD and a diagnostic identifies the fallback.
+对于 `union3`、`intersect3`、`subtract3` 和 `hull3`，系统使用首选的 CSG WASM 后端，仅当 WASM 加载或初始化失败时才回退到 JSCAD。
 
-When CSG WASM initialization has failed and a user calls any of `union3`, `intersect3`, `subtract3`, or `hull3` again, the call dispatches directly to JSCAD without retrying WASM initialization.
+当用户调用 `union3`、`intersect3`、`subtract3` 或 `hull3` 中的任意一个，且首选的 CSG WASM 模块无法初始化时，该运算改用 JSCAD 执行，并发出一条标识此次回退的诊断信息。
 
-When multiple calls to `union3`, `intersect3`, `subtract3`, or `hull3` are made after CSG WASM initialization failure, only a single diagnostic identifying the JSCAD fallback is issued for the process.
+当 CSG WASM 初始化已经失败、用户再次调用 `union3`、`intersect3`、`subtract3` 或 `hull3` 中的任意一个时，调用直接分发到 JSCAD，不再重试 WASM 初始化。
 
-When CSG WASM initialization succeeds and a user calls any of `union3`, `intersect3`, `subtract3`, or `hull3` again, the WASM backend is reused without reinitializing it and JSCAD is not invoked.
+当 CSG WASM 初始化失败之后多次调用 `union3`、`intersect3`、`subtract3` 或 `hull3` 时，整个进程仅发出一条标识 JSCAD 回退的诊断信息。
 
-When CSG WASM initializes successfully but geometry computation for any of `union3`, `intersect3`, `subtract3`, or `hull3` throws an error, the error propagates to the caller, JSCAD is not invoked, and no fallback diagnostic is issued.
+当 CSG WASM 初始化成功、用户再次调用 `union3`、`intersect3`、`subtract3` 或 `hull3` 中的任意一个时，复用已有 WASM 后端，不重新初始化，也不调用 JSCAD。
 
+当 CSG WASM 初始化成功、但 `union3`、`intersect3`、`subtract3` 或 `hull3` 中任意一个的几何计算抛出错误时，错误传播给调用方，不调用 JSCAD，也不发出回退诊断信息。
+
+## 另请参阅
+
+- [快速入门](./quickstart.md)

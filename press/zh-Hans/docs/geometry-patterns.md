@@ -1,68 +1,71 @@
 ---
-translationPending: true
 title: 几何阵列
 ---
 
 # 几何阵列
 
-网格、圆形与线性复制的几何与轮廓模式。
+为网格和轮廓提供线性、网格和圆形复制，让重复特征无需手写循环或临时并集即可创建。
 
-## 使用说明
+## 工作原理
 
-### Linear array
+### 线性阵列
 
-`linearArray(count, step)` places `count` copies at offsets `i·step` for `i = 0…count−1` and returns their combined geometry; `count = 1` returns the source geometry unchanged, and `count < 1` or non-finite `step` throws.
+`linearArray(count, step)` 以 `i·step` 的偏移放置 `count` 个副本，其中 `i = 0…count−1`，并返回组合后的几何；`count = 1` 时原样返回源几何，`count < 1` 或 `step` 非有限时抛出错误。
 
-When a unit cube is linearly arrayed with `count: 3` and `step: (5, 0, 0)`, the result contains three copies with bounds spanning `x = -1` to `x = 11` and volume equal to three cube volumes.
+当以 `count: 3` 和 `step: (5, 0, 0)` 对单位立方体做线性阵列时，结果包含三个副本，其包围范围从 `x = -1` 到 `x = 11`，体积等于三个立方体的体积。
 
-When `count` is 1, the result has the same faces and vertices as the source and no boolean is invoked.
+当 `count` 为 1 时，结果与源几何具有相同的面和顶点，并且不调用布尔运算。
 
-When `count` is 0 or negative, a descriptive error is thrown.
+当 `count` 为 0 或负数时，抛出说明性错误。
 
-### Grid array
+### 网格阵列
 
-`gridArray(counts, spacing)` places copies at every integer grid position within `counts` along each axis with the given spacing and returns their combined geometry; a count of 1 along an axis produces no duplication along that axis.
+`gridArray(counts, spacing)` 沿每条轴在 `counts` 范围内的每个整数网格位置以给定的间距放置副本，并返回组合后的几何；某条轴上的数量为 1 时，该轴不产生复制。
 
-When a cube is gridded with counts `(2, 2, 1)` and spacing `(5, 5, 0)`, the result contains four copies and its volume is four cube volumes.
+当以计数 `(2, 2, 1)` 和间距 `(5, 5, 0)` 对立方体做网格阵列时，结果包含四个副本，体积等于四个立方体的体积。
 
-When counts are `(1, 1, 1)`, the result equals the source geometry without a boolean.
+当计数为 `(1, 1, 1)` 时，结果等于源几何，不进行布尔运算。
 
-### Circular array
+### 圆形阵列
 
-`circularArray(count, options)` rotate `count` copies around an axis through a center: a full turn (default `angle = 2π`) space copies by `angle / count` with no duplicate at the end, and an explicit partial angle space copies from `0` to `angle` inclusive by `angle / (count − 1)`.
+`circularArray(count, options)` 绕穿过中心的一条轴旋转 `count` 个副本：完整一圈（默认 `angle = 2π`）时，副本按 `angle / count` 间隔布置，末端不重复；显式给出部分角度时，副本从 `0` 到 `angle`（含端点）按 `angle / (count − 1)` 间隔布置。
 
-When a box is circularly arrayed with `count: 4` around the Z axis, the result contains four copies at 0°, 90°, 180° and 270° and volume is four box volumes.
+当以 `count: 4` 绕 Z 轴对盒子做圆形阵列时，结果包含四个副本，分别位于 0°、90°、180° 和 270°，体积等于四个盒子的体积。
 
-When `count: 3` and `angle: π/2` are supplied, copies are placed at 0°, 45° and 90°.
+当提供 `count: 3` 和 `angle: π/2` 时，副本位于 0°、45° 和 90°。
 
-When `count` is 1, the result equals the source geometry.
+当 `count` 为 1 时，结果等于源几何。
 
-### Mesh combine modes
+### 网格组合模式
 
-Mesh patterns combine copies with boolean union by default and support `mode: 'merge'` to concatenate all copies into one mesh without boolean operations, with valid vertex indices and face count equal to `count × sourceFaceCount` for non-overlapping copies. Each copy keeps its own vertex indices (no cross-copy vertex welding), so vertex count equals `count × sourceVertexCount` even when copies touch.
+网格阵列默认用布尔并集组合副本，也支持 `mode: 'merge'`，把所有副本直接拼接为一个网格而不进行布尔运算；对于不重叠的副本，顶点索引有效，面数为 `count × sourceFaceCount`。每个副本保留自己的顶点索引（不跨副本焊接顶点），因此即使副本互相接触，顶点数也等于 `count × sourceVertexCount`。
 
-When two overlapping or touching boxes are arrayed in union mode, the result is a single boolean-merged solid.
+当两个重叠或接触的盒子以并集模式阵列时，结果是单个经布尔合并的实体。
 
-When three disjoint boxes are arrayed with `mode: 'merge'`, the result has three times the source face count and no boolean backend is invoked.
+当以 `mode: 'merge'` 阵列三个互不相交的盒子时，结果的面数是源面数的三倍，并且不调用布尔后端。
 
-When two copies of a one-triangle mesh that touch at a single vertex are merged, the result has six vertices and two faces, the second face indexing vertices 3–5.
+当合并两个仅在单个顶点处接触的单三角形网格副本时，结果有六个顶点和两个面，第二个面的索引为顶点 3–5。
 
-### Contour patterns
+### 轮廓阵列
 
-`AContour` provides `linearArray`, `gridArray` and `circularArray` with the same placement semantics as mesh patterns, combining copies with the contour boolean backend.
+`AContour` 提供 `linearArray`、`gridArray` 和 `circularArray`，放置语义与网格阵列相同，并用轮廓布尔后端组合副本。
 
-When two squares are linearly arrayed with a step larger than their size, the resulting contour contains both shapes and its triangulated area equals twice the square area.
+当以大于正方形边长的步长对两个正方形做线性阵列时，结果轮廓包含两个形状，其三角化面积等于正方形面积的两倍。
 
-### Computed pattern access
+### 已计算阵列的访问
 
-Pattern methods are exposed on the computed mesh and contour facades and resolve to the same geometry as the base methods.
+阵列方法在已计算的网格和轮廓门面中公开，解析为与基础方法相同的几何。
 
-When `box({}).linearArray(3, v3(5, 0, 0))` is called, the result is computed geometry that resolves to the three-copy union.
+当调用 `box({}).linearArray(3, v3(5, 0, 0))` 时，结果为已计算几何，解析为三副本并集。
 
-When `square({ size: 1 }).linearArray(2, v2(2, 0))` is called, the result is computed geometry that resolves to the two-shape contour.
+当调用 `square({ size: 1 }).linearArray(2, v2(2, 0))` 时，结果为已计算几何，解析为双形状轮廓。
 
 ## 示例
 
 <<< @/demos/pattern.sculpt.ts
 
 <Demo name="pattern" />
+
+## 另见
+
+- [快速开始](./quickstart.md)

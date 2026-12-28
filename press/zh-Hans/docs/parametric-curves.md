@@ -1,21 +1,20 @@
 ---
-translationPending: true
 title: 参数曲线
 ---
 
 # 参数曲线
 
-Use a curve to shape the edge of a profile before extruding it. Choose the constructor by how the control points should affect the outline.
+在拉伸轮廓之前，用曲线塑造其边缘。按控制点应如何影响轮廓来选择构造器。
 
-| Constructor | Choose it when |
+| 构造器 | 选用场景 |
 | --- | --- |
-| `bezier(points, options?)` | You want one cubic span. The first and last of its four points are the ends, and the two inner points steer the curve. |
-| `catmullRom(points, options?)` | The curve should pass through each supplied point in order. |
-| `bspline(points, options?)` | You want a smooth curve guided by the control points. An open cubic B-spline passes through its first and last points. |
+| `bezier(points, options?)` | 需要一段三次曲线跨度时。其四个点中第一个和最后一个是端点，两个内侧点引导曲线。 |
+| `catmullRom(points, options?)` | 曲线应依次经过每个给定的点时。 |
+| `bspline(points, options?)` | 需要由控制点引导的平滑曲线时。开放三次 B 样条曲线经过其首尾点。 |
 
 ## 用贝塞尔曲线塑造板材轮廓
 
-Adjust **Curve rise** to raise the curved edge and **Segments** to change how finely it is sampled. The sculpt closes the profile with straight edges and extrudes it into a plate.
+调节 **Curve rise** 抬高弯曲边缘，调节 **Segments** 改变采样精细程度。雕塑用直线边封闭轮廓，并把它拉伸成板材。
 
 <<< @/demos/bezier-plate.sculpt.ts
 
@@ -23,7 +22,7 @@ Adjust **Curve rise** to raise the curved edge and **Segments** to change how fi
 
 ## 比较闭合样条曲线
 
-Save this as `src/parts/curve-comparison.sculpt.ts` and switch between the two exports in the [dev viewer](./quickstart.md). Both use the same six control points and sampling count. The Catmull–Rom outline reaches each point. The B-spline outline rounds the transitions through the corners of the control polygon.
+把这段代码保存为 `src/parts/curve-comparison.sculpt.ts`，在[开发查看器](./quickstart.md)中切换两个导出。两者使用相同的六个控制点和采样数量。Catmull-Rom 轮廓到达每个点。B 样条轮廓在控制多边形的角部平滑过渡。
 
 ```ts
 import { bspline, catmullRom, linearExtrude, v2 } from 'tsculpt'
@@ -42,9 +41,9 @@ export function roundedOutline() {
 
 ## 选择采样数量
 
-- Set `segments` to a positive integer when you need a predictable sample count. A Bézier with eight segments has nine vertices. Closed splines wrap back to the start without duplicating the first vertex.
-- Catmull–Rom needs at least one segment per span. Use at least one fewer segment than points for an open curve, or at least as many segments as points for a closed loop. A B-spline samples its parameter range uniformly for any positive segment count.
-- Use exactly four finite points for Bézier. Open Catmull–Rom needs at least two points and an open cubic B-spline needs at least four. Both closed variants need at least three points.
-- With automatic sampling, lowering `generation.grain` increases detail and mesh size. See [Tessellation controls](./control-parameters.md) for the other sampling controls.
+- 需要可预测的采样点数量时，把 `segments` 设为正整数。带八个分段的贝塞尔曲线有九个顶点。闭合样条曲线回绕到起点，不重复第一个顶点。
+- Catmull-Rom 每跨度至少需要一个分段。开放曲线使用的分段数至少比点数少一个，闭合环使用的分段数至少与点数相等。任意正的分段数下，B 样条都均匀采样其参数范围。
+- 贝塞尔曲线恰好使用四个有限点。开放 Catmull-Rom 至少需要两个点，开放三次 B 样条至少需要四个点。两种闭合变体都至少需要三个点。
+- 自动采样时，降低 `generation.grain` 会增加细节和网格规模。其他采样控件见[细分控件](./control-parameters.md)。
 
-The constructors return computed contours. You can pass them to contour expressions or extrusions directly, or call `.compute()` to inspect the sampled vertices. Later operations use those vertices.
+构造器返回计算轮廓。可以把它们直接传给轮廓表达式或拉伸，或调用 `.compute()` 查看采样顶点。后续操作使用这些顶点。

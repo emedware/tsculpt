@@ -1,53 +1,52 @@
 ---
-translationPending: true
 title: 网格截面
 ---
 
 # 网格截面
 
-用平面截切网格并以确定性的平面坐标系返回闭合截面环。
+用平面截切网格，把闭合截面环以确定性的平面坐标系作为二维轮廓返回。
 
 ## 使用说明
 
-### Planar cross-section
+### 平面截面
 
-`AMesh.section(normal, origin?)` returns a `Contour` in the plane's 2D frame containing every closed loop formed by the mesh–plane intersection; the frame is deterministic for a given normal.
+`AMesh.section(normal, origin?)` 在平面坐标系的二维框架中返回一个 `Contour`，包含网格与平面相交形成的所有闭合环；对给定的法线，该坐标系是确定性的。
 
-When a cube of side 2 centered at the origin is sectioned with normal `(0, 0, 1)` through the origin, the result is one shape with a 4-vertex rectangle polygon whose area is 4.
+当用法线 `(0, 0, 1)` 穿过原点截切边长为 2、以原点为中心的立方体时，结果是一个形状，包含边数为 4 的矩形多边形，面积为 4。
 
-When the same cube is sectioned with an origin offset within the cube, the result is a rectangle of the expected size.
+当用偏离原点但仍在立方体内的原点截切同一个立方体时，结果是预期大小的矩形。
 
-When the plane does not intersect the mesh, the result is an empty contour.
+当平面不与网格相交时，结果为空轮廓。
 
-### Nested loops and holes
+### 嵌套环与孔洞
 
-Closed loops contained within another loop become holes of the enclosing shape with outer CCW and holes CW winding, while disjoint loops become separate shapes.
+包含在另一个环内部的闭合环成为外包形状的孔，外轮廓为 CCW 绕序、孔为 CW 绕序；不相交的环成为独立形状。
 
-When a box with an inner box removed is sectioned through both, the result is one shape with one hole and triangulation succeeds.
+当截切一个挖掉内盒的盒子并同时穿过两者时，结果是一个带一个孔的形状，三角化成功。
 
-When two disjoint boxes are sectioned by the same plane, the result has two shapes.
+当同一平面截切两个不相交的盒子时，结果包含两个形状。
 
-### Degenerate and open input
+### 退化与开放输入
 
-A zero-length or non-finite plane normal throws; coplanar faces do not emit degenerate segments; open chains from non-watertight meshes are omitted without throwing; the result contains no NaN vertices and every loop has at least 3 vertices. Sectioning terminates for any finite plane origin, including origins far from the mesh.
+长度为零或非有限的平面法线抛出错误；共面面不产生退化线段；非水密网格产生的开放链被略去而不抛出错误；结果不含 NaN 顶点，每个环至少有 3 个顶点。对任何有限的平面原点截切都会终止，包括远离网格的原点。
 
-When a single triangle is sectioned by a plane crossing it, the result is an empty contour.
+当用穿过它的平面截切单个三角形时，结果为空轮廓。
 
-When `section(v3(0, 0, 0))` is called, a descriptive error is thrown.
+调用 `section(v3(0, 0, 0))` 时抛出描述性的错误。
 
-When a triangle crossing the section plane is sectioned with a finite origin far from the mesh (for example `x = 1e20`), the call terminates and every returned vertex is finite.
+当用远离网格的有限原点（例如 `x = 1e20`）截切穿过截面平面的三角形时，调用终止，返回的每个顶点都是有限值。
 
-When the section plane lies exactly on a cube face, no NaN vertices or zero-length loops are produced.
+当截面平面恰好位于立方体的一个面上时，不产生 NaN 顶点或零长度环。
 
-### Computed section access
+### 计算后网格的截面访问
 
-`section` is exposed on the computed mesh facade and resolve to the same contour as the base method.
+计算后网格门面提供 `section`，解析结果与基础方法得到的轮廓相同。
 
-When `box({}).section(v3(0, 0, 1))` is called, the result is computed geometry that resolves to a rectangle contour.
+调用 `box({}).section(v3(0, 0, 1))` 时，结果是计算几何，解析后为矩形轮廓。
 
 ## 动手试试
 
-Slice a solid with a plane to inspect a cross-section: `section(normal, origin?)` returns the closed loops as a 2D contour in a deterministic plane frame. A contour alone is not renderable or exportable, so the snippet resolves the section and prints its triangulated area — a centered 2×2×2 cube sectioned by `(0,0,1)` gives one rectangle of area 4; nested loops become holes. A plane that misses the mesh returns an empty contour; a zero normal throws.
+用平面截切实体查看截面：`section(normal, origin?)` 把闭合环以确定性的平面坐标系作为二维轮廓返回。轮廓本身不能渲染或导出，因此片段解析截面并打印三角化后的面积——用 `(0,0,1)` 截切居中的 2×2×2 立方体得到面积为 4 的一个矩形；嵌套环成为孔。不与网格相交的平面返回空轮廓；零法线抛出错误。
 
 ```ts
 import { box, v3 } from 'tsculpt'
@@ -63,5 +62,8 @@ const area = triangles.reduce((sum, [a, b, c]) => {
 console.log('section triangles:', triangles.length, 'area:', area)
 ```
 
-Run it as a script (for example `npx tsx section.ts`) and observe `area: 4`. To export the result instead, extrude the resolved contour, for example `linearExtrude(outline, { height: 1 })` in a default-exported sculpt function.
+把它作为脚本运行（例如 `npx tsx section.ts`），观察 `area: 4`。若改为导出结果，拉伸解析后的轮廓，例如在默认导出的雕塑函数中写 `linearExtrude(outline, { height: 1 })`。
 
+## 另请参阅
+
+- [快速开始](./quickstart.md)

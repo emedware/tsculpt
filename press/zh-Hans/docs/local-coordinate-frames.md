@@ -1,27 +1,26 @@
 ---
-translationPending: true
 title: 局部坐标系
 ---
 
 # 局部坐标系
 
-通过局部坐标系放置、变换与组合几何。
+作者通常要为倾斜或镜像零件手写三角函数并反转三角形。通过公共建模 API，把几何放进可复用的局部坐标系中。
 
-## 使用说明
+## 工作原理
 
-### Place geometry in reusable local frames
+### 在可复用的局部坐标系中放置几何
 
-frame({origin,z,xHint}) with optional xHint provides orthonormal placement, point and direction transforms, inverse, composition, reflection and winding-preserving mesh placement. The default X hint is the least parallel coordinate axis with XYZ tie order. Computed inputs resolve with the same semantics as concrete inputs.
+`frame({origin,z,xHint})` 可选地接受 `xHint`，提供正交归一的放置、点与方向变换、求逆、组合、反射，以及保持绕向的网格放置。默认 X 提示为最不平行的坐标轴，平局时按 XYZ 顺序选择。已计算输入的解析语义与具体输入相同。
 
-When a parent translates by (2,0,0) and its child rotates X onto Y, local (1,0,0) maps to (2,1,0), directions omit translation and inverse recovers the input.
+当父坐标系平移 (2,0,0)，子坐标系把 X 旋转到 Y 时，局部点 (1,0,0) 映射为 (2,1,0)，方向变换略去平移，求逆可恢复输入。
 
-When a closed asymmetric part is reflected twice, each result keeps positive signed volume and the second restores original coordinates.
+当对闭合的非对称零件反射两次时，每次结果都保持正的有符号体积，第二次恢复原始坐标。
 
-When the caller supplies zero Z, a parallel hint or a nonfinite origin, the operation identifies the offending input and returns no partial geometry.
+当调用方提供的 Z 为零、提示轴与 Z 平行，或原点非有限时，运算会指出有问题的输入，不返回残缺几何。
 
-## Rotating about an arbitrary axis
+## 绕任意轴旋转
 
-To turn a part about a chosen axis, use the axis-angle form `rotate(axis)`, where the axis vector's direction is the axis and its magnitude is the angle: rotating about `(-1, 0, 0)` through angle `a` agrees with `rotateX(-a)`. The snippet rotates a block 90° about the -X axis with the axis form, then places it with a translation frame; the named `turnedByRotateX` export shows the equivalent `rotateX` call.
+要绕选定轴转动零件，请使用轴角形式 `rotate(axis)`，其中轴向量的方向就是转轴，其模长就是角度：绕 `(-1, 0, 0)` 转动角度 `a` 等同于 `rotateX(-a)`。下面的片段用轴形式把一个块体绕 -X 轴旋转 90°，再用平移坐标系放置它；命名的 `turnedByRotateX` 导出演示等价的 `rotateX` 调用。
 
 ```ts
 import { box, frameBase, v3 } from 'tsculpt'
@@ -36,5 +35,8 @@ export function turnedByRotateX() {
 }
 ```
 
-The placed block spans x from 1 to 3, y from -3 to 3 and z from -2 to 2 (the y/z extents swap under the quarter turn). Rotate twice by opposite angles, or compose a frame with its inverse , to recover the original placement.
+放置后的块体在 x 方向跨越 1 到 3，y 方向跨越 -3 到 3，z 方向跨越 -2 到 2（四分之一转时交换了 y/z 的范围）。以相反角度转动两次，或把坐标系与它的逆组合，即可恢复原始放置。
 
+## 另见
+
+- [快速开始](./quickstart.md)

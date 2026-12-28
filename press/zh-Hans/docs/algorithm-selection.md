@@ -1,53 +1,45 @@
 ---
-translationPending: true
 title: 算法选择
 ---
 
 # 算法选择
 
-浏览器、worker 与 CLI 共用的一条显式几何后端优先顺序。
+为浏览器、worker 和 CLI 入口提供一个显式共享的几何后端偏好，其下是可预测的 DI 注册语义。
 
-## 使用说明
+## 工作原理
 
-### Single runtime backend order
+### 单一运行时后端顺序
 
-All geometry entry points register algorithm backends by iterating one
-documented preference order (`RUNTIME_ALGORITHMS` in
-`src/core/ts/algorithmPolicy.ts`): `ecmaPoly`, `earcut`, `ts-csg`, `clipper2`,
-`ts-extrude`, `jscad`. Runtime entry points do not hand-list backends; the
-test-only Vite injection below is the sole exception.
+所有几何入口都按一条已文档化的偏好顺序迭代来注册算法后端（`src/core/ts/algorithmPolicy.ts` 中的 `RUNTIME_ALGORITHMS`）：`ecmaPoly`、`earcut`、`ts-csg`、`clipper2`、`ts-extrude`、`jscad`。运行时入口不手工列出后端；下面仅供测试的 Vite 注入是唯一例外。
 
-When a capability is provided by both `ts-csg` and `jscad` (for example `union3`), `ts-csg` is the registered provider, because it precedes `jscad` in the order.
+当某项能力同时由 `ts-csg` 和 `jscad` 提供时（例如 `union3`），`ts-csg` 是已注册的提供者，因为它在顺序中排在 `jscad` 之前。
 
-When the worker or the bundled CLI compiler registers the runtime backends, it iterates `RUNTIME_ALGORITHMS` over a module registry keyed by name, and a name in the order that has no module raises a `DIError`.
+当 worker 或打包后的 CLI 编译器注册运行时后端时，它按名称键控的模块注册表迭代 `RUNTIME_ALGORITHMS`；顺序中若有名称找不到对应模块，则抛出 `DIError`。
 
-When the module registry (`src/algorithms/registry.ts`) is compared with the runtime order, both name sets are identical.
+将模块注册表（`src/algorithms/registry.ts`）与运行时顺序对比时，两边的名称集合完全一致。
 
-### First-wins, idempotent DI registration
+### 先到先得、幂等的 DI 注册
 
-`register()` lets the first service providing a capability win and treats repeated initialization as a no-op.
+`register()` 让第一个提供某项能力的服务获胜，并把重复初始化视为无操作。
 
-When `register()` is called again while a registration is pending or after it completed, the call returns without throwing and the first registration keeps serving.
+当注册进行中或已经完成时再次调用 `register()`，调用直接返回且不抛错，第一次注册继续提供服务。
 
-When the first registration fails (a factory throws, a service is not an object, or an async service rejects), the error reaches the caller (synchronously for a throw, through a pending capability call for an async rejection), no dependency from the failed attempt is committed, and a corrected registration succeeds.
+当第一次注册失败时（工厂抛错、服务不是对象，或异步服务被拒绝），错误到达调用方（抛错为同步到达，异步拒绝通过挂起的能力调用到达），失败尝试的依赖不会被提交，修正后的注册可以成功。
 
-When a capability is called while registration is pending and that registration rejects, the call rejects with the same error rather than hanging or reporting a missing registration.
+当注册进行中调用某项能力、且该注册被拒绝时，调用以同一错误被拒绝，不会挂起，也不会误报注册缺失。
 
-### Test fakes are not runtime backends
+### 测试替身不是运行时后端
 
-Fake services used by computation unit tests (`TEST_ALGORITHMS`: `op3.tester`,
-`op2.tester`) do not appear in the runtime order.
+计算单元测试使用的替身服务（`TEST_ALGORITHMS`：`op3.tester`、`op2.tester`）不出现在运行时顺序中。
 
-When the Vite DI plugin is configured for the test environment, it injects the polygon and triangulation backends plus the fakes, and the runtime order contains none of the fakes.
+当 Vite DI 插件配置为测试环境时，它注入多边形与三角化后端和这些替身服务，运行时顺序中不包含任何替身服务。
 
-### Backend selection happens only at registration
+### 后端选择只发生在注册时
 
-A backend that fails at call time surfaces its error to the caller. A later
-backend in the order is not used as a runtime fallback, with one exception:
-when the `ts-csg` WASM module cannot load or initialize, the 3D operations
-(`union3`, `intersect3`, `subtract3`, `hull3`) dispatch to JSCAD under the
-`algorithm-fallback` capability, implemented inside the ts-csg service rather
-than by DI re-selection.
+调用时失败的后端会把错误呈现给调用方。顺序中靠后的后端不会作为运行时回退被使用，但有一个例外：当 `ts-csg` WASM 模块无法加载或初始化时，3D 运算（`union3`、`intersect3`、`subtract3`、`hull3`）在 `algorithm-fallback` 能力下分发到 JSCAD；这项回退实现在 ts-csg 服务内部，而不是通过 DI 重新选择后端。
 
-When `ts-csg` WASM fails to initialize at call time, the operation executes using JSCAD with a single diagnostic identifying the fallback.
+当 `ts-csg` WASM 在调用时初始化失败时，运算改用 JSCAD 执行，并发出一条标识此次回退的诊断信息。
 
+## 另请参阅
+
+- [快速入门](./quickstart.md)

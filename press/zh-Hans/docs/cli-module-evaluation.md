@@ -1,35 +1,31 @@
 ---
-translationPending: true
 title: CLI 模块求值
 ---
 
 # CLI 模块求值
 
-CLI 为每次编译独立评估 sculpt 模块的方式。
+在支持的几何工作流及其使用者面前提供可预测的 CLI 模块求值行为。
 
-## 使用说明
+## 工作原理
 
-### Reliable CLI module evaluation
+### 可靠的 CLI 模块求值
 
-The CLI evaluates each sculpt through its own exclusively-created
-temporary module file placed beside the source (e.g.
-`model.sculpt.ts.<uuid>.temp.mjs`), imported once via a `pathToFileURL`
-URL, and removes only that file afterward — on success and on failure.
-It does not reuse a predictable shared temp filename, does not overwrite
-or delete a preexisting file (including one at the legacy
-`<sculpt>.temp.mjs` path), and leaves no temp file behind.
+CLI 为每个 sculpt 通过一个专属创建、放在源文件旁边的临时模块文件进行求值（例如 `model.sculpt.ts.<uuid>.temp.mjs`），通过 `pathToFileURL` URL 导入一次，之后仅删除该文件——无论成功还是失败。它不复用可预测的共享临时文件名，不覆盖也不删预先存在的文件（包括旧路径 `<sculpt>.temp.mjs` 上的文件），并且不留下任何临时文件。
 
-When users compile a sculpt, edit the sculpt file, and compile it again in the same process, the second compilation evaluates the edited source, not a cached module from the first compilation.
+当用户编译一个 sculpt、编辑该 sculpt 文件、再在同一进程中重新编译时，第二次编译求值的是编辑后的源码，而不是第一次编译缓存的模块。
 
-When users compile the same source concurrently, each compilation evaluates the source as its own module (a distinct module URL per compilation) and produces its own output; each compilation removes only its own temporary file, leaving no temp files behind.
+当用户并发编译同一源码时，每次编译都把该源码作为独立模块求值（每次编译有不同的模块 URL）并产生各自的输出；每次编译仅删除自己的临时文件，不留下临时文件。
 
-When a file already exists at `<sculpt>.temp.mjs` and users compile that sculpt, compilation succeeds without overwriting or deleting that preexisting file.
+当 `<sculpt>.temp.mjs` 处已经存在文件、用户编译该 sculpt 时，编译成功，不覆盖也不删除该预先存在的文件。
 
-When a sculpt imports a relative module (e.g. `./parts/helper.ts`), the import resolves exactly as it would from the sculpt file itself, because the temp module sits beside the source.
+当 sculpt 导入相对模块时（例如 `./parts/helper.ts`），导入的解析与从 sculpt 文件本身导入时完全一致，因为临时模块位于源文件旁边。
 
-When evaluating a sculpt throws (e.g. the scene function throws), the compilation fails with that error and its own temporary file is removed.
+当求值 sculpt 抛出错误时（例如场景函数抛错），编译以该错误失败，自己的临时文件被删除。
 
-When the sculpt path contains characters such as spaces or `#` and users compile it through the packaged CLI, compilation succeeds and produces the sculpt's output, because the temp module is imported via a `pathToFileURL` URL that percent-encodes those characters.
+当 sculpt 路径含有空格或 `#` 等字符、用户通过已打包的 CLI 编译时，编译成功并产生该 sculpt 的输出，因为临时模块通过 `pathToFileURL` URL 导入，该 URL 对这些字符做百分号编码。
 
-When users edit a module that the sculpt imports relatively and recompile in the same process, the recompilation may reuse the cached relative-import module; the no-stale-cache guarantee covers the sculpt entry file itself. CLI invocations are one process per compile, so this does not affect the packaged CLI contract.
+当用户编辑 sculpt 相对导入的模块并在同一进程中重新编译时，重新编译可能复用缓存的相对导入模块；不使用过期缓存的保证只覆盖 sculpt 入口文件本身。CLI 调用每次编译独占一个进程，因此这不影响已打包 CLI 的契约。
 
+## 另请参阅
+
+- [快速入门](./quickstart.md)

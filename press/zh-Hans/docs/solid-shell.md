@@ -1,53 +1,52 @@
 ---
-translationPending: true
 title: 实体抽壳
 ---
 
 # 实体抽壳
 
-以均匀壁厚掏空封闭实体。
+以均匀壁厚掏空封闭实体，保持外表面不变，生成一个封闭实体，其内部空腔由向内偏置、方向反转的壳体表达。
 
-## 使用说明
+## 工作原理
 
-### Shell a closed solid
+### 给封闭实体抽壳
 
-`AMesh.shell(thickness)` returns a new mesh that keeps the source outer surface and adds an inward-offset cavity shell with reversed orientation, forming a closed, consistently oriented solid whose signed volume equals the outer volume minus the cavity volume. The source mesh is not mutated.
+`AMesh.shell(thickness)` 返回一个保留源外表面、并增加朝向反转的向内偏置内腔壳体的新网格，形成封闭、朝向一致的实体，其有符号体积等于外体积减内腔体积。源网格不被修改。
 
-When a 20×10×6 box is shelled with thickness 1, `analyze()` reports `printable`, the volume is approximately 1200 − 576 = 624 and the outer bounds are unchanged.
+当以厚度 1 给 20×10×6 盒子抽壳时，`analyze()` 报告 `printable`，体积约 1200 − 576 = 624，外界保持不变。
 
-When a cylinder of radius 5 and height 10 is shelled with thickness 1, the result is watertight and manifold with positive volume smaller than the source.
+当以厚度 1 给半径 5、高 10 的圆柱抽壳时，结果是水密、流形的，正体积小于源体。
 
-When `shell` is called on a mesh, the source mesh still has its original vertices, faces and volume.
+对网格调用 `shell` 后，源网格仍有原来的顶点、面与体积。
 
-### Uniform wall thickness on planar faces
+### 平面面上的均匀壁厚
 
-For planar-faceted solids, each inner face is parallel to its corresponding outer face at a perpendicular distance of `thickness`, and inner corners lie at the intersection of the offset face planes so the wall is not thinned at edges or corners.
+对平面分面实体，每个内面与对应外面平行、垂线距离为 `thickness`，内角位于偏置面平面的交点处，因此棱边或角落处壁厚不被削薄。
 
-When a 20×10×6 box centred at the origin is shelled with thickness 1, the inner cavity bounds are 18×8×4 and concentric with the outer bounds.
+当以厚度 1 给原点居中的 20×10×6 盒子抽壳时，内腔界为 18×8×4，与外界同心。
 
-When the wall at a box corner is measured perpendicular to each incident outer face, each distance equals the requested thickness.
+在盒角处垂直于每个关联外面量壁厚时，每个距离都等于所请求的厚度。
 
-### Shell input validation
+### 抽壳输入验证
 
-`shell` throws a descriptive error and returns no geometry when `thickness` is non-positive or non-finite, when the input mesh is not closed, manifold and consistently oriented with positive volume, or when the inward offset collapses or inverts an inner face.
+当 `thickness` 非正或非有限、输入网格不封闭/不流形/朝向不一致或体积非正、或向内偏置使内面塌陷或翻转时，`shell` 抛出描述明确的错误，不返回几何。
 
-When `shell(0)`, `shell(-1)` or `shell(Number.NaN)` is called, an error naming the shell thickness is thrown.
+调用 `shell(0)`、`shell(-1)` 或 `shell(Number.NaN)` 时，抛出指出抽壳厚度的错误。
 
-When `shell` is called on a mesh with a missing face or an edge shared by more than two faces, an error stating that shell requires a closed manifold solid is thrown.
+对缺失面或有边被多于两个面共享的网格调用 `shell` 时，抛出错误说明抽壳需要闭合流形实体。
 
-When a 2×2×2 box is shelled with thickness 2, an error stating that the thickness exceeds the solid's feature size is thrown.
+以厚度 2 给 2×2×2 盒子抽壳时，抛出错误说明厚度超过实体的特征尺寸。
 
-When a 2×2×2 box is shelled with thickness 0.5, the result is printable and its volume is approximately 8 − 1 = 7.
+以厚度 0.5 给 2×2×2 盒子抽壳时，结果可打印，体积约 8 − 1 = 7。
 
-### Computed shell access
+### 计算式抽壳访问
 
-The computed `Mesh` facade exposes `shell` with the same behavior as the base class, as a computed method like `smooth`.
+计算式 `Mesh` 门面以与 `smooth` 相同的计算式方法提供 `shell`，行为与基础类一致。
 
-When `shell(0.1)` is called on a public box constructor result, the result is computed geometry that resolves to the hollowed mesh.
+在公开盒构造器结果上调用 `shell(0.1)` 时，结果为计算式几何，解析后得到掏空后的网格。
 
 ## 动手试试
 
-Hollow a closed solid to a uniform wall: a 20×10×6 box shelled with thickness 1 keeps its outer bounds, gains an 18×8×4 cavity, and `analyze()` still reports printable (volume ≈ 624).
+以均匀壁厚掏空封闭实体：以厚度 1 给 20×10×6 盒子抽壳，保持其外界不变，得到 18×8×4 空腔，`analyze()` 仍报告可打印（体积 ≈ 624）。
 
 ```ts
 import { box, v3 } from 'tsculpt'
@@ -57,5 +56,8 @@ export default function hollowBox() {
 }
 ```
 
-Thickness must be positive and fit the smallest feature; too-thick shells throw instead of returning partial geometry.
+厚度必须为正、且适配最小特征；过厚时抛出错误，而不是返回残缺几何。
 
+## 另见
+
+- [快速开始](./quickstart.md)

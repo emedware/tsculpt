@@ -1,0 +1,21 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "npm ci --prefix .. && npm ci",
+  "buildCommand": "bash -ec 'if ! command -v rustup >/dev/null; then curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal; . \"$HOME/.cargo/env\"; fi; rustup target add wasm32-unknown-unknown; if ! command -v wasm-pack >/dev/null; then cargo install wasm-pack --locked; fi; cd ..; npm run build:wasm; npm run build:wasm:math; npm run build:wasm:csg; npm --prefix press run build'",
+  "outputDirectory": ".vitepress/dist",
+  "headers": [
+    {
+      "source": "/demos/:path*",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }
+      ]
+    },
+    {
+      "source": "/assets/:path*",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }
+      ]
+    }
+  ]
+}

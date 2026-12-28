@@ -1,42 +1,45 @@
 ---
-translationPending: true
 title: 凸包
 ---
 
 # 凸包
 
-包围所有输入顶点的完整三维凸包络。
+为网格顶点提供完整的三维凸包络，使生成的实体可靠地包围每一个输入点。
 
-## 使用说明
+## 工作原理
 
-### Complete convex envelope
-For finite full-dimensional inputs, the hull encloses every supplied vertex within numerical tolerance and retains every geometrically distinct extreme point. Interior points do not enlarge the envelope.
+### 完整的凸包络
+对于有限且满维的输入，凸包在数值容差范围内包围每一个输入顶点，并保留每个几何上互不相同的极点。内部点不会扩大包络。
 
-When the eight corners of a cube of side length two are supplied, the hull has eight extreme vertices, twelve triangles, and volume eight within numerical tolerance.
+当输入边长为 2 的立方体的八个角点时，凸包有八个极点顶点、十二个三角形，体积在数值容差范围内为 8。
 
-When duplicate corners and interior points are added to a cube, the envelope remains the same cube.
+当向立方体加入重复角点和内部点时，包络仍是同一个立方体。
 
-When the same point set is permuted, translated, or uniformly scaled within representable precision, the resulting envelope represents the corresponding geometry within numerical tolerance.
+当同一组点在可表示精度范围内被置换、平移或均匀缩放时，得到的包络在数值容差范围内表示相应的几何。
 
-### Valid solid surface
-A full-dimensional hull has finite coordinates, valid indices, nonzero-area triangles, outward winding, positive volume, and exactly two oppositely oriented incident triangles per edge.
+### 有效的实体表面
+满维凸包具有有限坐标、有效索引、非零面积三角形、向外绕向、正体积，并且每条边恰好与两个方向相反的三角形相连。
 
-When a full-dimensional asymmetric point set is supplied, its hull is closed and convex with consistent outward winding and no duplicate triangles.
+当输入满维的非对称点集时，其凸包是闭合且凸的，具有一致的向外绕向，没有重复三角形。
 
-### Lower-dimensional inputs
-Empty, coincident, collinear, and coplanar inputs return no triangles and do not fabricate a three-dimensional solid or panic.
+### 低维输入
+空输入、重合输入、共线输入和共面输入不返回任何三角形，也不会凭空构造三维实体或导致崩溃。
 
-When an input is empty, contains fewer than four distinct points, or lies entirely on a line or plane within numerical tolerance, the result has no triangles and no invalid coordinates or indices.
+当输入为空、包含少于四个不同点，或在数值容差范围内完全位于一条直线或一个平面上时，结果没有三角形，也没有无效坐标或索引。
 
-### Combined mesh envelope
-The existing hull API computes the envelope of all vertices across its supplied meshes, including transformed, disjoint, overlapping, and contained meshes, without requiring successful boolean union geometry.
+### 组合网格包络
+现有的凸包 API 计算其所提供的全部网格的全部顶点的包络，包括已变换、互不相交、重叠和包含的网格，无需成功进行布尔并集几何运算。
 
-When several translated and rotated cylindrical meshes are supplied together, the result encloses every source vertex and is a valid convex solid.
+当同时提供多个经过平移和旋转的圆柱网格时，结果包围每一个源顶点，并构成有效凸实体。
 
-When an additional mesh lies entirely inside another mesh's convex envelope, adding that mesh leaves the envelope unchanged.
+当另一个网格完全位于某网格的凸包络内部时，加入该网格不会改变包络。
 
 ## 示例
 
 <<< @/demos/hull.sculpt.ts
 
 <Demo name="hull" />
+
+## 另见
+
+- [快速开始](./quickstart.md)

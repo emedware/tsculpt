@@ -1,15 +1,14 @@
 ---
-translationPending: true
 title: 细分控制
 ---
 
 # 细分控制
 
-Tune the resolution before constructing a curve, primitive, or extrusion. More samples give a smoother outline and a larger mesh.
+在构造曲线、基本体或拉伸体之前调整分辨率。采样点越多，轮廓越平滑，网格也越大。
 
 ## 动手试试
 
-Save this as `src/parts/coarse-ring.sculpt.ts` and open it in the [dev viewer](./quickstart.md). The explicit count of four produces a square prism.
+将此示例保存为 `src/parts/coarse-ring.sculpt.ts`，并在[开发者查看器](./quickstart.md)中打开。显式指定的段数 4 生成一个方形棱柱。
 
 ```ts
 import { circle, linearExtrude } from 'tsculpt'
@@ -21,26 +20,26 @@ export default function coarseRing() {
 }
 ```
 
-Remove `segments: 4` to let the viewer’s generation controls set the resolution. With automatic sampling enabled, set **Tolerance** or **Angle tolerance** to a positive value, then lower it and compare the rim and triangle count in the Status panel.
+移除 `segments: 4` 后，分辨率由查看器的生成控制决定。启用自动采样时，将**容差（Tolerance）**或**角度容差（Angle tolerance）**设为正值，再降低该值，并在状态面板中比较边缘与三角形数量。
 
 ## 选择控制参数
 
-| Control | Use it to |
+| 控制参数 | 用途 |
 | --- | --- |
-| `grain` | Set the baseline sampling resolution. The viewer defaults to 0.5. |
-| `tolerance` | Limit chordal deviation in model units when sampling curves, arcs and curved primitives. |
-| `angleTolerance` | Limit the angle between samples in radians, including around a rim or along a twisted extrusion. |
-| `minEdgeLength` | Reduce oversampling by capping the sample count. The constructor still keeps its minimum number of segments. |
-| `maxEdgeLength` | Limit the distance between adaptive extrusion samples and bound chord lengths on supported curved primitives. |
+| `grain` | 设置基础采样分辨率。查看器的默认值为 0.5。 |
+| `tolerance` | 采样曲线、圆弧和曲面基本体时，限制以模型单位计的弦偏差。 |
+| `angleTolerance` | 以弧度限制相邻采样点之间的角度，包括沿边缘环绕或沿扭转拉伸时。 |
+| `minEdgeLength` | 通过限制采样点数量来减少过度采样。构造器仍保留其最小段数。 |
+| `maxEdgeLength` | 限制自适应拉伸采样点之间的距离，并限制受支持曲面基本体上的弦长。 |
 
-The last four controls default to zero, which disables them. Negative and non-finite values also disable them. Set controls in the viewer’s generation parameters or use `withGlobals` to scope overrides to a model computation. Previous values are restored when the scope ends.
+后四项控制参数的默认值均为零，表示禁用。负值和非有限值同样表示禁用。可在查看器的生成参数中设置这些控制参数，也可使用 `withGlobals` 将覆盖值限定在一次模型计算的作用域内。作用域结束时，原先的值会恢复。
 
 ## 采样设置的优先级
 
-| Where | Which setting wins |
+| 位置 | 优先的设置 |
 | --- | --- |
-| Constructor with explicit `segments` | The explicit count takes precedence over global controls. |
-| Automatic curved sampling | The grain estimate and active upper bounds determine the required segment count. The largest requirement wins, subject to the `minEdgeLength` cap and the constructor’s minimum count. |
-| Adaptive extrusion path | An explicit `sampling.maxSegmentLength` takes precedence, followed by a positive `generation.maxEdgeLength`, then `generation.grain`. With `maxEdgeLength` active, sampling refines until neighboring path origins fit the bound, including on closed and unevenly parameterized paths. |
+| 构造时显式指定 `segments` | 显式指定的段数优先于全局控制参数。 |
+| 自动曲面采样 | 粒度估算与当前有效的上限共同决定所需的段数。取其中最大的要求，但受 `minEdgeLength` 上限和构造器最小段数的约束。 |
+| 自适应拉伸路径 | 显式指定的 `sampling.maxSegmentLength` 优先，其次是正数 `generation.maxEdgeLength`，然后是 `generation.grain`。当 `maxEdgeLength` 有效时，采样持续细化，直到相邻路径原点满足该上限，包括闭合路径和参数化不均匀的路径。 |
 
-If changing a global setting has no effect, check for an explicit segment count or sampling distance first. If a small shape still has short edges, it may already be at the constructor’s minimum segment count.
+如果修改全局设置没有效果，请先检查是否显式指定了段数或采样距离。如果小型形状的边仍然很短，它可能已经达到了构造器的最小段数。

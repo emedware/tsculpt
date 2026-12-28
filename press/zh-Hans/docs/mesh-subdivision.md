@@ -1,23 +1,22 @@
 ---
-translationPending: true
 title: 网格细分
 ---
 
 # 网格细分
 
-在保留连通性与边界环的同时细化三角形网格。
+细分可在保留连通性与边界环的同时细化受支持的三角形网格。
 
 ## 使用说明
 
-### Triangle mesh subdivision
+### 三角形网格细分
 
-Subdivision refines supported triangle meshes while retaining connectivity and boundary loops.
+细分在保留连通性与边界环的同时细化受支持的三角形网格。
 
-When a closed triangular manifold is subdivided once, each triangle yields four faces and the refined result remains closed.
+把封闭三角流形细分一次后，每个三角形产生四个面，细化后的结果仍保持封闭。
 
 ## 动手试试
 
-Refine a mesh for smoother shading or as a pre-step before decimation: each triangle becomes four, connectivity and boundary loops are retained. Repository example: `example/features/mesh-resolution.sculpt.ts` (`refined` export).
+为了更平滑的着色或作为抽稀的前置步骤细化网格：每个三角形变成四个，连通性和边界环得到保留。仓库示例：`example/features/mesh-resolution.sculpt.ts`（`refined` 导出）。
 
 ```ts
 import { box, subdivideMesh } from 'tsculpt'
@@ -28,3 +27,6 @@ export default async function refinedBox() {
 }
 ```
 
+## 另请参阅
+
+- [快速开始](./quickstart.md)

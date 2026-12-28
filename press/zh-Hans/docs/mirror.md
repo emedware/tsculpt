@@ -1,63 +1,62 @@
 ---
-translationPending: true
 title: 镜像
 ---
 
 # 镜像
 
-将二维轮廓与三维网格关于平面或直线反射。
+将二维轮廓和三维网格关于平面或直线反射，并让结果对下游布尔运算、拉伸和分析保持有效。
 
 ## 使用说明
 
-### Mesh mirroring
+### 网格镜像
 
-`AMesh.mirror(normal, origin?)` reflects every vertex across the plane through `origin` (default origin) with the given `normal`, preserve distances and vertex/face counts, and restore face winding so mirrored closed solids stay outward-facing.
+`AMesh.mirror(normal, origin?)` 把每个顶点关于通过 `origin`（默认原点）且法线为给定 `normal` 的平面反射，保留距离和顶点/面计数，并恢复面绕序，使镜像后的封闭实体保持朝外。
 
-When a cube centered at the origin is mirrored with normal `(1, 0, 0)` and no origin, vertex x coordinates are negated, surface area and volume magnitude are unchanged, signed volume is positive and `analyze()` reports `printable`.
+用 `normal` `(1, 0, 0)` 且不指定原点镜像以原点为中心的立方体时，顶点 x 坐标取负，表面积和体积绝对值不变，有符号体积为正，`analyze()` 报告 `printable`。
 
-When a cube is mirrored across the plane through `(1, 0, 0)` with normal `(1, 0, 0)`, every vertex is reflected around `x = 1` and the result stays printable.
+用 `normal` `(1, 0, 0)` 关于通过 `(1, 0, 0)` 的平面镜像立方体时，每个顶点关于 `x = 1` 反射，结果保持可打印。
 
-When the same mirror is applied twice, every vertex matches the original within numerical tolerance.
+对同一镜像应用两次时，每个顶点都在数值容差内与原顶点一致。
 
-When a closed solid is mirrored, face winding is reversed relative to the reflection and `analyze()` reports consistent orientation and positive signed volume.
+镜像封闭实体时，面绕序相对于反射被反转，`analyze()` 报告方向一致且有符号体积为正。
 
-When a triangle whose vertices lie on the epsilon grid is mirrored across an oblique plane that maps two reflected vertices into the same epsilon cell, the mirrored mesh still has three vertices and its single face.
+当一个顶点位于 epsilon 网格上的三角形关于斜平面镜像，而两个反射后顶点落入同一个 epsilon 单元格时，镜像后的网格仍有三个顶点和它唯一的面。
 
-### Axis-aligned mesh mirrors
+### 沿坐标轴的网格镜像
 
-`AMesh.mirrorX()`, `mirrorY()` and `mirrorZ()` mirrors across the coordinate planes `x = 0`, `y = 0` and `z = 0` respectively.
+`AMesh.mirrorX()`、`mirrorY()` 和 `mirrorZ()` 分别关于坐标平面 `x = 0`、`y = 0` 和 `z = 0` 镜像。
 
-When the same mesh is mirrored with `mirrorX()` and with `mirror(v3(1, 0, 0))`, both results have identical vertices and faces.
+用 `mirrorX()` 和用 `mirror(v3(1, 0, 0))` 镜像同一网格时，两者的顶点和面完全一致。
 
-### Invalid mesh mirror input
+### 无效的网格镜像输入
 
-A zero-length or non-finite plane normal is rejected with a descriptive error and does not produce NaN or infinite coordinates.
+长度为零或非有限的平面法线被拒绝并抛出描述性错误，不产生 NaN 或无穷坐标。
 
-When `mirror(v3(0, 0, 0))` is called, an error naming the mirror normal is thrown.
+调用 `mirror(v3(0, 0, 0))` 时抛出指明镜像法线的错误。
 
-When `mirror(v3(Number.NaN, 0, 0))` is called, an error is thrown and no geometry is returned.
+调用 `mirror(v3(Number.NaN, 0, 0))` 时抛出错误，不返回几何。
 
-### Contour mirroring
+### 轮廓镜像
 
-`AContour.mirror(axis, origin?)` reflects every contour vertex across the line through `origin` (default origin) in direction `axis`, preserving shape and hole structure and restoring winding (outer polygon CCW, holes CW).
+`AContour.mirror(axis, origin?)` 把每个轮廓顶点关于通过 `origin`（默认原点）、方向为 `axis` 的直线反射，保留形状和孔结构，并恢复绕序（外多边形 CCW，孔 CW）。
 
-When a square contour is mirrored across the Y axis, x coordinates are negated, the outer polygon keeps CCW winding and triangulation succeeds.
+把正方形轮廓关于 Y 轴镜像时，x 坐标取负，外多边形保持 CCW 绕序，三角化成功。
 
-When a contour with a hole is mirrored, the hole stays inside the outer polygon and triangulation produces the same triangle count as the source.
+镜像带孔轮廓时，孔仍位于外多边形内部，三角化产生的三角形数量与源相同。
 
-When `mirror(v2(0, 0))` is called on a contour, an error naming the mirror axis is thrown.
+对轮廓调用 `mirror(v2(0, 0))` 时抛出指明镜像轴的错误。
 
-### Computed mirror access
+### 计算后镜像访问
 
-The computed `Mesh` and `Contour` facades expose `mirror` (and `mirrorX()`, `mirrorY()`, `mirrorZ()` for meshes) with the same behavior as the base classes.
+计算后的 `Mesh` 和 `Contour` 门面提供 `mirror`（网格另有 `mirrorX()`、`mirrorY()`、`mirrorZ()`），行为与基础类相同。
 
-When `box({}).mirrorX()` is called on a public mesh constructor result, the result is computed geometry that resolves to a mirrored mesh.
+对公开网格构造结果调用 `box({}).mirrorX()` 时，结果是计算几何，解析后为镜像网格。
 
-When `square({ size: 2 }).mirror(v2(0, 1))` is called, the result is computed geometry that resolves to the mirrored contour.
+调用 `square({ size: 2 }).mirror(v2(0, 1))` 时，结果是计算几何，解析后为镜像轮廓。
 
 ## 动手试试
 
-Mirror a part across a plane to make the matching left/right half. `mirror(normal, origin?)` reflects across the plane through `origin`; `mirrorX/Y/Z` are the coordinate-plane shortcuts. Mirroring twice is the identity, and winding is restored so the result stays printable.
+关于一个平面镜像零件，得到对应的左半与右半。`mirror(normal, origin?)` 关于通过 `origin` 的平面反射；`mirrorX/Y/Z` 是坐标平面的快捷方式。镜像两次等同于恒等变换，绕序得到恢复，结果保持可打印。
 
 ```ts
 import { box, union, v3 } from 'tsculpt'
@@ -72,5 +71,8 @@ export default function mirroredPair() {
 }
 ```
 
-The pair is symmetric about the plane x = 1: together the halves span x from -3 to 5, they touch along x = 1, and the union's volume is the sum of the two halves.
+这一对关于平面 x = 1 对称：两半合起来跨越 x 从 -3 到 5，沿 x = 1 相接，并集体积等于两半体积之和。
 
+## 另请参阅
+
+- [快速开始](./quickstart.md)

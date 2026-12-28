@@ -1,55 +1,57 @@
 ---
-translationPending: true
 title: 几何表示
 ---
 
 # 几何表示
 
-tsculpt 的细分优先（tessellation-first）几何模型。
+界定 tsculpt 的细分优先几何模型：基本体和曲线在运算前先采样为顶点，运算只消费这些顶点，精度提前确定，已计算的节点保存具体的顶点几何。缓存复用按已计算节点逐个进行；跨参数编辑的内容寻址中间结果缓存不在此能力范围内。
 
-## 使用说明
+## 工作原理
 
-### Vertex-only representation
+### 仅顶点表示
 
-Constructed contours expose polygon rings of `Vector2` vertices and meshes expose indexed triangles over `Vector3` vertices. No geometry API returns, accept or retain an analytic curve, spline, B-rep or exact surface object, and no constructor, operation or export preserves an exact curve alongside vertex data.
+已构造的轮廓公开由 `Vector2` 顶点构成的多边形环，网格公开基于 `Vector3` 顶点的索引三角形。任何几何 API 都不返回、不接收也不保留解析曲线、样条、B-rep 或精确曲面对象；任何构造器、运算或导出也不会在顶点数据旁保留精确曲线。
 
-When `circle`, `bezier`, `catmullRom` or `bspline` is constructed, the result is a `Contour` whose rings are polygons of `Vector2` vertices with straight edges between consecutive vertices; the result exposes no analytic curve object.
+当构造 `circle`、`bezier`、`catmullRom` 或 `bspline` 时，结果是 `Contour`，其环是由 `Vector2` 顶点构成为直线边的多边形；结果不公开任何解析曲线对象。
 
-When a primitive or extrusion produces a mesh, the mesh exposes only `vectors` (`Vector3`) and indexed `faces` (triangles).
+当基本体或拉伸生成网格时，网格只公开 `vectors`（`Vector3`）和索引化的 `faces`（三角形）。
 
-### Sampling happens at construction
+### 采样发生在构造时
 
-Curve and primitive samplers choose vertex counts when geometry is constructed, using `generation.grain` (chordal tolerance), per-constructor `segments`, or `generation.maxEdgeLength` for adaptive extrusion paths. Changing `generation.grain` after construction does not change an existing contour or mesh; refining geometry requires reconstructing it from source at the new density.
+曲线和基本体的采样器在几何构造时选择顶点数，使用 `generation.grain`（弦容差）、各构造器的 `segments`，或自适应拉伸路径使用的 `generation.maxEdgeLength`。构造之后修改 `generation.grain` 不会改变已存在的轮廓或网格；细化几何需要按新的密度从源头重新构造。
 
-When a circle contour is constructed while `generation.grain` is 1 and the global is later lowered to 0.1 without reconstructing it, the existing contour's vertex count is unchanged.
+当 `generation.grain` 为 1 时构造圆形轮廓，稍后在不重新构造的情况下把全局值降到 0.1，已有轮廓的顶点数不变。
 
-When the same circle or curve is reconstructed with a smaller `generation.grain`, the resulting polygon has more vertices.
+当以更小的 `generation.grain` 重新构造同一圆形或曲线时，得到的多边形顶点更多。
 
-When a curve or shape constructor receives `segments`, the resulting vertex count follows that value instead of the grain estimate.
+当曲线或形状构造器收到 `segments` 时，所得顶点数遵循该值，而不是粒度估算。
 
-### Operations consume vertices
+### 运算消费顶点
 
-2D operations (booleans, offset, triangulation, transforms, patterns, mirror, smoothing, simplification, fillet and chamfer) consume the operand polygon's existing vertices, and 3D operations (booleans, hull, extrusion, transforms, section, smoothing and normals) consume the mesh's existing vertices and triangles. Operations do not re-evaluate or re-sample the curve or primitive that originally produced an operand.
+二维运算（布尔运算、偏移、三角化、变换、阵列、镜像、平滑、简化、圆角和倒角）消费操作数多边形的现有顶点；三维运算（布尔运算、凸包、拉伸、变换、截面、平滑和法线）消费网格现有的顶点和三角形。运算不会重新求值或重新采样最初生成操作数的曲线或基本体。
 
-When a boolean operation combines contours produced from curved primitives, the result boundary is formed from the operands' existing polygon vertices and boolean intersection vertices only; the operands are not re-sampled.
+当布尔运算组合由曲面基本体生成的轮廓时，结果边界仅由操作数现有的多边形顶点和布尔交点形成；操作数不会被重新采样。
 
-When a cylinder built with a given segment count is subtracted from a box, the curved boundary of the result derives from the cylinder's sampled segments; additional vertices come only from boolean intersection and splitting, not from curve sampling.
+当从盒子中减去以给定段数构建的圆柱时，结果的曲面边界源自圆柱的采样线段；新增顶点只来自布尔求交和分割，不来自曲线采样。
 
-When a mesh is transformed, smoothed, sectioned or analyzed, the operation reads or updates its existing vertices and faces without re-tessellating the source primitive.
+当变换、平滑、截取或分析网格时，运算只读取或更新其现有顶点和面，不重新细分源基本体。
 
-### Approximation is inherited and irreversible
+### 近似会被继承且不可逆
 
-Operation results inherit operand approximation; no operation restores a nominal analytic boundary or surface. Curved bounds may therefore undershoot nominal dimensions, and no operation track approximation error per feature. Re-tessellating a result at higher resolution requires rebuilding the operands and operation from source at the desired density.
+运算结果继承操作数的近似；没有任何运算能恢复名义上的解析边界或曲面。因此曲面边界可能小于名义尺寸，并且任何运算都不按特征单独追踪近似误差。要以更高分辨率重新细分结果，必须按所需密度从源头重建操作数和运算。
 
-When a circle contour is extruded, the extruded wall consists of the polygon's straight segments; its curved extent may be smaller than the nominal diameter.
+当拉伸圆形轮廓时，拉伸壁面由该多边形的直线段组成；其曲面范围可能小于名义直径。
 
-When a boolean result was built from low-density operands and `generation.grain` is later lowered, the existing result keeps its original tessellation until the operands and operation are recomputed from source.
+当布尔结果由低密度操作数组成，而稍后降低 `generation.grain` 时，已有结果会保留原有细分，直到按源头重新计算操作数和运算。
 
-### Cacheable vertex results
+### 可缓存的顶点结果
 
-Resolved geometry computation nodes cache concrete vertex or mesh results so an unchanged branch can be reused without repeating its sampling or operations. A cached value is resolved geometry rather than an analytic definition. Content-addressed partial-result reuse across parameter edits is not required.
+已解析的几何计算节点会缓存具体的顶点或网格结果，未变化的分支无需重复采样或运算即可复用。缓存值是已解析几何，而不是解析定义。跨参数编辑的内容寻址中间结果复用不在要求范围内。
 
-When a computed contour or mesh is computed twice without invalidation, both computes resolve to the same cached vertex geometry without rerunning its constructor or operation.
+当已计算的轮廓或网格在不失效的情况下被计算两次时，两次计算都解析到同一份缓存顶点几何，不会重跑其构造器或运算。
 
-When a derived geometry node is invalidated directly but its upstream operand node is not invalidated, recomputing the derived node reuses the upstream operand's cached resolved vertices.
+当直接使派生几何节点失效、但其上游操作数节点未失效时，重新计算派生节点会复用上游操作数缓存的已解析顶点。
 
+## 另见
+
+- [快速开始](./quickstart.md)

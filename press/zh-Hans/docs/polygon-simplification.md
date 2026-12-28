@@ -1,51 +1,50 @@
 ---
-translationPending: true
 title: 多边形简化
 ---
 
 # 多边形简化
 
-用 Douglas–Peucker 算法减少多边形与轮廓的冗余顶点。
+用 Douglas–Peucker 简化减少多边形与轮廓的冗余顶点，同时保持闭合环有效，供后续建模使用。
 
-## 使用说明
+## 工作原理
 
-### Douglas–Peucker simplification
+### Douglas–Peucker 简化
 
-`APolygon.simplify(tolerance)` removes vertices whose perpendicular distance to the retained boundary is within `tolerance`, returning a new polygon with at least 3 vertices in which every removed vertex lies within `tolerance` of the simplified boundary.
+`APolygon.simplify(tolerance)` 删除到保留边界的垂线距离在 `tolerance` 以内的顶点，返回一个至少保留 3 个顶点的新多边形，且每个被删顶点都在简化边界的 `tolerance` 距离以内。
 
-When a square with mid-edge vertices is simplified with a small positive tolerance, the result has 4 vertices.
+当对带有边中点的正方形以小的正容差简化时，结果有 4 个顶点。
 
-When a 64-segment circle is simplified with `tolerance: 0.1`, every original vertex lies within 0.1 of the simplified boundary and the vertex count decreases.
+当以 `tolerance: 0.1` 简化一个 64 分段圆时，每个原始顶点都在简化边界的 0.1 距离以内，顶点数减少。
 
-When `tolerance` is 0, the result has the same vertices as the source.
+当 `tolerance` 为 0 时，结果顶点与源多边形相同。
 
-When `tolerance` is negative, NaN or infinite, a descriptive error is thrown.
+当 `tolerance` 为负数、NaN 或无穷大时，抛出描述明确的错误。
 
-### Closed ring stability
+### 闭合环稳定性
 
-Simplification treats the polygon as a closed ring, keeping a deterministic anchor so the result remains a simple closed polygon with at least 3 vertices even for large tolerances.
+简化把多边形当作闭合环处理，保留一个确定性的锚点，即使容差很大，结果仍是至少有 3 个顶点的简单闭合多边形。
 
-When a square is simplified with a tolerance larger than its diagonal, the result has at least 3 vertices and no duplicate consecutive vertices.
+当对正方形以大于其对角线的容差简化时，结果至少有 3 个顶点，且没有相邻重复顶点。
 
-When the same polygon is simplified twice, both results have identical vertices in the same order.
+同一多边形简化两次，两次结果的顶点完全相同、顺序一致。
 
-### Contour simplification
+### 轮廓简化
 
-`AContour.simplify(tolerance)` simplifies every shape's outer polygon and holes, preserving shape count, hole count and winding so triangulation and boolean operations remain valid. If simplification would move a hole outside its simplified outer polygon (for example, it removed a shallow protrusion holding the hole), that shape keeps copies of its source rings.
+`AContour.simplify(tolerance)` 简化每个图形的外多边形与孔洞，保持图形数量、孔洞数量与绕向，使三角剖分与布尔运算保持有效。若简化会让孔洞跑出简化后的外多边形（例如删掉了托住孔洞的浅突起），该图形保留其源环的副本。
 
-When an annulus contour is simplified with a tolerance below the wall thickness, outer and hole rings are simplified, the hole remains inside and triangulation succeeds.
+当以小于壁厚的容差简化环形轮廓时，外环与孔环被简化，孔仍位于内部，三角剖分成功。
 
-When a shallow protrusion holding a hole is simplified away, the shape keeps copies of its source rings, the hole stays inside the outer polygon and triangulation succeeds.
+当托住孔洞的浅突起被简化掉时，该图形保留其源环的副本，孔仍位于外多边形内部，三角剖分成功。
 
-### Computed simplification access
+### 计算式简化访问
 
-`simplify` is exposed on computed polygon and contour facades with the same behavior as the base classes.
+计算式多边形与轮廓门面同样提供 `simplify`，行为与基础类一致。
 
-When a computed 64-segment circle contour is simplified with a positive tolerance, the result is computed geometry resolving to fewer vertices.
+以正容差简化一个计算式 64 分段圆轮廓时，结果为计算式几何，解析后顶点更少。
 
 ## 动手试试
 
-Drop near-collinear vertices from a dense profile: `simplify(tolerance)` removes vertices within `tolerance` of the retained boundary, leaving at least 3 vertices per ring and preserving winding and holes.
+从密集轮廓中删去近共线顶点：`simplify(tolerance)` 删除与保留边界距离在 `tolerance` 以内的顶点，每环至少保留 3 个顶点，并保持绕向与孔洞。
 
 ```ts
 import { linearExtrude, square } from 'tsculpt'
@@ -55,5 +54,8 @@ export default function cleanedPad() {
 }
 ```
 
-Use a tolerance well below your smallest feature; larger values straighten intended shallow detail.
+容差取远小于最小特征的数值；数值过大时，本意保留的浅细节会被拉直。
 
+## 另见
+
+- [快速开始](./quickstart.md)

@@ -1,50 +1,50 @@
 ---
-translationPending: true
 title: 网格修复
 ---
 
 # 网格修复
 
-修复带简单凹孔或局部反向三角形的实体。
+在支持的几何工作流及其使用者之间，提供可预测的网格修复行为。
 
 ## 使用说明
 
-### Reliable mesh repair
-The system satisfies the following observable behavior for supported inputs.
+### 可靠的网格修复
 
-When users repair a solid with a simple concave planar hole and a locally reversed triangle, repair creates a nonoverlapping cap, consistent winding, and a report while leaving input unchanged.
+对于受支持的输入，系统满足以下可观察行为。
 
-When a connected solid contains a locally reversed triangle (neighbouring faces traverse shared edges in the same direction) with positive total signed volume, repair re-winds only the disagreeing faces, reports them in `reoriented`, and the repaired mesh has consistent orientation without flipping the whole solid.
+当用户修复一个带有简单凹平面孔和局部反向三角形的实体时，修复生成不重叠的补面、一致的绕序和一份报告，输入保持不变。
 
-When every triangle of a solid component is reversed (consistent local winding, negative signed volume), repair flips the component outward, reports `normalsFlipped`, and the repaired mesh has positive signed volume.
+当一个连通实体含有局部反向的三角形（相邻面沿共享边以相同方向遍历）且总有符号体积为正时，修复只重新调整不一致的面绕序，在 `reoriented` 中报告它们，修复后的网格方向一致，不翻转整个实体。
 
-When users repair a valid small solid whose triangles are individually tiny but non-degenerate (collinearity judged scale-independently, as in mesh validation), no faces are removed as degenerate and the repaired mesh remains printable.
+当一个实体分量的每个三角形都反向时（局部绕序一致，有符号体积为负），修复把分量翻转朝外，在 `normalsFlipped` 中报告，修复后的网格有符号体积为正。
 
-When a hole boundary is non-planar, self-intersecting, ambiguous (a vertex with other than one incoming and one outgoing boundary edge), or does not trace as a single directed cycle, repair leaves that hole open, creates no cap for it, and reports the skip reason in `issues`; other fillable holes are still filled.
+当用户修复一个有效的小实体，其三角形各自很小但不退化（共线性以与网格验证相同的方式按与尺度无关的判据判断）时，没有面被当作退化面删除，修复后的网格仍可打印。
 
-When users repair a mesh containing a face with an out-of-range or non-integer index, or referencing a non-finite vertex, repair completes without throwing, drops those faces, reports them in `issues`, and proceeds with the remaining faces.
+当孔的边界不是平面、自相交、有歧义（某个顶点不是恰好一条入边界边和一条出边界边），或无法沿单一有向循环走完时，修复保持该孔敞开，不为它补面，并在 `issues` 中报告跳过原因；其他可填充的孔仍会被填充。
 
-When a component cannot be oriented consistently (non-orientable), or an edge is shared by more than two faces (non-manifold), repair leaves a non-orientable component's faces exactly as input and reports it as non-orientable, reports non-manifold edges separately without propagating orientation across them, and still applies the outward volume flip to an orientable component.
+当用户修复的网格包含索引超出范围或不是整数的面，或引用了非有限顶点的面时，修复不抛出错误即可完成，删除这些面，在 `issues` 中报告，并继续处理其余面。
 
-When users repair any mesh, the input mesh's faces and vectors are unchanged, caps reuse existing vertices (no new vertices are appended), and the returned report describes every action taken or skipped.
+当某个分量无法获得一致方向（不可定向），或一条边被两个以上的面共享（非流形）时，修复保持不可定向分量的面与输入完全一致，并报告其不可定向；非流形边单独报告，方向不跨越它们传播；可定向分量仍会应用朝外的体积翻转。
 
-### Opt-in repair of additional boundary topology
+当用户修复任意网格时，输入网格的面与向量保持不变，补面复用已有顶点（不追加新顶点），返回的报告描述每个已执行或已跳过的操作。
 
-Opt-in repair caps supported non-planar loops and separate unambiguous non-manifold fans while reporting unresolved cases and preserving the source mesh.
+### 选择加入修复额外边界拓扑
 
-When the caller opts in and the simple boundary admits a nonintersecting cap, repair closes the loop with consistently wound faces and reports the repair.
+选择加入的修复可补上受支持的非平面环和可单独处理的无歧义非流形扇面，同时报告未解决的情况，并保留源网格。
 
-### Opt-in fan separation
+当调用方选择加入且简单边界允许不相交的补面时，修复用绕序一致的面封闭该环，并报告这次修复。
 
-Opt-in fan separation splits independently manifold shells sharing a vertex or edge when the split is unambiguous.
+### 选择加入扇面分离
 
-When two otherwise closed shells touch at a single indexed vertex and fan separation is enabled, the shells have separate topology and the repair report records the split.
+选择加入的扇面分离在拆分无歧义时，拆分共享顶点或边的独立流形壳。
 
-When two otherwise closed shells share an indexed edge and the incident faces can be assigned unambiguously to the two shells, the repaired shells have distinct copies of the shared edge and are each manifold.
+当两个本来封闭的壳在单个已索引的顶点处相接且启用了扇面分离时，两个壳拥有各自独立的拓扑，修复报告记录此次拆分。
+
+当两个本来封闭的壳共享一条已索引的边且关联面能无歧义地分到两个壳时，修复后的壳各自拥有共享边的独立副本，且各自都是流形。
 
 ## 动手试试
 
-Repair a broken solid instead of remodeling it: caps simple holes, re-orients locally reversed triangles, drops invalid faces, and reports every action. The public `box(...)` is a computed facade, so resolve it with `.compute()` first and run the repair on the concrete mesh — calling `repair()` on the computed value would not give you the `{ repaired, report }` pair. Repository example: `example/features/repair.sculpt.ts` (`opening` and `seam` exports) builds a non-planar opening and two shells sharing an edge, repairs them, and prints the report.
+修复损坏的实体，而不是重新建模：补简单孔，重新调整局部反向的三角形绕序，删除无效面，并报告每个操作。公开的 `box(...)` 是计算门面，先用 `.compute()` 解析它，再在具体网格上执行修复——在计算值上调用 `repair()` 得不到 `{ repaired, report }` 这对结果。仓库示例：`example/features/repair.sculpt.ts`（`opening` 与 `seam` 导出）构造一个非平面开口和共享一条边的两个壳，修复它们并打印报告。
 
 ```ts
 import { box } from 'tsculpt'
@@ -58,5 +58,8 @@ console.log('issues:', report.issues, 'reoriented:', report.reoriented, 'filled:
 console.log('repaired faces:', repaired.faces.length, 'printable:', repaired.analyze().printability)
 ```
 
-Run it as a script (for example `npx tsx repair.ts`) and read the report it prints. The source mesh is unchanged; unsuitable hole boundaries are skipped and named in `report.issues` rather than throwing. Drop the options object for plain `broken.repair()` when you only need planar-hole caps and re-orientation.
+把它作为脚本运行（例如 `npx tsx repair.ts`），阅读它打印的报告。源网格保持不变；不合适的孔边界被跳过并在 `report.issues` 中指明，不抛出错误。若只需要平面孔补面和重新调整方向，去掉选项对象，改用普通的 `broken.repair()`。
 
+## 另请参阅
+
+- [快速开始](./quickstart.md)
