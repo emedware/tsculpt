@@ -6,7 +6,13 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import {
-	existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	readdirSync,
+	rmSync,
+	writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -54,7 +60,7 @@ async function checkPackagedViewer() {
 			'ts-math-wasm/ts_math_bg.wasm',
 			'ts-extrude-wasm/ts_extrude_bg.wasm',
 		]) {
-			const response = await page.request.get(url + '/' + asset)
+			const response = await page.request.get(`${url}/${asset}`)
 			assert.ok(response.ok() && WebAssembly.validate(await response.body()), asset)
 		}
 		const errors = []
@@ -94,7 +100,7 @@ try {
 		join(cwd, 'package.json'),
 		JSON.stringify({ name: 'scratch-init', private: true }, null, 2)
 	)
-	run('npm', ['install', '--no-audit', '--no-fund', '--prefer-offline', './' + archive])
+	run('npm', ['install', '--no-audit', '--no-fund', '--prefer-offline', `./${archive}`])
 
 	// The commands are registered and documented in --help.
 	const help = cli('--help')

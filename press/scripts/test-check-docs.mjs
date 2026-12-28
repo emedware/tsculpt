@@ -55,10 +55,7 @@ try {
 	write('press/docs/dsl.md', '# DSL\n')
 	write('press/zh-Hans/index.md', '# 首页\n')
 	write('press/zh-Hans/docs/demo.md', '# 演示\n\n[English](../../docs/demo.md)\n')
-	write(
-		'press/zh-Hans/docs/benchmarks.md',
-		'# 基准测试\n\n[英文版](../../docs/benchmarks.md)\n'
-	)
+	write('press/zh-Hans/docs/benchmarks.md', '# 基准测试\n\n[英文版](../../docs/benchmarks.md)\n')
 	write('press/zh-Hans/docs/dsl.md', '# DSL\n')
 	write('press/docs/quickstart.md', '# Quickstart\n')
 	write('press/zh-Hans/docs/quickstart.md', '# 快速开始\n')
@@ -114,7 +111,9 @@ export default { base: '/', themeConfig: { nav: [{ text: 'Demo', link: '/docs/de
 		writeFileSync(demoPage, '# Demo\n\nNo visible spec link here.\n')
 		const noLink = runCheck()
 		if (noLink.status !== 0)
-			throw new Error(`mapped page without visible spec link should pass:\n${noLink.stdout}\n${noLink.stderr}`)
+			throw new Error(
+				`mapped page without visible spec link should pass:\n${noLink.stdout}\n${noLink.stderr}`
+			)
 		console.log('ok mapped page without visible spec link passes (map is traceability)')
 		for (const marker of [
 			'Copied SHALL text.',
@@ -131,13 +130,18 @@ export default { base: '/', themeConfig: { nav: [{ text: 'Demo', link: '/docs/de
 			const copied = runCheck()
 			const copiedOut = `${copied.stdout}\n${copied.stderr}`
 			if (copied.status === 0 || !copiedOut.includes('copied spec text'))
-				throw new Error(`copied spec marker "${marker}" on published page should fail:\n${copiedOut}`)
+				throw new Error(
+					`copied spec marker "${marker}" on published page should fail:\n${copiedOut}`
+				)
 			console.log(`ok residual spec marker rejected: ${marker.slice(0, 40)}`)
 		}
 		// The home/index pages are scanned for stale link-back copy too.
 		const indexPage = join(root, 'press/index.md')
 		const indexOriginal = readFileSync(indexPage, 'utf8')
-		writeFileSync(indexPage, '# Home\n\nEach page links back to the normative OpenSpec capability it covers.\n')
+		writeFileSync(
+			indexPage,
+			'# Home\n\nEach page links back to the normative OpenSpec capability it covers.\n'
+		)
 		const indexRun = runCheck()
 		const indexOut = `${indexRun.stdout}\n${indexRun.stderr}`
 		if (indexRun.status === 0 || !indexOut.includes('copied spec text'))
@@ -181,7 +185,11 @@ export default { base: '/', themeConfig: { nav: [{ text: 'Demo', link: '/docs/de
 			file: 'openspec/specs/demo/spec.md',
 			from: `The files under \`${old}\` SHALL move to \`press/docs/\` and \`${old}dsl.md\` SHALL move to \`press/docs/dsl.md\`.`,
 			to: `The files under \`${old}\` SHALL move to \`press/docs/\` and \`${old}dsl.md\` SHALL move to \`press/docs/dsl.md\`. [old](../../../${old}benchmarks.md)`,
-			expect: ['broken relative link', 'openspec/specs/demo/spec.md', `resolves to ${old}benchmarks.md`],
+			expect: [
+				'broken relative link',
+				'openspec/specs/demo/spec.md',
+				`resolves to ${old}benchmarks.md`,
+			],
 		},
 		{
 			name: 'broken sidebar slug',
@@ -228,7 +236,14 @@ export default { base: '/', themeConfig: { nav: [{ text: 'Demo', link: '/docs/de
 	// --- Multi-capability page demos + redirect validation -----------------
 	const restore = (rel) => write(rel, readFileSync(join(root, rel), 'utf8'))
 	const saved = {}
-	for (const rel of ['press/spec-map.json', 'press/demos.gen.json', 'press/docs/demo.md', 'press/docs/benchmarks.md', 'press/redirects.json', 'press/index.md'])
+	for (const rel of [
+		'press/spec-map.json',
+		'press/demos.gen.json',
+		'press/docs/demo.md',
+		'press/docs/benchmarks.md',
+		'press/redirects.json',
+		'press/index.md',
+	])
 		saved[rel] = readFileSync(join(root, rel), 'utf8')
 	const setSpecMap = (map) => write('press/spec-map.json', JSON.stringify(map, null, 2))
 	try {
@@ -236,16 +251,29 @@ export default { base: '/', themeConfig: { nav: [{ text: 'Demo', link: '/docs/de
 		// second one, is accepted regardless of capability order.
 		write('openspec/specs/demo2/spec.md', '# Demo2\n')
 		write('openspec/specs/unrelated/spec.md', '# Unrelated\n')
-		writeFileSync(join(root, 'press/docs/demo.md'), saved['press/docs/demo.md'] + '\n[demo2](../../openspec/specs/demo2/spec.md)\n')
+		writeFileSync(
+			join(root, 'press/docs/demo.md'),
+			`${saved['press/docs/demo.md']}\n[demo2](../../openspec/specs/demo2/spec.md)\n`
+		)
 		write('press/docs/other.md', '# Other\n\n[unrelated](../../openspec/specs/unrelated/spec.md)\n')
 		write('press/zh-Hans/docs/other.md', '# 其他\n')
 		const demoSource = 'export default () => {}\n'
 		write('press/demos/shared-demo.sculpt.ts', demoSource)
 		write('press/public/demos/test/shared-demo.js', '')
 		const manifest = JSON.parse(saved['press/demos.gen.json'])
-		manifest.demos = [{ name: 'shared-demo', source: 'demos/shared-demo.sculpt.ts', sourceHash: createHash('sha256').update(demoSource).digest('hex'), entry: 'shared-demo.js' }]
+		manifest.demos = [
+			{
+				name: 'shared-demo',
+				source: 'demos/shared-demo.sculpt.ts',
+				sourceHash: createHash('sha256').update(demoSource).digest('hex'),
+				entry: 'shared-demo.js',
+			},
+		]
 		write('press/demos.gen.json', JSON.stringify(manifest, null, 2))
-		writeFileSync(join(root, 'press/docs/demo.md'), readFileSync(join(root, 'press/docs/demo.md'), 'utf8') + '\n<Demo name="shared-demo" />\n')
+		writeFileSync(
+			join(root, 'press/docs/demo.md'),
+			`${readFileSync(join(root, 'press/docs/demo.md'), 'utf8')}\n<Demo name="shared-demo" />\n`
+		)
 		const multi = {
 			demo2: { title: 'demo2', pages: ['docs/demo.md'], demos: ['shared-demo'] },
 			demo: { title: 'demo', pages: ['docs/demo.md'], demos: [] },
@@ -253,28 +281,63 @@ export default { base: '/', themeConfig: { nav: [{ text: 'Demo', link: '/docs/de
 		}
 		setSpecMap(multi)
 		let result = runCheck()
-		if (result.status !== 0) throw new Error(`multi-capability demo (reversed order) should pass:\n${result.stdout}\n${result.stderr}`)
+		if (result.status !== 0)
+			throw new Error(
+				`multi-capability demo (reversed order) should pass:\n${result.stdout}\n${result.stderr}`
+			)
 		console.log('ok demo on multiply-mapped page accepted regardless of capability order')
 		// Registered only for an unrelated page: must fail naming page + demo.
-		setSpecMap({ ...multi, demo2: { ...multi.demo2, demos: [] }, unrelated: { title: 'unrelated', pages: [`docs/${'bench' + 'marks.md'}`], demos: ['shared-demo'] } })
+		setSpecMap({
+			...multi,
+			demo2: { ...multi.demo2, demos: [] },
+			unrelated: {
+				title: 'unrelated',
+				pages: [`docs/${'bench' + 'marks.md'}`],
+				demos: ['shared-demo'],
+			},
+		})
 		result = runCheck()
 		let output = `${result.stdout}\n${result.stderr}`
-		if (result.status === 0 || !output.includes('shared-demo') || !output.includes('docs/demo.md') || !output.includes('not mapped'))
+		if (
+			result.status === 0 ||
+			!output.includes('shared-demo') ||
+			!output.includes('docs/demo.md') ||
+			!output.includes('not mapped')
+		)
 			throw new Error(`unrelated demo association should fail naming page/demo:\n${output}`)
 		console.log('ok demo registered only for unrelated page rejected')
 		// A demo on a page with zero mapped capabilities must also fail.
-		writeFileSync(join(root, 'press/index.md'), saved['press/index.md'] + '\n<Demo name="shared-demo" />\n')
+		writeFileSync(
+			join(root, 'press/index.md'),
+			`${saved['press/index.md']}\n<Demo name="shared-demo" />\n`
+		)
 		result = runCheck()
 		output = `${result.stdout}\n${result.stderr}`
-		if (result.status === 0 || !output.includes('shared-demo') || !output.includes('index.md') || !output.includes('no mapped capability'))
+		if (
+			result.status === 0 ||
+			!output.includes('shared-demo') ||
+			!output.includes('index.md') ||
+			!output.includes('no mapped capability')
+		)
 			throw new Error(`demo on unmapped page should fail naming page/demo:\n${output}`)
 		console.log('ok demo on page with no mapped capabilities rejected')
 		writeFileSync(join(root, 'press/index.md'), saved['press/index.md'])
 		setSpecMap(multi)
 		// Redirects: missing target and cycle/chain are rejected.
 		for (const [name, redirects, needle] of [
-			['redirect to missing target', [{ from: 'docs/old.md', to: 'docs/nope.md' }], 'target missing'],
-			['redirect cycle', [{ from: 'docs/a.md', to: 'docs/b.md' }, { from: 'docs/b.md', to: 'docs/a.md' }], 'chain/cycle'],
+			[
+				'redirect to missing target',
+				[{ from: 'docs/old.md', to: 'docs/nope.md' }],
+				'target missing',
+			],
+			[
+				'redirect cycle',
+				[
+					{ from: 'docs/a.md', to: 'docs/b.md' },
+					{ from: 'docs/b.md', to: 'docs/a.md' },
+				],
+				'chain/cycle',
+			],
 		]) {
 			write('press/redirects.json', JSON.stringify({ redirects }))
 			result = runCheck()
@@ -295,7 +358,9 @@ export default { base: '/', themeConfig: { nav: [{ text: 'Demo', link: '/docs/de
 
 	const finalRun = runCheck()
 	if (finalRun.status !== 0)
-		throw new Error(`fixture did not recover after mutations:\n${finalRun.stdout}\n${finalRun.stderr}`)
+		throw new Error(
+			`fixture did not recover after mutations:\n${finalRun.stdout}\n${finalRun.stderr}`
+		)
 	console.log('test:check-docs: all cases passed')
 } finally {
 	rmSync(root, { recursive: true, force: true })

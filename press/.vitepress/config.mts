@@ -4,7 +4,8 @@ import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vitepress'
 
 const pressDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const redirects = JSON.parse(readFileSync(resolve(pressDir, 'redirects.json'), 'utf8')).redirects as {
+const redirects = JSON.parse(readFileSync(resolve(pressDir, 'redirects.json'), 'utf8'))
+	.redirects as {
 	from: string
 	to: string
 }[]
@@ -14,11 +15,7 @@ const redirects = JSON.parse(readFileSync(resolve(pressDir, 'redirects.json'), '
  * lists canonical routes. Each target is a real page in the same locale. */
 function redirectPlugin(): any {
 	const html = (target: string) =>
-		`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Redirecting…</title>` +
-		`<link rel="canonical" href="${target}"><meta name="robots" content="noindex">` +
-		`<meta http-equiv="refresh" content="0; url=${target}"></head>` +
-		`<body><p>This page moved to <a href="${target}">${target}</a>.</p>` +
-		`<script>location.replace(${JSON.stringify(target)})</script></body></html>\n`
+		`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Redirecting…</title><link rel="canonical" href="${target}"><meta name="robots" content="noindex"><meta http-equiv="refresh" content="0; url=${target}"></head><body><p>This page moved to <a href="${target}">${target}</a>.</p><script>location.replace(${JSON.stringify(target)})</script></body></html>\n`
 	return {
 		name: 'tsculpt-press-redirects',
 		apply: 'build' as const,

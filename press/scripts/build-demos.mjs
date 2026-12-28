@@ -4,7 +4,16 @@
 // bundle with esbuild (code splitting) into a versioned, gitignored asset
 // directory under press/public/demos/. Writes press/demos.gen.json.
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, mkdirSync, copyFileSync } from 'node:fs'
+import {
+	copyFileSync,
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	readdirSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as esbuild from 'esbuild'
@@ -122,7 +131,8 @@ const clipperCandidates = [
 	join(rootDir, 'public/clipper2z.wasm'),
 ]
 const clipper = clipperCandidates.find((p) => existsSync(p))
-if (!clipper) throw new Error('build-demos: clipper2z.wasm not found (root node_modules or public/)')
+if (!clipper)
+	throw new Error('build-demos: clipper2z.wasm not found (root node_modules or public/)')
 copyFileSync(clipper, join(outDir, 'clipper2z.wasm'))
 
 // Record the entry file esbuild actually emitted for each demo.
@@ -134,7 +144,7 @@ for (const demo of demos) {
 }
 
 const manifest = { version: rootPkg.version, key, assetDir, boot: 'boot.js', demos }
-writeFileSync(join(pressDir, 'demos.gen.json'), JSON.stringify(manifest, null, 2) + '\n')
+writeFileSync(join(pressDir, 'demos.gen.json'), `${JSON.stringify(manifest, null, 2)}\n`)
 
 const sizes = readdirSync(outDir)
 	.map((f) => `${f} ${statSync(join(outDir, f)).size}`)

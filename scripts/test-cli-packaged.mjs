@@ -29,7 +29,15 @@
 //
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	readdirSync,
+	rmSync,
+	writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -78,8 +86,8 @@ function checkStl(file) {
 	const triangles = data.readUInt32LE(80)
 	assert.ok(triangles > 0 && data.length === 84 + 50 * triangles, 'nonempty binary STL size')
 	const edges = new Map()
-	const min = [Infinity, Infinity, Infinity]
-	const max = [-Infinity, -Infinity, -Infinity]
+	const min = [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY]
+	const max = [Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY]
 	let volume = 0
 	let degenerate = 0
 	const vertex = (offset) =>
@@ -102,7 +110,7 @@ function checkStl(file) {
 		const points = [a, b, c].map(String)
 		for (const [i, p] of points.entries()) {
 			const q = points[(i + 1) % 3]
-			const key = p < q ? p + '|' + q : q + '|' + p
+			const key = p < q ? `${p}|${q}` : `${q}|${p}`
 			const edge = edges.get(key) ?? { count: 0, balance: 0 }
 			edge.count++
 			edge.balance += p < q ? 1 : -1
@@ -120,30 +128,41 @@ try {
 		timeout: 300_000,
 	}).trim()
 	write('package.json', '{"private":true,"type":"module"}')
-	run('npm', ['install', '--no-audit', '--no-fund', '--prefer-offline', './' + archive])
+	run('npm', ['install', '--no-audit', '--no-fund', '--prefer-offline', `./${archive}`])
 
 	const dist = join(cwd, 'node_modules', 'tsculpt', 'dist')
 	for (const file of readdirSync(dist, { recursive: true })) {
-		assert.doesNotMatch(file, /\.(test|spec)\.|(?<!\.d)\.ts$/, 'Unexpected packaged file: ' + file)
+		assert.doesNotMatch(file, /\.(test|spec)\.|(?<!\.d)\.ts$/, `Unexpected packaged file: ${file}`)
 	}
 	assert.match(readFileSync(join(dist, 'index.html'), 'utf8'), /src="\/client\/main\.js"/)
 	for (const file of ['client/main.js', 'client/App.vue', 'worker/vite.worker.js']) {
-		assert.ok(existsSync(join(dist, file)), 'Missing packaged dev asset: ' + file)
+		assert.ok(existsSync(join(dist, file)), `Missing packaged dev asset: ${file}`)
 	}
 
 	write(
 		'package-exports.ts',
 		"import { box } from 'tsculpt'\nimport { box as coreBox } from 'tsculpt/core'\nexport const models = [box({ radius: 5 }), coreBox({ radius: 5 })]\n"
 	)
-	for (const [module, resolution] of [['NodeNext', 'NodeNext'], ['ESNext', 'bundler']]) {
+	for (const [module, resolution] of [
+		['NodeNext', 'NodeNext'],
+		['ESNext', 'bundler'],
+	]) {
 		run(process.execPath, [
-			'node_modules/typescript/bin/tsc', '--noEmit', '--strict',
-			'--target', 'ES2022', '--module', module, '--moduleResolution', resolution,
+			'node_modules/typescript/bin/tsc',
+			'--noEmit',
+			'--strict',
+			'--target',
+			'ES2022',
+			'--module',
+			module,
+			'--moduleResolution',
+			resolution,
 			'package-exports.ts',
 		])
 	}
 	run(process.execPath, [
-		'--input-type=module', '-e',
+		'--input-type=module',
+		'-e',
 		"import assert from 'node:assert/strict'; import { Mesh, generation } from 'tsculpt'; import * as core from 'tsculpt/core'; assert.equal(Mesh, core.Mesh); assert.equal(generation, core.generation)",
 	])
 
@@ -187,7 +206,10 @@ try {
 	const stl = checkStl(join(cwd, 'subtract.stl'))
 	assert.ok(stl.volume > 0, 'positive volume')
 	for (const [i, expected] of [20, 20, 20].entries())
-		assert.ok(Math.abs(stl.size[i] - expected) < 1e-3, `size[${i}] is ${expected}, got ${stl.size[i]}`)
+		assert.ok(
+			Math.abs(stl.size[i] - expected) < 1e-3,
+			`size[${i}] is ${expected}, got ${stl.size[i]}`
+		)
 	const expectedVolume = 20 ** 3 - Math.PI * 3 ** 2 * 20
 	assert.ok(
 		Math.abs(stl.volume - expectedVolume) < expectedVolume * 0.02,
@@ -196,14 +218,24 @@ try {
 	// ensure-watertight-csg-subtraction: closed, consistently oriented topology
 	// on the exported STL (coincident STL vertices matched exactly by checkStl).
 	assert.equal(stl.degenerate, 0, `subtraction STL: degenerate triangles, got ${stl.degenerate}`)
-	assert.equal(stl.badEdges, 0, `subtraction STL: bad edges (count!=2 or same-direction), got ${stl.badEdges}`)
+	assert.equal(
+		stl.badEdges,
+		0,
+		`subtraction STL: bad edges (count!=2 or same-direction), got ${stl.badEdges}`
+	)
 
 	// Primitive-only regression guard: no boolean, no DI boolean path needed.
-	write('primitive.sculpt.ts', "import { box } from 'tsculpt'\nexport default () => box({ radius: 5 })\n")
+	write(
+		'primitive.sculpt.ts',
+		"import { box } from 'tsculpt'\nexport default () => box({ radius: 5 })\n"
+	)
 	const primitiveRun = runCli(['compile', 'primitive.sculpt.ts', '-o', 'primitive.stl'])
 	assertSuccessfulCompile(primitiveRun, 'primitive')
 	const primitive = checkStl(join(cwd, 'primitive.stl'))
-	assert.ok(Math.abs(primitive.volume - 1000) < 1, `primitive volume ~1000, got ${primitive.volume}`)
+	assert.ok(
+		Math.abs(primitive.volume - 1000) < 1,
+		`primitive volume ~1000, got ${primitive.volume}`
+	)
 
 	// Planar mesh repair through the packaged CLI (fix-packaged-cli-mesh-repair):
 	// a concave L-shaped prism with its top cap missing (and one locally
@@ -241,10 +273,20 @@ try {
 	)
 	const repair = checkStl(join(cwd, 'repair.stl'))
 	assert.equal(repair.degenerate, 0, `repair STL: degenerate triangles, got ${repair.degenerate}`)
-	assert.equal(repair.badEdges, 0, `repair STL: bad edges (count!=2 or same-direction), got ${repair.badEdges}`)
-	assert.ok(Math.abs(repair.volume - 3) < 1e-3, `repair volume ~3 (L area 3 x height 1), got ${repair.volume}`)
+	assert.equal(
+		repair.badEdges,
+		0,
+		`repair STL: bad edges (count!=2 or same-direction), got ${repair.badEdges}`
+	)
+	assert.ok(
+		Math.abs(repair.volume - 3) < 1e-3,
+		`repair volume ~3 (L area 3 x height 1), got ${repair.volume}`
+	)
 	for (const [i, expected] of [2, 2, 1].entries())
-		assert.ok(Math.abs(repair.size[i] - expected) < 1e-3, `repair size[${i}] is ${expected}, got ${repair.size[i]}`)
+		assert.ok(
+			Math.abs(repair.size[i] - expected) < 1e-3,
+			`repair size[${i}] is ${expected}, got ${repair.size[i]}`
+		)
 
 	// Escaped-path scenario (fix-cli-temp-files): the sculpt lives under a
 	// directory and filename containing spaces and `#`, which only import
@@ -273,8 +315,14 @@ try {
 		sentinel,
 		'escaped-path: legacy <sculpt>.temp.mjs sentinel untouched'
 	)
-	const escLeftovers = readdirSync(escDir).filter((name) => name.endsWith('.temp.mjs') && name !== 'model.sculpt.ts.temp.mjs')
-	assert.deepEqual(escLeftovers, [], `escaped-path: no temp leftovers, got ${escLeftovers.join(', ')}`)
+	const escLeftovers = readdirSync(escDir).filter(
+		(name) => name.endsWith('.temp.mjs') && name !== 'model.sculpt.ts.temp.mjs'
+	)
+	assert.deepEqual(
+		escLeftovers,
+		[],
+		`escaped-path: no temp leftovers, got ${escLeftovers.join(', ')}`
+	)
 	assert.ok(existsSync(join(escDir, 'out.stl')), 'escaped-path: output exists')
 
 	// ts-csg backend quality metrics (asserted above — see header).

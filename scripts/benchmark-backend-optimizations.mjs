@@ -22,8 +22,8 @@
 // Exit code is non-zero if any equivalence check fails or a present WASM
 // backend fails to load. Absent WASM artifacts are recorded, not fatal.
 
-import { cpus as osCpus } from 'node:os'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { cpus as osCpus } from 'node:os'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -36,7 +36,9 @@ for (let i = 0; i < args.length; i++) {
 	else if (args[i] === '--out') {
 		const v = args[++i]
 		if (v === undefined || v.startsWith('--'))
-			throw new Error('Usage: benchmark-backend-optimizations.mjs [--out <path>] [--quick] (--out requires a path value)')
+			throw new Error(
+				'Usage: benchmark-backend-optimizations.mjs [--out <path>] [--quick] (--out requires a path value)'
+			)
 		outPath = resolve(process.cwd(), v)
 	} else if (args[i].startsWith('--out=')) {
 		const v = args[i].slice('--out='.length)
@@ -82,8 +84,13 @@ function bench(fn, runs = samples) {
 const q = (v) => Math.round(v / EPS)
 
 class StringVectorMap {
-	constructor() { this.m = new Map(); this.vectors = [] }
-	key(x, y, z) { return `${q(x)},${q(y)},${q(z)}` }
+	constructor() {
+		this.m = new Map()
+		this.vectors = []
+	}
+	key(x, y, z) {
+		return `${q(x)},${q(y)},${q(z)}`
+	}
 	index([x, y, z]) {
 		const k = this.key(x, y, z)
 		let i = this.m.get(k)
@@ -104,13 +111,24 @@ class StringVectorMap {
 // the retired string key had ("Infinity,..."). Memory: unmeasured (see doc;
 // a Float32Array-backed storage probe is a noted follow-up).
 class NestedNumericVectorMap {
-	constructor() { this.root = new Map(); this.vectors = [] }
+	constructor() {
+		this.root = new Map()
+		this.vectors = []
+	}
 	index([x, y, z]) {
-		const qx = q(x), qy = q(y), qz = q(z)
+		const qx = q(x)
+		const qy = q(y)
+		const qz = q(z)
 		let m1 = this.root.get(qx)
-		if (m1 === undefined) { m1 = new Map(); this.root.set(qx, m1) }
+		if (m1 === undefined) {
+			m1 = new Map()
+			this.root.set(qx, m1)
+		}
 		let m2 = m1.get(qy)
-		if (m2 === undefined) { m2 = new Map(); m1.set(qy, m2) }
+		if (m2 === undefined) {
+			m2 = new Map()
+			m1.set(qy, m2)
+		}
 		let i = m2.get(qz)
 		if (i === undefined) {
 			i = this.vectors.length
@@ -130,11 +148,16 @@ const PACK_BITS = 17
 const PACK_OFF = 1 << (PACK_BITS - 1)
 const PACK_MAX = (1 << PACK_BITS) - 1
 class PackedNumericVectorMap {
-	constructor() { this.m = new Map(); this.slow = new Map(); this.vectors = [] }
+	constructor() {
+		this.m = new Map()
+		this.slow = new Map()
+		this.vectors = []
+	}
 	index([x, y, z]) {
-		const qx = q(x), qy = q(y), qz = q(z)
-		const inRange =
-			Math.abs(qx) < PACK_OFF && Math.abs(qy) < PACK_OFF && Math.abs(qz) < PACK_OFF
+		const qx = q(x)
+		const qy = q(y)
+		const qz = q(z)
+		const inRange = Math.abs(qx) < PACK_OFF && Math.abs(qy) < PACK_OFF && Math.abs(qz) < PACK_OFF
 		const k = inRange
 			? (qx + PACK_OFF) * 2 ** (2 * PACK_BITS) + (qy + PACK_OFF) * 2 ** PACK_BITS + (qz + PACK_OFF)
 			: `${qx},${qy},${qz}`
@@ -154,7 +177,10 @@ function vectorMapCorpus() {
 	// Deterministic pseudo-random points (LCG) in a 2000-unit box, with
 	// deliberate duplicates and quantized-grid neighbours.
 	let seed = 0x12345678
-	const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32 - 0.5) * 4000
+	const rnd = () => {
+		seed = (seed * 1664525 + 1013904223) >>> 0
+		return (seed / 2 ** 32 - 0.5) * 4000
+	}
 	for (let i = 0; i < N; i++) {
 		const p = [rnd(), rnd(), rnd()]
 		pts.push(p)
@@ -162,7 +188,13 @@ function vectorMapCorpus() {
 		if (i % 11 === 0) pts.push([p[0] + EPS * 0.4, p[1], p[2]]) // same cell
 		if (i % 13 === 0) pts.push([p[0] + EPS * 0.6, p[1], p[2]]) // next cell
 	}
-	pts.push([0, 0, 0], [-0, -0, -0], [EPS / 2, -EPS / 2, 0], [1e7, -1e7, 123456.789], [Number.MAX_SAFE_INTEGER * EPS, 0, 0])
+	pts.push(
+		[0, 0, 0],
+		[-0, -0, -0],
+		[EPS / 2, -EPS / 2, 0],
+		[1e7, -1e7, 123456.789],
+		[Number.MAX_SAFE_INTEGER * EPS, 0, 0]
+	)
 	return pts
 }
 
@@ -199,19 +231,25 @@ function benchVectorMaps() {
 		const r = runVectorMapPage(Class, pts)
 		const sameIndices = r.indices.every((v, i) => v === ref.indices[i])
 		const sameVectors = JSON.stringify(r.vectors) === JSON.stringify(ref.vectors)
-		if (!sameIndices || !sameVectors) throw new Error(`VectorMap prototype ${name} diverges from string reference`)
+		if (!sameIndices || !sameVectors)
+			throw new Error(`VectorMap prototype ${name} diverges from string reference`)
 		results[name] = bench(() => {
 			const m = new Class()
 			let s = 0
 			for (const p of pts) s += m.index(p)
 			return s
 		})
-		delete results[name].sink
 	}
 	const heap = global.gc
 		? Object.fromEntries(variants.map(([name, Class]) => [name, measureVectorMapHeap(Class, pts)]))
 		: 'Run node with --expose-gc to measure retained heap and full GC time'
-	return { heap, points: pts.length, uniqueVectors: ref.vectors.length, equivalent: true, timings: results }
+	return {
+		heap,
+		points: pts.length,
+		uniqueVectors: ref.vectors.length,
+		equivalent: true,
+		timings: results,
+	}
 }
 
 // ------------------------------------------------------------------ ts-math
@@ -229,14 +267,20 @@ async function loadWasm(jsRel, wasmRel, exportName) {
 		await mod.default({ module_or_path: bytes })
 		return { status: 'present', mod }
 	} catch (e) {
-		throw new Error(`${exportName} WASM artifact is present but failed to load/instantiate: ${e?.message ?? e}`, { cause: e })
+		throw new Error(
+			`${exportName} WASM artifact is present but failed to load/instantiate: ${e?.message ?? e}`,
+			{ cause: e }
+		)
 	}
 }
 
 function makeVertexBuffer(n) {
 	const buf = new Float32Array(n * 3)
 	let seed = 42
-	const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32 - 0.5) * 100
+	const rnd = () => {
+		seed = (seed * 1664525 + 1013904223) >>> 0
+		return (seed / 2 ** 32 - 0.5) * 100
+	}
 	for (let i = 0; i < buf.length; i++) buf[i] = rnd()
 	return buf
 }
@@ -248,16 +292,37 @@ const NORMALIZE_TOL = 1e-5 // unit components; f32 rounding only
 
 async function benchMath() {
 	const out = { availability: 'present', timings: {} }
-	const loaded = await loadWasm('public/ts-math-wasm/ts_math.js', 'public/ts-math-wasm/ts_math_bg.wasm', 'ts-math')
-	if (loaded.status === 'absent') { out.availability = 'absent'; return out }
+	const loaded = await loadWasm(
+		'public/ts-math-wasm/ts_math.js',
+		'public/ts-math-wasm/ts_math_bg.wasm',
+		'ts-math'
+	)
+	if (loaded.status === 'absent') {
+		out.availability = 'absent'
+		return out
+	}
 	const mod = loaded.mod
 	const verts = makeVertexBuffer(N)
 	const transformsJs = (buf) => {
 		const [m00, m01, m02, m03, m10, m11, m12, m13, m20, m21, m22, m23] = MAT
 		let s = 0
 		for (let i = 0; i < buf.length; i += 3) {
-			const x = buf[i], y = buf[i + 1], z = buf[i + 2]
-			s += m00 * x + m01 * y + m02 * z + m03 + m10 * x + m11 * y + m12 * z + m13 + m20 * x + m21 * y + m22 * z + m23
+			const x = buf[i]
+			const y = buf[i + 1]
+			const z = buf[i + 2]
+			s +=
+				m00 * x +
+				m01 * y +
+				m02 * z +
+				m03 +
+				m10 * x +
+				m11 * y +
+				m12 * z +
+				m13 +
+				m20 * x +
+				m21 * y +
+				m22 * z +
+				m23
 		}
 		return s
 	}
@@ -279,10 +344,13 @@ async function benchMath() {
 			m10 * verts[i] + m11 * verts[i + 1] + m12 * verts[i + 2] + m13,
 			m20 * verts[i] + m21 * verts[i + 1] + m22 * verts[i + 2] + m23,
 		]
-		for (let k = 0; k < 3; k++) maxDiffTransform = Math.max(maxDiffTransform, Math.abs(r[k] - js[k]))
+		for (let k = 0; k < 3; k++)
+			maxDiffTransform = Math.max(maxDiffTransform, Math.abs(r[k] - js[k]))
 	}
 	if (maxDiffTransform > TRANSFORM_TOL)
-		throw new Error(`ts-math transform diverges from JS reference: maxAbsDiff=${maxDiffTransform} > ${TRANSFORM_TOL}`)
+		throw new Error(
+			`ts-math transform diverges from JS reference: maxAbsDiff=${maxDiffTransform} > ${TRANSFORM_TOL}`
+		)
 	// Normalize equivalence over the same sample plus the zero vector
 	// (Rust returns [0,0,0] for zero length; the JS loop must agree).
 	let maxDiffNormalize = 0
@@ -292,19 +360,27 @@ async function benchMath() {
 		const r = mod.normalize(x, y, z)
 		const len = Math.sqrt(x * x + y * y + z * z)
 		const js = len > 0 ? [x / len, y / len, z / len] : [0, 0, 0]
-		for (let k = 0; k < 3; k++) maxDiffNormalize = Math.max(maxDiffNormalize, Math.abs(r[k] - js[k]))
+		for (let k = 0; k < 3; k++)
+			maxDiffNormalize = Math.max(maxDiffNormalize, Math.abs(r[k] - js[k]))
 	}
 	if (maxDiffNormalize > NORMALIZE_TOL)
-		throw new Error(`ts-math normalize diverges from JS reference: maxAbsDiff=${maxDiffNormalize} > ${NORMALIZE_TOL}`)
+		throw new Error(
+			`ts-math normalize diverges from JS reference: maxAbsDiff=${maxDiffNormalize} > ${NORMALIZE_TOL}`
+		)
 	out.equivalence = {
 		transform: { maxAbsDiff: maxDiffTransform, tolerance: TRANSFORM_TOL, passed: true },
-		normalize: { maxAbsDiff: maxDiffNormalize, tolerance: NORMALIZE_TOL, passed: true, samples: normSample.length / 3 },
+		normalize: {
+			maxAbsDiff: maxDiffNormalize,
+			tolerance: NORMALIZE_TOL,
+			passed: true,
+			samples: normSample.length / 3,
+		},
 	}
 	const normJs = (buf) => {
 		let s = 0
 		for (let i = 0; i < buf.length; i += 3) {
 			const len = Math.hypot(buf[i], buf[i + 1], buf[i + 2])
-			s += len > 0 ? (buf[i] / len + buf[i + 1] / len + buf[i + 2] / len) : 0
+			s += len > 0 ? buf[i] / len + buf[i + 1] / len + buf[i + 2] / len : 0
 		}
 		return s
 	}
@@ -322,19 +398,21 @@ async function benchMath() {
 		['normalize: JS loop', () => normJs(verts)],
 		['normalize: WASM per-call (current)', () => normWasmPerCall(verts)],
 	]) {
-		const r = bench(fn); delete r.sink; out.timings[name] = r
+		const { sink: _sink, ...r } = bench(fn)
+		out.timings[name] = r
 	}
 	if (typeof mod.transform_vectors === 'function') {
-		const r = bench(() => {
+		const { sink: _sink, ...r } = bench(() => {
 			const res = mod.transform_vectors(verts, new Float32Array(MAT))
-			let s = 0; for (const v of res) s += v
+			let s = 0
+			for (const v of res) s += v
 			return s
 		})
-		delete r.sink
 		out.timings['transform: WASM batched (real export)'] = r
 		out.batchedWasm = 'measured (real export)'
 	} else {
-		out.batchedWasm = 'not present in built artifact; JS loop above is the batch compute floor (proxy), per-call rows include crossing + Vec allocation'
+		out.batchedWasm =
+			'not present in built artifact; JS loop above is the batch compute floor (proxy), per-call rows include crossing + Vec allocation'
 	}
 	return out
 }
@@ -342,21 +420,39 @@ async function benchMath() {
 // --------------------------------------------------------------- extrusion
 function meshStats(vertices, faces) {
 	// vertices: flat [x,y,z,...] or array of [x,y,z]; faces: flat indices or triplets.
-	const v = (i) => (Array.isArray(vertices[0]) ? vertices[i] : [vertices[i * 3], vertices[i * 3 + 1], vertices[i * 3 + 2]])
-	const f = (i) => (Array.isArray(faces[0]) ? faces[i] : [faces[i * 3], faces[i * 3 + 1], faces[i * 3 + 2]])
-	const bound = { minX: Infinity, minY: Infinity, minZ: Infinity, maxX: -Infinity, maxY: -Infinity, maxZ: -Infinity }
+	const v = (i) =>
+		Array.isArray(vertices[0])
+			? vertices[i]
+			: [vertices[i * 3], vertices[i * 3 + 1], vertices[i * 3 + 2]]
+	const f = (i) =>
+		Array.isArray(faces[0]) ? faces[i] : [faces[i * 3], faces[i * 3 + 1], faces[i * 3 + 2]]
+	const bound = {
+		minX: Number.POSITIVE_INFINITY,
+		minY: Number.POSITIVE_INFINITY,
+		minZ: Number.POSITIVE_INFINITY,
+		maxX: Number.NEGATIVE_INFINITY,
+		maxY: Number.NEGATIVE_INFINITY,
+		maxZ: Number.NEGATIVE_INFINITY,
+	}
 	const nv = Array.isArray(vertices[0]) ? vertices.length : vertices.length / 3
 	const nf = Array.isArray(faces[0]) ? faces.length : faces.length / 3
 	for (let i = 0; i < nv; i++) {
 		const [x, y, z] = v(i)
-		bound.minX = Math.min(bound.minX, x); bound.maxX = Math.max(bound.maxX, x)
-		bound.minY = Math.min(bound.minY, y); bound.maxY = Math.max(bound.maxY, y)
-		bound.minZ = Math.min(bound.minZ, z); bound.maxZ = Math.max(bound.maxZ, z)
+		bound.minX = Math.min(bound.minX, x)
+		bound.maxX = Math.max(bound.maxX, x)
+		bound.minY = Math.min(bound.minY, y)
+		bound.maxY = Math.max(bound.maxY, y)
+		bound.minZ = Math.min(bound.minZ, z)
+		bound.maxZ = Math.max(bound.maxZ, z)
 	}
 	let volume = 0
 	for (let i = 0; i < nf; i++) {
 		const [a, b, c] = f(i).map((ix) => v(ix))
-		volume += (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6
+		volume +=
+			(a[0] * (b[1] * c[2] - b[2] * c[1]) -
+				a[1] * (b[0] * c[2] - b[2] * c[0]) +
+				a[2] * (b[0] * c[1] - b[1] * c[0])) /
+			6
 	}
 	// Raw (unrounded) values: tolerance comparisons must use these, never
 	// the 3-decimal report rounding — a bounds tolerance of 1e-6 is
@@ -376,17 +472,37 @@ const EXTRUSION_BOUNDS_TOL = 1e-6
 
 async function benchExtrusion() {
 	const out = { availability: 'present', timings: {} }
-	const loaded = await loadWasm('public/ts-extrude-wasm/ts_extrude.js', 'public/ts-extrude-wasm/ts_extrude_bg.wasm', 'ts-extrude')
-	if (loaded.status === 'absent') { out.availability = 'absent'; return out }
+	const loaded = await loadWasm(
+		'public/ts-extrude-wasm/ts_extrude.js',
+		'public/ts-extrude-wasm/ts_extrude_bg.wasm',
+		'ts-extrude'
+	)
+	if (loaded.status === 'absent') {
+		out.availability = 'absent'
+		return out
+	}
 	const mod = loaded.mod
 	const samplesCount = quick ? 200 : 2000
-	const square = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]]
+	const square = [
+		[-0.5, -0.5],
+		[0.5, -0.5],
+		[0.5, 0.5],
+		[-0.5, 0.5],
+	]
 	// Flat inputs for extrude_wasm (same ring layout as ts-extrude.ts).
-	const origins = [], xs = [], ys = [], cverts = []
-	const ringOffsets = [], ringLengths = [], sampleRingOffsets = [], sampleRingCounts = []
+	const origins = []
+	const xs = []
+	const ys = []
+	const cverts = []
+	const ringOffsets = []
+	const ringLengths = []
+	const sampleRingOffsets = []
+	const sampleRingCounts = []
 	for (let i = 0; i < samplesCount; i++) {
 		const t = i / (samplesCount - 1)
-		origins.push(0, 0, t); xs.push(1, 0, 0); ys.push(0, 1, 0)
+		origins.push(0, 0, t)
+		xs.push(1, 0, 0)
+		ys.push(0, 1, 0)
 		sampleRingOffsets.push(ringOffsets.length)
 		ringOffsets.push(cverts.length / 2)
 		for (const [x, y] of square) cverts.push(x, y)
@@ -397,20 +513,35 @@ async function benchExtrusion() {
 	const startCapIndices = [2, 0, 3, 2, 1, 0]
 	const endCapIndices = [2, 3, 0, 2, 0, 1]
 	const extrudeArgs = () => [
-		new Float32Array(origins), new Float32Array(xs), new Float32Array(ys),
-		new Float32Array(cverts), new Uint32Array(ringOffsets), new Uint32Array(ringLengths),
-		new Uint32Array(sampleRingOffsets), new Uint32Array(sampleRingCounts),
-		new Uint32Array(startCapIndices), new Uint32Array(endCapIndices), true,
+		new Float32Array(origins),
+		new Float32Array(xs),
+		new Float32Array(ys),
+		new Float32Array(cverts),
+		new Uint32Array(ringOffsets),
+		new Uint32Array(ringLengths),
+		new Uint32Array(sampleRingOffsets),
+		new Uint32Array(sampleRingCounts),
+		new Uint32Array(startCapIndices),
+		new Uint32Array(endCapIndices),
+		true,
 	]
 	const wasmSweepRaw = () => {
 		const r = mod.extrude_wasm(...extrudeArgs())
-		try { return { vertices: Array.from(r.vertices), faces: Array.from(r.faces) } } finally { r.free() }
+		try {
+			return { vertices: Array.from(r.vertices), faces: Array.from(r.faces) }
+		} finally {
+			r.free()
+		}
 	}
 	// Timed WASM path reads lengths only (no Array.from copy — that copy is
 	// part of the one-off equivalence extraction above, not the sweep).
 	const wasmSweep = () => {
 		const r = mod.extrude_wasm(...extrudeArgs())
-		try { return r.vertices.length / 3 + r.faces.length / 3 } finally { r.free() }
+		try {
+			return r.vertices.length / 3 + r.faces.length / 3
+		} finally {
+			r.free()
+		}
 	}
 	// JS fallback geometry for this constant square profile, mirroring
 	// src/core/types/extrusion.ts (same quad winding + fan caps) and using
@@ -424,12 +555,16 @@ async function benchExtrusion() {
 			rings.push(square.map(([x, y]) => map.index([x, y, t])))
 		}
 		for (let i = 1; i < samplesCount; i++) {
-			const last = rings[i - 1], next = rings[i]
-			let vPL = last[3], vNL = next[3]
+			const last = rings[i - 1]
+			const next = rings[i]
+			let vPL = last[3]
+			let vNL = next[3]
 			for (let j = 0; j < 4; j++) {
-				const vPR = last[j], vNR = next[j]
+				const vPR = last[j]
+				const vNR = next[j]
 				faces.push([vNL, vPR, vNR], [vPL, vPR, vNL])
-				vPL = vPR; vNL = vNR
+				vPL = vPR
+				vNL = vNR
 			}
 		}
 		const [first, lastRing] = [rings[0], rings[rings.length - 1]]
@@ -437,7 +572,10 @@ async function benchExtrusion() {
 		faces.push([lastRing[0], lastRing[1], lastRing[2]], [lastRing[0], lastRing[2], lastRing[3]]) // end cap, outward (+z)
 		return { vertices: map.vectors, faces }
 	}
-	const jsSweep = () => { const g = jsSweepRaw(); return g.vertices.length + g.faces.length }
+	const jsSweep = () => {
+		const g = jsSweepRaw()
+		return g.vertices.length + g.faces.length
+	}
 	// Geometry equivalence vs the real WASM output: counts, signed volume,
 	// bounds. Fails the run (throw) outside tolerance.
 	const wasmRaw = wasmSweepRaw()
@@ -445,25 +583,36 @@ async function benchExtrusion() {
 	const jsRaw = jsSweepRaw()
 	const jsStats = meshStats(jsRaw.vertices, jsRaw.faces)
 	const volumeDiff = Math.abs(wasmStats.signedVolume - jsStats.signedVolume)
-	const boundsDiff = Math.max(...Object.keys(wasmStats.bounds).map((k) => Math.abs(wasmStats.bounds[k] - jsStats.bounds[k])))
+	const boundsDiff = Math.max(
+		...Object.keys(wasmStats.bounds).map((k) => Math.abs(wasmStats.bounds[k] - jsStats.bounds[k]))
+	)
 	const countsOk = wasmStats.vertices === jsStats.vertices && wasmStats.faces === jsStats.faces
 	if (!countsOk || volumeDiff > EXTRUSION_VOLUME_TOL || boundsDiff > EXTRUSION_BOUNDS_TOL)
 		throw new Error(
 			`extrusion geometry diverges: countsOk=${countsOk} wasm=${JSON.stringify(wasmStats)} js=${JSON.stringify(jsStats)} ` +
-			`volumeDiff=${volumeDiff} (tol ${EXTRUSION_VOLUME_TOL}) boundsDiff=${boundsDiff} (tol ${EXTRUSION_BOUNDS_TOL})`)
+				`volumeDiff=${volumeDiff} (tol ${EXTRUSION_VOLUME_TOL}) boundsDiff=${boundsDiff} (tol ${EXTRUSION_BOUNDS_TOL})`
+		)
 	out.equivalence = {
 		// wasm/jsFallback are report-rounded; volumeDiff/boundsDiff above
 		// were computed from the unrounded stats and are reported raw.
-		wasm: roundedStats(wasmStats), jsFallback: roundedStats(jsStats),
-		volumeDiff, boundsDiff, countsEqual: countsOk,
-		tolerances: { volume: EXTRUSION_VOLUME_TOL, bounds: EXTRUSION_BOUNDS_TOL }, passed: true,
+		wasm: roundedStats(wasmStats),
+		jsFallback: roundedStats(jsStats),
+		volumeDiff,
+		boundsDiff,
+		countsEqual: countsOk,
+		tolerances: { volume: EXTRUSION_VOLUME_TOL, bounds: EXTRUSION_BOUNDS_TOL },
+		passed: true,
 	}
 	out.results = {
 		wasmVertexPlusFaceCount: wasmStats.vertices + wasmStats.faces,
 		jsVertexPlusFaceCount: jsStats.vertices + jsStats.faces,
 	}
-	for (const [name, fn] of [['extrusion: WASM (real)', wasmSweep], ['extrusion: JS fallback equivalent', jsSweep]]) {
-		const r = bench(fn); delete r.sink; out.timings[name] = r
+	for (const [name, fn] of [
+		['extrusion: WASM (real)', wasmSweep],
+		['extrusion: JS fallback equivalent', jsSweep],
+	]) {
+		const { sink: _sink, ...r } = bench(fn)
+		out.timings[name] = r
 	}
 	return out
 }
@@ -473,13 +622,25 @@ const report = {
 	schemaVersion: 1,
 	change: 'evaluate-geometry-backend-optimizations',
 	generatedAt: new Date().toISOString(),
-	environment: { node: process.version, platform: process.platform, arch: process.arch, cpus: osCpus().length },
-	workload: { points: N, timedRunsPerBenchmark: samples, quick, note: 'first timed run is firstRunMs, included in stats; no process-cold claim' },
+	environment: {
+		node: process.version,
+		platform: process.platform,
+		arch: process.arch,
+		cpus: osCpus().length,
+	},
+	workload: {
+		points: N,
+		timedRunsPerBenchmark: samples,
+		quick,
+		note: 'first timed run is firstRunMs, included in stats; no process-cold claim',
+	},
 	vectorMap: benchVectorMaps(),
 	tsMath: await benchMath(),
 	extrusion: await benchExtrusion(),
 }
-const json = JSON.stringify(report, null, 2) + '\n'
+const json = `${JSON.stringify(report, null, 2)}\n`
 if (outPath) writeFileSync(outPath, json)
 process.stdout.write(json)
-console.error(`[benchmark-backend-optimizations] vectorMap equivalent=${report.vectorMap.equivalent} tsMath=${report.tsMath.availability} extrusion=${report.extrusion.availability}`)
+console.error(
+	`[benchmark-backend-optimizations] vectorMap equivalent=${report.vectorMap.equivalent} tsMath=${report.tsMath.availability} extrusion=${report.extrusion.availability}`
+)

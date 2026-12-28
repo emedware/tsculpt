@@ -7,8 +7,5 @@ export default function hullDemo({
 	'Block radius': radius = 3 as Decimal<1, 5>,
 } = {}) {
 	const block = box({ radius: v3(radius, radius, radius) })
-	return hull(
-		block.translate(v3(-spread, 0, 0)),
-		block.translate(v3(spread, 0, 0))
-	)
+	return hull(block.translate(v3(-spread, 0, 0)), block.translate(v3(spread, 0, 0)))
 }

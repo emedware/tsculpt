@@ -28,23 +28,12 @@ export default function plate({
 } = {}) {
 	const w = width / 2
 	const d = depth / 2
-	const outline = ContourBase.from([
-		v2(-w, -d),
-		v2(w, -d),
-		v2(w, d),
-		v2(-w, d),
-	])
+	const outline = ContourBase.from([v2(-w, -d), v2(w, -d), v2(w, d), v2(-w, d)])
 	const cutter = circle({ radius: hole / 2, segments: 20 })
 	const x = w - inset
 	const y = d - inset
-	const holeAt = (hx: number, hy: number) =>
-		cutter.translate(v2(hx, hy))
-	const holes = [
-		holeAt(-x, -y),
-		holeAt(x, -y),
-		holeAt(-x, y),
-		holeAt(x, y),
-	]
+	const holeAt = (hx: number, hy: number) => cutter.translate(v2(hx, hy))
+	const holes = [holeAt(-x, -y), holeAt(x, -y), holeAt(-x, y), holeAt(x, y)]
 	const profile = contour`
 		${outline} - ${holes[0]} - ${holes[1]}
 		- ${holes[2]} - ${holes[3]}

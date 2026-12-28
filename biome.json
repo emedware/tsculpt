@@ -1,7 +1,14 @@
 {
 	"$schema": "https://biomejs.dev/schemas/1.9.4/schema.json",
 	"files": {
-		"include": ["**/*.ts", "**/*.js", ".vscode/*.json", "**/*.vue"],
+		"include": [
+			"**/*.ts",
+			"**/*.mts",
+			"**/*.js",
+			"**/*.mjs",
+			".vscode/*.json",
+			"**/*.vue"
+		],
 		"ignore": [
 			"dist/**/*",
 			"public/ts-*-wasm/**/*",
@@ -14,7 +21,10 @@
 			".svelte-kit/**/*",
 			"node_modules/**/*",
 			"paraglide/**/*",
-			"press/**/*"
+			"press/.vitepress/cache/**/*",
+			"press/.vitepress/dist/**/*",
+			"press/public/demos/**/*",
+			"press/.cache-check/**/*"
 		]
 	},
 	"javascript": {

@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import {
+	type NumericKind,
 	numericStep,
 	parseNumericField,
 	sanitizeNumericValue,
 	validateNumericValue,
-	type NumericKind,
 } from '../../../../src/client/lib/numeric-parameter'
 import manifest from '../../../demos.gen.json'
 
@@ -14,7 +14,8 @@ const demo = manifest.demos.find((d) => d.name === props.name)
 if (!demo) throw new Error(`Demo "${props.name}" is not in demos.gen.json — run build-demos`)
 
 type ParamMeta = { default: number; type?: string; args?: unknown[]; group?: string }
-const paramMeta = (demo.parameters as unknown as Record<string, Record<string, ParamMeta>>).default ?? {}
+const paramMeta =
+	(demo.parameters as unknown as Record<string, Record<string, ParamMeta>>).default ?? {}
 const params = reactive<Record<string, number>>(
 	Object.fromEntries(Object.entries(paramMeta).map(([k, v]) => [k, v.default]))
 )
@@ -141,7 +142,14 @@ async function run() {
 		const fn = exports.default
 		if (typeof fn !== 'function') throw new Error(`Demo "${props.name}" has no default export`)
 		const mesh = await boot.withGlobalsRoot(
-			async () => boot.resolveComputable(await fn(fn.paramBindings?.length ? boot.reconstructParameterArguments(fn.paramBindings, params) : { ...params })),
+			async () =>
+				boot.resolveComputable(
+					await fn(
+						fn.paramBindings?.length
+							? boot.reconstructParameterArguments(fn.paramBindings, params)
+							: { ...params }
+					)
+				),
 			{ ...boot.defaultGlobals }
 		)
 		if (seq !== runSeq) return // a newer run superseded this one
@@ -200,7 +208,11 @@ function disposeMesh(mesh: any) {
 	if (!mesh) return
 	mesh.traverse?.((child: any) => {
 		child.geometry?.dispose()
-		const materials = Array.isArray(child.material) ? child.material : child.material ? [child.material] : []
+		const materials = Array.isArray(child.material)
+			? child.material
+			: child.material
+				? [child.material]
+				: []
 		for (const material of materials) material.dispose()
 	})
 	// traverse() includes the mesh itself; guard the no-traverse fallback.
@@ -238,7 +250,10 @@ async function render(mesh: any) {
 	geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
 	geometry.setIndex(new THREE.BufferAttribute(indices, 1))
 	geometry.computeVertexNormals()
-	const next = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color: 0x7aa7e8, flatShading: true }))
+	const next = new THREE.Mesh(
+		geometry,
+		new THREE.MeshStandardMaterial({ color: 0x7aa7e8, flatShading: true })
+	)
 	const edges = new THREE.LineSegments(
 		new THREE.EdgesGeometry(geometry, 30),
 		new THREE.LineBasicMaterial({ color: 0x223a5e, transparent: true, opacity: 0.5 })

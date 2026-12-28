@@ -156,7 +156,9 @@ function runFixture(id, partialPath) {
 
 const partialReports = FIXTURE_IDS.map((id, i) => runFixture(id, partials[i]))
 const fixtures = partialReports.flatMap((r) => r.fixtures ?? [])
-const backends = [...new Set(fixtures.flatMap((f) => f.groups.map((g) => g.geometry.backend)))].sort()
+const backends = [
+	...new Set(fixtures.flatMap((f) => f.groups.map((g) => g.geometry.backend))),
+].sort()
 const backendMismatches = fixtures.flatMap((f) =>
 	f.groups.flatMap((g) =>
 		g.geometry.backend === EXPECTED_BACKENDS[f.id]
@@ -171,9 +173,7 @@ if (
 	backendMismatches.length > 0
 ) {
 	fail(
-		`[benchmark] merged report failed schema/backend check ` +
-			`(fixtures=${fixtures.map((f) => f.id).join(',')}; backends=${backends.join(',')}; ` +
-			`mismatches=${backendMismatches.join(',')})`
+		`[benchmark] merged report failed schema/backend check (fixtures=${fixtures.map((f) => f.id).join(',')}; backends=${backends.join(',')}; mismatches=${backendMismatches.join(',')})`
 	)
 }
 
@@ -187,6 +187,6 @@ const report = {
 	backends,
 	fixtures,
 }
-writeFileSync(outPath, JSON.stringify(report, null, 2) + '\n')
-process.stdout.write(JSON.stringify(report, null, 2) + '\n')
+writeFileSync(outPath, `${JSON.stringify(report, null, 2)}\n`)
+process.stdout.write(`${JSON.stringify(report, null, 2)}\n`)
 console.error(`[benchmark] wrote ${outPath}`)

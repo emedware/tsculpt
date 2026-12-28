@@ -1,10 +1,4 @@
-import {
-	type Decimal,
-	circle,
-	loftSolid,
-	square,
-	v3,
-} from 'tsculpt'
+import { type Decimal, circle, loftSolid, square, v3 } from 'tsculpt'
 
 // A square flows into a tilted circle: the four corners are
 // anchored to

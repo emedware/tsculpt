@@ -8,13 +8,19 @@ const dist = resolve(root, 'dist')
 const pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'))
 const entryPoints = Object.entries(pkg.exports)
 	.filter(([, entry]) => entry.types)
-	.map(([key, entry]) => [key === '.' ? pkg.name : pkg.name + key.slice(1), resolve(root, entry.types)])
+	.map(([key, entry]) => [
+		key === '.' ? pkg.name : pkg.name + key.slice(1),
+		resolve(root, entry.types),
+	])
 
-const program = ts.createProgram(entryPoints.map(([, file]) => file), {
-	module: ts.ModuleKind.NodeNext,
-	strict: true,
-	skipLibCheck: true,
-})
+const program = ts.createProgram(
+	entryPoints.map(([, file]) => file),
+	{
+		module: ts.ModuleKind.NodeNext,
+		strict: true,
+		skipLibCheck: true,
+	}
+)
 const checker = program.getTypeChecker()
 const printer = ts.createPrinter({ newLine: ts.NewLineKind.LineFeed })
 const sections = new Map()
@@ -50,8 +56,10 @@ for (const [moduleName, file] of entryPoints) {
 }
 
 function isPublic(node) {
-	return !((ts.getCombinedModifierFlags(node) & (ts.ModifierFlags.Private | ts.ModifierFlags.Protected))
-		|| (node.name && ts.isPrivateIdentifier(node.name)))
+	return !(
+		ts.getCombinedModifierFlags(node) & (ts.ModifierFlags.Private | ts.ModifierFlags.Protected) ||
+		(node.name && ts.isPrivateIdentifier(node.name))
+	)
 }
 
 function collectReferences(node, section) {
@@ -59,9 +67,12 @@ function collectReferences(node, section) {
 		const symbol = checker.getSymbolAtLocation(node)
 		if (symbol) {
 			const target = resolveAlias(symbol)
-			const namedType = target.declarations?.some((declaration) =>
-				ts.isTypeAliasDeclaration(declaration) || ts.isInterfaceDeclaration(declaration)
-				|| ts.isClassDeclaration(declaration) || ts.isEnumDeclaration(declaration)
+			const namedType = target.declarations?.some(
+				(declaration) =>
+					ts.isTypeAliasDeclaration(declaration) ||
+					ts.isInterfaceDeclaration(declaration) ||
+					ts.isClassDeclaration(declaration) ||
+					ts.isEnumDeclaration(declaration)
 			)
 			const reference = namedType || ts.isTypeQueryNode(node.parent) ? addSymbol(target) : undefined
 			if (reference && reference !== section) section.references.add(reference)
@@ -85,12 +96,20 @@ function declarationText(node) {
 		node = ts.factory.updateVariableStatement(statement, statement.modifiers, list)
 	}
 	if (ts.isClassDeclaration(node)) {
-		node = ts.factory.updateClassDeclaration(node, node.modifiers, node.name,
-			node.typeParameters, node.heritageClauses, node.members.filter(isPublic))
+		node = ts.factory.updateClassDeclaration(
+			node,
+			node.modifiers,
+			node.name,
+			node.typeParameters,
+			node.heritageClauses,
+			node.members.filter(isPublic)
+		)
 	}
 	// The declarations are emitted by TypeScript. Remove local module qualifiers
 	// for readability and link the supporting types below each entry.
-	return printer.printNode(ts.EmitHint.Unspecified, node, source).trim()
+	return printer
+		.printNode(ts.EmitHint.Unspecified, node, source)
+		.trim()
 		.replace(/import\("\.[^"]+"\)\./g, '')
 }
 
@@ -103,39 +122,53 @@ const anchors = new Map(ordered.map((section, index) => [section, `api-${index +
 const link = (name, section) => `[\`${name}\`](#${anchors.get(section)})`
 const output = [
 	`# tsculpt ${pkg.version} API reference`,
-	'This reference covers the public TypeScript exports and the local types used in their signatures. '
-		+ 'Use the index to find functions, options, and types. Class entries list public members. '
-		+ 'For computed geometry, see MeshBase, ContourBase, LocalFrameBase, and Computed for instance operations.',
+	'This reference covers the public TypeScript exports and the local types used in their signatures. ' +
+		'Use the index to find functions, options, and types. Class entries list public members. ' +
+		'For computed geometry, see MeshBase, ContourBase, LocalFrameBase, and Computed for instance operations.',
 	'## Export index',
 ]
 
 for (const [moduleName] of entryPoints) {
-	const exports = ordered.flatMap((section) => [...section.exports]
-		.filter(([, modules]) => modules.includes(moduleName))
-		.map(([name]) => [name, section]))
+	const exports = ordered.flatMap((section) =>
+		[...section.exports]
+			.filter(([, modules]) => modules.includes(moduleName))
+			.map(([name]) => [name, section])
+	)
 	exports.sort(([a], [b]) => byName(a, b))
-	output.push(`### \`${moduleName}\``, exports.map(([name, section]) => '- ' + link(name, section)).join('\n'))
+	output.push(
+		`### \`${moduleName}\``,
+		exports.map(([name, section]) => `- ${link(name, section)}`).join('\n')
+	)
 }
 
-for (const [title, exported] of [['Public exports', true], ['Supporting types', false]]) {
+for (const [title, exported] of [
+	['Public exports', true],
+	['Supporting types', false],
+]) {
 	output.push(`## ${title}`)
 	for (const section of ordered.filter(({ exports }) => Boolean(exports.size) === exported)) {
 		const heading = exported ? [...section.exports.keys()].join(', ') : section.target.name
 		output.push(`<a id="${anchors.get(section)}"></a>\n\n### ${heading}`)
 		if (exported) {
-			const imports = [...section.exports].map(([name, modules]) =>
-				`\`${name}\` from ${modules.map((module) => `\`${module}\``).join(', ')}`)
+			const imports = [...section.exports].map(
+				([name, modules]) =>
+					`\`${name}\` from ${modules.map((module) => `\`${module}\``).join(', ')}`
+			)
 			output.push(imports.join(' · '))
 		}
 		const declarations = section.declarations.map(declarationText).join('\n')
 		output.push(`\`\`\`ts\n${declarations}\n\`\`\``)
-		const references = [...section.references].sort((a, b) => byName(sectionName(a), sectionName(b)))
+		const references = [...section.references].sort((a, b) =>
+			byName(sectionName(a), sectionName(b))
+		)
 		if (references.length) {
-			output.push('See also ' + references.map((reference) => link(sectionName(reference), reference)).join(', ') + '.')
+			output.push(
+				`See also ${references.map((reference) => link(sectionName(reference), reference)).join(', ')}.`
+			)
 		}
 	}
 }
 
 const destination = resolve(dist, 'api-reference.md')
-writeFileSync(destination, output.join('\n\n') + '\n')
+writeFileSync(destination, `${output.join('\n\n')}\n`)
 console.log(`Generated ${relative(root, destination)} with ${ordered.length} API entries`)

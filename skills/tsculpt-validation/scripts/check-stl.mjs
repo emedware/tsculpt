@@ -11,8 +11,8 @@ if (!triangles || data.length !== 84 + 50 * triangles)
 	throw new Error('Expected nonempty binary STL')
 
 const edges = new Map()
-const min = [Infinity, Infinity, Infinity]
-const max = [-Infinity, -Infinity, -Infinity]
+const min = [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY]
+const max = [Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY]
 let volume = 0
 let degenerate = 0
 function vertex(offset) {
@@ -36,7 +36,7 @@ for (let offset = 96; offset < data.length; offset += 50) {
 	const points = [a, b, c].map(String)
 	for (const [i, p] of points.entries()) {
 		const q = points[(i + 1) % 3]
-		const key = p < q ? p + '|' + q : q + '|' + p
+		const key = p < q ? `${p}|${q}` : `${q}|${p}`
 		const edge = edges.get(key) ?? { count: 0, balance: 0 }
 		edge.count++
 		edge.balance += p < q ? 1 : -1

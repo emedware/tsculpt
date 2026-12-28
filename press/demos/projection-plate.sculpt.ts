@@ -1,11 +1,4 @@
-import {
-	ContourBase,
-	type Decimal,
-	MeshBase,
-	linearExtrude,
-	v2,
-	v3,
-} from 'tsculpt'
+import { ContourBase, type Decimal, MeshBase, linearExtrude, v2, v3 } from 'tsculpt'
 
 // Project an L-bracket onto an inclined plane, lay the
 // footprint flat, and
@@ -16,14 +9,7 @@ export default async function plate({
 	'Tilt (degrees)': tilt = 30 as Decimal<0, 60>,
 	Thickness: thickness = 2 as Decimal<1, 5>,
 } = {}) {
-	const outlinePoints = [
-		v2(0, 0),
-		v2(30, 0),
-		v2(30, 8),
-		v2(8, 8),
-		v2(8, 24),
-		v2(0, 24),
-	]
+	const outlinePoints = [v2(0, 0), v2(30, 0), v2(30, 8), v2(8, 8), v2(8, 24), v2(0, 24)]
 	const outline = ContourBase.from(outlinePoints)
 	const bracket = linearExtrude(outline, { height })
 	const angle = (tilt * Math.PI) / 180
@@ -31,11 +17,7 @@ export default async function plate({
 	const footprint = await bracket.project(normal).compute()
 	const triangles = await footprint.triangulate()
 	const flat = new MeshBase(
-		triangles.map(([a, b, c]) => [
-			v3(a.x, a.y, 0),
-			v3(b.x, b.y, 0),
-			v3(c.x, c.y, 0),
-		])
+		triangles.map(([a, b, c]) => [v3(a.x, a.y, 0), v3(b.x, b.y, 0), v3(c.x, c.y, 0)])
 	)
 	return flat.thicken(thickness)
 }

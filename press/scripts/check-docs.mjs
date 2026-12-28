@@ -59,7 +59,8 @@ for (const [cap, entry] of Object.entries(specMap)) {
 	for (const page of entry.pages ?? []) {
 		if (!existsSync(join(pressDir, page))) fail(`${cap}: mapped page missing: ${page}`)
 		const zhPage = page.replace(/^docs\//, 'zh-Hans/docs/')
-		if (!existsSync(join(pressDir, zhPage))) fail(`${cap}: mapped page missing in zh-Hans: ${zhPage}`)
+		if (!existsSync(join(pressDir, zhPage)))
+			fail(`${cap}: mapped page missing in zh-Hans: ${zhPage}`)
 	}
 	if (!entry.pages?.length) fail(`${cap}: spec-map entry names no pages`)
 	// Traceability is provided by this map itself: visible spec links on
@@ -85,12 +86,36 @@ if (pending.length) console.log(`check:docs: translationPending pages:\n  ${pend
 // --- Stale references to moved paths -------------------------------------
 // Built dynamically so this script does not flag itself.
 const oldDocs = 'do' + 'cs/'
-const movedNames = ['benchmarks.md', 'builders.md', 'dsl.md', 'geometry-backend-optimizations.md', 'geometry-model.md', 'missing.md']
+const movedNames = [
+	'benchmarks.md',
+	'builders.md',
+	'dsl.md',
+	'geometry-backend-optimizations.md',
+	'geometry-model.md',
+	'missing.md',
+]
 const stalePatterns = movedNames.map(
 	(n) => new RegExp(`(^|[^\\w/-])${oldDocs}${n.replace(/\./g, '\\.')}`)
 )
-const TEXT_EXTS = ['.md', '.ts', '.mts', '.js', '.mjs', '.cjs', '.json', '.yaml', '.yml', '.vue', '.txt']
-const GENERATED_PREFIXES = ['press/.vitepress/cache/', 'press/.vitepress/dist/', 'press/public/demos/', 'node_modules/']
+const TEXT_EXTS = [
+	'.md',
+	'.ts',
+	'.mts',
+	'.js',
+	'.mjs',
+	'.cjs',
+	'.json',
+	'.yaml',
+	'.yml',
+	'.vue',
+	'.txt',
+]
+const GENERATED_PREFIXES = [
+	'press/.vitepress/cache/',
+	'press/.vitepress/dist/',
+	'press/public/demos/',
+	'node_modules/',
+]
 function trackedTextFiles() {
 	try {
 		const out = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard'], {
@@ -135,12 +160,11 @@ for (const relFile of scanFiles) {
 		for (let i = 0; i < stalePatterns.length; i++) {
 			const match = stalePatterns[i].exec(line)
 			if (!match) continue
-			if (
-				isNormativeSpec(relFile) &&
-				describesRelocation(line, match.index, match[0].length)
-			)
+			if (isNormativeSpec(relFile) && describesRelocation(line, match.index, match[0].length))
 				continue
-			fail(`stale reference to moved path ${oldDocs}${movedNames[i]} in ${relFile}:${lineIndex + 1}`)
+			fail(
+				`stale reference to moved path ${oldDocs}${movedNames[i]} in ${relFile}:${lineIndex + 1}`
+			)
 		}
 	}
 	// Resolve relative Markdown links against the file that contains them, so a
@@ -195,8 +219,10 @@ for (const relFile of scanFiles) {
 		relFile === 'press/index.md' ||
 		relFile === 'press/zh-Hans/index.md'
 	) {
-		if (text.includes('plans/' + 'TODO')) fail(`published page ${relFile} references planned work at plans/TODO`)
-		if (text.includes('openspec/missing.md')) fail(`published page ${relFile} references the openspec backlog (openspec/missing.md)`)
+		if (text.includes('plans/' + 'TODO'))
+			fail(`published page ${relFile} references planned work at plans/TODO`)
+		if (text.includes('openspec/missing.md'))
+			fail(`published page ${relFile} references the openspec backlog (openspec/missing.md)`)
 		if (/\]\(missing\.md\)/.test(text)) fail(`published page ${relFile} links to moved missing.md`)
 		const deferredPatterns = [
 			/complexity debt/i,
@@ -211,7 +237,8 @@ for (const relFile of scanFiles) {
 			/future work/i,
 		]
 		for (const pattern of deferredPatterns)
-			if (pattern.test(text)) fail(`published page ${relFile} carries deferred/planned-work text matching ${pattern}`)
+			if (pattern.test(text))
+				fail(`published page ${relFile} carries deferred/planned-work text matching ${pattern}`)
 		// Residual spec-copy scan: reader pages explain behaviour in prose;
 		// normative requirement/scenario markers belong in openspec/ only.
 		// (A scan cannot judge prose quality, but it catches copied blocks.)
@@ -234,21 +261,29 @@ for (const relFile of scanFiles) {
 			/链接回其覆盖的规范/,
 		]
 		for (const pattern of specCopyPatterns)
-			if (pattern.test(text)) fail(`published page ${relFile} carries copied spec text matching ${pattern}`)
+			if (pattern.test(text))
+				fail(`published page ${relFile} carries copied spec text matching ${pattern}`)
 	}
 }
 
 // --- Demo/page parity -----------------------------------------------------
 const demosDir = join(pressDir, 'demos')
-const demoFiles = readdirSync(demosDir).filter((f) => f.endsWith('.sculpt.ts')).sort()
-const allPages = [...walk(join(pressDir, 'docs'), ['.md']), ...walk(join(pressDir, 'zh-Hans'), ['.md']), join(pressDir, 'index.md')]
+const demoFiles = readdirSync(demosDir)
+	.filter((f) => f.endsWith('.sculpt.ts'))
+	.sort()
+const allPages = [
+	...walk(join(pressDir, 'docs'), ['.md']),
+	...walk(join(pressDir, 'zh-Hans'), ['.md']),
+	join(pressDir, 'index.md'),
+]
 const references = [] // {demo name, page rel to press}
 for (const page of allPages) {
 	const text = read(page)
 	const rel = relative(pressDir, page)
 	for (const m of text.matchAll(/<<< @\/demos\/([\w-]+)\.sculpt\.ts/g))
 		references.push({ name: m[1], page: rel })
-	for (const m of text.matchAll(/<Demo name="([\w-]+)"/g)) references.push({ name: m[1], page: rel })
+	for (const m of text.matchAll(/<Demo name="([\w-]+)"/g))
+		references.push({ name: m[1], page: rel })
 }
 for (const file of demoFiles) {
 	const name = file.replace(/\.sculpt\.ts$/, '')
@@ -297,9 +332,12 @@ if (!existsSync(redirectsPath)) {
 		byFrom.set(from, to)
 	}
 	for (const { from, to } of redirects ?? []) {
-		if (existsSync(join(pressDir, from))) fail(`redirect source ${from} still exists as a live page`)
+		if (existsSync(join(pressDir, from)))
+			fail(`redirect source ${from} still exists as a live page`)
 		if (byFrom.has(to))
-			fail(`redirect ${from} -> ${to} forms a chain/cycle; targets must resolve directly to real content`)
+			fail(
+				`redirect ${from} -> ${to} forms a chain/cycle; targets must resolve directly to real content`
+			)
 		for (const prefix of ['', 'zh-Hans/']) {
 			if (!existsSync(join(pressDir, prefix, to)))
 				fail(`redirect ${prefix}${from}: target missing in ${prefix || 'en'}: ${to}`)
@@ -316,7 +354,9 @@ if (!existsSync(manifestPath)) {
 	const assetRoot = join(pressDir, 'public', manifest.assetDir)
 	const rootPkg = JSON.parse(read(join(rootDir, 'package.json')))
 	if (manifest.version !== rootPkg.version)
-		fail(`manifest version ${manifest.version} does not match root package version ${rootPkg.version} — rebuild demos`)
+		fail(
+			`manifest version ${manifest.version} does not match root package version ${rootPkg.version} — rebuild demos`
+		)
 	if (manifest.assetDir !== `/demos/${manifest.key}`)
 		fail(`manifest assetDir ${manifest.assetDir} does not match its key /demos/${manifest.key}`)
 	const manifestNames = (manifest.demos ?? []).map((d) => d.name).sort()
@@ -336,9 +376,11 @@ if (!existsSync(manifestPath)) {
 		if (!existsSync(join(assetRoot, demo.entry)))
 			fail(`manifest demo ${demo.name}: built entry missing: ${manifest.assetDir}/${demo.entry}`)
 	}
-	if (!existsSync(join(assetRoot, manifest.boot))) fail(`manifest boot entry missing: ${manifest.assetDir}/${manifest.boot}`)
+	if (!existsSync(join(assetRoot, manifest.boot)))
+		fail(`manifest boot entry missing: ${manifest.assetDir}/${manifest.boot}`)
 	for (const wasm of ['ts_csg_bg.wasm', 'ts_extrude_bg.wasm', 'clipper2z.wasm'])
-		if (!existsSync(join(assetRoot, wasm))) fail(`demo WASM missing beside chunks: ${manifest.assetDir}/${wasm}`)
+		if (!existsSync(join(assetRoot, wasm)))
+			fail(`demo WASM missing beside chunks: ${manifest.assetDir}/${wasm}`)
 }
 
 // --- Site config invariants + nav/sidebar link targets ---------------------
@@ -358,15 +400,23 @@ if (!existsSync(configPath)) {
 	// (expanded per locale) must check out.
 	if (!configText.includes("zh ? '/zh-Hans/docs' : '/docs'"))
 		fail('.vitepress/config.mts sidebar must define the locale prefixes (p) for both locales')
-	const sectionLabels = [...configText.matchAll(/text:\s*zh \? '[^']*' : '([^']*)'/g)].map((m) => m[1])
+	const sectionLabels = [...configText.matchAll(/text:\s*zh \? '[^']*' : '([^']*)'/g)].map(
+		(m) => m[1]
+	)
 	if (!sectionLabels.length) fail('.vitepress/config.mts sidebar declares no localized sections')
 	else {
 		if (sectionLabels[0] !== 'Start here')
-			fail(`.vitepress/config.mts Guide must start with the Start here section, got "${sectionLabels[0]}"`)
+			fail(
+				`.vitepress/config.mts Guide must start with the Start here section, got "${sectionLabels[0]}"`
+			)
 		if (sectionLabels[sectionLabels.length - 1] !== 'Internals')
-			fail(`.vitepress/config.mts Guide must end with the Internals section, got "${sectionLabels[sectionLabels.length - 1]}"`)
+			fail(
+				`.vitepress/config.mts Guide must end with the Internals section, got "${sectionLabels[sectionLabels.length - 1]}"`
+			)
 	}
-	const sidebarSlugs = [...configText.matchAll(/item\('[^']*',\s*'[^']*',\s*'(\w[\w-]*)'\)/g)].map((m) => m[1])
+	const sidebarSlugs = [...configText.matchAll(/item\('[^']*',\s*'[^']*',\s*'(\w[\w-]*)'\)/g)].map(
+		(m) => m[1]
+	)
 	if (!sidebarSlugs.length) fail('.vitepress/config.mts sidebar declares no items')
 	else if (sidebarSlugs[0] !== 'quickstart')
 		fail(`.vitepress/config.mts Guide sidebar must start with quickstart, got "${sidebarSlugs[0]}"`)

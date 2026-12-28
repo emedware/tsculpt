@@ -13,7 +13,7 @@ for (const asset of [
 	'ts-math-wasm/ts_math_bg.wasm',
 	'ts-csg-wasm/ts_csg_bg.wasm',
 ]) {
-	const bytes = readFileSync(new URL('../public/' + asset, import.meta.url))
-	if (!WebAssembly.validate(bytes)) throw new Error('Invalid WASM asset: ' + asset)
+	const bytes = readFileSync(new URL(`../public/${asset}`, import.meta.url))
+	if (!WebAssembly.validate(bytes)) throw new Error(`Invalid WASM asset: ${asset}`)
 }
 run('build:lib')

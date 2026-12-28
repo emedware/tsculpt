@@ -1,5 +1,14 @@
 {
 	"$schema": "https://biomejs.dev/schemas/1.9.4/schema.json",
+	"files": {
+		"ignore": [
+			"node_modules/**/*",
+			".vitepress/cache/**/*",
+			".vitepress/dist/**/*",
+			"public/demos/**/*",
+			".cache-check/**/*"
+		]
+	},
 	"javascript": {
 		"formatter": {
 			"lineWidth": 64,

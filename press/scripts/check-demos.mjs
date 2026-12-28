@@ -6,7 +6,13 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as esbuild from 'esbuild'
-import { aliasPlugin, metadataOf, numericDeclarationProblem, transpile, withMetadata } from './demo-shared.mjs'
+import {
+	aliasPlugin,
+	metadataOf,
+	numericDeclarationProblem,
+	transpile,
+	withMetadata,
+} from './demo-shared.mjs'
 
 const pressDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const rootDir = resolve(pressDir, '..')
@@ -53,8 +59,10 @@ async function checkDemo(name, demoPath) {
 	for (const [param, meta] of Object.entries(params)) {
 		if ((meta.type === 'Decimal' || meta.type === 'Integer') && Array.isArray(meta.args)) {
 			const [min, max] = meta.args
-			if (typeof min === 'number') cases.push({ label: `${param}=min`, params: { ...defaults, [param]: min } })
-			if (typeof max === 'number') cases.push({ label: `${param}=max`, params: { ...defaults, [param]: max } })
+			if (typeof min === 'number')
+				cases.push({ label: `${param}=min`, params: { ...defaults, [param]: min } })
+			if (typeof max === 'number')
+				cases.push({ label: `${param}=max`, params: { ...defaults, [param]: max } })
 		}
 	}
 	writeFileSync(join(workDir, 'cases.json'), JSON.stringify(cases))
@@ -104,13 +112,16 @@ for (const c of cases) {
 	})
 	try {
 		const out = execFileSync(process.execPath, [bundle], { encoding: 'utf8', timeout: 180_000 })
-		for (const line of out.trim().split('\n')) if (line.startsWith('CASE-OK')) console.log(`  ${name}: ${line}`)
+		for (const line of out.trim().split('\n'))
+			if (line.startsWith('CASE-OK')) console.log(`  ${name}: ${line}`)
 	} catch (error) {
 		const stdout = error.stdout?.toString() ?? ''
 		const stderr = error.stderr?.toString() ?? ''
-		const bad = [...stdout.split('\n'), ...stderr.split('\n')].filter((l) => l.includes('CASE-FAIL'))
+		const bad = [...stdout.split('\n'), ...stderr.split('\n')].filter((l) =>
+			l.includes('CASE-FAIL')
+		)
 		const tail = [...stdout.split('\n'), ...stderr.split('\n')].filter((l) => l.trim()).slice(-3)
-		throw new Error(bad.length ? bad.join('; ') : (tail.join(' | ') || String(error)))
+		throw new Error(bad.length ? bad.join('; ') : tail.join(' | ') || String(error))
 	}
 	if (!existsSync(join(workDir, 'cases.json'))) throw new Error('runner did not run')
 }
