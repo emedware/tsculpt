@@ -25,6 +25,7 @@
 		"noFallthroughCasesInSwitch": true,
 		"paths": {
 			"tsculpt": ["./src/index.ts"],
+			"tsculpt/manufacturing": ["./src/manufacturing.ts"],
 			"@client/*": ["./src/client/*"],
 			"@tsculpt": ["./src/core"],
 			"@tsculpt/*": ["./src/core/*"],

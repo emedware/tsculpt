@@ -145,6 +145,15 @@
     ],
     "demos": []
   },
+  "manufacturing-profiles": {
+    "title": "manufacturing-profiles",
+    "pages": [
+      "docs/manufacturing-profiles.md"
+    ],
+    "demos": [
+      "manufacturing-calibration"
+    ]
+  },
   "mesh-decimation": {
     "title": "mesh-decimation",
     "pages": [

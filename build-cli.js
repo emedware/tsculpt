@@ -20,7 +20,11 @@ try {
 	// classes and backend registry while retaining their own exports.
 	buildSync({
 		absWorkingDir: __dirname,
-		entryPoints: { index: 'src/index.ts', 'core/index.bundle': 'src/core/index.ts' },
+		entryPoints: {
+			index: 'src/index.ts',
+			'core/index.bundle': 'src/core/index.ts',
+			'manufacturing.bundle': 'src/manufacturing.ts',
+		},
 		outdir: distDir,
 		bundle: true,
 		splitting: true,

@@ -71,6 +71,8 @@ export default defineConfig({
 			'@meta': fileURLToPath(new URL('./src/meta.ts', import.meta.url)),
 			// Force all "tsculpt" imports (bare package name used by .sculpt.ts files)
 			// to resolve to the same source copy of di.ts, preventing dual DI instances.
+			// The manufacturing subpath is listed first so it wins over the prefix.
+			'tsculpt/manufacturing': fileURLToPath(new URL('./src/manufacturing.ts', import.meta.url)),
 			tsculpt: fileURLToPath(new URL('./src/core', import.meta.url)),
 		},
 		dedupe: ['three'],

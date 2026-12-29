@@ -3,6 +3,7 @@ export * from './computed'
 export * from './parameter-workspace'
 export * from './parameter-files'
 export * from './configuration-presets'
+export * from './manufacturing'
 export { Contour, LocalFrame, Mesh } from './facades'
 export type { ContourType, LocalFrameType, MeshType } from './facades'
 export {

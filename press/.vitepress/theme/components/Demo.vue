@@ -13,10 +13,10 @@ const props = defineProps<{ name: string }>()
 const demo = manifest.demos.find((d) => d.name === props.name)
 if (!demo) throw new Error(`Demo "${props.name}" is not in demos.gen.json — run build-demos`)
 
-type ParamMeta = { default: number; type?: string; args?: unknown[]; group?: string }
+type ParamMeta = { default: number | boolean; type?: string; args?: unknown[]; group?: string }
 const paramMeta =
 	(demo.parameters as unknown as Record<string, Record<string, ParamMeta>>).default ?? {}
-const params = reactive<Record<string, number>>(
+const params = reactive<Record<string, number | boolean>>(
 	Object.fromEntries(Object.entries(paramMeta).map(([k, v]) => [k, v.default]))
 )
 // Editable field text is kept apart from submitted values: clearing a
@@ -26,12 +26,17 @@ const drafts = reactive<Record<string, string>>(
 )
 const controls = computed(() =>
 	Object.entries(paramMeta).map(([name, meta]) => {
+		const boolean = meta.type === 'boolean'
 		const kind: NumericKind | undefined =
 			meta.type === 'Integer' ? 'Integer' : meta.type === 'Decimal' ? 'Decimal' : undefined
 		const bound = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
 		return {
 			name,
+			// Library-bucket labels dispatch under their full `lib:<pkg>:` key;
+			// show only the bare label (the key itself is unchanged).
+			label: name.replace(/^lib:[^:]+:/, ''),
 			group: meta.group ?? '',
+			boolean,
 			kind,
 			step: kind ? numericStep(kind) : undefined,
 			min: kind ? bound(meta.args?.[0]) : undefined,
@@ -75,6 +80,10 @@ function onFieldInput(name: string, event: Event) {
 /** Committing an invalid edit restores the last valid value in the field. */
 function onFieldCommit(name: string) {
 	drafts[name] = String(params[name])
+}
+
+function onBooleanInput(name: string, event: Event) {
+	params[name] = (event.target as HTMLInputElement).checked
 }
 
 // --- Viewport activation -------------------------------------------------
@@ -346,24 +355,32 @@ onBeforeUnmount(() => {
 		<div class="tsculpt-demo-controls">
 			<label v-for="control in controls" :key="control.name" class="tsculpt-demo-control">
 				<span v-if="control.group" class="tsculpt-demo-group">{{ control.group }}</span>
-				<span>{{ control.name }}</span>
+				<span>{{ control.label }}</span>
 				<input
-					:value="params[control.name]"
-					type="range"
-					:min="control.min"
-					:max="control.max"
-					:step="control.step"
-					@input="onSliderInput(control.name, $event)"
+					v-if="control.boolean"
+					:checked="Boolean(params[control.name])"
+					type="checkbox"
+					@change="onBooleanInput(control.name, $event)"
 				/>
-				<input
-					:value="drafts[control.name]"
-					type="number"
-					:min="control.min"
-					:max="control.max"
-					:step="control.step"
-					@input="onFieldInput(control.name, $event)"
-					@change="onFieldCommit(control.name)"
-				/>
+				<template v-else>
+					<input
+						:value="params[control.name]"
+						type="range"
+						:min="control.min"
+						:max="control.max"
+						:step="control.step"
+						@input="onSliderInput(control.name, $event)"
+					/>
+					<input
+						:value="drafts[control.name]"
+						type="number"
+						:min="control.min"
+						:max="control.max"
+						:step="control.step"
+						@input="onFieldInput(control.name, $event)"
+						@change="onFieldCommit(control.name)"
+					/>
+				</template>
 			</label>
 		</div>
 		<div

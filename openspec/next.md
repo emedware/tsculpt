@@ -1,4 +1,3 @@
-add-manufacturing-profiles
 add-mating-fits
 add-surface-sewing
 add-persistent-selection

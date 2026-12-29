@@ -62,6 +62,9 @@ export function aliasPlugin(rootDir) {
 	return {
 		name: 'tsculpt-alias',
 		setup(build) {
+			build.onResolve({ filter: /^tsculpt\/manufacturing$/ }, () => ({
+				path: resolveFile(join(rootDir, 'src/manufacturing.ts')),
+			}))
 			build.onResolve({ filter: /^tsculpt(\/core)?$/ }, () => ({
 				path: resolveFile(join(core, 'index.ts')),
 			}))

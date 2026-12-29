@@ -125,6 +125,7 @@ function sidebar(zh: boolean) {
 				item('Tessellation controls', '细分控制', 'control-parameters'),
 				item('Parameter controls', '参数控件', 'parameter-controls'),
 				item('Parameter files', '参数文件', 'parameter-files'),
+				item('Manufacturing profiles', '制造配置', 'manufacturing-profiles'),
 				item('Configuration', '配置', 'configuration-loading'),
 				item('Preview', '预览', 'mesh-preview'),
 				item('Export formats & orientation', '导出格式与朝向', 'mesh-export'),

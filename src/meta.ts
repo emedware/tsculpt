@@ -80,11 +80,11 @@ export function moduleReachability(module: Module): Record<string, ExportReachab
  * namespaced `lib:<pkg>:<label>`) or an array of them, under any export name
  * (typically `libraryParameters`). Returns the merged namespaced library config.
  */
-export function libraryDescriptorsFromModule(
-	module: Module
-): { descriptors: { package: string; config: ParametersConfig }[]; config: ParametersConfig } {
+export function libraryDescriptorsFromModule(module: Module): {
+	descriptors: { package: string; config: ParametersConfig }[]
+	config: ParametersConfig
+} {
 	const descriptors: { package: string; config: ParametersConfig }[] = []
-	const seen = new Set<string>()
 	const consider = (value: unknown) => {
 		if (!value || typeof value !== 'object') return
 		if (Array.isArray(value)) {
@@ -92,15 +92,25 @@ export function libraryDescriptorsFromModule(
 			return
 		}
 		const candidate = value as { package?: unknown; config?: unknown }
-		if (typeof candidate.package !== 'string' || !candidate.config || typeof candidate.config !== 'object')
+		if (
+			typeof candidate.package !== 'string' ||
+			!candidate.config ||
+			typeof candidate.config !== 'object'
+		)
 			return
 		const prefix = `lib:${candidate.package}:`
 		const entries = Object.entries(candidate.config as ParametersConfig).filter(([k]) =>
 			k.startsWith(prefix)
 		)
 		if (entries.length === 0) return
-		if (seen.has(candidate.package)) return
-		seen.add(candidate.package)
+		const existing = descriptors.find((d) => d.package === candidate.package)
+		if (existing) {
+			// Multiple granular descriptors for one package (e.g. separate
+			// printer/material/fit descriptors from tsculpt/manufacturing)
+			// merge their configs; later keys win.
+			Object.assign(existing.config, Object.fromEntries(entries))
+			return
+		}
 		descriptors.push({
 			package: candidate.package,
 			config: Object.fromEntries(entries),

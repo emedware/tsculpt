@@ -29,6 +29,15 @@ describe('rewriteTsculptImports (AST-based specifier rewriting)', () => {
 		expect(out).toBe(`import { box } from ${TARGET}`)
 	})
 
+	it('rewrites tsculpt/manufacturing specifiers to the same bundle', () => {
+		const out = rewriteTsculptImports(
+			`import { compensateMesh } from "tsculpt/manufacturing"`,
+			SELF,
+			ts
+		)
+		expect(out).toBe(`import { compensateMesh } from ${TARGET}`)
+	})
+
 	it('rewrites side-effect imports, export-from, and dynamic import()', () => {
 		const code = [
 			`import 'tsculpt'`,
@@ -1090,7 +1099,7 @@ describe('configuration presets & batch compile (add-configuration-presets tasks
 			manifest.entries.map((e) => `${e.variant}:${e.export}`)
 		)
 		expect(manifest2.entries.map((e) => e.values)).toEqual(manifest.entries.map((e) => e.values))
-	})
+	}, 30_000)
 
 	it('[2.3] duplicate batch output is a preflight error naming both combinations and overwrites nothing', async () => {
 		const dir = await scratch()

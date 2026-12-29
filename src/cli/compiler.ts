@@ -752,7 +752,9 @@ export function rewriteTsculptImports(code: string, selfPath: string, ts: TsModu
 		if (
 			specifierNode &&
 			ts.isStringLiteral(specifierNode) &&
-			(specifierNode.text === 'tsculpt' || specifierNode.text === 'tsculpt/core')
+			(specifierNode.text === 'tsculpt' ||
+				specifierNode.text === 'tsculpt/core' ||
+				specifierNode.text === 'tsculpt/manufacturing')
 		) {
 			edits.push({ start: specifierNode.getStart(sourceFile), end: specifierNode.getEnd() })
 		}
