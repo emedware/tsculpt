@@ -1,6 +1,6 @@
 ---
 name: tsculpt-profiles
-description: "Build tsculpt shapes from 2D contours: linear/rotational extrusion, twists, tapers, sweeps, contour loft(), solid loftSolid(), planarFace() with holes, Bézier/Catmull-Rom/B-spline curves, contour smooth/simplify/fillet/chamfer, mirror, and textContour()."
+description: "Build tsculpt shapes from 2D contours: linear/rotational extrusion, twists, tapers, sweeps, guidedSweep(), contour loft(), solid loftSolid(), planarFace() with holes, Bézier/Catmull-Rom/B-spline curves, contour smooth/simplify/fillet/chamfer, mirror, and textContour()."
 ---
 
 # Extrude and revolve tsculpt profiles
@@ -23,7 +23,7 @@ Distinguish three similarly named tools:
 - `loftSolid(sections, options?)` directly returns a closed, capped mesh through ordered placed sections `{contour, origin, xAxis, yAxis, holes?, holeIds?}` (each section is `origin + u·xAxis + v·yAxis`; ≥2 sections, consistent winding, non-coincident consecutive sections). Equal vertex counts pair by index; unequal counts match automatically (`correspondence: 'auto'`, the default for unequal counts) unless `correspondence: 'index'` forces strict index pairing and rejects unequal counts. Pin seam placement with `anchors: [{a, b, pair?}]` (vertex index in each section of a pair). Through-holes match across sections by stable hole `id` (same set of ids per section), not list order. `caps: false` leaves an open strip.
 - `planarFace({outer, holes?, normal?})` returns one oriented *open* patch from coplanar 3D loops (disjoint interior holes; every point in one plane — non-planar/touching/nested loops throw). Without `normal`, outer winding orients it. Use it to plate or stitch against neighbouring walls along shared boundary segments, not as a solid.
 
-For a curved path, `sweep(t => v3(...))` produces a path frame function. For changing sections, feed `loft(...)` contours to `extrude({ path, contour, caps: true })` inside an async export, or use `loftSolid` above for a ready solid. Use resolved PolygonBase inputs for loft, align vertex order and counts, and check the seam and cap normals. Inspect the installed declarations before mixing computed contours with base types.
+For a curved path, `sweep(t => v3(...))` produces a path frame function. For a ready solid with parallel-transport orientation, interpolated profile/twist stations and optional guide rails, use `guidedSweep({path, profile, profileStations?, twist?, guide?, anchor?, closed?, segments?})` (or `guidedSweepBase`); a guide crossing the path at a station throws naming the singular station and accepts `replacementDirection`, and closed loops take whole-turn twist only and share their seam ring. For changing sections without guide/transport control, feed `loft(...)` contours to `extrude({ path, contour, caps: true })` inside an async export, or use `loftSolid` above for a ready solid. Use resolved PolygonBase inputs for loft, align vertex order and counts, and check the seam and cap normals. Inspect the installed declarations before mixing computed contours with base types.
 
 Contours and paths are sampled to vertices when constructed, and extrusions consume those vertices. Choose sampling density (`grain` or `segments`) before booleans or lofts; to refine a curved profile, lower `grain` (or pass `segments`) and recompile rather than expecting a later operation to resample it.
 

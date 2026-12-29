@@ -32,6 +32,13 @@ import {
 	torus as torusBase,
 	tube as tubeBase,
 } from './geometries'
+import {
+	type GuidedSweepAnchor,
+	type GuidedSweepOptions,
+	type GuidedSweepProfileStation,
+	type GuidedSweepTwistStation,
+	guidedSweepBase,
+} from './guided-sweep'
 import { type PlanarFaceOptions, planarFaceBase } from './planar-face'
 import {
 	annulus as annulusBase,
@@ -449,6 +456,192 @@ export function loftSolid(
 					resolvedOptions = opts
 				}
 				return loftSolidBase(resolvedSections, resolvedOptions ?? {})
+			},
+			{ previewEligible: true }
+		)
+	) as Computed<MeshBase>
+}
+
+/** A profile keyframe whose fields may be computed. */
+export interface ComputableGuidedSweepProfileStation {
+	at?: Computable<number>
+	scale?: Computable<GuidedSweepProfileStation['scale']>
+	contour?: Computable<ContourBase>
+}
+
+/** A twist keyframe whose fields may be computed. */
+export interface ComputableGuidedSweepTwistStation {
+	at?: Computable<number>
+	angle: Computable<number>
+}
+
+/** `guidedSweep` options whose fields or nested entries may be computed. */
+export interface ComputableGuidedSweepOptions {
+	path: Computable<readonly Vec3Input[]> | readonly Computable<Vec3Input>[]
+	profile: Computable<ContourBase>
+	closed?: Computable<boolean>
+	guideClosed?: Computable<boolean>
+	segments?: Computable<number>
+	guide?: Computable<readonly Vec3Input[]> | readonly Computable<Vec3Input>[]
+	replacementDirection?: Computable<Vec3Input>
+	anchor?: Computable<GuidedSweepAnchor>
+	profileStations?:
+		| Computable<readonly GuidedSweepProfileStation[]>
+		| readonly (ComputableGuidedSweepProfileStation | Computable<GuidedSweepProfileStation>)[]
+	twist?:
+		| Computable<number | readonly GuidedSweepTwistStation[]>
+		| readonly (ComputableGuidedSweepTwistStation | Computable<GuidedSweepTwistStation>)[]
+	caps?: Computable<boolean>
+	xHint?: Computable<Vec3Input>
+}
+
+/**
+ * Computed `guidedSweep(options)`: the whole options object, path/guide
+ * stations, profile, profile/twist keyframes, guide fields and controls may
+ * be computed and resolve with the same semantics as `guidedSweepBase`.
+ */
+export function guidedSweep(
+	options: ComputableGuidedSweepOptions | Computable<GuidedSweepOptions>
+): Computed<MeshBase> {
+	const deps: unknown[] = []
+	const push = (value: unknown) => {
+		deps.push(value)
+	}
+	if (isComputableValue(options)) {
+		push(options)
+		return computedRegistry.wrap(
+			createDerivedComputation(
+				deps,
+				([resolved]) => guidedSweepBase(resolved as GuidedSweepOptions),
+				{ previewEligible: true }
+			)
+		) as Computed<MeshBase>
+	}
+	if (!options || typeof options !== 'object' || Array.isArray(options))
+		throw new Error('guidedSweep: options must be an object')
+	const opts = options as ComputableGuidedSweepOptions
+	const pathIsArray = !isComputableValue(opts.path) && Array.isArray(opts.path)
+	if (pathIsArray) for (const point of opts.path as readonly unknown[]) push(point)
+	else push(opts.path)
+	const guideIsArray =
+		opts.guide !== undefined && !isComputableValue(opts.guide) && Array.isArray(opts.guide)
+	if (opts.guide !== undefined) {
+		if (guideIsArray) for (const point of opts.guide as readonly unknown[]) push(point)
+		else push(opts.guide)
+	}
+	push(opts.profile)
+	push(opts.closed)
+	push(opts.guideClosed)
+	push(opts.segments)
+	push(opts.replacementDirection)
+	push(opts.anchor)
+	push(opts.caps)
+	push(opts.xHint)
+	const rawStations = opts.profileStations
+	const stationsIsComputed = rawStations !== undefined && isComputableValue(rawStations)
+	const stationsIsArray =
+		rawStations !== undefined && !stationsIsComputed && Array.isArray(rawStations)
+	if (stationsIsComputed) {
+		push(rawStations)
+	} else if (stationsIsArray) {
+		for (const raw of rawStations as readonly unknown[]) {
+			if (isComputableValue(raw)) push(raw)
+			else if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+				const station = raw as ComputableGuidedSweepProfileStation
+				push(station.at)
+				push(station.scale)
+				push(station.contour)
+			} else push(raw)
+		}
+	} else if (rawStations !== undefined) push(rawStations)
+	const rawTwist = opts.twist
+	const twistIsComputed = rawTwist !== undefined && isComputableValue(rawTwist)
+	const twistIsArray = rawTwist !== undefined && !twistIsComputed && Array.isArray(rawTwist)
+	if (twistIsComputed) {
+		push(rawTwist)
+	} else if (twistIsArray) {
+		for (const raw of rawTwist as readonly unknown[]) {
+			if (isComputableValue(raw)) push(raw)
+			else if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+				const station = raw as ComputableGuidedSweepTwistStation
+				push(station.at)
+				push(station.angle)
+			} else push(raw)
+		}
+	} else if (rawTwist !== undefined) push(rawTwist)
+
+	return computedRegistry.wrap(
+		createDerivedComputation(
+			deps,
+			(resolved) => {
+				let cur = 0
+				const take = () => resolved[cur++]
+				const path = pathIsArray
+					? (opts.path as readonly unknown[]).map(() => take() as Vec3Input)
+					: (take() as readonly Vec3Input[])
+				let guide: readonly Vec3Input[] | undefined
+				if (opts.guide !== undefined) {
+					guide = guideIsArray
+						? (opts.guide as readonly unknown[]).map(() => take() as Vec3Input)
+						: (take() as readonly Vec3Input[])
+				}
+				const profile = take() as ContourBase
+				const closed = take() as boolean | undefined
+				const guideClosed = take() as boolean | undefined
+				const segments = take() as number | undefined
+				const replacementDirection = take() as Vec3Input | undefined
+				const anchor = take() as GuidedSweepAnchor | undefined
+				const caps = take() as boolean | undefined
+				const xHint = take() as Vec3Input | undefined
+				let profileStations: GuidedSweepProfileStation[] | undefined
+				if (stationsIsComputed) {
+					profileStations = take() as GuidedSweepProfileStation[]
+				} else if (stationsIsArray) {
+					profileStations = (rawStations as readonly unknown[]).map((raw) => {
+						if (isComputableValue(raw)) return take() as GuidedSweepProfileStation
+						if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+							return {
+								...(raw as object),
+								at: take() as number | undefined,
+								scale: take() as GuidedSweepProfileStation['scale'],
+								contour: take() as ContourBase | undefined,
+							} as GuidedSweepProfileStation
+						}
+						return take() as GuidedSweepProfileStation
+					})
+				} else if (rawStations !== undefined) {
+					profileStations = take() as GuidedSweepProfileStation[]
+				}
+				let twist: GuidedSweepOptions['twist']
+				if (twistIsComputed) {
+					twist = take() as GuidedSweepOptions['twist']
+				} else if (twistIsArray) {
+					twist = (rawTwist as readonly unknown[]).map((raw) => {
+						if (isComputableValue(raw)) return take() as GuidedSweepTwistStation
+						if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+							return {
+								...(raw as object),
+								at: take() as number | undefined,
+								angle: take() as number,
+							} as GuidedSweepTwistStation
+						}
+						return take() as GuidedSweepTwistStation
+					})
+				} else if (rawTwist !== undefined) {
+					twist = take() as GuidedSweepOptions['twist']
+				}
+				const built: GuidedSweepOptions = { path, profile }
+				if (closed !== undefined) built.closed = closed
+				if (guideClosed !== undefined) built.guideClosed = guideClosed
+				if (segments !== undefined) built.segments = segments
+				if (guide !== undefined) built.guide = guide
+				if (replacementDirection !== undefined) built.replacementDirection = replacementDirection
+				if (anchor !== undefined) built.anchor = anchor
+				if (profileStations !== undefined) built.profileStations = profileStations
+				if (twist !== undefined) built.twist = twist
+				if (caps !== undefined) built.caps = caps
+				if (xHint !== undefined) built.xHint = xHint
+				return guidedSweepBase(built)
 			},
 			{ previewEligible: true }
 		)

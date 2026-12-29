@@ -29,6 +29,7 @@ export {
 	capsule3D,
 	hemisphere,
 	loftSolid,
+	guidedSweep,
 	planarFace,
 	sewSurfaces,
 	rect,
@@ -50,7 +51,6 @@ export {
 	frame,
 	type ComputableFrameOptions,
 } from './public'
-export type { TextContourOptions } from './text'
 export { textContourBase } from './text'
 export type { CurveOptions, CurvePoint } from './curves'
 export {
@@ -108,6 +108,16 @@ export {
 	type LoftSection,
 	type LoftSolidOptions,
 } from './solid-loft'
+export {
+	guidedSweepBase,
+	type GuidedSweepAnchor,
+	type GuidedSweepOptions,
+	type GuidedSweepProfileStation,
+	type GuidedSweepTwistStation,
+	type GuidedSweepVec2Input,
+} from './guided-sweep'
+export type { ComputableGuidedSweepOptions } from './public'
+export type { TextContourOptions } from './text'
 export {
 	planarFaceBase,
 	type PlanarFaceOptions,

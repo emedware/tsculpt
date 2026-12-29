@@ -19,7 +19,6 @@ The [feature demo specification](specs/feature-demos/spec.md) records shipped fe
 
 | Demo artifact | OpenSpec change | What to demonstrate and verify |
 |---|---|---|
-| `features/sweep.sculpt.ts` | `add-guided-sweep` | Sweep a changing profile through an inflection with guide and twist controls. Verify closed-loop alignment. |
 | `features/patches.sculpt.ts` | `add-surface-patches` | Compare a ruled strip and a smooth four-boundary patch. Check seams and tangent continuity. |
 | `features/draft.sculpt.ts` | `add-wall-draft` | Tilt selected enclosure walls while holding the neutral section fixed. |
 | `features/variable-fillet.sculpt.ts` | `add-variable-fillets` | Vary radius along a rib and inspect a junction and the midpoint section. |

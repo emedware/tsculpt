@@ -131,6 +131,15 @@
     ],
     "demos": []
   },
+  "guided-sweep": {
+    "title": "guided-sweep",
+    "pages": [
+      "docs/guided-sweep.md"
+    ],
+    "demos": [
+      "sweep"
+    ]
+  },
   "hole-features": {
     "title": "hole-features",
     "pages": [

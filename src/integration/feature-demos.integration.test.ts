@@ -198,6 +198,8 @@ const variants = [
 		{ 'Rim segments': 32, 'Flange thickness': 2 },
 	],
 	['selection', 'trimmed', { 'Trim depth': 1 }, { 'Trim depth': 6 }],
+	['sweep', 'default', { Taper: 0.5, 'Twist (degrees)': -45 }, { Taper: 1, 'Twist (degrees)': 45 }],
+	['sweep', 'loop', { Radius: 7 }, { Radius: 10 }],
 ] as const
 
 it.concurrent.each(variants)(
@@ -582,6 +584,38 @@ it.concurrent.each(variants)(
 					expect(b.maxZ).toBeCloseTo(4 - trim, 2)
 				}
 				expect(standardResult.stderr).toContain('selection: lost (lost reference)')
+			}
+		}
+		if (file === 'sweep') {
+			if (name === 'default') {
+				for (const mesh of [standard, low, high]) {
+					const stats = mesh.analyze()
+					expect(stats.boundaryEdges).toBe(0)
+					expect(stats.nonManifoldEdges).toBe(0)
+					expect(stats.printability).toBe('printable')
+					expect(mesh.vectors).toHaveLength(68)
+					expect(mesh.faces).toHaveLength(132)
+				}
+				expect(standardResult.stderr).toContain('sweep: open, 68 vertices, 132 faces')
+			}
+			if (name === 'loop') {
+				for (const [mesh, radius] of [
+					[standard, 8],
+					[low, 7],
+					[high, 10],
+				] as const) {
+					const stats = mesh.analyze()
+					expect(stats.boundaryEdges).toBe(0)
+					expect(stats.nonManifoldEdges).toBe(0)
+					expect(stats.isWatertight).toBe(true)
+					expect(stats.printability).toBe('printable')
+					// 24 stations x 4 profile vertices: the seam ring is shared.
+					expect(mesh.vectors).toHaveLength(96)
+					expect(mesh.faces).toHaveLength(192)
+					const b = bounds(mesh)
+					expect(Math.max(b.maxX, b.maxY)).toBeGreaterThan(radius)
+				}
+				expect(standardResult.stderr).toContain('sweep: closed loop, 96 vertices, shared seam')
 			}
 		}
 	},

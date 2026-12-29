@@ -749,6 +749,7 @@ const CURVED_BUILTINS = new Set([
 	'rotateExtrude',
 	'loft',
 	'loftSolid',
+	'guidedSweep',
 	'textContour',
 ])
 const CURVED_METHODS = new Set(['fillet', 'chamfer', 'twist', 'rotate'])

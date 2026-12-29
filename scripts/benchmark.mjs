@@ -68,10 +68,16 @@ const FIXTURE_IDS = [
 	'planar-face-public',
 	'solid-loft-duct-direct',
 	'solid-loft-duct-public',
+	'solid-fillet-rim-direct',
+	'solid-fillet-rim-public',
 	'hole-plate-direct',
 	'hole-plate-public',
 	'persistent-selection-direct',
 	'persistent-selection-public',
+	'surface-sewing-direct',
+	'surface-sewing-public',
+	'guided-sweep-direct',
+	'guided-sweep-public',
 	'standard-brick',
 ]
 // Per-fixture backend labels: the reference hub (original ID) and the
@@ -87,10 +93,16 @@ const EXPECTED_BACKENDS = {
 	'planar-face-public': 'Mesh',
 	'solid-loft-duct-direct': 'Mesh',
 	'solid-loft-duct-public': 'Mesh',
+	'solid-fillet-rim-direct': 'Mesh',
+	'solid-fillet-rim-public': 'Mesh',
 	'hole-plate-direct': 'Mesh',
 	'hole-plate-public': 'Mesh',
 	'persistent-selection-direct': 'Mesh',
 	'persistent-selection-public': 'Mesh',
+	'surface-sewing-direct': 'Mesh',
+	'surface-sewing-public': 'Mesh',
+	'guided-sweep-direct': 'Mesh',
+	'guided-sweep-public': 'Mesh',
 	'standard-brick': 'ts-csg-wasm',
 }
 const isWindows = process.platform === 'win32'

@@ -19,8 +19,10 @@ import {
 	box as publicBox,
 	cylinder as publicCylinder,
 	frame as publicFrame,
+	guidedSweep as publicGuidedSweep,
 	loftSolid as publicLoftSolid,
 	planarFace as publicPlanarFace,
+	rect as publicRect,
 	sewSurfaces as publicSewSurfaces,
 } from '../core/public'
 import { filletMesh } from '../core/solid-fillet-chamfer'
@@ -1354,6 +1356,155 @@ async function runPersistentSelection(
 	return { stagesMs: stages, totalMs: Object.values(stages).reduce((a, b) => a + b, 0), geometry }
 }
 
+// --- Fixtures: guided sweep (direct vs public) -----------------------------
+// A straight guide-aligned tapered rectangular sweep with a controlled twist
+// parameter sequence. The direct version places the profile rings by hand at
+// equal sampling; the public version goes through the computed guidedSweep
+// facade with parallel transport, guide-anchor alignment and profile/twist
+// interpolation. The final step (taper 1.25, twist 0) has exact analytic
+// dimensions 5 x 2 x 12, volume 108 and surface area 174.
+
+const GUIDED_SWEEP_SEGMENTS = 6
+const GUIDED_SWEEP_LENGTH = 12
+const GUIDED_SWEEP_GUIDE_OFFSET = 4
+const GUIDED_SWEEP_STEPS = [
+	{ taper: 0.75, twist: Math.PI / 3 },
+	{ taper: 1, twist: Math.PI / 6 },
+	{ taper: 1.25, twist: 0 },
+] as const
+const FINAL_GUIDED_SWEEP = GUIDED_SWEEP_STEPS[GUIDED_SWEEP_STEPS.length - 1]
+type GuidedSweepStep = (typeof GUIDED_SWEEP_STEPS)[number]
+
+type GuidedSweepBuilder = (step: GuidedSweepStep) => Promise<AMesh> | AMesh
+
+function directGuidedSweep(step: GuidedSweepStep): AMesh {
+	const vectors: Vector3[] = []
+	for (let ring = 0; ring <= GUIDED_SWEEP_SEGMENTS; ring++) {
+		const t = ring / GUIDED_SWEEP_SEGMENTS
+		const sx = 1 + (step.taper - 1) * t
+		const angle = step.twist * t
+		const c = Math.cos(angle)
+		const s = Math.sin(angle)
+		const local: [number, number][] = [
+			[-2 * sx, -1],
+			[2 * sx, -1],
+			[2 * sx, 1],
+			[-2 * sx, 1],
+		]
+		for (const [u, v] of local)
+			vectors.push(new Vector3(u * c - v * s, u * s + v * c, t * GUIDED_SWEEP_LENGTH))
+	}
+	const m = 4
+	const index = (ring: number, vertex: number) => ring * m + (vertex % m)
+	const faces: [number, number, number][] = []
+	for (let ring = 0; ring < GUIDED_SWEEP_SEGMENTS; ring++) {
+		for (let i = 0; i < m; i++) {
+			const a = index(ring, i)
+			const b = index(ring, i + 1)
+			const c = index(ring + 1, i + 1)
+			const d = index(ring + 1, i)
+			faces.push([a, b, c], [a, c, d])
+		}
+	}
+	// Bottom cap (-z, reversed profile order) and top cap (+z).
+	faces.push([0, 2, 1], [0, 3, 2])
+	const top = GUIDED_SWEEP_SEGMENTS * m
+	faces.push([top, top + 1, top + 2], [top, top + 2, top + 3])
+	return Mesh.preservingTopology(faces, vectors)
+}
+
+async function publicGuidedSweepStep(step: GuidedSweepStep): Promise<AMesh> {
+	const mesh = await publicGuidedSweep({
+		path: [v3(0, 0, 0), v3(0, 0, GUIDED_SWEEP_LENGTH)],
+		profile: publicRect({ size: v2(4, 2) }),
+		segments: GUIDED_SWEEP_SEGMENTS,
+		guide: [
+			v3(GUIDED_SWEEP_GUIDE_OFFSET, 0, 0),
+			v3(GUIDED_SWEEP_GUIDE_OFFSET, 0, GUIDED_SWEEP_LENGTH),
+		],
+		anchor: [2, 0],
+		profileStations: [
+			{ at: 0, scale: [1, 1] },
+			{ at: 1, scale: [step.taper, 1] },
+		],
+		twist: step.twist,
+	}).compute()
+	return mesh as AMesh
+}
+
+const guidedSweepBuilderFor = (label: string): GuidedSweepBuilder =>
+	label.includes('public') ? publicGuidedSweepStep : directGuidedSweep
+const guidedSweepComparatorCache = new Map<string, AMesh>()
+async function guidedSweepComparator(label: string): Promise<AMesh> {
+	const counterpart = label.includes('public') ? 'guided-sweep-direct' : 'guided-sweep-public'
+	const key = `${counterpart}@${FINAL_GUIDED_SWEEP.taper}:${FINAL_GUIDED_SWEEP.twist}`
+	let mesh = guidedSweepComparatorCache.get(key)
+	if (!mesh) {
+		mesh = await guidedSweepBuilderFor(counterpart)(FINAL_GUIDED_SWEEP)
+		guidedSweepComparatorCache.set(key, mesh)
+	}
+	return mesh
+}
+
+async function runGuidedSweep(build: GuidedSweepBuilder, label: string): Promise<Sample> {
+	const stages: StageMap = {}
+	const booleanBefore = booleanCallsNow()
+	const mesh = await timed(stages, 'computeMs', async () => {
+		let last: AMesh | undefined
+		for (const step of GUIDED_SWEEP_STEPS) last = await build(step)
+		return last as AMesh
+	})
+	const measuredBooleanCalls = booleanCallsNow() - booleanBefore
+	await timed(stages, 'packMs', () => packStage(mesh))
+	const geometry = await timed(stages, 'analyzeMs', () => metrics(mesh))
+	geometry.booleanCalls = measuredBooleanCalls
+
+	// Correctness gate before timing: exact final dimensions, volume, area,
+	// winding, boundary incidence and counts.
+	const stats = analyzeGeometry(mesh)
+	const expectedVolume = 108
+	// Two y-side trapezoids (108), caps (18), and two slanted x-side
+	// rectangles: each 2 tall by sqrt(12^2 + 0.5^2) long.
+	const expectedArea = 126 + 4 * Math.sqrt(GUIDED_SWEEP_LENGTH ** 2 + 0.5 ** 2)
+	const expectedVertices = (GUIDED_SWEEP_SEGMENTS + 1) * 4
+	const expectedTriangles = GUIDED_SWEEP_SEGMENTS * 8 + 4
+	expect(geometry.backend, `${label} backend`).toBe('Mesh')
+	expect(measuredBooleanCalls, `${label} measured Boolean calls`).toBe(0)
+	expect(stats.printability, `${label} printability`).toBe('printable')
+	expect(stats.isWatertight, `${label} watertight`).toBe(true)
+	expect(stats.isManifold, `${label} manifold`).toBe(true)
+	expect(stats.isConsistentOrientation, `${label} consistent orientation`).toBe(true)
+	expect(stats.boundaryEdges, `${label} boundary edges`).toBe(0)
+	expect(stats.nonManifoldEdges, `${label} non-manifold edges`).toBe(0)
+	expect(stats.volume, `${label} volume`).toBeCloseTo(expectedVolume, 5)
+	expect(stats.surfaceArea, `${label} surface area`).toBeCloseTo(expectedArea, 5)
+	expect(stats.vertexCount, `${label} vertices`).toBe(expectedVertices)
+	expect(stats.faceCount, `${label} triangles`).toBe(expectedTriangles)
+	const b = meshBounds(mesh)
+	expect(b.minX, `${label} minX`).toBeCloseTo(-2.5, 6)
+	expect(b.maxX, `${label} maxX`).toBeCloseTo(2.5, 6)
+	expect(b.minY, `${label} minY`).toBeCloseTo(-1, 6)
+	expect(b.maxY, `${label} maxY`).toBeCloseTo(1, 6)
+	expect(b.minZ, `${label} minZ`).toBeCloseTo(0, 6)
+	expect(b.maxZ, `${label} maxZ`).toBeCloseTo(GUIDED_SWEEP_LENGTH, 6)
+
+	// Cross-compare untimed against the paired direct/public build at equal
+	// sampling: volume, area, bounds, counts, winding and boundary gates.
+	const other = await guidedSweepComparator(label)
+	const otherStats = analyzeGeometry(other)
+	expect(otherStats.volume, `${label} cross-compare volume`).toBeCloseTo(stats.volume, 6)
+	expect(otherStats.surfaceArea, `${label} cross-compare area`).toBeCloseTo(stats.surfaceArea, 6)
+	expect(other.faces.length, `${label} cross-compare triangles`).toBe(mesh.faces.length)
+	expect(other.vectors.length, `${label} cross-compare vertices`).toBe(mesh.vectors.length)
+	const ob = meshBounds(other)
+	for (const key of ['minX', 'maxX', 'minY', 'maxY', 'minZ', 'maxZ'] as const)
+		expect(Math.abs(b[key] - ob[key]), `${label} cross-compare bounds ${key}`).toBeLessThan(1e-6)
+	expect(otherStats.boundaryEdges, `${label} cross-compare boundary`).toBe(0)
+	expect(otherStats.nonManifoldEdges, `${label} cross-compare non-manifold`).toBe(0)
+	expect(otherStats.isConsistentOrientation, `${label} cross-compare winding`).toBe(true)
+	return { stagesMs: stages, totalMs: Object.values(stages).reduce((a, b) => a + b, 0), geometry }
+}
+
 const ALL_FIXTURES: {
 	id: string
 	description: string
@@ -1518,6 +1669,22 @@ const ALL_FIXTURES: {
 		parameters: { segments: PERSISTENT_SELECTION_SEGMENTS },
 		expectedBackend: 'Mesh',
 		run: () => runPersistentSelection(publicPersistentSelection, 'persistent-selection-public'),
+	},
+	{
+		id: 'guided-sweep-direct',
+		description:
+			'Direct guided sweep: hand-placed tapered rectangular profile rings along a 12-unit straight path with a guide rail offset 4 toward +X and a twist/taper parameter sequence [{taper:0.75,twist:PI/3},{taper:1,twist:PI/6},{taper:1.25,twist:0}], at equal final sampling (6 segments); the final step is measured and cross-compared untimed against the public computed guidedSweep build. Final dimensions 5 x 2 x 12, volume 108 and area 174.04165, boundary incidence (0), winding, printability, counts and Boolean calls (expected 0) are gated first. Paired with guided-sweep-public.',
+		parameters: { steps: GUIDED_SWEEP_STEPS },
+		expectedBackend: 'Mesh',
+		run: () => runGuidedSweep(directGuidedSweep, 'guided-sweep-direct'),
+	},
+	{
+		id: 'guided-sweep-public',
+		description:
+			'Public guided sweep: the same tapered rectangular profile, straight path, guide rail, anchor and twist/taper parameter sequence through the computed guidedSweep facade (parallel transport, projected guide-anchor alignment, interpolated profile stations and twist) at equal final sampling; the final step is measured and cross-compared untimed against the direct build. Final dimensions 5 x 2 x 12, volume 108 and area 174.04165, boundary incidence (0), winding, printability, counts and Boolean calls (expected 0) are gated first. Paired with guided-sweep-direct.',
+		parameters: { steps: GUIDED_SWEEP_STEPS },
+		expectedBackend: 'Mesh',
+		run: () => runGuidedSweep(publicGuidedSweepStep, 'guided-sweep-public'),
 	},
 	{
 		id: 'standard-brick',

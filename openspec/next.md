@@ -1,4 +1,3 @@
-add-guided-sweep
 add-surface-patches
 add-wall-draft
 add-variable-fillets
