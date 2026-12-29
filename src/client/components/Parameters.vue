@@ -7,17 +7,95 @@
 			placeholder="Search parameters…"
 			aria-label="Search parameters"
 		/>
-		<label class="relevant-only">
-			<input v-model="relevantOnly" type="checkbox" />
-			Relevant only
-		</label>
-		<div class="parameter-file-actions">
+		<Button
+			icon="pi pi-filter"
+			size="small"
+			text
+			aria-label="Relevant only"
+			title="Relevant only"
+			:aria-pressed="relevantOnly"
+			@click="relevantOnly = !relevantOnly"
+		/>
+		<Button
+			icon="pi pi-ellipsis-h"
+			size="small"
+			text
+			aria-label="Parameter actions"
+			title="Parameter actions"
+			:aria-expanded="actionsOpen"
+			@click="actionsOpen = !actionsOpen"
+		/>
+	</div>
+	<div v-show="actionsOpen" class="parameter-actions">
+		<Button
+			v-for="mode in actionModes"
+			:key="mode.value"
+			:icon="mode.icon"
+			size="small"
+			text
+			:aria-label="mode.label"
+			:title="mode.label"
+			:aria-pressed="actionMode === mode.value"
+			@click="actionMode = mode.value"
+		/>
+		<template v-if="actionMode === 'presets'">
 			<select
-				v-model="parameterSaveScope"
+				v-model="selectedPreset"
+				class="parameter-preset-picker"
+				data-testid="preset-select"
+				aria-label="Preset"
+				title="Select a preset to apply it"
+				:disabled="!presetNames.length"
+				@change="applyPreset"
+			>
+				<option value="" disabled>{{ presetNames.length ? 'Choose preset…' : 'No presets' }}</option>
+				<option v-for="name in presetNames" :key="name" :value="name">{{ name }}</option>
+			</select>
+			<Button
+				size="small"
+				text
+				data-testid="preset-load"
+				aria-label="Load presets…"
+				title="Load presets…"
+				@click="presetFileInput?.click()"
+			>
+				<template #icon>
+					<span class="parameter-preset-icon" aria-hidden="true">
+						<i class="pi pi-bookmark" /><i class="pi pi-folder-open" />
+					</span>
+				</template>
+			</Button>
+			<Button
+				size="small"
+				text
+				data-testid="preset-save"
+				aria-label="Save preset…"
+				:title="`Save preset… (${parameterSaveScope} scope)`"
+				@click="savePreset"
+			>
+				<template #icon>
+					<span class="parameter-preset-icon" aria-hidden="true">
+						<i class="pi pi-bookmark" /><i class="pi pi-save" />
+					</span>
+				</template>
+			</Button>
+			<Button
+				icon="pi pi-history"
+				size="small"
+				text
+				data-testid="preset-restore-last-used"
+				aria-label="Restore last-used"
+				title="Restore last-used"
+				:aria-pressed="restoreLastUsed"
+				@click="restoreLastUsed = !restoreLastUsed"
+			/>
+		</template>
+		<template v-else>
+			<select
+				v-model="parameterFileScope"
 				class="parameter-file-scope"
-				data-testid="parameter-save-scope"
-				aria-label="Save parameters scope"
-				title="Save the full document or a single bucket (model / generation / libraries)"
+				:data-testid="`parameter-${actionMode}-scope`"
+				:aria-label="actionMode === 'save' ? 'Save parameters scope' : 'Load parameters scope'"
 			>
 				<option value="full">Full</option>
 				<option value="model">Model</option>
@@ -25,47 +103,55 @@
 				<option value="libraries">Libraries</option>
 			</select>
 			<Button
+				v-if="actionMode === 'save'"
 				icon="pi pi-save"
-				label="Save…"
 				size="small"
 				text
 				data-testid="parameter-save"
-				aria-label="Save parameters…"
-				title="Save parameters as a portable YAML/JSON document (full or the selected bucket)"
+				aria-label="Save parameter file…"
+				title="Save parameter file…"
 				@click="() => saveParameters(parameterSaveScope)"
 			/>
-			<select
-				v-model="parameterLoadScope"
-				class="parameter-file-scope"
-				data-testid="parameter-load-scope"
-				aria-label="Load parameters scope"
-				title="Apply a full document or only the selected bucket from it"
-			>
-				<option value="full">Full</option>
-				<option value="model">Model</option>
-				<option value="generation">Generation</option>
-				<option value="libraries">Libraries</option>
-			</select>
 			<Button
+				v-else
 				icon="pi pi-folder-open"
-				label="Load…"
 				size="small"
 				text
 				data-testid="parameter-load"
-				aria-label="Load parameters…"
-				title="Load a portable YAML/JSON parameter document (prior settings retained on error)"
+				aria-label="Choose parameter file…"
+				title="Choose parameter file…"
 				@click="loadParameters"
 			/>
-			<input
-				ref="parameterFileInput"
-				type="file"
-				accept=".yaml,.yml,.json"
-				class="parameter-file-input"
-				aria-label="Parameter file"
-				@change="onParameterFile"
-			/>
-		</div>
+		</template>
 	</div>
+	<input
+		ref="parameterFileInput"
+		type="file"
+		accept=".yaml,.yml,.json"
+		class="parameter-file-input"
+		aria-label="Parameter file"
+		@change="onParameterFile"
+	/>
+	<input
+		ref="presetFileInput"
+		type="file"
+		accept=".yaml,.yml,.json"
+		class="parameter-file-input"
+		data-testid="preset-file"
+		aria-label="Presets file"
+		@change="onPresetFile"
+	/>
+	<div v-if="lockedFieldIds.length" class="parameter-lock-count" data-testid="preset-locks">
+		{{ lockedFieldIds.length }} locked
+	</div>
+	<div v-if="presetMessage" class="parameter-preset-message" role="status">{{ presetMessage }}</div>
+	<div v-if="presetError" class="parameter-validation-errors" role="alert">{{ presetError }}</div>
+	<ul v-if="presetSkipped.length" class="parameter-preset-skipped" data-testid="preset-skipped">
+		<li v-for="skip in presetSkipped" :key="skip.id">
+			Skipped locked {{ skip.id }}: preset tried {{ formatPresetValue(skip.attemptedValue) }}, kept
+			{{ formatPresetValue(skip.keptValue) }}
+		</li>
+	</ul>
 	<div v-if="parameterFileError" class="parameter-validation-errors" role="alert">
 		{{ parameterFileError }}
 	</div>
@@ -95,7 +181,9 @@
 					:root-key="root.key"
 					:parameters="parameters"
 					:effective-values="effectiveValues"
+					:locked-ids="lockedFieldIds"
 					@update:parameter="updateParameter"
+					@update:locked="onToggleLock"
 				/>
 			</AccordionContent>
 		</AccordionPanel>
@@ -138,25 +226,44 @@
 </template>
 
 <script setup lang="ts">
+import {
+	PRESET_SCHEMA_VERSION,
+	applyPresetNamesToStore,
+	browserPresetStorage,
+	decodeStorePresets,
+	encodeStorePreset,
+	loadLastUsedParameters,
+	loadPresetLocks,
+	removeLastUsedParameters,
+	saveLastUsedParameters,
+	savePresetLocks,
+} from '@client/lib/configuration-presets'
 import { canonicalStatusCounts } from '@client/lib/pack'
 import {
 	type ParameterBucket,
+	applySnapshotToStore,
 	decodeStoreParameters,
 	downloadParameterText,
 	encodeStoreParameters,
 	readParameterFile,
 } from '@client/lib/parameter-files'
-import { modelParameterPrefix } from '@client/lib/preview-controller'
+import { modelParameterPrefix, overridesFromParameters } from '@client/lib/preview-controller'
 import { localStored } from '@client/lib/stores'
 import { deepEqual } from '@client/lib/utils'
-import { hasUnresolvedMetadata } from '@tsculpt'
+import {
+	hasUnresolvedMetadata,
+	normalizeParameterFieldId,
+	normalizeParameterSnapshot,
+} from '@tsculpt'
 import { repairReportText } from '@tsculpt'
 import type {
 	AMesh,
 	GenerationParameters,
 	GeometryStats,
+	ParameterPresetDocument,
 	ParametersConfig,
 	RepairReport,
+	SkippedPresetField,
 } from '@tsculpt'
 import {
 	type ClassifiedParameter,
@@ -170,8 +277,8 @@ import {
 	splitParameterConfigs,
 	validationErrorsForEvaluation,
 } from '@tsculpt'
-import { globalsConfig } from '@tsculpt/globals'
-import { computed, ref, watch } from 'vue'
+import { defaultGlobals, globalsConfig } from '@tsculpt/globals'
+import { computed, onMounted, ref, watch } from 'vue'
 import { AcceptedWaitable, awaited, hasResult } from './Await.vue'
 import ParameterGroup from './ParameterGroup.vue'
 
@@ -213,6 +320,8 @@ const props = defineProps<{
 	libraryConfig?: ParametersConfig
 	/** Optional alias migrations for renamed model labels (old -> new) applied on load. */
 	paramAliases?: Record<string, string>
+	/** Sculpt file path scoping last-used state and field locks (configuration presets). */
+	fileId?: string
 	selectedExport?: string
 	reachability?: Record<string, WorkspaceReachability>
 	/** Keys read by the host's last render evaluation (per-evaluation generation/model read set from the worker); merged only with active-context derived reads — never the raw config-dependency closure. */
@@ -320,6 +429,13 @@ const meshRepairable = computed(() => {
 	return viewed.analyze().printability !== 'printable'
 })
 
+const actionModes = [
+	{ value: 'load', label: 'Load parameters', icon: 'pi pi-folder-open' },
+	{ value: 'save', label: 'Save parameters', icon: 'pi pi-save' },
+	{ value: 'presets', label: 'Presets', icon: 'pi pi-bookmark' },
+] as const
+const actionsOpen = localStored('parameter-actions-open', false)
+const actionMode = ref<(typeof actionModes)[number]['value']>('presets')
 const search = ref('')
 const relevantOnly = ref(false)
 const validationErrors = ref<string[]>([])
@@ -329,6 +445,219 @@ const parameterFileError = ref<string | null>(null)
 /** Full save/load by default; the scope selectors switch to a single bucket. */
 const parameterSaveScope = ref<ParameterBucket>('full')
 const parameterLoadScope = ref<ParameterBucket>('full')
+const parameterFileScope = computed({
+	get: () => (actionMode.value === 'save' ? parameterSaveScope.value : parameterLoadScope.value),
+	set: (scope: ParameterBucket) => {
+		const target = actionMode.value === 'save' ? parameterSaveScope : parameterLoadScope
+		target.value = scope
+	},
+})
+
+// --- Configuration presets (add-configuration-presets) ---
+const presetFileInput = ref<HTMLInputElement | null>(null)
+const presetDocument = ref<ParameterPresetDocument | null>(null)
+const selectedPreset = ref('')
+const presetNames = computed(() => Object.keys(presetDocument.value?.presets ?? {}))
+const presetMessage = ref<string | null>(null)
+const presetError = ref<string | null>(null)
+const presetSkipped = ref<SkippedPresetField[]>([])
+/** Fields locked against preset writes, persisted per file. */
+const lockedFieldIds = ref<string[]>([])
+/** Opt-in restore of last-used values for this file (browser storage only). */
+const restoreLastUsed = localStored('configuration-presets-restore-last-used', false)
+
+watch(
+	() => props.fileId,
+	(fileId) => {
+		const storage = browserPresetStorage()
+		lockedFieldIds.value = fileId && storage ? loadPresetLocks(storage, fileId) : []
+	},
+	{ immediate: true }
+)
+
+watch(lockedFieldIds, (locks) => {
+	const storage = browserPresetStorage()
+	if (storage && props.fileId) savePresetLocks(storage, props.fileId, locks)
+})
+
+function onToggleLock(id: string, locked: boolean) {
+	const canonical = normalizeParameterFieldId(id)
+	const next = new Set(lockedFieldIds.value)
+	if (locked) next.add(canonical)
+	else next.delete(canonical)
+	lockedFieldIds.value = [...next].sort()
+}
+
+function formatPresetValue(value: unknown): string {
+	if (value === undefined) return '(unset)'
+	const text = JSON.stringify(value)
+	return text === undefined ? String(value) : text
+}
+
+/** Bare-label model config + library parts for preset validation. */
+function presetConfigs() {
+	const parts = splitParameterConfigs(unionModelConfig.value, props.libraryConfig)
+	const modelConfig: ParametersConfig = {}
+	for (const [key, cfg] of Object.entries(parts.model)) {
+		modelConfig[
+			key.startsWith(modelParameterPrefix) ? key.slice(modelParameterPrefix.length) : key
+		] = cfg
+	}
+	return { modelConfig, libraryConfig: parts.library }
+}
+
+async function onPresetFile(event: Event) {
+	const input = event.target as HTMLInputElement
+	const file = input.files?.[0]
+	input.value = ''
+	if (!file) return
+	presetError.value = null
+	presetMessage.value = null
+	presetSkipped.value = []
+	try {
+		const text = await readParameterFile(file)
+		presetDocument.value = decodeStorePresets(text, file.name)
+		const names = Object.keys(presetDocument.value.presets)
+		selectedPreset.value = ''
+		presetMessage.value = names.length
+			? `Loaded ${names.length} preset(s) from ${file.name}: ${names.join(', ')}`
+			: `No presets in ${file.name}`
+	} catch (error) {
+		presetError.value = error instanceof Error ? error.message : String(error)
+	}
+}
+
+function applyPreset() {
+	presetError.value = null
+	presetMessage.value = null
+	presetSkipped.value = []
+	if (!presetDocument.value || !selectedPreset.value) {
+		presetError.value = 'Load a presets file and choose a preset first.'
+		return
+	}
+	try {
+		// Atomic + semantic (same configs as Load…): preset values are
+		// validated/normalized first; locked fields (user locks plus the
+		// document's top-level `locks`) keep current values and are listed
+		// as visible skips — `applyPresetNamesToStore` merges both lock
+		// sources and skips locked fields before validation, like the CLI.
+		// The applied message is the snapshot comparison by stable id.
+		const { modelConfig, libraryConfig } = presetConfigs()
+		const result = applyPresetNamesToStore(
+			props.parameters,
+			presetDocument.value,
+			[selectedPreset.value],
+			{
+				locks: lockedFieldIds.value,
+				modelConfig,
+				libraryConfig,
+				generationConfig: globalsConfig,
+				aliases: props.paramAliases,
+			}
+		)
+		presetSkipped.value = result.skipped
+		emit('update:parameters', result.store)
+		const changed = result.comparison.changes.map((c) => c.id)
+		presetMessage.value = `Preset "${selectedPreset.value}" applied:${
+			changed.length ? ` ${changed.join(', ')}` : ' no changes'
+		}${
+			result.skipped.length ? ` Skipped locked: ${result.skipped.map((s) => s.id).join(', ')}` : ''
+		}`
+	} catch (error) {
+		presetError.value = error instanceof Error ? error.message : String(error)
+	}
+}
+
+function savePreset() {
+	presetError.value = null
+	const name = window.prompt('Save current parameters as a preset named:', 'my-preset')?.trim()
+	if (!name) return
+	try {
+		const scope = parameterSaveScope.value
+		const formatChoice = window.prompt(`Save preset as YAML or JSON? (${scope} scope)`, 'yaml')
+		const format = formatChoice === 'json' ? 'json' : 'yaml'
+		const text = encodeStorePreset(props.parameters, name, format, scope)
+		const filename = `${name.replace(/[/\\:*?"<>|]/g, '-')}.presets.${format}`
+		downloadParameterText(text, filename)
+		presetMessage.value = `Saved preset "${name}" (${scope} scope) as ${filename}`
+	} catch (error) {
+		presetError.value = error instanceof Error ? error.message : String(error)
+	}
+}
+
+// Optional last-used restore, scoped to this file + schema version. Restoring
+// filters out labels/packages the file no longer declares and validates the
+// stored snapshot before applying; turning the toggle off forgets the state.
+// Deferred to mount: the immediate watch would run before `unionModelConfig`
+// (declared below) is initialized.
+function restoreLastUsedNow() {
+	const storage = browserPresetStorage()
+	const fileId = props.fileId
+	if (!storage || !fileId) return
+	if (!restoreLastUsed.value) {
+		removeLastUsedParameters(storage, fileId, PRESET_SCHEMA_VERSION)
+		return
+	}
+	try {
+		const { modelConfig, libraryConfig } = presetConfigs()
+		if (!Object.keys(modelConfig).length) return
+		const libraryPackages = new Set<string>()
+		for (const key of Object.keys(libraryConfig)) {
+			const pkg = key.split(':')[1]
+			if (pkg) libraryPackages.add(pkg)
+		}
+		const stored = loadLastUsedParameters(storage, fileId, PRESET_SCHEMA_VERSION, {
+			modelLabels: Object.keys(modelConfig),
+			libraryPackages,
+		})
+		if (!stored) {
+			// No stored state yet (e.g. the user just enabled "Restore
+			// last-used" after editing with the toggle off): persist the
+			// current overrides immediately so the next visit restores them
+			// instead of losing the edits made before opting in.
+			saveLastUsedNow()
+			return
+		}
+		const normalized = normalizeParameterSnapshot(stored, modelConfig, {
+			path: 'last-used parameters',
+			libraryConfig,
+			generationConfig: globalsConfig,
+		})
+		const next = applySnapshotToStore(props.parameters, normalized)
+		if (JSON.stringify(next) !== JSON.stringify(props.parameters))
+			emit('update:parameters', next as typeof props.parameters)
+	} catch {
+		// Stale/incompatible last-used state restores nothing.
+	}
+}
+
+onMounted(restoreLastUsedNow)
+watch([restoreLastUsed, () => props.fileId], restoreLastUsedNow)
+
+// Persist current values as last-used while the opt-in is on (viewer only;
+// the CLI compile path never reads browser storage). Only overrides are
+// stored: full-store defaults include sentinel generation values (Off = 0)
+// that restore-validation would reject.
+function saveLastUsedNow() {
+	const storage = browserPresetStorage()
+	if (!restoreLastUsed.value || !storage || !props.fileId) return
+	try {
+		const overrides = overridesFromParameters(
+			props.parameters,
+			defaultGlobals,
+			props.parametersConfig || undefined
+		) as GenerationParameters
+		saveLastUsedParameters(storage, props.fileId, PRESET_SCHEMA_VERSION, overrides)
+	} catch {
+		// Storage full/blocked: last-used is optional history, never fatal.
+	}
+}
+
+watch(
+	() => props.parameters,
+	() => saveLastUsedNow(),
+	{ deep: true }
+)
 
 type ParameterFileScope = 'full' | ParameterBucket
 
@@ -414,6 +743,15 @@ const unionModelConfig = computed<ParametersConfig>(() => {
 	for (const [key, config] of Object.entries(parts.library)) out[key] = config
 	return out
 })
+
+// If the entry config arrives after mount, retry the last-used restore once
+// labels exist (restoreLastUsedNow no-ops while the config is still empty).
+watch(
+	() => Object.keys(unionModelConfig.value).length,
+	(count) => {
+		if (count > 0) restoreLastUsedNow()
+	}
+)
 
 const derivedEvaluation = computed(() =>
 	evaluateDerivedParameters(
@@ -612,32 +950,69 @@ function hasChanges(config: ParametersConfig) {
 }
 </script>
 <style lang="sass">
-.parameter-workspace-toolbar
+.parameter-workspace-toolbar,
+.parameter-actions
 	display: flex
-	gap: 0.75rem
 	align-items: center
+	gap: 0.25rem
 	padding: 0.5rem
+
+	.p-button
+		flex: none
+
+	.p-button[aria-pressed="true"]
+		background: var(--p-highlight-background, var(--surface-200))
+		color: var(--p-highlight-color, var(--primary-color))
 
 .parameter-search
 	flex: 1
 	min-width: 0
 
-.parameter-file-actions
-	display: flex
-	gap: 0.25rem
-	align-items: center
+.parameter-actions
+	flex-wrap: wrap
+	padding-top: 0
 
-.parameter-file-scope
+.parameter-file-scope,
+.parameter-preset-picker
 	font-size: 0.75rem
 	padding: 0.25rem
+
+.parameter-file-scope
 	max-width: 7rem
+
+.parameter-preset-picker
+	flex: 1 1 7rem
+	min-width: min(7rem, 100%)
+
+.parameter-preset-icon
+	display: inline-flex
+	align-items: center
+	gap: 0.125rem
+
+	.pi
+		font-size: 0.75rem
 
 .parameter-file-input
 	display: none
 
-.relevant-only
+.parameter-preset-message
+	margin: 0 0.5rem 0.5rem
 	font-size: 0.8rem
-	white-space: nowrap
+	color: var(--primary-color)
+
+.parameter-preset-skipped
+	margin: 0 0.5rem 0.5rem
+	padding: 0.5rem 0.5rem 0.5rem 1.5rem
+	border: 1px solid var(--orange-500, #f59e0b)
+	border-radius: 4px
+	color: var(--orange-500, #f59e0b)
+	font-size: 0.8rem
+
+.parameter-lock-count
+	margin: 0 0.5rem 0.5rem
+	font-size: 0.75rem
+	font-weight: 600
+	color: var(--orange-500, #f59e0b)
 
 .parameter-validation-errors
 	margin: 0.5rem

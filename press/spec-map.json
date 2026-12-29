@@ -55,6 +55,15 @@
     ],
     "demos": []
   },
+  "configuration-presets": {
+    "title": "configuration-presets",
+    "pages": [
+      "docs/parameter-files.md"
+    ],
+    "demos": [
+      "configuration-presets"
+    ]
+  },
   "contour-offset": {
     "title": "contour-offset",
     "pages": [

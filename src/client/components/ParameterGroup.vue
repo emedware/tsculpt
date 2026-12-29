@@ -18,8 +18,10 @@
 				:is-global="p.source === 'builtin'"
 				:disabled="p.disabled || Boolean(p.config.readOnly || p.config.derived)"
 				:status="p.status"
+				:locked="isLocked(p)"
 				:model-value="valueFor(p)"
 				@update:model-value="value => emit('update:parameter', p.key, value)"
+				@update:locked="locked => emit('update:locked', fieldIdFor(p), locked)"
 			/>
 			<ParameterGroup
 				v-for="child in node.children"
@@ -29,7 +31,9 @@
 				:depth="depth + 1"
 				:parameters="parameters"
 				:effective-values="effectiveValues"
+				:locked-ids="lockedIds"
 				@update:parameter="(key, value) => emit('update:parameter', key, value)"
+				@update:locked="(id, locked) => emit('update:locked', id, locked)"
 			/>
 		</div>
 	</div>
@@ -47,10 +51,13 @@ const props = defineProps<{
 	parameters: Record<string, any>
 	/** Effective (derived-resolved) label values keyed by store key. */
 	effectiveValues?: Record<string, any>
+	/** Stable field ids locked against preset writes (configuration presets). */
+	lockedIds?: string[]
 }>()
 
 const emit = defineEmits<{
 	'update:parameter': [key: string, value: any]
+	'update:locked': [id: string, locked: boolean]
 }>()
 
 const depth = props.depth ?? 0
@@ -68,6 +75,17 @@ function valueFor(p: ClassifiedParameter): any {
 	if (p.config.derived || p.config.readOnly)
 		return props.effectiveValues?.[p.key] ?? props.parameters[p.key] ?? p.config.default
 	return props.parameters[p.key] ?? p.config.default
+}
+
+/** Stable preset field id for a classified control. */
+function fieldIdFor(p: ClassifiedParameter): string {
+	if (p.source === 'builtin') return `generation:${p.key}`
+	if (p.source === 'library') return `libraries:${p.namespace ?? p.key.split(':')[1] ?? ''}:${p.label}`
+	return p.key.startsWith('model:') ? p.key : `model:${p.key}`
+}
+
+function isLocked(p: ClassifiedParameter): boolean {
+	return Boolean(props.lockedIds?.includes(fieldIdFor(p)))
 }
 </script>
 

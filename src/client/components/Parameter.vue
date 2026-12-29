@@ -14,11 +14,16 @@ const props = defineProps<{
 	/** Unrelated to the selected export: shown disabled, value preserved. */
 	disabled?: boolean
 	status?: 'active' | 'conditional' | 'disabled' | 'hidden'
+	/** Locked against preset writes (configuration presets). */
+	locked?: boolean
 }>()
 
 const effectiveReadOnly = computed(() => Boolean(props.config.readOnly || props.config.derived))
 
-const emit = defineEmits<(e: 'update:modelValue', value: any) => void>()
+const emit = defineEmits<{
+	'update:modelValue': [value: any]
+	'update:locked': [locked: boolean]
+}>()
 const value = computed({
 	get: () => props.modelValue,
 	set: (val) => emit('update:modelValue', val),
@@ -149,6 +154,15 @@ const resetToDefault = () => {
 				@click="resetToDefault"
 				:disabled="isDefault || disabled"
 				:tooltip="'Reset to default'"
+			/>
+			<Button
+				v-if="!effectiveReadOnly"
+				class="p-button-text p-button-sm parameter-lock-button"
+				data-testid="parameter-lock"
+				:label="locked ? 'Locked' : 'Lock'"
+				:aria-label="locked ? `Unlock ${name} against preset changes` : `Lock ${name} against preset changes`"
+				:title="locked ? 'Locked: presets cannot change this field' : 'Lock this field against preset changes'"
+				@click="emit('update:locked', !locked)"
 			/>
 		</div>
 

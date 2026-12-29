@@ -34,7 +34,9 @@ Later sources override earlier ones, lowest to highest:
 
 1. Declaration defaults.
 2. Project `defaultParams` (`tsculpt.config`).
-3. Ordered profiles (programmatic layers).
+3. Ordered profiles and presets (`--preset` / `--presets-file`, composed
+   parents-first with locked fields skipped; see [Presets and
+   batches](#presets-and-batches) below).
 4. Document values (`--params-file`).
 5. Explicit inline `--params`.
 
@@ -54,6 +56,105 @@ In the viewer, **Save…** downloads the current store as YAML or JSON and **Loa
 tsculpt compile example/coat-rack.sculpt.ts --params-file rack.yaml -o hub.stl
 tsculpt compile example/coat-rack.sculpt.ts --params-file rack.json --params '{"Rod diameter":20}' --save-params effective.yaml -o hub.stl
 ```
+
+## Presets and batches
+
+A **preset** is a named partial parameter document: a subset of the model,
+generation and library values above, optionally inheriting from other
+presets. A presets file (version 1, YAML or JSON) collects named presets,
+finite named **axes** for batch expansion, explicit named **variants**, and
+default batch exports/locks:
+
+```yaml
+version: 1
+presets:
+  base:
+    model:
+      Clearance: 0.2
+  pla:
+    parents: [base]          # parents expand first; later entries win
+    model:
+      Material density: 1.24
+  abs:
+    parents: [base]
+    model:
+      Material density: 1.05
+axes:
+  material: [pla, abs]
+exports: [pin, socket]
+locks: [model:Clearance]    # optional document-wide locks
+```
+
+Resolution is part-level composition with per-key provenance: parents expand
+in declared order (later parents override earlier ones, the preset itself
+wins last), shared parents in a diamond apply once, and inheritance **cycles
+are rejected by active path** (`cyclic preset inheritance: a -> b -> a`)
+before anything is evaluated. Unknown presets/parents and preset values that
+violate declarations (unknown label, wrong type, out of range, library
+mismatch) all fail with the presets path before evaluation — an incompatible
+profile never writes output.
+
+**Locks** block preset writes per field. Fields are named by stable id
+(`model:<label>`, `generation:<key>`, `libraries:<package>:<label>`; a bare
+label means the model field). In the viewer, each parameter has a Lock
+button; applying a preset keeps locked values and lists the skips (attempted
+and kept values) above the parameter list. On the CLI, repeat
+`--lock model:Clearance` (locked fields are reported on stderr). Locks never
+block document or inline values — presets are the layer they guard.
+
+**Compare and reset.** Snapshots compare by stable id and declared unit, so
+reordered-but-equal settings are identical. Resetting a field, a bucket, or
+the whole model removes that override layer and reveals declaration defaults
+(the per-field reset button, the section reset buttons, and — for saved
+documents — the removed keys simply fall back to defaults at evaluation).
+In the viewer, open the **Parameter actions** menu beside search and choose
+**Presets**. Use **Load presets…** to open a presets file, then choose a
+preset to apply it immediately. Use **Save preset…** to save the current
+settings as a named preset. The scope comes from the **Save parameters**
+mode (Full, Model, Generation, or Libraries).
+
+**Last-used (viewer only).** The opt-in *Restore last-used* toggle stores
+your current overrides in browser storage scoped to the sculpt file and the
+parameter schema version, and restores them on the next visit to that file.
+Unknown labels from an older schema are filtered out rather than restored.
+The CLI never reads browser storage, so headless and batch builds are always
+determined by project, presets, document and inline layers alone.
+
+### Batch compiles
+
+`--batch` expands the presets document over the selected exports — axes in
+declaration order (later axes vary fastest), or explicit `variants:` when
+declared — into one output per combination × export, named by the output
+pattern (default `{variant}-{export}.{ext}`; placeholders `{variant}`,
+`{export}`, `{ext}`, `{axis:<name>}`):
+
+```bash
+tsculpt compile example/parameters/presets.sculpt.ts \
+  --presets-file example/parameters/presets.yaml \
+  --batch --out-dir out-presets
+# 2 sizes x 3 materials x 2 exports = 12 files + out-presets/manifest.json
+```
+
+Every combination is **preflighted before any evaluation**: presets resolved
+(cycle/unknown/incompatible fail here), exports checked, output names
+rendered and checked for duplicates (the error names both colliding
+combinations and writes nothing), and paths kept inside `--out-dir`.
+Evaluation then runs variant by variant with isolated snapshots: a failing
+variant is reported by name, the others still compile, and the exit code is
+non-zero. `manifest.json` maps each successful output (in repeatable plan
+order) to its variant, export, resolved values and winning layer per field
+(`preset:pla`, `params-file:…`, …); failed variants are recorded under
+`failures`. `--variant <name>` (repeatable) restricts a batch to named
+combinations; single builds use `--preset <name>` (repeatable, composed in
+order) without `--batch`.
+
+Runnable example: [`presets.sculpt.ts`](https://github.com/emedware/tsculpt/blob/main/example/parameters/presets.sculpt.ts)
+with [`presets.yaml`](https://github.com/emedware/tsculpt/blob/main/example/parameters/presets.yaml)
+beside it.
+
+<<< @/demos/configuration-presets.sculpt.ts
+
+<Demo name="configuration-presets" />
 
 ## Try it
 

@@ -28,6 +28,7 @@ import type {
 	RepairReport,
 } from '@tsculpt'
 import { defaultGlobals } from '@tsculpt/globals'
+import Splitter from 'primevue/splitter'
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { getHandler } from '../../io/index'
 import { analyzePackRemote, cancelAnalyze, cancelRender, render } from '../lib/source'
@@ -64,6 +65,14 @@ const displaySettings = localStored('viewer-display', {
 	showAxes: false,
 	showParameters: true,
 })
+
+const splitterRef = ref<InstanceType<typeof Splitter>>()
+watch(
+	() => displaySettings.value.showParameters,
+	// The splitter needs the new sidebar element before it can restore both sizes.
+	() => splitterRef.value?.resetState(),
+	{ flush: 'post' }
+)
 
 // Keep model labels distinct from generation keys in the shared form.
 // The union config preserves values across export switches (discovery shows
@@ -536,7 +545,12 @@ if (extraMenuItems) {
 </script>
 
 <template>
-	<Splitter class="full-size" stateStorage="none">
+	<Splitter
+		ref="splitterRef"
+		class="full-size"
+		stateStorage="local"
+		:stateKey="displaySettings.showParameters ? 'viewer-parameter-splitter' : undefined"
+	>
 		<SplitterPanel :size="100">
 			<div class="viewer-panel">
 				<Viewer
@@ -585,6 +599,7 @@ if (extraMenuItems) {
 							: undefined
 					"
 					v-model:parameters="parameters"
+					:file-id="props.module"
 					:parameters-config="dispatchConfig"
 					:library-config="libraryConfig"
 					:selected-export="entry"

@@ -1,0 +1,34 @@
+# configuration-presets Specification
+
+## Purpose
+
+Support reusable presets and batch variants consistently across parameterized sculpt models and repeated evaluations.
+
+## Requirements
+
+### Requirement: Preset composition
+
+Users SHALL save, compare, inherit and compose complete or bucket presets, lock fields against preset changes and reset a field, bucket or model. Only the viewer SHALL optionally restore last-used state.
+
+#### Scenario: Preset composition in use
+
+- **WHEN** a material preset changes a locked clearance and an unlocked density
+- **THEN** clearance stays fixed with a visible skip and density updates, while an independent CLI build ignores viewer history
+
+### Requirement: Batch generation
+
+CLI SHALL support named variants, selected exports and Cartesian matrices with deterministic distinct output paths and a resolved settings manifest.
+
+#### Scenario: Batch generation in use
+
+- **WHEN** two sizes and three materials are requested for two exports
+- **THEN** twelve outputs map to twelve manifest entries in repeatable order
+
+### Requirement: Preflight
+
+Cyclic inheritance, incompatible profiles and duplicate output paths SHALL fail before batch writes.
+
+#### Scenario: Preflight in use
+
+- **WHEN** two variant names expand to one path
+- **THEN** the error identifies both combinations and no file is overwritten

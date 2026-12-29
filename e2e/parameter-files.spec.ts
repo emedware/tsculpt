@@ -26,9 +26,11 @@ async function openFixture(page: Page) {
 	await page.goto(URL)
 	await page.waitForSelector('canvas', { timeout: 30_000 })
 	await expect(rodDiameterInput(page)).toBeVisible()
+	await page.getByRole('button', { name: 'Parameter actions' }).click()
 }
 
 async function saveParameters(page: Page, scope: string) {
+	await page.getByRole('button', { name: 'Save parameters', exact: true }).click()
 	await page.getByTestId('parameter-save-scope').selectOption(scope)
 	page.once('dialog', (dialog) => {
 		void dialog.accept('yaml')
@@ -46,21 +48,26 @@ async function saveParameters(page: Page, scope: string) {
 }
 
 async function loadParameters(page: Page, scope: string, filename: string, text: string) {
+	await page.getByRole('button', { name: 'Load parameters', exact: true }).click()
 	await page.getByTestId('parameter-load-scope').selectOption(scope)
-	await page
-		.locator('input[type="file"]')
-		.setInputFiles({ name: filename, mimeType: 'text/yaml', buffer: Buffer.from(text) })
+	const [chooser] = await Promise.all([
+		page.waitForEvent('filechooser'),
+		page.getByTestId('parameter-load').click(),
+	])
+	await chooser.setFiles({ name: filename, mimeType: 'text/yaml', buffer: Buffer.from(text) })
 }
 
 test.describe('parameter-file viewer scopes', () => {
 	test('save scope selectors write only the selected bucket', async ({ page }) => {
 		await openFixture(page)
+		await page.getByRole('button', { name: 'Save parameters', exact: true }).click()
 		await expect(page.getByTestId('parameter-save-scope').locator('option')).toHaveText([
 			'Full',
 			'Model',
 			'Generation',
 			'Libraries',
 		])
+		await page.getByRole('button', { name: 'Load parameters', exact: true }).click()
 		await expect(page.getByTestId('parameter-load-scope').locator('option')).toHaveText([
 			'Full',
 			'Model',

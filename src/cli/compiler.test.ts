@@ -3,7 +3,9 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { lastUsedParameterStorageKey } from '../core/configuration-presets'
 import { decodeParameterDocument, parseParameterDocumentText } from '../core/parameter-files'
+import { runBatch } from './batch'
 import { compileMesh, resolveCompileParameters, rewriteTsculptImports } from './compiler'
 
 const ts = createRequire(import.meta.url)('typescript')
@@ -844,5 +846,811 @@ describe('compileMesh parameter files (add-parameter-files)', () => {
 		// without a document must read the default 0.5 (extent 1), not leak 2.
 		expect(stlExtent(await readFile(scopedOut))).toBeCloseTo(4, 3)
 		expect(stlExtent(await readFile(plainOut))).toBeCloseTo(1, 3)
+	})
+})
+
+describe('configuration presets & batch compile (add-configuration-presets tasks 2.1-2.3)', () => {
+	const dirs: string[] = []
+	async function scratch(): Promise<string> {
+		const dir = await mkdtemp(join(tmpdir(), 'tsculpt-presets-'))
+		dirs.push(dir)
+		return dir
+	}
+	afterEach(async () => {
+		await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
+		vi.unstubAllGlobals()
+	})
+
+	const presetSculpt = () =>
+		"import { type Decimal, box } from 'tsculpt'\n" +
+		'export function pin({\n' +
+		'\tClearance: clearance = 0.2 as Decimal<0, 1>,\n' +
+		"\t'Material density': density = 1 as Decimal<0.5, 5>,\n" +
+		"\t'Part size': size = 20 as Decimal<8, 40>,\n" +
+		'}) {\n' +
+		'\treturn box({ radius: (size / 2 + clearance) * density })\n' +
+		'}\n' +
+		'export function socket({\n' +
+		'\tClearance: clearance = 0.2 as Decimal<0, 1>,\n' +
+		"\t'Material density': density = 1 as Decimal<0.5, 5>,\n" +
+		"\t'Part size': size = 20 as Decimal<8, 40>,\n" +
+		'}) {\n' +
+		'\treturn box({ radius: size / 2 + clearance })\n' +
+		'}\n'
+
+	const presetsYaml = () =>
+		[
+			'version: 1',
+			'presets:',
+			'  base:',
+			'    model:',
+			'      Clearance: 0.2',
+			'  small:',
+			'    parents: [base]',
+			'    model:',
+			'      Part size: 12',
+			'  large:',
+			'    parents: [base]',
+			'    model:',
+			'      Part size: 32',
+			'  pla:',
+			'    parents: [base]',
+			'    model:',
+			'      Material density: 1.24',
+			'  abs:',
+			'    parents: [base]',
+			'    model:',
+			'      Material density: 1.05',
+			'  petg:',
+			'    parents: [base]',
+			'    model:',
+			'      Material density: 1.27',
+			'axes:',
+			'  size: [small, large]',
+			'  material: [pla, abs, petg]',
+			'exports: [pin, socket]',
+			'',
+		].join('\n')
+
+	it('[2.1] material preset changes unlocked density but locked clearance stays; CLI ignores poisoned viewer history', async () => {
+		const dir = await scratch()
+		const file = join(dir, 'model.sculpt.ts')
+		await writeFile(file, presetSculpt())
+		const presetsPath = join(dir, 'presets.yaml')
+		// The pla preset also tries Clearance 0.5 via the base+pla chain below.
+		await writeFile(
+			presetsPath,
+			'version: 1\npresets:\n  base:\n    model:\n      Clearance: 0.5\n  pla:\n    parents: [base]\n    model:\n      Material density: 1.24\n'
+		)
+		const errors: string[] = []
+		const stderrSpy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+			errors.push(args.map(String).join(' '))
+		})
+		// Poisoned viewer last-used history (density 99) under the viewer key:
+		// the CLI must never read it.
+		const poisoned = JSON.stringify({
+			version: 1,
+			fileId: file,
+			schemaVersion: 1,
+			snapshot: {
+				model: { 'Material density': 99, Clearance: 0.9 },
+				generation: {},
+				libraries: {},
+			},
+		})
+		vi.stubGlobal('localStorage', {
+			getItem: (key: string) => (key === lastUsedParameterStorageKey(file, 1) ? poisoned : null),
+			setItem: () => {},
+			removeItem: () => {},
+		})
+		const lockedOut = join(dir, 'locked.stl')
+		try {
+			await compileMesh(file, {
+				format: 'stl',
+				output: lockedOut,
+				exportName: 'pin',
+				params: { Clearance: 0.2 },
+				presetsFile: presetsPath,
+				presetNames: ['pla'],
+				presetLocks: ['model:Clearance'],
+			})
+		} finally {
+			stderrSpy.mockRestore()
+		}
+		// extent = 2 * ((20/2 + 0.2 locked) * 1.24 preset density) = 25.296;
+		// the poisoned density 99 and attempted clearance 0.5 must not appear.
+		expect(stlExtent(await readFile(lockedOut))).toBeCloseTo(25.296, 3)
+		expect(errors.join('\n')).toMatch(/skipped locked field "model:Clearance"/)
+		// Without the lock the same preset applies clearance 0.5.
+		const unlockedOut = join(dir, 'unlocked.stl')
+		await compileMesh(file, {
+			format: 'stl',
+			output: unlockedOut,
+			exportName: 'pin',
+			params: { Clearance: 0.2 },
+			presetsFile: presetsPath,
+			presetNames: ['pla'],
+		})
+		expect(stlExtent(await readFile(unlockedOut))).toBeCloseTo(26.04, 3)
+		vi.unstubAllGlobals()
+	})
+
+	it('[2.1] compile command wires --presets-file/--preset/--lock end to end', async () => {
+		const dir = await scratch()
+		await writeFile(join(dir, 'model.sculpt.ts'), presetSculpt())
+		await writeFile(
+			join(dir, 'presets.yaml'),
+			'version: 1\npresets:\n  pla:\n    model:\n      Clearance: 0.5\n      Material density: 1.24\n'
+		)
+		const { createCompileCommand } = await import('./commands/compile')
+		const previousCwd = process.cwd()
+		const errors: string[] = []
+		const stderrSpy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+			errors.push(args.map(String).join(' '))
+		})
+		try {
+			process.chdir(dir)
+			await createCompileCommand().parseAsync(
+				[
+					'model.sculpt.ts',
+					'--presets-file',
+					'presets.yaml',
+					'--preset',
+					'pla',
+					'--lock',
+					'model:Clearance',
+					'-e',
+					'pin',
+					'-o',
+					'out.stl',
+				],
+				{ from: 'user' }
+			)
+		} finally {
+			process.chdir(previousCwd)
+			stderrSpy.mockRestore()
+		}
+		// Locked clearance stays at the declaration default 0.2.
+		expect(stlExtent(await readFile(join(dir, 'out.stl')))).toBeCloseTo(25.296, 3)
+		expect(errors.join('\n')).toMatch(/skipped locked field "model:Clearance"/)
+	})
+
+	it('[2.2] compile command --batch writes outputs and manifest', async () => {
+		const dir = await scratch()
+		await writeFile(join(dir, 'model.sculpt.ts'), presetSculpt())
+		await writeFile(join(dir, 'presets.yaml'), presetsYaml())
+		const { createCompileCommand } = await import('./commands/compile')
+		const previousCwd = process.cwd()
+		try {
+			process.chdir(dir)
+			await createCompileCommand().parseAsync(
+				[
+					'model.sculpt.ts',
+					'--presets-file',
+					'presets.yaml',
+					'--batch',
+					'--out-dir',
+					'batch-out',
+					'--variant',
+					'small-pla',
+				],
+				{ from: 'user' }
+			)
+		} finally {
+			process.chdir(previousCwd)
+		}
+		const manifest = JSON.parse(
+			await readFile(join(dir, 'batch-out', 'manifest.json'), 'utf-8')
+		) as { entries: { variant: string; export: string }[] }
+		expect(manifest.entries.map((e) => `${e.variant}:${e.export}`)).toEqual([
+			'small-pla:pin',
+			'small-pla:socket',
+		])
+	})
+
+	it('[2.2] batch expands 2 sizes x 3 materials x 2 exports to 12 outputs in repeatable order with a manifest', async () => {
+		const dir = await scratch()
+		const file = join(dir, 'model.sculpt.ts')
+		await writeFile(file, presetSculpt())
+		const presetsPath = join(dir, 'presets.yaml')
+		await writeFile(presetsPath, presetsYaml())
+		const outDir = join(dir, 'out')
+		const manifest = await runBatch(file, { presetsFile: presetsPath, outDir })
+		expect(manifest.entries).toHaveLength(12)
+		expect(manifest.failures).toEqual([])
+		expect(manifest.entries.map((e) => `${e.variant}:${e.export}`)).toEqual([
+			'small-pla:pin',
+			'small-pla:socket',
+			'small-abs:pin',
+			'small-abs:socket',
+			'small-petg:pin',
+			'small-petg:socket',
+			'large-pla:pin',
+			'large-pla:socket',
+			'large-abs:pin',
+			'large-abs:socket',
+			'large-petg:pin',
+			'large-petg:socket',
+		])
+		const first = manifest.entries[0]!
+		expect(first.values).toEqual({ Clearance: 0.2, 'Material density': 1.24, 'Part size': 12 })
+		expect(first.sources['Part size']).toBe('preset:small')
+		expect(first.sources['Material density']).toBe('preset:pla')
+		expect(first.sources.Clearance).toBe('preset:base')
+		expect(first.output).toBe('small-pla-pin.stl')
+		for (const entry of manifest.entries)
+			expect((await readFile(join(outDir, entry.output))).length).toBeGreaterThan(84)
+		// Geometry actually differs per variant (large-pla-pin is widest).
+		expect(stlExtent(await readFile(join(outDir, 'large-pla-pin.stl')))).toBeCloseTo(40.176, 3)
+		expect(stlExtent(await readFile(join(outDir, 'small-pla-pin.stl')))).toBeCloseTo(15.376, 3)
+		// Repeatable order: a second run produces the identical entry order.
+		const outDir2 = join(dir, 'out2')
+		const manifest2 = await runBatch(file, { presetsFile: presetsPath, outDir: outDir2 })
+		expect(manifest2.entries.map((e) => `${e.variant}:${e.export}`)).toEqual(
+			manifest.entries.map((e) => `${e.variant}:${e.export}`)
+		)
+		expect(manifest2.entries.map((e) => e.values)).toEqual(manifest.entries.map((e) => e.values))
+	})
+
+	it('[2.3] duplicate batch output is a preflight error naming both combinations and overwrites nothing', async () => {
+		const dir = await scratch()
+		const file = join(dir, 'model.sculpt.ts')
+		await writeFile(file, presetSculpt())
+		const presetsPath = join(dir, 'presets.yaml')
+		await writeFile(presetsPath, presetsYaml())
+		const outDir = join(dir, 'out')
+		await mkdir(outDir, { recursive: true })
+		await writeFile(join(outDir, 'pin.stl'), 'sentinel')
+		const attempt = runBatch(file, {
+			presetsFile: presetsPath,
+			outDir,
+			outputPattern: '{export}.stl',
+		})
+		await expect(attempt).rejects.toThrow(/duplicate batch output path/)
+		await expect(
+			runBatch(file, { presetsFile: presetsPath, outDir, outputPattern: '{export}.stl' })
+		).rejects.toThrow(
+			/variant "small-pla" \(size=small, material=pla\) \(export "pin"\) and variant "small-abs" \(size=small, material=abs\) \(export "pin"\)/
+		)
+		expect(await readFile(join(outDir, 'pin.stl'), 'utf-8')).toBe('sentinel')
+		expect(await readdir(outDir)).toEqual(['pin.stl'])
+	})
+
+	it('batch preflight rejects cyclic and incompatible presets before any write', async () => {
+		const dir = await scratch()
+		const file = join(dir, 'model.sculpt.ts')
+		await writeFile(file, presetSculpt())
+		const cyclicPath = join(dir, 'cyclic.yaml')
+		await writeFile(
+			cyclicPath,
+			'version: 1\npresets:\n  a:\n    parents: [b]\n  b:\n    parents: [a]\naxes:\n  size: [a]\nexports: [pin]\n'
+		)
+		const outDir = join(dir, 'cyclic-out')
+		await expect(runBatch(file, { presetsFile: cyclicPath, outDir })).rejects.toThrow(
+			/batch variant "a": cyclic preset inheritance: a -> b -> a/i
+		)
+		await expect(readdir(outDir)).rejects.toThrow()
+
+		const incompatiblePath = join(dir, 'incompatible.yaml')
+		await writeFile(
+			incompatiblePath,
+			'version: 1\npresets:\n  big:\n    model:\n      Part size: 999\naxes:\n  size: [big]\nexports: [pin]\n'
+		)
+		const outDir2 = join(dir, 'incompatible-out')
+		await expect(
+			runBatch(file, { presetsFile: incompatiblePath, outDir: outDir2 })
+		).rejects.toThrow(/batch variant "big": .*Part size/)
+		await expect(readdir(outDir2)).rejects.toThrow()
+	})
+
+	const libraryPresetSculpt = () =>
+		"import { type Decimal, box, libraryParameterDescriptor, v3 } from 'tsculpt'\n" +
+		"export const libraryParameters = libraryParameterDescriptor('gear-lib', {\n" +
+		"  'Tooth count': { default: 12, type: 'Integer', args: [1, 100] },\n" +
+		'})\n' +
+		'export function pin({\n' +
+		"\t'Part size': size = 20 as Decimal<8, 40>,\n" +
+		'}) {\n' +
+		'\treturn box({ radius: v3(size / 2, size / 2, 1) })\n' +
+		'}\n' +
+		'export function socket({\n' +
+		"\t'Part size': size = 20 as Decimal<8, 40>,\n" +
+		'}) {\n' +
+		'\treturn box({ radius: v3(size / 2, size / 2, 1) })\n' +
+		'}\n'
+
+	it('[P1] batch preflight rejects an invalid library preset before any write, and normalizes valid library values', async () => {
+		const dir = await scratch()
+		const file = join(dir, 'model.sculpt.ts')
+		await writeFile(file, libraryPresetSculpt())
+		const invalidPath = join(dir, 'bad-library.yaml')
+		await writeFile(
+			invalidPath,
+			[
+				'version: 1',
+				'presets:',
+				'  good:',
+				'    libraries:',
+				'      gear-lib:',
+				'        Tooth count: 12',
+				'  bad:',
+				'    libraries:',
+				'      gear-lib:',
+				'        Tooth count: 999',
+				'axes:',
+				'  gear: [good, bad]',
+				'exports: [pin]',
+				'',
+			].join('\n')
+		)
+		const outDir = join(dir, 'batch-out')
+		await expect(runBatch(file, { presetsFile: invalidPath, outDir })).rejects.toThrow(
+			/batch variant "bad".*Tooth count.*999|batch variant "bad".*exceeds the declared maximum/s
+		)
+		// No variant (not even the leading valid one) wrote anything.
+		await expect(readdir(outDir)).rejects.toThrow()
+
+		const unknownPkgPath = join(dir, 'unknown-library.yaml')
+		await writeFile(
+			unknownPkgPath,
+			[
+				'version: 1',
+				'presets:',
+				'  rogue:',
+				'    libraries:',
+				'      mystery-lib:',
+				'        Tooth count: 12',
+				'axes:',
+				'  gear: [rogue]',
+				'exports: [pin]',
+				'',
+			].join('\n')
+		)
+		const outDir2 = join(dir, 'batch-out2')
+		await expect(runBatch(file, { presetsFile: unknownPkgPath, outDir: outDir2 })).rejects.toThrow(
+			/batch variant "rogue".*unknown library "mystery-lib"/s
+		)
+		await expect(readdir(outDir2)).rejects.toThrow()
+
+		// Valid unit-qualified library values normalize for the manifest.
+		const validPath = join(dir, 'valid-library.yaml')
+		await writeFile(
+			validPath,
+			[
+				'version: 1',
+				'presets:',
+				'  good:',
+				'    libraries:',
+				'      gear-lib:',
+				'        Tooth count: 24',
+				'axes:',
+				'  gear: [good]',
+				'exports: [pin]',
+				'',
+			].join('\n')
+		)
+		const manifest = await runBatch(file, {
+			presetsFile: validPath,
+			outDir: join(dir, 'batch-out3'),
+		})
+		expect(manifest.entries).toHaveLength(1)
+		expect(manifest.entries[0]!.libraries).toEqual({ 'gear-lib': { 'Tooth count': 24 } })
+	})
+
+	it('[P2] batch preflight honors the project defaultExport fallback (compile command)', async () => {
+		const dir = await scratch()
+		await writeFile(join(dir, 'model.sculpt.ts'), presetSculpt())
+		await writeFile(
+			join(dir, 'presets.yaml'),
+			'version: 1\npresets:\n  small:\n    model:\n      Part size: 12\naxes:\n  size: [small]\n'
+		)
+		await writeFile(join(dir, 'tsculpt.config.json'), JSON.stringify({ defaultExport: 'pin' }))
+		const { createCompileCommand } = await import('./commands/compile')
+		const previousCwd = process.cwd()
+		try {
+			process.chdir(dir)
+			await createCompileCommand().parseAsync(
+				['model.sculpt.ts', '--presets-file', 'presets.yaml', '--batch', '--out-dir', 'batch-out'],
+				{ from: 'user' }
+			)
+		} finally {
+			process.chdir(previousCwd)
+		}
+		const manifest = JSON.parse(
+			await readFile(join(dir, 'batch-out', 'manifest.json'), 'utf-8')
+		) as { entries: { variant: string; export: string }[] }
+		// Without the config fallback the axes-only document would look for
+		// export "default", which this sculpt does not declare.
+		expect(manifest.entries.map((e) => `${e.variant}:${e.export}`)).toEqual(['small:pin'])
+	})
+
+	it('[P2] batch export preflight accepts `export default localFn` and rejects unknown exports unconditionally', async () => {
+		const dir = await scratch()
+		const file = join(dir, 'model.sculpt.ts')
+		await writeFile(
+			file,
+			"import { type Decimal, box } from 'tsculpt'\n" +
+				'function assembly({\n' +
+				"\t'Part size': size = 20 as Decimal<8, 40>,\n" +
+				'}) {\n' +
+				'\treturn box({ radius: size / 2 })\n' +
+				'}\n' +
+				'export function pin({\n' +
+				"\t'Part size': size = 20 as Decimal<8, 40>,\n" +
+				'}) {\n' +
+				'\treturn box({ radius: size / 2 })\n' +
+				'}\n' +
+				'export default assembly\n'
+		)
+		const okPath = join(dir, 'ok.yaml')
+		await writeFile(
+			okPath,
+			'version: 1\npresets:\n  small:\n    model:\n      Part size: 12\naxes:\n  size: [small]\nexports: [default, pin]\n'
+		)
+		const manifest = await runBatch(file, {
+			presetsFile: okPath,
+			outDir: join(dir, 'ok-out'),
+		})
+		expect(manifest.entries.map((e) => e.export)).toEqual(['default', 'pin'])
+
+		const bogusPath = join(dir, 'bogus.yaml')
+		await writeFile(
+			bogusPath,
+			'version: 1\npresets:\n  small:\n    model:\n      Part size: 12\naxes:\n  size: [small]\nexports: [bogus]\n'
+		)
+		const bogusOut = join(dir, 'bogus-out')
+		await expect(runBatch(file, { presetsFile: bogusPath, outDir: bogusOut })).rejects.toThrow(
+			/batch variant "small": export "bogus" not found/
+		)
+		await expect(readdir(bogusOut)).rejects.toThrow()
+	})
+
+	it('[P2] single-compile library mismatch fails with the presets path and no output write', async () => {
+		const dir = await scratch()
+		const file = join(dir, 'model.sculpt.ts')
+		await writeFile(file, libraryPresetSculpt())
+		const presetsPath = join(dir, 'presets.yaml')
+		await writeFile(
+			presetsPath,
+			'version: 1\npresets:\n  bad:\n    libraries:\n      gear-lib:\n        Tooth count: 999\n'
+		)
+		const output = join(dir, 'out.stl')
+		await writeFile(output, 'prior-output')
+		await expect(
+			compileMesh(file, {
+				format: 'stl',
+				output,
+				exportName: 'pin',
+				presetsFile: presetsPath,
+				presetNames: ['bad'],
+			})
+		).rejects.toThrow(/presets\.yaml/)
+		await expect(
+			compileMesh(file, {
+				format: 'stl',
+				output,
+				exportName: 'pin',
+				presetsFile: presetsPath,
+				presetNames: ['bad'],
+			})
+		).rejects.toThrow(/Tooth count/)
+		expect(await readFile(output, 'utf-8')).toBe('prior-output')
+	})
+
+	it('batch isolates a failing variant, reports it by name, and keeps the others plus manifest', async () => {
+		const dir = await scratch()
+		const file = join(dir, 'model.sculpt.ts')
+		await writeFile(
+			file,
+			"import { type Decimal, box } from 'tsculpt'\n" +
+				'export function pin({\n' +
+				'\tClearance: clearance = 0.2 as Decimal<0, 1>,\n' +
+				"\t'Material density': density = 1 as Decimal<0.5, 5>,\n" +
+				"\t'Part size': size = 20 as Decimal<8, 40>,\n" +
+				'}) {\n' +
+				"\tif (density > 2) throw new Error('density too high')\n" +
+				'\treturn box({ radius: (size / 2 + clearance) * density })\n' +
+				'}\n'
+		)
+		const presetsPath = join(dir, 'presets.yaml')
+		await writeFile(
+			presetsPath,
+			'version: 1\npresets:\n  small:\n    model:\n      Part size: 12\n  pla:\n    model:\n      Material density: 1.24\n  dense:\n    model:\n      Material density: 3\naxes:\n  size: [small]\n  material: [pla, dense]\nexports: [pin]\n'
+		)
+		const outDir = join(dir, 'out')
+		await expect(runBatch(file, { presetsFile: presetsPath, outDir })).rejects.toThrow(
+			/variant "small-dense" \(export "pin"\)/
+		)
+		const manifest = JSON.parse(await readFile(join(outDir, 'manifest.json'), 'utf-8')) as {
+			entries: { variant: string }[]
+			failures: { variant: string; error: string }[]
+		}
+		expect(manifest.entries.map((e) => e.variant)).toEqual(['small-pla'])
+		expect(manifest.failures).toHaveLength(1)
+		expect(manifest.failures[0]!.variant).toBe('small-dense')
+		expect(manifest.failures[0]!.error).toContain('density too high')
+		expect((await readFile(join(outDir, 'small-pla-pin.stl'))).length).toBeGreaterThan(84)
+		await expect(readFile(join(outDir, 'small-dense-pin.stl'))).rejects.toThrow()
+	})
+
+	const gearBatchYaml = (exportsLine = 'exports: [pin]') =>
+		[
+			'version: 1',
+			'presets:',
+			'  good:',
+			'    libraries:',
+			'      gear-lib:',
+			'        Tooth count: 24',
+			'  bad:',
+			'    libraries:',
+			'      gear-lib:',
+			'        Tooth count: 999',
+			'axes:',
+			'  gear: [good, bad]',
+			exportsLine,
+			'',
+		].join('\n')
+
+	it('[P1 round2] batch preflight rejects invalid library values when a literal export would have made descriptors opaque', async () => {
+		const dir = await scratch()
+		const file = join(dir, 'model.sculpt.ts')
+		// Counterexample from the round-2 review: `export const label = 'x'`
+		// used to set `libraryDescriptorsOpaque`, silently skipping library
+		// validation in phase 1 so `good` wrote before `bad` failed.
+		await writeFile(file, `${libraryPresetSculpt()}export const label = 'x'\n`)
+		const presetsPath = join(dir, 'presets.yaml')
+		await writeFile(presetsPath, gearBatchYaml())
+		const outDir = join(dir, 'batch-out')
+		await expect(runBatch(file, { presetsFile: presetsPath, outDir })).rejects.toThrow(
+			/batch variant "bad".*Tooth count/s
+		)
+		await expect(readdir(outDir)).rejects.toThrow()
+	})
+
+	it('[P1 round2] batch preflight resolves opaque re-exported library descriptors before phase 1', async () => {
+		const dir = await scratch()
+		await writeFile(
+			join(dir, 'gear.mjs'),
+			'export const libraryParameters = {\n' +
+				"  package: 'gear-lib',\n" +
+				"  config: { 'lib:gear-lib:Tooth count': { default: 12, type: 'Integer', args: [1, 100] } },\n" +
+				'}\n'
+		)
+		const file = join(dir, 'model.sculpt.ts')
+		await writeFile(
+			file,
+			"import { type Decimal, box, v3 } from 'tsculpt'\n" +
+				"export { libraryParameters } from './gear.mjs'\n" +
+				'export function pin({\n' +
+				"\t'Part size': size = 20 as Decimal<8, 40>,\n" +
+				'}) {\n' +
+				'\treturn box({ radius: v3(size / 2, size / 2, 1) })\n' +
+				'}\n'
+		)
+		const presetsPath = join(dir, 'presets.yaml')
+		await writeFile(presetsPath, gearBatchYaml())
+		const outDir = join(dir, 'batch-out')
+		await expect(runBatch(file, { presetsFile: presetsPath, outDir })).rejects.toThrow(
+			/batch variant "bad".*Tooth count/s
+		)
+		await expect(readdir(outDir)).rejects.toThrow()
+
+		// A valid value still compiles (descriptors resolved via metadata).
+		const goodPath = join(dir, 'good.yaml')
+		await writeFile(
+			goodPath,
+			gearBatchYaml().replace('axes:\n  gear: [good, bad]', 'axes:\n  gear: [good]')
+		)
+		const manifest = await runBatch(file, {
+			presetsFile: goodPath,
+			outDir: join(dir, 'good-out'),
+		})
+		expect(manifest.entries[0]!.libraries).toEqual({ 'gear-lib': { 'Tooth count': 24 } })
+	})
+
+	it('[P1 round2] batch preflight resolves an imported (statically unresolved) library config before phase 1', async () => {
+		const dir = await scratch()
+		await writeFile(
+			join(dir, 'gear.mjs'),
+			'export const gearConfig = {\n' +
+				"  'Tooth count': { default: 12, type: 'Integer', args: [1, 100] },\n" +
+				'}\n'
+		)
+		const file = join(dir, 'model.sculpt.ts')
+		await writeFile(
+			file,
+			"import { gearConfig } from './gear.mjs'\n" +
+				"import { type Decimal, box, libraryParameterDescriptor, v3 } from 'tsculpt'\n" +
+				"export const libraryParameters = libraryParameterDescriptor('gear-lib', gearConfig)\n" +
+				'export function pin({\n' +
+				"\t'Part size': size = 20 as Decimal<8, 40>,\n" +
+				'}) {\n' +
+				'\treturn box({ radius: v3(size / 2, size / 2, 1) })\n' +
+				'}\n'
+		)
+		const presetsPath = join(dir, 'presets.yaml')
+		await writeFile(presetsPath, gearBatchYaml())
+		const outDir = join(dir, 'batch-out')
+		await expect(runBatch(file, { presetsFile: presetsPath, outDir })).rejects.toThrow(
+			/batch variant "bad".*Tooth count/s
+		)
+		await expect(readdir(outDir)).rejects.toThrow()
+
+		const goodPath = join(dir, 'good.yaml')
+		await writeFile(
+			goodPath,
+			gearBatchYaml().replace('axes:\n  gear: [good, bad]', 'axes:\n  gear: [good]')
+		)
+		const manifest = await runBatch(file, {
+			presetsFile: goodPath,
+			outDir: join(dir, 'good-out'),
+		})
+		expect(manifest.entries[0]!.libraries).toEqual({ 'gear-lib': { 'Tooth count': 24 } })
+	})
+
+	it('[P2 round2] batch export preflight rejects type-only exports before any write', async () => {
+		const dir = await scratch()
+		const file = join(dir, 'model.sculpt.ts')
+		await writeFile(
+			file,
+			`${presetSculpt()}export type Foo = number\nexport interface Bar { readonly x: number }\n`
+		)
+		for (const [docName, exportName] of [
+			['foo', 'Foo'],
+			['bar', 'Bar'],
+		] as const) {
+			const presetsPath = join(dir, `${docName}.yaml`)
+			await writeFile(
+				presetsPath,
+				`version: 1\npresets:\n  small:\n    model:\n      Part size: 12\naxes:\n  size: [small]\nexports: [pin, ${exportName}]\n`
+			)
+			const outDir = join(dir, `${docName}-out`)
+			await expect(runBatch(file, { presetsFile: presetsPath, outDir })).rejects.toThrow(
+				new RegExp(`batch variant "small": export "${exportName}" not found`)
+			)
+			// The leading valid `pin` output must not have been written.
+			await expect(readdir(outDir)).rejects.toThrow()
+		}
+	})
+
+	it('[P2 round2] batch export preflight validates star exports before any write (and accepts valid ones)', async () => {
+		const dir = await scratch()
+		const indexUrl = new URL('../index.ts', import.meta.url).href
+		await writeFile(
+			join(dir, 'parts.mjs'),
+			`import { box } from ${JSON.stringify(indexUrl)}\nexport function pin() { return box({ radius: 10 }) }\n`
+		)
+		const file = join(dir, 'model.sculpt.ts')
+		await writeFile(file, "export * from './parts.mjs'\n")
+
+		const bogusPath = join(dir, 'bogus.yaml')
+		await writeFile(
+			bogusPath,
+			'version: 1\npresets:\n  plain:\n    generation:\n      grain: 0.5\naxes:\n  kind: [plain]\nexports: [pin, bogus]\n'
+		)
+		const bogusOut = join(dir, 'bogus-out')
+		await expect(runBatch(file, { presetsFile: bogusPath, outDir: bogusOut })).rejects.toThrow(
+			/batch variant "plain": export "bogus" not found/
+		)
+		await expect(readdir(bogusOut)).rejects.toThrow()
+
+		const okPath = join(dir, 'ok.yaml')
+		await writeFile(
+			okPath,
+			'version: 1\npresets:\n  plain:\n    generation:\n      grain: 0.5\naxes:\n  kind: [plain]\nexports: [pin]\n'
+		)
+		const manifest = await runBatch(file, {
+			presetsFile: okPath,
+			outDir: join(dir, 'ok-out'),
+		})
+		expect(manifest.entries.map((e) => `${e.variant}:${e.export}`)).toEqual(['plain:pin'])
+	})
+
+	it('[P2 round2] single-compile preset preflight honours configured label aliases', async () => {
+		const dir = await scratch()
+		const file = join(dir, 'model.sculpt.ts')
+		await writeFile(file, presetSculpt())
+		const presetsPath = join(dir, 'presets.yaml')
+		await writeFile(
+			presetsPath,
+			'version: 1\npresets:\n  renamed:\n    model:\n      Old size: 12\n'
+		)
+		const output = join(dir, 'out.stl')
+		// Without alias-aware preflight this fails "unknown model parameter
+		// Old size" before layered migration can map it to `Part size`.
+		await compileMesh(file, {
+			format: 'stl',
+			output,
+			exportName: 'pin',
+			presetsFile: presetsPath,
+			presetNames: ['renamed'],
+			paramAliases: { 'Old size': 'Part size' },
+		})
+		expect((await readFile(output)).length).toBeGreaterThan(84)
+		expect(stlExtent(await readFile(output))).toBeCloseTo(2 * (12 / 2 + 0.2) * 1, 3)
+
+		// Round-3 regression: a lock on the canonical label blocks a preset
+		// written with the old spelling after alias migration.
+		const lockedOutput = join(dir, 'locked.stl')
+		await compileMesh(file, {
+			format: 'stl',
+			output: lockedOutput,
+			exportName: 'pin',
+			presetsFile: presetsPath,
+			presetNames: ['renamed'],
+			presetLocks: ['model:Part size'],
+			paramAliases: { 'Old size': 'Part size' },
+		})
+		expect(stlExtent(await readFile(lockedOutput))).toBeCloseTo(2 * (20 / 2 + 0.2) * 1, 3)
+	})
+
+	it('[P2 round3] star-export static preflight does not expose a target default export', async () => {
+		const dir = await scratch()
+		const indexUrl = new URL('../index.ts', import.meta.url).href
+		await writeFile(
+			join(dir, 'parts.mjs'),
+			`import { box } from ${JSON.stringify(indexUrl)}\nexport function pin() { return box({ radius: 10 }) }\nexport default function other() { return box({ radius: 5 }) }\n`
+		)
+		const file = join(dir, 'model.sculpt.ts')
+		await writeFile(file, "export * from './parts.mjs'\n")
+		const presetsPath = join(dir, 'presets.yaml')
+		await writeFile(
+			presetsPath,
+			'version: 1\npresets:\n  plain:\n    generation:\n      grain: 0.5\naxes:\n  kind: [plain]\nexports: [pin, default]\n'
+		)
+		const outDir = join(dir, 'default-star-out')
+		await expect(runBatch(file, { presetsFile: presetsPath, outDir })).rejects.toThrow(
+			/batch variant "plain": export "default" not found/
+		)
+		// The leading valid `pin` output must not have been written.
+		await expect(readdir(outDir)).rejects.toThrow()
+	})
+
+	it('[P1 round3] batch library preflight fails closed when opaque descriptors cannot be imported', async () => {
+		const dir = await scratch()
+		const file = join(dir, 'model.sculpt.ts')
+		await writeFile(
+			file,
+			"import { type Decimal, box } from 'tsculpt'\n" +
+				"export { libraryParameters } from './missing.mjs'\n" +
+				'export function pin({\n' +
+				"\t'Part size': size = 20 as Decimal<8, 40>,\n" +
+				'}) {\n' +
+				'\treturn box({ radius: size / 2 })\n' +
+				'}\n'
+		)
+		const presetsPath = join(dir, 'presets.yaml')
+		await writeFile(
+			presetsPath,
+			gearBatchYaml().replace('axes:\n  gear: [good, bad]', 'axes:\n  gear: [good]')
+		)
+		const outDir = join(dir, 'fail-closed-out')
+		await expect(runBatch(file, { presetsFile: presetsPath, outDir })).rejects.toThrow(
+			/batch variant "good": cannot validate library value\(s\).*runtime metadata import failed/s
+		)
+		await expect(readdir(outDir)).rejects.toThrow()
+	})
+
+	it('[P2 round2] batch output planning rejects an output resolving to the output directory itself', async () => {
+		const dir = await scratch()
+		const file = join(dir, 'model.sculpt.ts')
+		await writeFile(file, presetSculpt())
+		const presetsPath = join(dir, 'presets.yaml')
+		await writeFile(
+			presetsPath,
+			'version: 1\npresets:\n  small:\n    model:\n      Part size: 12\naxes:\n  size: [small]\nexports: [pin]\n'
+		)
+		for (const [label, outputPattern] of [
+			['empty', ''],
+			['dot', '.'],
+		] as const) {
+			const outDir = join(dir, `${label}-out`)
+			await expect(
+				runBatch(file, { presetsFile: presetsPath, outDir, outputPattern })
+			).rejects.toThrow(/output path .* resolves to the output directory itself/s)
+			// Boundary: preflight fails before evaluation, so nothing (not
+			// even the output directory) was created.
+			await expect(readdir(outDir)).rejects.toThrow()
+		}
 	})
 })

@@ -1,4 +1,3 @@
-add-configuration-presets
 add-manufacturing-profiles
 add-mating-fits
 add-surface-sewing

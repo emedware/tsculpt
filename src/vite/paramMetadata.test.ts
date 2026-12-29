@@ -254,3 +254,143 @@ export function other({
 		expect(out.tsculptMetadata).toBe(fakeModule.tsculptMetadata)
 	})
 })
+
+describe('extractParameterMetadata static exports and library descriptors', () => {
+	it('lists every export name however default is spelled, and skips validation for star exports', () => {
+		const aliasDefault = extractParameterMetadata(`
+			export function pin({ Size = 1 as Decimal<0, 5> } = {}) {}
+			const assembly = ({ Size = 1 as Decimal<0, 5> } = {}) => {}
+			export const label = 'x'
+			export default assembly
+		`)
+		expect(aliasDefault.exports).toEqual(['default', 'label', 'pin'])
+		// A plain string-literal export can never be a library descriptor,
+		// so it must not make the static descriptor set opaque (otherwise
+		// preflight would skip library validation for such sculpts).
+		expect(aliasDefault.libraryDescriptorsOpaque).toBe(false)
+
+		const localDefault = extractParameterMetadata(`
+			function assembly({ Size = 1 as Decimal<0, 5> } = {}) {}
+			export function pin({ Size = 1 as Decimal<0, 5> } = {}) {}
+			export default assembly
+		`)
+		expect(localDefault.exports).toEqual(['default', 'pin'])
+		expect(localDefault.libraryDescriptorsOpaque).toBe(false)
+
+		const star = extractParameterMetadata(`
+			export * from './parts'
+			export default () => {}
+		`)
+		expect(star.exports).toContain('*')
+		expect(star.libraryDescriptorsOpaque).toBe(true)
+		expect(star.starExports).toEqual(['./parts'])
+	})
+
+	it('excludes type-only exports from runtime export names (round-2 regression)', () => {
+		const extracted = extractParameterMetadata(`
+			export type Foo = number
+			export interface Bar { readonly x: number }
+			export type Baz = string
+			interface Local { readonly y: number }
+			export { Local }
+			export function pin({ Size = 1 as Decimal<0, 5> } = {}) {}
+			export const label = 'x'
+			export type { Foo as FooAlias }
+			export { type Bar as BarAlias, pin as pinAlias }
+			export type * from './types-only'
+			export declare const Ambient: number
+			export declare function ambientFn(): void
+			export default pin
+		`)
+		// `Foo`/`Bar`/`Baz`/`Local` and their type-only aliases have no
+		// runtime value; only real runtime exports are listed.
+		expect(extracted.exports).toEqual(['default', 'label', 'pin', 'pinAlias'])
+		expect(extracted.starExports).toEqual([])
+		expect(extracted.libraryDescriptorsOpaque).toBe(false)
+	})
+
+	it('excludes type-only local imports re-exported under local names (round-3 regression)', () => {
+		const extracted = extractParameterMetadata(`
+			import type ImportedDefault, { ImportedType } from './types'
+			import { type InlineType, runtime } from './parts'
+			export { ImportedDefault, ImportedType, InlineType, runtime }
+			export function pin() {}
+		`)
+		expect(extracted.exports).toEqual(['pin', 'runtime'])
+	})
+
+	it('resolves libraryParameterDescriptor calls statically (direct, array, re-exported variable)', () => {
+		const config = `{
+			'Tooth count': { default: 12, type: 'Integer', args: [1, 100] },
+		}`
+		const direct = extractParameterMetadata(`
+			import { libraryParameterDescriptor } from 'tsculpt'
+			export const libraryParameters = libraryParameterDescriptor('gear-lib', ${config})
+			export default () => {}
+		`)
+		expect(direct.libraryDescriptorsOpaque).toBe(false)
+		expect(direct.libraryDescriptors).toEqual([
+			{
+				package: 'gear-lib',
+				config: {
+					'lib:gear-lib:Tooth count': { default: 12, type: 'Integer', args: [1, 100] },
+				},
+			},
+		])
+
+		const array = extractParameterMetadata(`
+			import { libraryParameterDescriptor } from 'tsculpt'
+			const gear = libraryParameterDescriptor('gear-lib', ${config})
+			export const libraryParameters = [gear]
+			export default () => {}
+		`)
+		expect(array.libraryDescriptors).toEqual(direct.libraryDescriptors)
+
+		const reExported = extractParameterMetadata(`
+			import { libraryParameterDescriptor } from 'tsculpt'
+			const gear = libraryParameterDescriptor('gear-lib', ${config})
+			export { gear as libraryParameters }
+			export default () => {}
+		`)
+		expect(reExported.libraryDescriptors).toEqual(direct.libraryDescriptors)
+	})
+
+	it('resolves { package, config } object literals with bare or namespaced labels', () => {
+		const bare = extractParameterMetadata(`
+			export const gear = {
+				package: 'gear-lib',
+				config: { 'Tooth count': { default: 12, type: 'Integer', args: [1, 100] } },
+			}
+			export default () => {}
+		`)
+		expect(bare.libraryDescriptors.map((d) => d.package)).toEqual(['gear-lib'])
+		expect(bare.libraryDescriptors[0]?.config).toHaveProperty('lib:gear-lib:Tooth count')
+
+		const namespaced = extractParameterMetadata(`
+			export const gear = {
+				package: 'gear-lib',
+				config: { 'lib:gear-lib:Tooth count': { default: 12, type: 'Integer', args: [1, 100] } },
+			}
+			export default () => {}
+		`)
+		expect(namespaced.libraryDescriptors[0]?.config).toHaveProperty('lib:gear-lib:Tooth count')
+	})
+
+	it('marks unresolvable descriptor configs opaque per package (package known, config undefined)', () => {
+		const fromImport = extractParameterMetadata(`
+			import { gearConfig } from './gear'
+			import { libraryParameterDescriptor } from 'tsculpt'
+			export const libraryParameters = libraryParameterDescriptor('gear-lib', gearConfig)
+			export default () => {}
+		`)
+		expect(fromImport.libraryDescriptors).toEqual([{ package: 'gear-lib', config: undefined }])
+		expect(fromImport.libraryDescriptorsOpaque).toBe(false)
+
+		const reExport = extractParameterMetadata(`
+			export { libraryParameters } from './gear'
+			export default () => {}
+		`)
+		expect(reExport.libraryDescriptorsOpaque).toBe(true)
+		expect(reExport.exports).toContain('libraryParameters')
+	})
+})

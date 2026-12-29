@@ -11,7 +11,12 @@ import type {
 } from 'ts-morph'
 import { Plugin } from 'vite'
 import { expressionDependencies } from '../core/parameter-workspace'
-import type { ParameterBinding, ParameterConfig, ParameterConflict } from '../core/types/parameters'
+import type {
+	ParameterBinding,
+	ParameterConfig,
+	ParameterConflict,
+	ParametersConfig,
+} from '../core/types/parameters'
 import {
 	findParameterConflicts,
 	formatParameterConflicts,
@@ -127,10 +132,38 @@ function constantResolver(sourceFile: SourceFile) {
 	return read
 }
 
+/**
+ * True for declarations with no runtime value behind the export name:
+ * interfaces and type aliases, plus ambient `declare` declarations
+ * (dropped from JavaScript emit). Requesting one must fail preflight.
+ */
+function isTypeOnlyDeclaration(decl: Node): boolean {
+	if (Node.isInterfaceDeclaration(decl) || Node.isTypeAliasDeclaration(decl)) return true
+	const candidates: Node[] = [decl]
+	const parent = decl.getParent()
+	if (parent) {
+		candidates.push(parent)
+		const grandparent = parent.getParent()
+		if (grandparent) candidates.push(grandparent)
+	}
+	return candidates.some((candidate) => {
+		const withModifiers = candidate as { getModifiers?: () => Node[] }
+		return (
+			typeof withModifiers.getModifiers === 'function' &&
+			withModifiers
+				.getModifiers()
+				.some((modifier) => modifier.getKind() === SyntaxKind.DeclareKeyword)
+		)
+	})
+}
+
 function listExports(sourceFile: SourceFile) {
 	const out: [string, Expression | Node][] = []
 	for (const [name, decls] of sourceFile.getExportedDeclarations()) {
 		for (const decl of decls) {
+			// Type-only exports (interfaces / type aliases) have no runtime
+			// value: they are not scene functions or library descriptors.
+			if (isTypeOnlyDeclaration(decl)) continue
 			let value: Expression | Node | undefined
 
 			if (Node.isExportAssignment(decl)) value = (decl as ExportAssignment).getExpression()
@@ -143,6 +176,321 @@ function listExports(sourceFile: SourceFile) {
 	return out // names include "default" for export default
 }
 
+/**
+ * Every runtime export name declared by the module, regardless of value kind:
+ * `export default function f`, `const f = …; export default f`, named
+ * function/value exports, and re-exports (`export { … } from '…'` /
+ * `export * from '…'` — star exports are marked with the `*` sentinel so
+ * callers can tell the static set is open-ended). `export default <expr>`
+ * also yields `default` via `getExportedDeclarations`.
+ *
+ * Type-only declarations (`export type`, `export interface`, type aliases,
+ * `export type { … }`, inline `type` specifiers) are excluded: they produce
+ * no JavaScript export, so requesting one must fail preflight rather than
+ * pass existence checks and fail only when that export is evaluated.
+ */
+function listExportNames(sourceFile: SourceFile): {
+	names: string[]
+	star: boolean
+	starSpecifiers: string[]
+} {
+	const names = new Set<string>()
+	let star = false
+	const starSpecifiers: string[] = []
+	// Local names bound by type-only imports (`import type { T }`) have no
+	// runtime binding; re-exporting them via `export { T }` emits no runtime
+	// export either, so they must not pass export preflight.
+	const typeOnlyLocalImports = new Set<string>()
+	for (const stmt of sourceFile.getStatements()) {
+		if (!Node.isImportDeclaration(stmt)) continue
+		if (stmt.isTypeOnly()) {
+			for (const named of stmt.getNamedImports())
+				typeOnlyLocalImports.add(named.getAliasNode()?.getText() ?? named.getName())
+			const defaultImport = stmt.getDefaultImport()
+			if (defaultImport) typeOnlyLocalImports.add(defaultImport.getText())
+			const namespaceImport = stmt.getNamespaceImport()
+			if (namespaceImport) typeOnlyLocalImports.add(namespaceImport.getText())
+			continue
+		}
+		for (const named of stmt.getNamedImports())
+			if (named.isTypeOnly())
+				typeOnlyLocalImports.add(named.getAliasNode()?.getText() ?? named.getName())
+	}
+	const exportedDeclarations = sourceFile.getExportedDeclarations()
+	for (const [name, decls] of exportedDeclarations) {
+		if (typeOnlyLocalImports.has(name)) continue
+		// `export * as ns from '…'` reports an empty declaration list.
+		if (decls.length === 0) {
+			names.add(name)
+			continue
+		}
+		if (decls.some((decl) => !isTypeOnlyDeclaration(decl))) names.add(name)
+	}
+	for (const stmt of sourceFile.getStatements()) {
+		if (Node.isExportDeclaration(stmt)) {
+			if (stmt.isTypeOnly()) continue
+			const namespaceExport = stmt.getNamespaceExport()
+			if (namespaceExport) names.add(namespaceExport.getName())
+			const mods = stmt.getNamedExports()
+			for (const named of mods) {
+				if (named.isTypeOnly()) continue
+				const localName = named.getName()
+				if (!stmt.getModuleSpecifier() && typeOnlyLocalImports.has(localName)) continue
+				const exportedName = named.getAliasNode()?.getText() ?? localName
+				// `export { Local }` where `Local` is an interface: the
+				// specifier is not marked type-only, but its declarations
+				// are — there is no runtime export behind the name.
+				const decls = exportedDeclarations.get(exportedName)
+				if (decls?.length && decls.every((decl) => isTypeOnlyDeclaration(decl))) continue
+				names.add(exportedName)
+			}
+			if (!mods.length && !namespaceExport && stmt.getModuleSpecifier()) {
+				star = true
+				const specifier = stmt.getModuleSpecifierValue()
+				if (specifier !== undefined) starSpecifiers.push(specifier)
+			}
+		}
+	}
+	return { names: [...names].sort(), star, starSpecifiers }
+}
+
+/**
+ * Statically resolve one library-config value (the second argument of
+ * `libraryParameterDescriptor(pkg, config)` or the `config` property of a
+ * `{ package, config }` object literal) into a flat config keyed by the
+ * labels as written (bare labels for `libraryParameterDescriptor`, which
+ * namespaces them at runtime; callers prefix accordingly).
+ *
+ * Each property must already look like a declared `ParameterConfig`
+ * (`{ default, type, args }`); values are resolved through the same constant
+ * resolver the parameter extractor uses, so literal bounds/types/defaults
+ * and arithmetic over numeric constants work. `undefined` is returned when
+ * any part cannot be proven statically (a non-literal config value, a
+ * spread, a computed key, a `{raw}` sentinel, …) — callers then skip that
+ * package's static validation instead of guessing.
+ */
+function staticLibraryConfig(
+	node: Node | undefined,
+	resolveConstant: (value: any) => any
+): ParametersConfig | undefined {
+	if (!node || !Node.isObjectLiteralExpression(node)) return undefined
+	const out: ParametersConfig = {}
+	for (const prop of node.getProperties()) {
+		if (!Node.isPropertyAssignment(prop)) return undefined
+		const keyNode = prop.getNameNode()
+		let label: string
+		if (Node.isStringLiteral(keyNode)) label = keyNode.getLiteralText()
+		else if (Node.isIdentifier(keyNode)) label = keyNode.getText()
+		else return undefined
+		const valueNode = prop.getInitializer()
+		if (!valueNode || !Node.isObjectLiteralExpression(valueNode)) return undefined
+		const entry: Record<string, unknown> = {}
+		let hasType = false
+		for (const field of valueNode.getProperties()) {
+			if (!Node.isPropertyAssignment(field)) return undefined
+			const fieldKey = field.getNameNode()
+			const fieldName = Node.isStringLiteral(fieldKey)
+				? fieldKey.getLiteralText()
+				: Node.isIdentifier(fieldKey)
+					? fieldKey.getText()
+					: undefined
+			if (!fieldName) return undefined
+			const resolved = resolveConstant(field.getInitializer())
+			if (resolved === undefined || (resolved && typeof resolved === 'object' && 'raw' in resolved))
+				return undefined
+			entry[fieldName] = resolved
+			if (fieldName === 'type' && typeof resolved === 'string') hasType = true
+		}
+		if (!hasType) return undefined
+		out[label] = entry as ParameterConfig
+	}
+	return out
+}
+
+/**
+ * Statically find the library parameter descriptors this module exports —
+ * the static counterpart of `libraryDescriptorsFromModule` (src/meta.ts).
+ * Recognized shapes (all with a statically known package):
+ *
+ * - `export const libraryParameters = libraryParameterDescriptor('<pkg>', { … })`
+ *   (also wrapped in an array, or exported later via `export { … }`)
+ * - `export const x = { package: '<pkg>', config: { … } }` (bare labels, or
+ *   already-namespaced `lib:<pkg>:<label>` keys)
+ *
+ * Anything else that could carry a descriptor at runtime (re-exports, call
+ * results with an unresolvable package, imported values, exported
+ * identifiers that resolve to nothing statically) sets `opaque`, telling
+ * the caller the static set may be incomplete and library validation must
+ * fall back to the runtime check after import.
+ */
+function extractLibraryDescriptors(
+	sourceFile: SourceFile,
+	resolveConstant: (value: any) => any
+): { descriptors: ExtractedLibraryDescriptor[]; opaque: boolean } {
+	const byPackage = new Map<string, ExtractedLibraryDescriptor>()
+	let opaque = false
+	const note = (pkg: string, config: ParametersConfig | undefined) => {
+		const existing = byPackage.get(pkg)
+		if (existing?.config && !config) return
+		byPackage.set(pkg, { package: pkg, config })
+	}
+	const considerValue = (value: Node | undefined, depth = 0): void => {
+		if (!value || depth > 4) return
+		// Arrays of descriptors (the usual `libraryParameters` export shape).
+		if (Node.isArrayLiteralExpression(value)) {
+			for (const el of value.getElements()) considerValue(el, depth + 1)
+			return
+		}
+		// Plain literal exports (`export const label = 'x'`, numbers,
+		// booleans, null, template strings, negated numeric literals) can
+		// never be or contain a descriptor object, so they do not make the
+		// static descriptor set opaque.
+		if (
+			Node.isLiteralExpression(value) ||
+			value.getKind() === SyntaxKind.TrueKeyword ||
+			value.getKind() === SyntaxKind.FalseKeyword ||
+			value.getKind() === SyntaxKind.NullKeyword
+		)
+			return
+		if (
+			Node.isPrefixUnaryExpression(value) &&
+			(Node.isLiteralExpression(value.getOperand()) ||
+				value.getOperand().getKind() === SyntaxKind.TrueKeyword ||
+				value.getOperand().getKind() === SyntaxKind.FalseKeyword)
+		)
+			return
+		if (Node.isTemplateExpression(value)) return
+		// `libraryParameterDescriptor('<pkg>', { … })` calls. The helper
+		// namespaces bare labels at runtime; mirror that here.
+		if (
+			Node.isCallExpression(value) &&
+			value.getExpression().getText().endsWith('libraryParameterDescriptor')
+		) {
+			const args = value.getArguments()
+			const pkg = args[0] && resolveConstant(args[0])
+			if (typeof pkg !== 'string' || pkg === '') {
+				opaque = true
+				return
+			}
+			const config = staticLibraryConfig(args[1], resolveConstant)
+			note(
+				pkg,
+				config
+					? Object.fromEntries(
+							Object.entries(config).map(([label, cfg]) => [
+								label.startsWith(`lib:${pkg}:`) ? label : `lib:${pkg}:${label}`,
+								cfg,
+							])
+						)
+					: undefined
+			)
+			return
+		}
+		// `{ package: '<pkg>', config: { … } }` literals.
+		if (Node.isObjectLiteralExpression(value)) {
+			let pkg: unknown
+			let configNode: Node | undefined
+			let sawShape = false
+			for (const prop of value.getProperties()) {
+				if (!Node.isPropertyAssignment(prop)) continue
+				const keyNode = prop.getNameNode()
+				const key = Node.isStringLiteral(keyNode)
+					? keyNode.getLiteralText()
+					: Node.isIdentifier(keyNode)
+						? keyNode.getText()
+						: undefined
+				if (key === 'package' || key === 'config') sawShape = true
+				if (key === 'package') pkg = resolveConstant(prop.getInitializer())
+				else if (key === 'config') configNode = prop.getInitializer()
+				else if (key === undefined) opaque = true
+			}
+			if (!sawShape) return
+			if (typeof pkg === 'string' && pkg !== '') {
+				const config = configNode ? staticLibraryConfig(configNode, resolveConstant) : undefined
+				// Accept already-namespaced flat keys as-is; bare labels get prefixed.
+				const flat: ParametersConfig | undefined = config
+					? Object.fromEntries(
+							Object.entries(config).map(([label, cfg]) => [
+								label.startsWith(`lib:${pkg}:`) ? label : `lib:${pkg}:${label}`,
+								cfg,
+							])
+						)
+					: undefined
+				note(pkg, flat)
+			} else opaque = true
+			return
+		}
+		// Parenthesized / asserted wrappers: look through them.
+		if (Node.isParenthesizedExpression(value)) {
+			considerValue(value.getExpression(), depth + 1)
+			return
+		}
+		if (Node.isAsExpression(value)) {
+			considerValue(value.getExpression(), depth + 1)
+			return
+		}
+		// Identifiers resolving to a top-level const are followed.
+		if (Node.isIdentifier(value)) {
+			if (value.getText() === 'undefined') return
+			const declaration = value.getSymbol()?.getValueDeclaration()
+			if (
+				declaration &&
+				Node.isVariableDeclaration(declaration) &&
+				declaration.getSourceFile() === sourceFile &&
+				declaration.getVariableStatement()?.getParent() === sourceFile
+			) {
+				considerValue(declaration.getInitializer(), depth + 1)
+				return
+			}
+			// A plain local function/class identifier is a scene export, never
+			// a descriptor; anything else unresolved might carry descriptors.
+			if (
+				declaration &&
+				(Node.isFunctionDeclaration(declaration) || Node.isClassDeclaration(declaration))
+			)
+				return
+			opaque = true
+			return
+		}
+		opaque = true
+	}
+	for (const [name, value] of listExports(sourceFile)) {
+		if (name === 'tsculptMetadata') continue
+		// Function/class exports are scene code, never descriptors.
+		if (
+			Node.isFunctionDeclaration(value) ||
+			Node.isArrowFunction(value) ||
+			Node.isFunctionExpression(value) ||
+			Node.isClassDeclaration(value)
+		)
+			continue
+		considerValue(value)
+	}
+	// Re-exports / star exports may carry descriptors we cannot see statically.
+	// Type-only re-exports carry no runtime value, so they cannot either.
+	for (const stmt of sourceFile.getStatements()) {
+		if (Node.isExportDeclaration(stmt) && stmt.getModuleSpecifier() && !stmt.isTypeOnly())
+			opaque = true
+		if (Node.isImportEqualsDeclaration(stmt)) opaque = true
+	}
+	return { descriptors: [...byPackage.values()], opaque }
+}
+
+/** A library descriptor resolved statically from the sculpt source. */
+export interface ExtractedLibraryDescriptor {
+	package: string
+	/**
+	 * Namespaced flat config (`lib:<package>:<label>` keys, same shape
+	 * `libraryDescriptorsFromModule` returns at runtime), or `undefined` when
+	 * the package is known but its config object is not statically resolvable
+	 * (e.g. an imported config value) — static preflight cannot validate
+	 * that package, so batch resolves it from evaluated module metadata
+	 * before phase 1 (failing closed if that too is impossible) and single
+	 * compiles leave it to the post-import runtime check.
+	 */
+	config: ParametersConfig | undefined
+}
+
 export interface ExtractedParameterMetadata {
 	/** Per-export flat label → config maps (the historic metadata shape). */
 	functions: Record<string, Record<string, ParameterConfig>>
@@ -152,6 +500,42 @@ export interface ExtractedParameterMetadata {
 	conflicts: ParameterConflict[]
 	/** Static reachability per export (imports, labels, generation keys, uncertainty). */
 	reachability: Record<string, ExportReachability>
+	/**
+	 * Every runtime export name declared by the module (`default` included,
+	 * however default is spelled — `export default function`, `const f = …;
+	 * export default f`, named function exports, value exports, re-exports).
+	 * Type-only exports (interfaces, type aliases, `export type …`) are
+	 * excluded because they have no runtime value. This is the static source
+	 * of truth for export existence checks.
+	 */
+	exports: string[]
+	/**
+	 * Module specifiers of runtime `export * from '…'` statements (type-only
+	 * star exports excluded). Empty unless `exports` contains the `*`
+	 * sentinel; lets batch preflight resolve star-exported names statically
+	 * (relative targets) instead of skipping export validation.
+	 */
+	starExports: string[]
+	/**
+	 * Library descriptors (`libraryParameterDescriptor('<pkg>', { … })` calls
+	 * and equivalent `{ package, config }` object literals) exported by this
+	 * module, resolved statically so CLI preflight can validate library
+	 * buckets before the sculpt module is evaluated.
+	 */
+	libraryDescriptors: ExtractedLibraryDescriptor[]
+	/**
+	 * True when some export could statically be (or contain) a library
+	 * descriptor this extractor cannot resolve — a re-export, a call result,
+	 * an imported value, … — so the statically found descriptor set may be
+	 * incomplete. Plain literal exports do not set this flag (they cannot be
+	 * descriptors). Consumers must then resolve descriptors fully before
+	 * validating library buckets — batch preflight evaluates module metadata
+	 * once before phase 1 (or fails closed for library buckets when even
+	 * that is impossible); single compiles fall back to the runtime check,
+	 * which still runs before evaluation of the selected export and names
+	 * the presets/params path.
+	 */
+	libraryDescriptorsOpaque: boolean
 }
 
 /** Property label of a binding element: quoted/computed names resolve to their string; aliases keep the property name as label. */
@@ -613,7 +997,21 @@ export function extractParameterMetadata(code: string): ExtractedParameterMetada
 		functions[fnName] = flat
 	}
 	const reachability = computeReachability(sourceFile, exportedFns, bindings)
-	return { functions, bindings, conflicts: findParameterConflicts(allBindings), reachability }
+	const { names: exportsList, star, starSpecifiers } = listExportNames(sourceFile)
+	const { descriptors: libraryDescriptors, opaque } = extractLibraryDescriptors(
+		sourceFile,
+		resolveConstant
+	)
+	return {
+		functions,
+		bindings,
+		conflicts: findParameterConflicts(allBindings),
+		reachability,
+		exports: star ? [...exportsList, '*'] : exportsList,
+		starExports: starSpecifiers,
+		libraryDescriptors,
+		libraryDescriptorsOpaque: opaque || star,
+	}
 }
 
 export default function paramMetadataInjector(): Plugin {

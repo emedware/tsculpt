@@ -1,4 +1,5 @@
 import { Command } from 'commander'
+import { runBatch } from '../batch'
 import { compileMesh } from '../compiler'
 import { loadConfig, mergeConfig } from '../config'
 
@@ -18,14 +19,47 @@ function setOwn(record: Record<string, unknown>, key: string, value: unknown): v
 
 /** Build a fresh compile command. Exported so tests get independent option state. */
 export function createCompileCommand(): Command {
+	const collect = (value: string, previous: string[] = []) => [...previous, value]
 	return new Command('compile')
 		.description('Compile a sculpt file to a mesh')
 		.argument('<file>', 'Path to the sculpt file')
 		.option('-o, --output <file>', 'Output file path (default: stdout)')
 		.option('-f, --format <format>', 'Output format (stl, obj, amf, dxf, svg, x3d)')
-		.option('-e, --export <name>', 'Export name to use (default: default export)')
+		.option(
+			'-e, --export <name>',
+			'Export name to use (default: default export; repeatable with --batch)',
+			collect
+		)
 		.option('--params <json>', 'Parameters as JSON string (highest-precedence inline override)')
 		.option('--params-file <path>', 'Portable YAML/JSON parameter document (version 1)')
+		.option(
+			'--presets-file <path>',
+			'Presets document (version 1): named partial presets with parents, axes and variants'
+		)
+		.option(
+			'--preset <name>',
+			'Preset to compose from --presets-file (repeatable, in order)',
+			collect
+		)
+		.option(
+			'--lock <field>',
+			'Lock a field against preset writes (stable id like model:Clearance or bare label; repeatable)',
+			collect
+		)
+		.option(
+			'--batch',
+			'Expand the presets document axes/variants over the selected exports and write one output per combination'
+		)
+		.option('--variant <name>', 'Restrict --batch to this named variant (repeatable)', collect)
+		.option('--out-dir <dir>', 'Output directory for --batch (required with --batch)')
+		.option(
+			'--manifest <path>',
+			'Manifest JSON path for --batch (default: <out-dir>/manifest.json)'
+		)
+		.option(
+			'--output-pattern <pattern>',
+			'Batch output name pattern ({variant} {export} {ext} {axis:name}; default: {variant}-{export}.{ext})'
+		)
 		.option(
 			'--save-params <path>',
 			'Write the normalized effective parameters to this YAML/JSON path'
@@ -42,7 +76,9 @@ export function createCompileCommand(): Command {
 				const merged = mergeConfig(config, {
 					output: options.output,
 					format: options.format ?? config.defaultFormat,
-					exportName: options.export ?? config.defaultExport,
+					exportName:
+						(Array.isArray(options.export) ? options.export[0] : options.export) ??
+						config.defaultExport,
 				})
 
 				const inlineParams = options.params ? JSON.parse(options.params) : undefined
@@ -79,6 +115,35 @@ export function createCompileCommand(): Command {
 				// instead of conflicting with it).
 				const projectParams = config.defaultParams ?? {}
 
+				if (options.batch) {
+					if (!options.presetsFile)
+						throw new Error(
+							'--batch requires --presets-file (axes/variants come from the presets document)'
+						)
+					if (!options.outDir) throw new Error('--batch requires --out-dir')
+					// Export fallback order (same as the manifest's own `exports`):
+					// CLI `--export` (repeatable) wins, then the document's
+					// `exports`, then the project `defaultExport` (`merged.exportName`
+					// carries the CLI first value or the config default).
+					const batchFallbackExport = merged.exportName
+					await runBatch(file, {
+						presetsFile: options.presetsFile,
+						outDir: options.outDir,
+						manifest: options.manifest,
+						outputPattern: options.outputPattern,
+						format: merged.format as 'stl' | 'obj' | 'amf' | 'dxf' | 'svg' | 'x3d',
+						exports: options.export,
+						defaultExport: batchFallbackExport,
+						variants: options.variant,
+						presetLocks: options.lock,
+						params: projectParams,
+						inlineParams,
+						paramsFile: options.paramsFile,
+						paramAliases,
+					})
+					return
+				}
+
 				await compileMesh(file, {
 					output: merged.output,
 					format: merged.format as 'stl' | 'obj' | 'amf' | 'dxf' | 'svg' | 'x3d',
@@ -86,6 +151,9 @@ export function createCompileCommand(): Command {
 					params: projectParams,
 					inlineParams,
 					paramsFile: options.paramsFile,
+					presetsFile: options.presetsFile,
+					presetNames: options.preset,
+					presetLocks: options.lock,
 					saveParams: options.saveParams,
 					paramAliases,
 				})

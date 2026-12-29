@@ -1,0 +1,2 @@
+- [ ] src/cli (unbundled tsx run) | low | `npx tsx src/cli/index.ts compile ...` fails on `@jscad/modeling` named-export ESM interop; only the bundled bin works (observed during add-configuration-presets)
+- [ ] Viewer export options | med | Add a named configuration preset selector so users can choose which preset to use for an export.

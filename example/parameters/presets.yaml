@@ -1,0 +1,32 @@
+# Configuration presets for presets.sculpt.ts (add-configuration-presets).
+# `base` is inherited by every size/material preset (parents expand first).
+# Batch axes: 2 sizes x 3 materials, over both exports = 12 outputs.
+version: 1
+presets:
+  base:
+    model:
+      Clearance: 0.2
+  small:
+    parents: [base]
+    model:
+      Part size: 12
+  large:
+    parents: [base]
+    model:
+      Part size: 32
+  pla:
+    parents: [base]
+    model:
+      Material density: 1.24
+  abs:
+    parents: [base]
+    model:
+      Material density: 1.05
+  petg:
+    parents: [base]
+    model:
+      Material density: 1.27
+axes:
+  size: [small, large]
+  material: [pla, abs, petg]
+exports: [pin, socket]

@@ -1,4 +1,4 @@
-import { type Document, isAlias, parseDocument, stringify as yamlStringify } from 'yaml'
+import { type Document, isAlias, isSeq, parseDocument, stringify as yamlStringify } from 'yaml'
 import { globalsConfig } from './globals'
 import type { ParameterConfig, ParametersConfig } from './types/parameters'
 
@@ -151,6 +151,17 @@ function yamlNodeToPlain(node: unknown, path: string, seenAnchors: Set<unknown>)
 		if (seenAnchors.has(node)) throw documentError(path, 'recursive YAML value')
 		seenAnchors.add(node)
 		const out = node.map((item) => yamlNodeToPlain(item, path, seenAnchors))
+		seenAnchors.delete(node)
+		return out
+	}
+	if (isSeq(node)) {
+		// YAML sequences (flow `[a, b]` and block `- a` alike): items are
+		// value nodes, not pairs — walk them as a plain array. Without this
+		// branch a sequence fell into the map walk below and crashed on the
+		// missing pair key.
+		if (seenAnchors.has(node)) throw documentError(path, 'recursive YAML value')
+		seenAnchors.add(node)
+		const out = node.items.map((item) => yamlNodeToPlain(item, path, seenAnchors))
 		seenAnchors.delete(node)
 		return out
 	}

@@ -12,6 +12,13 @@ import { serialize as serializeSVG } from '@jscad/svg-serializer'
 import { serialize as serializeX3D } from '@jscad/x3d-serializer'
 import { algorithmModules } from '../algorithms/registry'
 import { type MeshType, type Vector3 } from '../core'
+import {
+	type ResolvedParameterPreset,
+	composeParameterPresets,
+	normalizeParameterFieldId,
+	parameterPresetMap,
+	parseParameterPresetDocumentText,
+} from '../core/configuration-presets'
 import { withGlobals } from '../core/globals'
 import {
 	decodeParameterDocument,
@@ -72,6 +79,14 @@ export interface CompileOptions {
 	saveParams?: string
 	/** Ordered named profile layers (lowest first) merged between project defaults and the document. */
 	profiles?: { values: Record<string, unknown>; source: string }[]
+	/** Presets document (`--presets-file`): named partial snapshots with parents. */
+	presetsFile?: string
+	/** Ordered preset names to compose from `presetsFile` (repeatable `--preset`). */
+	presetNames?: string[]
+	/** Fields locked against preset writes (stable ids or bare model labels). */
+	presetLocks?: string[]
+	/** Pre-resolved preset snapshots (batch variants); skips file reading. */
+	presetSnapshots?: ResolvedParameterPreset[]
 	/** Alias migrations for renamed labels (old -> new). */
 	paramAliases?: Record<string, string>
 	/**
@@ -96,7 +111,7 @@ const serializers = {
 }
 
 /** Write `buffer` to `target` atomically: write a unique sibling temp file, then rename over the target. A failure before the rename leaves any preexisting target untouched. */
-async function writeAtomicFile(target: string, buffer: Buffer | string): Promise<void> {
+export async function writeAtomicFile(target: string, buffer: Buffer | string): Promise<void> {
 	const tempPath = `${target}.${randomUUID()}.tmp`
 	try {
 		await writeFile(tempPath, buffer, { flag: 'wx' })
@@ -137,6 +152,44 @@ export interface ResolvedCompileParameters {
 	libraries: Record<string, Record<string, unknown>>
 }
 
+/**
+ * Library config usable for *preflight* validation (before the sculpt module
+ * is imported/evaluated), resolved in order:
+ *
+ * 1. an explicit `libraryConfig` option (validated verbatim);
+ * 2. the sculpt's statically extracted library descriptors — only when the
+ *    static set is complete (`libraryDescriptorsOpaque === false`, so no
+ *    hidden descriptors can slip through) and every known package's config
+ *    is statically resolvable (an unresolvable config opts that package out
+ *    of static validation rather than guessing). Statically extracted
+ *    configs use the flat viewer keys (`lib:<pkg>:<label>`), which
+ *    `normalizeParameterSnapshot` accepts directly. A sculpt with no static
+ *    descriptors yields `{}` (any library bucket is an unknown package).
+ *
+ * Returns `undefined` only when descriptors are opaque or a known package's
+ * config is statically unresolvable. Single compiles then skip library
+ * validation in this static pass (portable-value checks only) and rely on
+ * the runtime descriptor check after import, which still covers the case
+ * before the selected export is called or anything is written. Batch
+ * (`runBatch`) must not skip on this signal: it resolves descriptors fully
+ * via `importSculptModule` before phase 1 (or fails closed for library
+ * buckets if even that import fails), so no variant is written before an
+ * incompatible library preset is detected.
+ */
+export function preflightLibraryConfig(
+	options: Pick<CompileOptions, 'libraryConfig'>,
+	extracted: ReturnType<typeof extractParameterMetadata>
+): CompileOptions['libraryConfig'] {
+	if (options.libraryConfig !== undefined) return options.libraryConfig
+	if (extracted.libraryDescriptorsOpaque) return undefined
+	const config: ParametersConfig = {}
+	for (const descriptor of extracted.libraryDescriptors) {
+		if (descriptor.config === undefined) return undefined
+		Object.assign(config, descriptor.config)
+	}
+	return config
+}
+
 export function resolveCompileParameters(
 	options: CompileOptions,
 	config: Record<string, import('../core/types/parameters').ParameterConfig>,
@@ -153,6 +206,15 @@ export function resolveCompileParameters(
 		values: p.values,
 		source: p.source,
 	}))
+	// Resolved presets (--presets-file / batch variants) are named partial
+	// snapshots layered above profiles and below the document, exactly like
+	// profiles — locks were already applied during resolution, so a locked
+	// field simply does not appear in the preset layer.
+	const presetSnapshots = options.presetSnapshots ?? []
+	const presetLayers = presetSnapshots.map((p) => ({
+		values: p.snapshot.model,
+		source: `preset:${p.name}`,
+	}))
 	// Alias migration is applied per layer before merging (inside
 	// `resolveParameterLayers`): a later layer using the old spelling
 	// overrides an earlier canonical spelling instead of conflicting with
@@ -162,6 +224,7 @@ export function resolveCompileParameters(
 		[
 			{ values: projectValues, source: 'project defaultParams' },
 			...profileLayers,
+			...presetLayers,
 			...(document
 				? [
 						{
@@ -176,7 +239,7 @@ export function resolveCompileParameters(
 	)
 	// Without a document (and without profiles/aliases), preserve the legacy
 	// flat merge exactly: callers already merged defaultParams + --params.
-	if (!document && !profileLayers.length && !options.paramAliases) {
+	if (!document && !profileLayers.length && !presetSnapshots.length && !options.paramAliases) {
 		const model = { ...projectValues, ...inlineValues }
 		return {
 			params: { ...model },
@@ -193,25 +256,158 @@ export function resolveCompileParameters(
 	// `lib:<pkg>:<label>` keys into the model map happens only for the flat
 	// reconstruction map below — never before validation (re-normalizing the
 	// flattened map as `model` would reject the library keys).
+	// Preset generation/library buckets merge in preset order underneath the
+	// document's buckets (document wins per key/label).
+	const mergeGeneration = (): Record<string, unknown> => {
+		const out: Record<string, unknown> = {}
+		for (const p of presetSnapshots) Object.assign(out, p.snapshot.generation)
+		Object.assign(out, document?.generation ?? {})
+		return out
+	}
+	const mergeLibraries = (): Record<string, Record<string, unknown>> => {
+		const out: Record<string, Record<string, unknown>> = {}
+		for (const p of presetSnapshots)
+			for (const [pkg, bucket] of Object.entries(p.snapshot.libraries))
+				out[pkg] = { ...(out[pkg] ?? {}), ...bucket }
+		for (const [pkg, bucket] of Object.entries(document?.libraries ?? {}))
+			out[pkg] = { ...(out[pkg] ?? {}), ...bucket }
+		return out
+	}
 	const snapshot = normalizeParameterSnapshot(
 		{
 			model: layered.values,
-			generation: document?.generation ?? {},
-			libraries: document?.libraries ?? {},
+			generation: mergeGeneration(),
+			libraries: mergeLibraries(),
 		},
 		config,
-		{ path: options.paramsFile ?? '<params>', libraryConfig: options.libraryConfig }
+		{
+			path: options.paramsFile ?? options.presetsFile ?? '<params>',
+			libraryConfig: options.libraryConfig,
+		}
 	)
 	const params: Record<string, unknown> = { ...snapshot.model }
 	for (const [pkg, bucket] of Object.entries(snapshot.libraries))
 		for (const [label, value] of Object.entries(bucket)) params[`lib:${pkg}:${label}`] = value
+	// With presets in play, expose the winning preset per key: model labels
+	// whose layer source is a preset layer are refined to the preset that
+	// supplied the value (parent provenance), and generation/library fields
+	// get stable-id sources (`generation:<key>`, `libraries:<pkg>:<label>`).
+	const sources: Record<string, string> = { ...layered.sources }
+	if (presetSnapshots.length) {
+		const documentSource = `params-file:${options.paramsFile ?? '<document>'}`
+		for (const p of presetSnapshots) {
+			for (const [id, presetName] of Object.entries(p.provenance)) {
+				const canonical = normalizeParameterFieldId(id)
+				if (canonical.startsWith('model:')) {
+					const label = canonical.slice('model:'.length)
+					if ((layered.sources[label] ?? '').startsWith('preset:'))
+						sources[label] = `preset:${presetName}`
+				} else if (canonical.startsWith('generation:')) {
+					const key = canonical.slice('generation:'.length)
+					sources[canonical] =
+						document?.generation && key in document.generation
+							? documentSource
+							: `preset:${presetName}`
+				} else if (canonical.startsWith('libraries:')) {
+					const rest = canonical.slice('libraries:'.length)
+					const sep = rest.indexOf(':')
+					const pkg = rest.slice(0, sep)
+					const label = rest.slice(sep + 1)
+					sources[canonical] =
+						document?.libraries?.[pkg] && label in document.libraries[pkg]!
+							? documentSource
+							: `preset:${presetName}`
+				}
+			}
+		}
+		// Generation/library fields supplied only by the document (no preset
+		// provenance) still get their winning source.
+		for (const key of Object.keys(snapshot.generation)) {
+			const id = `generation:${key}`
+			if (!sources[id]) sources[id] = documentSource
+		}
+		for (const [pkg, bucket] of Object.entries(snapshot.libraries))
+			for (const label of Object.keys(bucket)) {
+				const id = `libraries:${pkg}:${label}`
+				if (!sources[id]) sources[id] = documentSource
+			}
+	}
 	return {
 		params,
 		model: snapshot.model,
 		generation: snapshot.generation,
 		snapshot,
-		sources: layered.sources,
+		sources,
 		libraries: snapshot.libraries,
+	}
+}
+
+/**
+ * Transpile sculpt source to a uniquely named temporary `.mjs` beside the
+ * source (so relative imports resolve as from the source itself), point
+ * bare `tsculpt` imports at this bundle, and write it exclusively.
+ * Returns the temp path; the caller owns deleting it. On a write failure
+ * after creation the partial file is removed; on EEXIST the preexisting
+ * file is not ours and is left untouched.
+ */
+async function writeTranspiledSculptModule(
+	resolvedPath: string,
+	fileContent: string
+): Promise<string> {
+	// Transpile TypeScript to JavaScript
+	const ts = require('typescript')
+	const result = ts.transpileModule(fileContent, {
+		compilerOptions: {
+			module: ts.ModuleKind.ESNext,
+			target: ts.ScriptTarget.ES2022,
+			moduleResolution: ts.ModuleResolutionKind.Bundler,
+			esModuleInterop: true,
+			allowSyntheticDefaultImports: true,
+			skipLibCheck: true,
+		},
+	})
+
+	// Point bare `tsculpt` imports at this bundle (the CLI's own module
+	// graph, which re-exports the core surface — see src/cli/index.ts) so
+	// the sculpt file shares one DI instance and mesh classes with the
+	// registration above. Importing the installed package's dist/index.js
+	// instead would load a second DI instance (booleans fail with
+	// "No registration done/pending") whose AMesh class also fails
+	// instanceof checks against meshes returned by this bundle's backends.
+	const outputText = rewriteTsculptImports(result.outputText, __filename, ts)
+	const tempModulePath = `${resolvedPath}.${randomUUID()}.temp.mjs`
+	try {
+		await writeFile(tempModulePath, outputText, { flag: 'wx' })
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== 'EEXIST')
+			await unlink(tempModulePath).catch(() => {})
+		throw error
+	}
+	return tempModulePath
+}
+
+/**
+ * Import a sculpt module once for metadata preflight (batch library
+ * descriptors / star-export names when static extraction is incomplete).
+ * The module top level runs — exactly as the first per-variant compile
+ * would run it — but no scene export is called here. The temporary module
+ * file is deleted before returning; the loaded module stays usable.
+ */
+export async function importSculptModule(
+	filePath: string,
+	fileContent?: string
+): Promise<Record<string, unknown>> {
+	registerRuntimeAlgorithms(algorithmModules)
+	const resolvedPath = resolve(process.cwd(), filePath)
+	const source = fileContent ?? (await readFile(resolvedPath, 'utf-8'))
+	const tempModulePath = await writeTranspiledSculptModule(resolvedPath, source)
+	try {
+		// `pathToFileURL` percent-encodes characters such as spaces and `#`
+		// that would otherwise corrupt the URL.
+		const module = await import(pathToFileURL(tempModulePath).href)
+		return module as Record<string, unknown>
+	} finally {
+		await unlink(tempModulePath).catch(() => {})
 	}
 }
 
@@ -244,16 +440,18 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 
 	// Portable parameter document (`--params-file`): read, strictly decode and
 	// validate its model/generation against this file's declared config before
-	// importing or evaluating the sculpt; library buckets are validated as soon
-	// as the module's exported descriptors are available (still before the
-	// export is called and before any output write), so a bad document
-	// (duplicate keys, unknown labels, incompatible version, invalid library
-	// values, …) fails atomically with the document path and leaves prior
-	// output untouched.
+	// importing or evaluating the sculpt; library buckets are validated
+	// statically (see `preflightLibraryConfig`) — and, for the opaque-descriptor
+	// fallback, as soon as the module's exported descriptors are available
+	// (still before the export is called and before any output write) — so a
+	// bad document (duplicate keys, unknown labels, incompatible version,
+	// invalid library values, …) fails atomically with the document path and
+	// leaves prior output untouched.
 	// Union config (first declaration wins; conflicts already rejected).
 	const unionConfig: Record<string, import('../core/types/parameters').ParameterConfig> = {}
 	for (const fn of Object.values(extracted.functions))
 		for (const [label, cfg] of Object.entries(fn)) unionConfig[label] ??= cfg
+	const preflightLibConfig = preflightLibraryConfig(options, extracted)
 	let parameterDocument: ReturnType<typeof decodeParameterDocument> | null = null
 	if (options.paramsFile) {
 		const docPath = resolve(process.cwd(), options.paramsFile)
@@ -270,10 +468,60 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 			options.paramsFile
 		)
 	}
+	// Configuration presets (`--presets-file` + `--preset`): read, strictly
+	// decode, compose the requested presets (parents first, locked fields
+	// skipped and reported) and validate the composed snapshot against the
+	// declared config — before importing the sculpt when descriptors are
+	// statically resolvable, otherwise (opaque/unresolved descriptors) in
+	// the post-import pass below, still before the selected export is
+	// evaluated or anything is written — so an incompatible or cyclic
+	// preset fails atomically with the presets path.
+	// Batch variants pass pre-resolved snapshots in `presetSnapshots` (their
+	// own preflight already validated them against this same config).
+	let presetSnapshots = options.presetSnapshots
+	if (!presetSnapshots && options.presetsFile) {
+		const presetsPath = resolve(process.cwd(), options.presetsFile)
+		let presetsText: string
+		try {
+			presetsText = await readFile(presetsPath, 'utf-8')
+		} catch (error) {
+			throw new Error(
+				`${options.presetsFile}: failed to read presets file: ${error instanceof Error ? error.message : String(error)}`
+			)
+		}
+		const presetDocument = parseParameterPresetDocumentText(presetsText, options.presetsFile)
+		const composed = composeParameterPresets(
+			options.presetNames ?? [],
+			parameterPresetMap(presetDocument),
+			{
+				locks: [...(presetDocument.locks ?? []), ...(options.presetLocks ?? [])],
+				aliases: options.paramAliases,
+			}
+		)
+		// Configured label aliases migrate old spellings during this
+		// validation (the layered resolution below applies them per layer
+		// for real): without them a preset that still uses a renamed label
+		// would fail here as "unknown" before migration could run — the
+		// same aliases batch phase 1 already receives via `baseOptions`.
+		normalizeParameterSnapshot(composed.snapshot, unionConfig, {
+			path: options.presetsFile,
+			libraryConfig: preflightLibConfig,
+			aliases: options.paramAliases,
+		})
+		for (const skipped of composed.skipped)
+			console.error(
+				`Preset "${skipped.preset}" skipped locked field "${skipped.id}" (attempted value ${JSON.stringify(skipped.attemptedValue)} kept from lower layers)`
+			)
+		presetSnapshots = [composed]
+	}
+	const compileOptions: CompileOptions = {
+		...(presetSnapshots ? { ...options, presetSnapshots } : options),
+		libraryConfig: preflightLibConfig,
+	}
 	// One typed snapshot via layered resolution (declaration defaults are
 	// supplied by reconstruction; project/profile/document/inline layers
 	// merge in order and each label keeps its winning source).
-	const resolved = resolveCompileParameters(options, unionConfig, parameterDocument)
+	const resolved = resolveCompileParameters(compileOptions, unionConfig, parameterDocument)
 
 	// `--save-params` text and library-bucket semantic validation are
 	// finalized after the sculpt module is imported below, once its exported
@@ -282,47 +530,12 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 	// save files untouched.
 	let saveParamsText: string | undefined
 
-	// Create a temporary module to evaluate the sculpt file. It must sit
-	// beside the source so relative imports in the sculpt resolve exactly as
-	// they would from the source itself, but each compilation gets its own
-	// exclusively-created filename: a shared predictable path would let
-	// concurrent compiles clobber/delete each other's module, let Node's ESM
-	// cache serve a stale module after the source is edited, and overwrite
-	// (then delete) any preexisting file at that path.
-	const tempModulePath = `${resolvedPath}.${randomUUID()}.temp.mjs`
-
-	// Transpile TypeScript to JavaScript
-	const ts = require('typescript')
-	const result = ts.transpileModule(fileContent, {
-		compilerOptions: {
-			module: ts.ModuleKind.ESNext,
-			target: ts.ScriptTarget.ES2022,
-			moduleResolution: ts.ModuleResolutionKind.Bundler,
-			esModuleInterop: true,
-			allowSyntheticDefaultImports: true,
-			skipLibCheck: true,
-		},
-	})
-
-	// Point bare `tsculpt` imports at this bundle (the CLI's own module
-	// graph, which re-exports the core surface — see src/cli/index.ts) so
-	// the sculpt file shares one DI instance and mesh classes with the
-	// registration above. Importing the installed package's dist/index.js
-	// instead would load a second DI instance (booleans fail with
-	// "No registration done/pending") whose AMesh class also fails
-	// instanceof checks against meshes returned by this bundle's backends.
-	const outputText = rewriteTsculptImports(result.outputText, __filename, ts)
-	// Write transpiled code to our own temporary file, failing rather than
-	// overwriting if the (unique) path somehow already exists. On a write
-	// failure after the file was created (ENOSPC/EIO/short write), remove the
-	// partial file; on EEXIST the file is not ours, so leave it untouched.
-	try {
-		await writeFile(tempModulePath, outputText, { flag: 'wx' })
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code !== 'EEXIST')
-			await unlink(tempModulePath).catch(() => {})
-		throw error
-	}
+	// Create a temporary module to evaluate the sculpt file (see
+	// `writeTranspiledSculptModule`): beside the source so relative imports
+	// resolve exactly as from the source, with an exclusively-created unique
+	// filename so concurrent compiles cannot clobber each other or serve a
+	// stale cached module after an edit.
+	const tempModulePath = await writeTranspiledSculptModule(resolvedPath, fileContent)
 
 	// From here the import, evaluation, and cleanup of exactly this file all
 	// happen in the try/finally below.
@@ -334,14 +547,19 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 		const module = await import(moduleUrl)
 
 		// Semantic validation of the resolved snapshot including library
-		// buckets. Document model/generation were validated before import;
-		// library buckets need the module's declared descriptors (exported
+		// buckets. Document model/generation and statically resolved library
+		// buckets were already validated before import; this pass covers the
+		// descriptors that could not be resolved statically (opaque exports,
+		// imported configs) using the module's declared descriptors (exported
 		// `libraryParameters` convention, same discovery as the viewer).
 		// With no declared descriptors an explicit empty config rejects any
 		// library package, so a typo or wrong type/bound cannot slip through
 		// unvalidated. Validation and `--save-params` encoding complete before
-		// the export is evaluated and before any output write.
-		if (parameterDocument !== null || options.saveParams !== undefined) {
+		// the export is evaluated and before any output write. Errors name
+		// the presets file first (it is the layer whose library values are
+		// being rejected under the documented contract), then the params
+		// file / save path.
+		if (parameterDocument !== null || presetSnapshots?.length || options.saveParams !== undefined) {
 			const libraryConfig = options.libraryConfig ?? libraryDescriptorsFromModule(module).config
 			const validated = normalizeParameterSnapshot(
 				{
@@ -351,7 +569,7 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 				},
 				unionConfig,
 				{
-					path: options.paramsFile ?? options.saveParams ?? '<params>',
+					path: options.presetsFile ?? options.paramsFile ?? options.saveParams ?? '<params>',
 					libraryConfig,
 				}
 			)
