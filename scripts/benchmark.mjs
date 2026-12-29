@@ -70,6 +70,8 @@ const FIXTURE_IDS = [
 	'solid-loft-duct-public',
 	'hole-plate-direct',
 	'hole-plate-public',
+	'persistent-selection-direct',
+	'persistent-selection-public',
 	'standard-brick',
 ]
 // Per-fixture backend labels: the reference hub (original ID) and the
@@ -87,6 +89,8 @@ const EXPECTED_BACKENDS = {
 	'solid-loft-duct-public': 'Mesh',
 	'hole-plate-direct': 'Mesh',
 	'hole-plate-public': 'Mesh',
+	'persistent-selection-direct': 'Mesh',
+	'persistent-selection-public': 'Mesh',
 	'standard-brick': 'ts-csg-wasm',
 }
 const isWindows = process.platform === 'win32'

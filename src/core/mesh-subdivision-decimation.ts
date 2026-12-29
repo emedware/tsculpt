@@ -1,3 +1,4 @@
+import { copyMeshSelectionMetadata } from './selection-metadata'
 import { AMesh, MeshBase, Vector3 } from './types'
 
 export interface MeshSubdivisionOptions {
@@ -244,7 +245,9 @@ export function subdivideMesh(
 		faces = next.faces
 		positions = next.positions
 	}
-	return buildMesh(faces, positions)
+	const result = buildMesh(faces, positions)
+	copyMeshSelectionMetadata(mesh, result, { operation: 'subdivide', iterations })
+	return result
 }
 
 function resolveTarget(options: number | MeshDecimationOptions): number {
@@ -551,8 +554,14 @@ export function decimateMeshDetailed(
 	const remaining: Face[] = []
 	for (const face of faces) if (face) remaining.push(face)
 	const result = compact(remaining, positions)
+	const resultMesh = buildMesh(result.faces, result.positions)
+	copyMeshSelectionMetadata(mesh, resultMesh, {
+		operation: 'decimate',
+		targetTriangles,
+		achievedTriangles: remaining.length,
+	})
 	return {
-		mesh: buildMesh(result.faces, result.positions),
+		mesh: resultMesh,
 		sourceTriangles,
 		targetTriangles,
 		achievedTriangles: remaining.length,

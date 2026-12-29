@@ -1,4 +1,5 @@
 import { analyzeGeometry } from './geometry-utils'
+import { copyMeshSelectionMetadata } from './selection-metadata'
 import { Vector3 } from './types/bunches'
 import { AMesh, MeshBase } from './types/mesh'
 
@@ -276,5 +277,6 @@ export function shellMesh(mesh: AMesh, thickness: number): MeshBase {
 		combinedVolume >= outerVolume
 	)
 		throw exceedsError(thickness)
+	copyMeshSelectionMetadata(mesh, result, { operation: 'shell', thickness })
 	return result
 }

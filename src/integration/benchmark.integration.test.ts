@@ -8,6 +8,12 @@ import { summarize, summarizeStages } from '../benchmarks/stats'
 import { box, cylinder } from '../core/geometries'
 import { analyzeGeometry } from '../core/geometry-utils'
 import { holesMesh } from '../core/holes'
+import {
+	type SelectionResult,
+	nameSelectionBase,
+	resolveSelection,
+	resolveSelectionBase,
+} from '../core/persistent-selection'
 import { planarFaceBase } from '../core/planar-face'
 import {
 	box as publicBox,
@@ -1193,6 +1199,161 @@ async function runSewCube(build: SewCubeBuilder, label: string): Promise<Sample>
 	return { stagesMs: stages, totalMs: Object.values(stages).reduce((a, b) => a + b, 0), geometry }
 }
 
+// --- Fixtures: persistent selection (direct vs public) --------------------
+
+const PERSISTENT_SELECTION_SEGMENTS = [8, 12, 16] as const
+const FINAL_PERSISTENT_SELECTION_SEGMENTS =
+	PERSISTENT_SELECTION_SEGMENTS[PERSISTENT_SELECTION_SEGMENTS.length - 1]
+const PERSISTENT_SELECTION_RADIUS = 20
+const PERSISTENT_SELECTION_HEIGHT = 8
+
+function persistentSelectionCriteria(segments: number) {
+	const angle = Math.PI / segments
+	return {
+		kind: 'edge' as const,
+		at: [
+			PERSISTENT_SELECTION_RADIUS * Math.cos(angle),
+			PERSISTENT_SELECTION_RADIUS * Math.sin(angle),
+			PERSISTENT_SELECTION_HEIGHT / 2,
+		] as [number, number, number],
+		tolerance: 2.5,
+		loop: true,
+	}
+}
+
+type PersistentSelectionStep = { mesh: AMesh; resolved: SelectionResult }
+type PersistentSelectionBuilder = (
+	segments: number
+) => Promise<PersistentSelectionStep> | PersistentSelectionStep
+
+function directPersistentSelection(segments: number): PersistentSelectionStep {
+	const coarse = cylinder({
+		radius: PERSISTENT_SELECTION_RADIUS,
+		height: PERSISTENT_SELECTION_HEIGHT,
+		segments: 8,
+	})
+	const rim = nameSelectionBase(coarse, 'top rim', persistentSelectionCriteria(8))
+	const fine = cylinder({
+		radius: PERSISTENT_SELECTION_RADIUS,
+		height: PERSISTENT_SELECTION_HEIGHT,
+		segments,
+	})
+	return { mesh: fine, resolved: resolveSelectionBase(fine, rim) }
+}
+
+async function publicPersistentSelection(segments: number): Promise<PersistentSelectionStep> {
+	const coarse = publicCylinder({
+		radius: PERSISTENT_SELECTION_RADIUS,
+		height: PERSISTENT_SELECTION_HEIGHT,
+		segments: 8,
+	})
+	const rim = coarse.select('top rim', persistentSelectionCriteria(8))
+	const fine = publicCylinder({
+		radius: PERSISTENT_SELECTION_RADIUS,
+		height: PERSISTENT_SELECTION_HEIGHT,
+		segments,
+	})
+	const resolved = await resolveSelection(fine, rim).compute()
+	const mesh = await fine.compute()
+	return { mesh, resolved }
+}
+
+const persistentSelectionBuilderFor = (label: string): PersistentSelectionBuilder =>
+	label.includes('public') ? publicPersistentSelection : directPersistentSelection
+const persistentSelectionComparatorCache = new Map<string, PersistentSelectionStep>()
+async function persistentSelectionComparator(label: string): Promise<PersistentSelectionStep> {
+	const counterpart = label.includes('public')
+		? 'persistent-selection-direct'
+		: 'persistent-selection-public'
+	const key = `${counterpart}@${FINAL_PERSISTENT_SELECTION_SEGMENTS}`
+	let step = persistentSelectionComparatorCache.get(key)
+	if (!step) {
+		step = await persistentSelectionBuilderFor(counterpart)(FINAL_PERSISTENT_SELECTION_SEGMENTS)
+		persistentSelectionComparatorCache.set(key, step)
+	}
+	return step
+}
+
+async function runPersistentSelection(
+	buildOneStep: PersistentSelectionBuilder,
+	label: string
+): Promise<Sample> {
+	const stages: StageMap = {}
+	const booleanBefore = booleanCallsNow()
+	let final: PersistentSelectionStep | undefined
+	await timed(stages, 'computeMs', async () => {
+		for (const segments of PERSISTENT_SELECTION_SEGMENTS) {
+			final = await buildOneStep(segments)
+		}
+	})
+	const measuredBooleanCalls = booleanCallsNow() - booleanBefore
+	const step = final as PersistentSelectionStep
+	const mesh = step.mesh
+	await timed(stages, 'packMs', () => packStage(mesh))
+	const geometry = await timed(stages, 'analyzeMs', () => metrics(mesh))
+	geometry.booleanCalls = measuredBooleanCalls
+
+	// Correctness gate before timing is interpreted: dimensions, boundary
+	// incidence, winding and the resolved rim's new edge count.
+	const stats = analyzeGeometry(mesh)
+	expect(geometry.backend, `${label} backend`).toBe('Mesh')
+	expect(measuredBooleanCalls, `${label} measured Boolean calls`).toBe(0)
+	expect(stats.printability, `${label} printability`).toBe('printable')
+	expect(stats.boundaryEdges, `${label} boundary edges`).toBe(0)
+	expect(stats.nonManifoldEdges, `${label} non-manifold edges`).toBe(0)
+	expect(stats.isConsistentOrientation, `${label} consistent orientation`).toBe(true)
+	expect(stats.volume, `${label} positive volume`).toBeGreaterThan(0)
+	const b = meshBounds(mesh)
+	for (const [key, value] of [
+		['minX', -PERSISTENT_SELECTION_RADIUS],
+		['maxX', PERSISTENT_SELECTION_RADIUS],
+		['minY', -PERSISTENT_SELECTION_RADIUS],
+		['maxY', PERSISTENT_SELECTION_RADIUS],
+		['minZ', -PERSISTENT_SELECTION_HEIGHT / 2],
+		['maxZ', PERSISTENT_SELECTION_HEIGHT / 2],
+	] as const)
+		expect(b[key], `${label} bounds ${key}`).toBeCloseTo(value, 5)
+	const expectedVolume =
+		0.5 *
+		FINAL_PERSISTENT_SELECTION_SEGMENTS *
+		PERSISTENT_SELECTION_RADIUS ** 2 *
+		Math.sin((2 * Math.PI) / FINAL_PERSISTENT_SELECTION_SEGMENTS) *
+		PERSISTENT_SELECTION_HEIGHT
+	expect(Math.abs(stats.volume - expectedVolume) / expectedVolume, `${label} volume`).toBeLessThan(
+		1e-3
+	)
+	expect(step.resolved.status, `${label} selection status`).toBe('resolved')
+	expect(step.resolved.loop, `${label} selection loop`).toBe(true)
+	expect(step.resolved.edges, `${label} resampled rim edges`).toHaveLength(
+		FINAL_PERSISTENT_SELECTION_SEGMENTS
+	)
+	expect(step.resolved.points, `${label} resampled rim points`).toHaveLength(
+		FINAL_PERSISTENT_SELECTION_SEGMENTS
+	)
+	for (const point of step.resolved.points) {
+		expect(point[2], `${label} rim plane`).toBeCloseTo(PERSISTENT_SELECTION_HEIGHT / 2, 5)
+		expect(Math.hypot(point[0], point[1]), `${label} rim radius`).toBeCloseTo(
+			PERSISTENT_SELECTION_RADIUS,
+			3
+		)
+	}
+
+	// Cross-compare against the paired build at equal sampling (untimed, cached).
+	const other = await persistentSelectionComparator(label)
+	const otherStats = analyzeGeometry(other.mesh)
+	expect(otherStats.volume, `${label} cross-compare volume`).toBeCloseTo(stats.volume, 6)
+	expect(other.mesh.faces.length, `${label} cross-compare triangles`).toBe(mesh.faces.length)
+	expect(other.mesh.vectors.length, `${label} cross-compare vertices`).toBe(mesh.vectors.length)
+	expect(other.resolved.status, `${label} cross-compare selection status`).toBe('resolved')
+	expect(other.resolved.edges.length, `${label} cross-compare rim edges`).toBe(
+		FINAL_PERSISTENT_SELECTION_SEGMENTS
+	)
+	const ob = meshBounds(other.mesh)
+	for (const key of ['minX', 'maxX', 'minY', 'maxY', 'minZ', 'maxZ'] as const)
+		expect(Math.abs(b[key] - ob[key]), `${label} cross-compare bounds ${key}`).toBeLessThan(1e-6)
+	return { stagesMs: stages, totalMs: Object.values(stages).reduce((a, b) => a + b, 0), geometry }
+}
+
 const ALL_FIXTURES: {
 	id: string
 	description: string
@@ -1341,6 +1502,22 @@ const ALL_FIXTURES: {
 		parameters: { steps: SEW_CUBE_STEPS },
 		expectedBackend: 'Mesh',
 		run: () => runSewCube(publicSewCube, 'surface-sewing-public'),
+	},
+	{
+		id: 'persistent-selection-direct',
+		description:
+			'Direct persistent selection: concrete 8-segment cylinder names its upper rim, then each sample runs the segment sequence [8, 12, 16] and resolves the handle on a directly constructed cylinder at equal sampling through nameSelectionBase/resolveSelectionBase; the final step is measured and cross-compared untimed against the public computed build. Boundary incidence, winding, dimensions, volume, resolved rim edge count and Boolean calls (expected 0) are gated. Paired with persistent-selection-public.',
+		parameters: { segments: PERSISTENT_SELECTION_SEGMENTS },
+		expectedBackend: 'Mesh',
+		run: () => runPersistentSelection(directPersistentSelection, 'persistent-selection-direct'),
+	},
+	{
+		id: 'persistent-selection-public',
+		description:
+			'Public persistent selection: the same 8-segment source rim through the computed Mesh facade (cylinder(...).select(...)), then each sample runs the segment sequence [8, 12, 16] and resolves the handle on a computed cylinder with resolveSelection at equal sampling; the final step is measured and cross-compared untimed against the direct build. Boundary incidence, winding, dimensions, volume, resolved rim edge count and Boolean calls (expected 0) are gated. Paired with persistent-selection-direct.',
+		parameters: { segments: PERSISTENT_SELECTION_SEGMENTS },
+		expectedBackend: 'Mesh',
+		run: () => runPersistentSelection(publicPersistentSelection, 'persistent-selection-public'),
 	},
 	{
 		id: 'standard-brick',

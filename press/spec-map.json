@@ -290,6 +290,15 @@
       "bezier-plate"
     ]
   },
+  "persistent-selection": {
+    "title": "persistent-selection",
+    "pages": [
+      "docs/persistent-selection.md"
+    ],
+    "demos": [
+      "selection"
+    ]
+  },
   "planar-face-with-holes": {
     "title": "planar-face-with-holes",
     "pages": [

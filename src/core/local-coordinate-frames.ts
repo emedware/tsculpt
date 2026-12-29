@@ -1,4 +1,5 @@
 import { markComputedMethod } from './computed/decorators'
+import { copyMeshSelectionMetadata } from './selection-metadata'
 import { Vector3 } from './types/bunches'
 import { AMesh, MeshBase } from './types/mesh'
 
@@ -289,7 +290,23 @@ export class LocalFrameBase {
 				? ([face[0], face[2], face[1]] as [number, number, number])
 				: ([face[0], face[1], face[2]] as [number, number, number])
 		)
-		return MeshBase.preservingTopology(faces, vectors)
+		const result = MeshBase.preservingTopology(faces, vectors)
+		copyMeshSelectionMetadata(
+			mesh,
+			result,
+			{
+				operation: 'place',
+				origin: [this.origin[0], this.origin[1], this.origin[2]],
+				z: [this.zAxis[0], this.zAxis[1], this.zAxis[2]],
+				xHint: [this.xAxis[0], this.xAxis[1], this.xAxis[2]],
+			},
+			(point) => {
+				const mapped = this.point(point)
+				return [mapped[0], mapped[1], mapped[2]]
+			},
+			flip
+		)
+		return result
 	}
 }
 

@@ -21,6 +21,16 @@ import {
 	subdivideMesh,
 } from '../mesh-subdivision-decimation'
 import { VectorMap } from '../optimizations'
+import {
+	type ResolveSelectionOptions,
+	type SelectionCriteria,
+	type SelectionHandle,
+	type SelectionOptions,
+	type SelectionResult,
+	nameSelectionBase,
+	resolveSelectionBase,
+} from '../persistent-selection'
+import { copyMeshSelectionMetadata } from '../selection-metadata'
 import { shellMesh } from '../shell'
 import {
 	type SolidChamferOptions,
@@ -82,6 +92,34 @@ function componentsOf(
 	return raw as [number, number, number]
 }
 
+function applyMatrixToPoint(
+	matrix: Matrix4,
+	point: readonly [number, number, number]
+): [number, number, number] {
+	const x =
+		point[0] * matrix.m(0, 0) +
+		point[1] * matrix.m(0, 1) +
+		point[2] * matrix.m(0, 2) +
+		matrix.m(0, 3)
+	const y =
+		point[0] * matrix.m(1, 0) +
+		point[1] * matrix.m(1, 1) +
+		point[2] * matrix.m(1, 2) +
+		matrix.m(1, 3)
+	const z =
+		point[0] * matrix.m(2, 0) +
+		point[1] * matrix.m(2, 1) +
+		point[2] * matrix.m(2, 2) +
+		matrix.m(2, 3)
+	const w =
+		point[0] * matrix.m(3, 0) +
+		point[1] * matrix.m(3, 1) +
+		point[2] * matrix.m(3, 2) +
+		matrix.m(3, 3)
+	if (w !== 1 && w !== 0) return [x / w, y / w, z / w]
+	return [x, y, z]
+}
+
 function mergeMeshCopies(copies: AMesh[]): Mesh {
 	const vectors: Vector3[] = []
 	const faces: Numbers3[] = []
@@ -108,7 +146,22 @@ export abstract class AMesh {
 	}
 
 	map(fct: (v: Vector3) => Vector3): Mesh {
-		return new Mesh(this.faces, this.vectors.map(fct))
+		const result = new Mesh(this.faces, this.vectors.map(fct))
+		copyMeshSelectionMetadata(this, result, { operation: 'map' }, (point) => {
+			const mapped = fct(new Vector3(point[0], point[1], point[2]))
+			return [mapped[0], mapped[1], mapped[2]]
+		})
+		return result
+	}
+
+	/** Name a face, edge or vertex selection and return its persistent handle. */
+	select(name: string, criteria: SelectionCriteria, options?: SelectionOptions): SelectionHandle {
+		return nameSelectionBase(this, name, criteria, options)
+	}
+
+	/** Resolve a persistent selection handle against this mesh. */
+	resolveSelection(handle: SelectionHandle, options?: ResolveSelectionOptions): SelectionResult {
+		return resolveSelectionBase(this, handle, options)
 	}
 
 	translate(t: Vector3): AMesh {
@@ -252,7 +305,19 @@ export abstract class AMesh {
 		// Preserve the reflected coordinates and face indices exactly: the
 		// `Mesh` constructor's epsilon quantization can merge two reflected
 		// vertices into one and then drop the triangle as degenerate.
-		return Mesh.preservingTopology(faces, vectors)
+		const result = Mesh.preservingTopology(faces, vectors)
+		copyMeshSelectionMetadata(
+			this,
+			result,
+			{ operation: 'mirror', normal: [nx, ny, nz], origin: [origin[0], origin[1], origin[2]] },
+			(point) => {
+				const d =
+					(point[0] - origin[0]) * nx + (point[1] - origin[1]) * ny + (point[2] - origin[2]) * nz
+				return [point[0] - 2 * d * nx, point[1] - 2 * d * ny, point[2] - 2 * d * nz]
+			},
+			true
+		)
+		return result
 	}
 
 	mirrorX(): Mesh {
@@ -726,6 +791,9 @@ class MatrixedMesh extends IntermediateMesh {
 	) {
 		super()
 		this.matrix = matrix
+		copyMeshSelectionMetadata(this.sourceMesh, this, { operation: 'transform' }, (point) =>
+			applyMatrixToPoint(this.matrix, point)
+		)
 	}
 
 	protected toMesh(): Mesh {
@@ -735,43 +803,24 @@ class MatrixedMesh extends IntermediateMesh {
 		// Preserve the source topology through the transform: epsilon welding
 		// would quantize transformed vertices and could merge distinct ones,
 		// breaking the 1:1 face indices array copies rely on.
-		return Mesh.preservingTopology(sourceFaces, transformedVectors)
+		const result = Mesh.preservingTopology(sourceFaces, transformedVectors)
+		copyMeshSelectionMetadata(this, result, { operation: 'materialize' })
+		return result
 	}
 
 	private applyMatrix(v: Vector3): Vector3 {
-		// Apply 4x4 transformation matrix to 3D vector
-		// Treat the vector as homogeneous coordinates [x, y, z, 1]
-		const x =
-			v[0] * this.matrix.m(0, 0) +
-			v[1] * this.matrix.m(0, 1) +
-			v[2] * this.matrix.m(0, 2) +
-			this.matrix.m(0, 3)
-		const y =
-			v[0] * this.matrix.m(1, 0) +
-			v[1] * this.matrix.m(1, 1) +
-			v[2] * this.matrix.m(1, 2) +
-			this.matrix.m(1, 3)
-		const z =
-			v[0] * this.matrix.m(2, 0) +
-			v[1] * this.matrix.m(2, 1) +
-			v[2] * this.matrix.m(2, 2) +
-			this.matrix.m(2, 3)
-		const w =
-			v[0] * this.matrix.m(3, 0) +
-			v[1] * this.matrix.m(3, 1) +
-			v[2] * this.matrix.m(3, 2) +
-			this.matrix.m(3, 3)
-
-		// Perspective divide if w != 1
-		if (w !== 1 && w !== 0) {
-			return new Vector3(x / w, y / w, z / w)
-		}
+		const [x, y, z] = applyMatrixToPoint(this.matrix, [v[0], v[1], v[2]])
 		return new Vector3(x, y, z)
 	}
 
 	// Override transformation methods to work with existing matrix
 	override transform(matrix: Matrix4): AMesh {
-		return new MatrixedMesh(this.sourceMesh, this.multiplyMatrix(matrix))
+		const combined = this.multiplyMatrix(matrix)
+		const result = new MatrixedMesh(this.sourceMesh, combined)
+		copyMeshSelectionMetadata(this, result, { operation: 'transform' }, (point) =>
+			applyMatrixToPoint(matrix, point)
+		)
+		return result
 	}
 
 	private multiplyMatrix(other: Matrix4): Matrix4 {
@@ -790,6 +839,8 @@ class MatrixedMesh extends IntermediateMesh {
 }
 
 markComputedMethod(AMesh.prototype, 'map')
+markComputedMethod(AMesh.prototype, 'select', { returns: 'value' })
+markComputedMethod(AMesh.prototype, 'resolveSelection', { returns: 'value' })
 markComputedMethod(AMesh.prototype, 'translate')
 markComputedMethod(AMesh.prototype, 'scale')
 markComputedMethod(AMesh.prototype, 'bbox', { returns: 'value' })

@@ -191,6 +191,13 @@ const variants = [
 		{ 'Box size': 10, 'Lid segments': 1 },
 		{ 'Box size': 30, 'Lid segments': 6 },
 	],
+	[
+		'selection',
+		'default',
+		{ 'Rim segments': 8, 'Flange thickness': 0.5 },
+		{ 'Rim segments': 32, 'Flange thickness': 2 },
+	],
+	['selection', 'trimmed', { 'Trim depth': 1 }, { 'Trim depth': 6 }],
 ] as const
 
 it.concurrent.each(variants)(
@@ -537,6 +544,44 @@ it.concurrent.each(variants)(
 					expect(b.maxY - b.minY).toBeCloseTo(size, 2)
 					expect(b.maxZ - b.minZ).toBeCloseTo(0, 2)
 				}
+			}
+		}
+		if (file === 'selection') {
+			if (name === 'default') {
+				for (const [mesh, thickness] of [
+					[standard, 1],
+					[low, 0.5],
+					[high, 2],
+				] as const) {
+					const stats = mesh.analyze()
+					expect(stats.boundaryEdges).toBe(0)
+					expect(stats.nonManifoldEdges).toBe(0)
+					expect(stats.printability).toBe('printable')
+					const b = bounds(mesh)
+					expect(b.maxX - b.minX).toBeCloseTo(24, 1)
+					expect(b.maxY - b.minY).toBeCloseTo(24, 1)
+					expect(b.minZ).toBeCloseTo(-4, 2)
+					expect(b.maxZ).toBeCloseTo(4 + thickness - 0.25, 2)
+				}
+				expect(standardResult.stderr).toContain(
+					'selection: resolved, 16 rim edges (source 8, current 16)'
+				)
+			}
+			if (name === 'trimmed') {
+				for (const [mesh, trim] of [
+					[standard, 4],
+					[low, 1],
+					[high, 6],
+				] as const) {
+					const stats = mesh.analyze()
+					expect(stats.boundaryEdges).toBe(0)
+					expect(stats.nonManifoldEdges).toBe(0)
+					expect(stats.printability).toBe('printable')
+					const b = bounds(mesh)
+					expect(b.minZ).toBeCloseTo(-4, 2)
+					expect(b.maxZ).toBeCloseTo(4 - trim, 2)
+				}
+				expect(standardResult.stderr).toContain('selection: lost (lost reference)')
 			}
 		}
 	},

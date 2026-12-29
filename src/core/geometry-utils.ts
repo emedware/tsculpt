@@ -1,5 +1,6 @@
 import earcut from 'earcut'
 import { Box3, Vector3 as ThreeVector3 } from 'three'
+import { copyMeshSelectionMetadata } from './selection-metadata'
 import { AMesh, MeshBase, Vector3 } from './types'
 import { Vector2 } from './types/bunches'
 import { Contour, Polygon, Shape } from './types/contour'
@@ -1139,10 +1140,18 @@ export function cutMeshByPlane(
 		number,
 		number,
 	]
+	const finish = (result: MeshBase): MeshBase => {
+		copyMeshSelectionMetadata(mesh, result, {
+			operation: 'cutByPlane',
+			normal: [n[0], n[1], n[2]],
+			origin: [origin[0], origin[1], origin[2]],
+		})
+		return result
+	}
 
 	const faces = mesh.faces
 	const vectors = mesh.vectors
-	if (faces.length === 0 || vectors.length === 0) return MeshBase.preservingTopology([], [])
+	if (faces.length === 0 || vectors.length === 0) return finish(MeshBase.preservingTopology([], []))
 
 	let minX = Number.POSITIVE_INFINITY
 	let minY = Number.POSITIVE_INFINITY
@@ -1159,7 +1168,7 @@ export function cutMeshByPlane(
 		maxY = Math.max(maxY, p[1])
 		maxZ = Math.max(maxZ, p[2])
 	}
-	if (!Number.isFinite(minX)) return MeshBase.preservingTopology([], [])
+	if (!Number.isFinite(minX)) return finish(MeshBase.preservingTopology([], []))
 	const diagonal = Math.hypot(maxX - minX, maxY - minY, maxZ - minZ)
 	const eps = (diagonal > 0 ? diagonal : 1) * 1e-9
 	const weldTol = (diagonal > 0 ? diagonal : 1) * 1e-7
@@ -1192,13 +1201,15 @@ export function cutMeshByPlane(
 
 	if (distances.every((d) => !Number.isFinite(d) || d >= 0)) {
 		// Entirely in the retained half-space (boundary included).
-		return MeshBase.preservingTopology(
-			faces.map((f) => [f[0], f[1], f[2]] as Numbers3),
-			vectors.map((p) => new Vector3(p[0], p[1], p[2]))
+		return finish(
+			MeshBase.preservingTopology(
+				faces.map((f) => [f[0], f[1], f[2]] as Numbers3),
+				vectors.map((p) => new Vector3(p[0], p[1], p[2]))
+			)
 		)
 	}
 	if (distances.every((d) => !Number.isFinite(d) || d < 0)) {
-		return MeshBase.preservingTopology([], [])
+		return finish(MeshBase.preservingTopology([], []))
 	}
 	if (distances.every((d) => !Number.isFinite(d) || d <= 0)) {
 		// No strictly-positive vertex: only coplanar faces survive, uncapped.
@@ -1208,9 +1219,11 @@ export function cutMeshByPlane(
 			if (face.every((i) => validVertex[i] && distances[i] === 0))
 				kept.push([face[0], face[1], face[2]])
 		}
-		return MeshBase.preservingTopology(
-			kept,
-			vectors.map((p) => new Vector3(p[0], p[1], p[2]))
+		return finish(
+			MeshBase.preservingTopology(
+				kept,
+				vectors.map((p) => new Vector3(p[0], p[1], p[2]))
+			)
 		)
 	}
 
@@ -1759,7 +1772,7 @@ export function cutMeshByPlane(
 	const compactFaces = allFaces.map(
 		(f) => [remap.get(f[0])!, remap.get(f[1])!, remap.get(f[2])!] as Numbers3
 	)
-	return MeshBase.preservingTopology(compactFaces, compactVectors)
+	return finish(MeshBase.preservingTopology(compactFaces, compactVectors))
 }
 
 // ---------------------------------------------------------------------------

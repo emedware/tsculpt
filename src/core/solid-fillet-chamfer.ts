@@ -2,6 +2,7 @@ import earcut from 'earcut'
 import { analyzeGeometry } from './geometry-utils'
 import { generation } from './globals'
 import { epsilon } from './math'
+import { copyMeshSelectionMetadata } from './selection-metadata'
 import { Vector3 } from './types/bunches'
 import { AMesh, MeshBase } from './types/mesh'
 
@@ -2251,9 +2252,15 @@ export function chamferMesh(
 	const sel = normalizeSelection(options)
 	if (!sel.hasCriteria && sel.crease === 30) {
 		const analysis = legacyAnalysis(mesh)
-		if (analysis) return chamferMeshLegacy(mesh, distance, analysis)
+		if (analysis) {
+			const result = chamferMeshLegacy(mesh, distance, analysis)
+			copyMeshSelectionMetadata(mesh, result, { operation: 'chamfer', distance })
+			return result
+		}
 	}
-	return generalOperation(mesh, distance, 'chamfer', sel, undefined)
+	const result = generalOperation(mesh, distance, 'chamfer', sel, undefined)
+	copyMeshSelectionMetadata(mesh, result, { operation: 'chamfer', distance })
+	return result
 }
 
 /** Fillet selected feature edges of a solid (general selected-edge form). */
@@ -2267,7 +2274,13 @@ export function filletMesh(mesh: AMesh, radius: number, segments?: SolidFilletOp
 	const sel = normalizeSelection(segments)
 	if (!sel.hasCriteria && sel.crease === 30) {
 		const analysis = legacyAnalysis(mesh)
-		if (analysis) return filletMeshLegacy(mesh, radius, segCount, analysis)
+		if (analysis) {
+			const result = filletMeshLegacy(mesh, radius, segCount, analysis)
+			copyMeshSelectionMetadata(mesh, result, { operation: 'fillet', radius, segments: segCount })
+			return result
+		}
 	}
-	return generalOperation(mesh, radius, 'fillet', sel, segCount)
+	const result = generalOperation(mesh, radius, 'fillet', sel, segCount)
+	copyMeshSelectionMetadata(mesh, result, { operation: 'fillet', radius, segments: segCount })
+	return result
 }
