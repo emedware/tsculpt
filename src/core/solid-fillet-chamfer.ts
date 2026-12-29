@@ -2718,6 +2718,7 @@ function generalOperationOnce(
 		}
 	}
 
+	const endRadii = new Map<string, number>()
 	const stripEnds = new Map<string, Map<number, number[]>>()
 	for (const c of selected) {
 		const [fa, fb] = c.facets
@@ -2751,6 +2752,8 @@ function generalOperationOnce(
 				const frac = si / arcS
 				const tMid = 0.5 * (tA0 + (tA1 - tA0) * frac + tB0 + (tB1 - tB0) * frac)
 				const radius = model.radiusAt(c, tMid)
+				if (model.variable && (si === 0 || si === arcS))
+					endRadii.set(`${c.key}:${si === 0 ? c.a : c.b}`, radius)
 				const pA = add(scale(pA0, 1 - frac), scale(pA1, frac))
 				const pB = add(scale(pB0, 1 - frac), scale(pB1, frac))
 				const row: number[] = []
@@ -3122,18 +3125,18 @@ function generalOperationOnce(
 					const c0 = coords.get(keyOf(0, 0))!
 					const c1 = coords.get(keyOf(S, 0))!
 					const c2 = coords.get(keyOf(0, S))!
-					const rowBC = chainFor(fids[1], fids[2])!
-					const rowCA = chainFor(fids[0], fids[2])!
-					const rowAB = chainFor(fids[0], fids[1])!
-					const evalRow = (row: number[], t: number): V3 => {
-						const ft = Math.max(0, Math.min(1, t)) * S
-						const i0 = Math.min(S - 1, Math.floor(ft))
-						const frac = ft - i0
-						return add(
-							scale(toV3(b.verts[row[i0]]), 1 - frac),
-							scale(toV3(b.verts[row[i0 + 1]]), frac)
-						)
+					// Extend each strip's circular displacement from its chord
+					// across the spherical triangle. Pair weights reduce to the
+					// matching strip radius along each boundary.
+					const radiusFor = (fa: number, fb: number): number => {
+						const edge = incidentSelected.find(
+							(e) => e.facets.includes(fa) && e.facets.includes(fb)
+						)!
+						return endRadii.get(`${edge.key}:${vIdx}`)!
 					}
+					const ab = radiusFor(fids[0], fids[1])
+					const bc = radiusFor(fids[1], fids[2])
+					const ca = radiusFor(fids[2], fids[0])
 					for (const key of interiorKeys) {
 						const [ib, ic] = key.split(':').map(Number) as [number, number]
 						const ia = S - ib - ic
@@ -3141,10 +3144,9 @@ function generalOperationOnce(
 						const v = ib / S
 						const w = ic / S
 						const linear = add(add(scale(c0, u), scale(c1, v)), scale(c2, w))
-						const lA = v + w > 0 ? add(scale(c0, u), scale(evalRow(rowBC, w / (v + w)), 1 - u)) : c0
-						const lB = u + w > 0 ? add(scale(c1, v), scale(evalRow(rowCA, w / (u + w)), 1 - v)) : c1
-						const lC = u + v > 0 ? add(scale(c2, w), scale(evalRow(rowAB, v / (u + v)), 1 - w)) : c2
-						coords.set(key, add(add(add(lA, lB), lC), scale(linear, -2)))
+						const d = add(add(scale(dirs[0], u), scale(dirs[1], v)), scale(dirs[2], w))
+						const r = (u * v * ab + v * w * bc + w * u * ca) / (u * v + v * w + w * u)
+						coords.set(key, add(linear, scale(sub(norm(d), d), r)))
 					}
 					const idxOf = new Map<string, number>(boundaryIdx)
 					for (const key of interiorKeys) idxOf.set(key, getOrPush(coords.get(key)!))
@@ -3263,7 +3265,7 @@ function variableOperation(
 	prep: PreparedVariableFillet,
 	sel: NormalizedSelection,
 	segCount: number | undefined,
-	trimRails = true
+	trimRails: boolean
 ): MeshBase {
 	const result = generalOperationOnce(
 		prep.mesh,
@@ -3439,32 +3441,35 @@ export function filletMesh(
 			return count
 		}
 		let result: MeshBase | undefined
-		let trimErr: unknown
-		let trimmed: MeshBase | undefined
+		// Keep both rails up to the facet corners so the three strip ends
+		// bound a curved patch. Clipping to their overlap adds short edges
+		// that force a centroid fan, so reserve that for fallback.
+		let fullError: unknown
+		let fullRails: MeshBase | undefined
 		try {
-			trimmed = variableOperation(prep, sel, segCount, true)
+			fullRails = variableOperation(prep, sel, segCount, false)
 		} catch (err) {
-			trimErr = err
+			fullError = err
 		}
-		if (trimmed) {
-			const trimCount = inwardCount(trimmed)
-			if (trimCount === 0) result = trimmed
+		if (fullRails) {
+			const fullCount = inwardCount(fullRails)
+			if (fullCount === 0) result = fullRails
 			else {
 				try {
-					const fallback = variableOperation(prep, sel, segCount, false)
-					result = inwardCount(fallback) < trimCount ? fallback : trimmed
+					const fallback = variableOperation(prep, sel, segCount, true)
+					result = inwardCount(fallback) < fullCount ? fallback : fullRails
 				} catch {
-					result = trimmed
+					result = fullRails
 				}
 			}
 		} else {
 			try {
-				result = variableOperation(prep, sel, segCount, false)
+				result = variableOperation(prep, sel, segCount, true)
 			} catch {
-				throw trimErr
+				throw fullError
 			}
 		}
-		if (!result) throw trimErr ?? new Error('fillet rejected: no variable-radius result')
+		if (!result) throw fullError ?? new Error('fillet rejected: no variable-radius result')
 		copyMeshSelectionMetadata(mesh, result, {
 			operation: 'fillet',
 			radiusStations: normalizedStations,

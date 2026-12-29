@@ -1,3 +1,4 @@
+import { Triangle, Vector3 } from 'three'
 import { describe, expect, it } from 'vitest'
 import { box, cylinder, prism } from './geometries'
 import { box as computedBox } from './public'
@@ -135,6 +136,41 @@ describe('variable-radius fillets', () => {
 		expect(hasVertex(out, [-1.25, 1.5 * y, 3.75])).toBe(true)
 		expect(out.analyze().printability).toBe('printable')
 		expect(inwardTriangles(out).count).toBe(0)
+	})
+
+	it.each([2, 4, 8, 10])('rounds all eight demo corners outward at %i segments', (segments) => {
+		const mesh = cube().fillet({
+			radiusStations: {
+				root: { at: 0, radius: 1.5 },
+				junction: { at: 10, radius: 2.25 },
+				far: { at: 30, radius: 1.5 },
+			},
+			segments,
+		})
+		const points = mesh.vectors.map((p) => new Vector3(p[0], p[1], p[2]))
+		const normals = new Map<string, Vector3>()
+		const corners = new Set<string>()
+		let worst = 0
+		for (const face of mesh.faces) {
+			const [a, b, c] = face.map((i) => points[i])
+			const normal = new Triangle(a, b, c).getNormal(new Vector3())
+			for (let i = 0; i < 3; i++) {
+				const u = face[i]
+				const v = face[(i + 1) % 3]
+				const mid = points[u].clone().lerp(points[v], 0.5).toArray()
+				if (mid.some((x) => Math.abs(x) < 2)) continue
+				const other = normals.get(`${v}:${u}`)
+				normals.set(`${u}:${v}`, normal)
+				if (!other) continue
+				corners.add(mid.map(Math.sign).join(','))
+				// A reentrant edge puts the opposite vertex outside its neighbour's plane.
+				const opposite = points[face[(i + 2) % 3]]
+				if (other.dot(opposite.clone().sub(points[u])) > 1e-8)
+					worst = Math.max(worst, other.angleTo(normal))
+			}
+		}
+		expect(corners.size).toBe(8)
+		expect(worst * 180 / Math.PI).toBeLessThan(0.01)
 	})
 
 	it('closes three-edge junctions when a radius station lies there without holes or inverted triangles', () => {
