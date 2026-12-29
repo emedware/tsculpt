@@ -126,8 +126,26 @@ export interface SolidEdgeSelectionOptions {
 	where?: SolidEdgeSelectionPredicate
 }
 
+export interface RadiusStation {
+	/** Stable station identifier used in diagnostics. Defaults to `station[<index>]`. */
+	id?: string
+	/** Distance along the selected chain arc length from its start. */
+	at: number
+	/** Non-negative fillet radius at this station. */
+	radius: number
+}
+
 export interface FilletOptions extends SolidEdgeSelectionOptions {
 	segments?: number
+	/** Radius profile stations interpolated by selected-chain arc length. */
+	radiusStations?: readonly RadiusStation[]
+	/** Alias for `radiusStations`. */
+	stations?: readonly RadiusStation[]
+}
+
+export interface VariableFilletOptions extends SolidEdgeSelectionOptions {
+	segments?: number
+	radiusStations: readonly RadiusStation[]
 }
 
 export type SolidChamferOptions =
@@ -141,6 +159,11 @@ export type SolidFilletOptions =
 	| readonly SolidEdgeRef[]
 	| SolidEdgeSelectionPredicate
 	| { segments?: number }
+
+export type SolidFilletRadiusInput =
+	| number
+	| readonly RadiusStation[]
+	| VariableFilletOptions
 
 function edgeRefPair(ref: SolidEdgeRef): [number, number] {
 	if (Array.isArray(ref)) return [ref[0], ref[1]]
@@ -1428,27 +1451,621 @@ function solve3(rows: [V3, V3, V3], rhs: [number, number, number]): V3 {
 	return scale(add(add(scale(c23, rhs[0]), scale(c31, rhs[1])), scale(c12, rhs[2])), 1 / det)
 }
 
+interface NormalizedRadiusStation {
+	id: string
+	at: number
+	radius: number
+}
+
+interface ChainRadiusProfile {
+	readonly closed: boolean
+	readonly length?: number
+	readonly stations: readonly NormalizedRadiusStation[]
+	readonly maxRadius: number
+	radiusAt(distance: number): number
+	splitDistances(): readonly number[]
+}
+
+interface EdgeRadiusInfo {
+	readonly meetingAt?: number
+	readonly a: number
+	readonly b: number
+	readonly profile: ChainRadiusProfile
+}
+
+interface VertexRadiusInfo {
+	readonly coord: number
+	readonly profile: ChainRadiusProfile
+}
+
+interface PreparedVariableFillet {
+	readonly mesh: AMesh
+	readonly build: GeneralBuild
+	readonly selectedKeys: Set<string>
+	readonly edgeInfo: Map<string, EdgeRadiusInfo>
+	readonly vertexInfo: Map<number, VertexRadiusInfo>
+	readonly stationIds: string[]
+	readonly maxStationRadius: number
+	readonly constantProfile: boolean
+}
+
+interface RadiusModel {
+	readonly maxRadius: number
+	readonly variable: boolean
+	readonly trimRails: boolean
+	radiusAt(c: GCandidate, t: number): number
+	radiusAtVertex(vIdx: number): number
+	collisionDetail(): string
+}
+
+function uniformRadiusModel(size: number, scale: number): RadiusModel {
+	const value = size * scale
+	return {
+		maxRadius: value,
+		variable: false,
+		trimRails: false,
+		radiusAt: () => value,
+		radiusAtVertex: () => value,
+		collisionDetail: () => `size ${size}`,
+	}
+}
+
+function normalizeRadiusStations(input: readonly RadiusStation[]): NormalizedRadiusStation[] {
+	if (!Array.isArray(input))
+		throw new Error('fillet rejected: radiusStations must be an array of radius stations')
+	const normalized: NormalizedRadiusStation[] = input.map((raw, index) => {
+		const id =
+			raw && typeof raw === 'object' && typeof raw.id === 'string' && raw.id.length > 0
+				? raw.id
+				: `station[${index}]`
+		if (!raw || typeof raw !== 'object')
+			throw new Error(`fillet rejected: radius station ${id} must be an object`)
+		const at = raw.at
+		const radius = raw.radius
+		if (typeof at !== 'number' || !Number.isFinite(at) || at < 0)
+			throw new Error(
+				`fillet rejected: radius station ${id} distance must be a finite non-negative number (got ${String(at)})`
+			)
+		if (typeof radius !== 'number' || !Number.isFinite(radius) || radius < 0)
+			throw new Error(
+				`fillet rejected: radius station ${id} radius must be a finite non-negative number (got ${String(radius)})`
+			)
+		return { id, at, radius }
+	})
+	normalized.sort((a, b) => a.at - b.at)
+	const unique: NormalizedRadiusStation[] = []
+	for (const station of normalized) {
+		const prev = unique[unique.length - 1]
+		const tol = 1e-9 * Math.max(1, Math.abs(station.at), prev ? Math.abs(prev.at) : 0)
+		if (prev && Math.abs(station.at - prev.at) <= tol) {
+			if (Math.abs(station.radius - prev.radius) > 1e-12 * Math.max(1, station.radius, prev.radius))
+				throw new Error(
+					`fillet rejected: conflicting radius stations "${prev.id}" and "${station.id}" at distance ${prev.at} (${prev.radius} vs ${station.radius})`
+				)
+			continue
+		}
+		unique.push(station)
+	}
+	return unique
+}
+
+function openRadiusProfile(stations: readonly NormalizedRadiusStation[]): ChainRadiusProfile {
+	const ordered = [...stations].sort((a, b) => a.at - b.at)
+	const radiusAt = (distance: number): number => {
+		if (!ordered.length) return 0
+		if (distance <= ordered[0].at) return ordered[0].radius
+		const last = ordered[ordered.length - 1]
+		if (distance >= last.at) return last.radius
+		for (let i = 0; i + 1 < ordered.length; i++) {
+			const lo = ordered[i]
+			const hi = ordered[i + 1]
+			if (distance <= hi.at) {
+				const span = hi.at - lo.at
+				const t = span > 0 ? (distance - lo.at) / span : 0
+				return lo.radius + (hi.radius - lo.radius) * t
+			}
+		}
+		return last.radius
+	}
+	return {
+		closed: false,
+		stations: ordered,
+		maxRadius: ordered.reduce((max, s) => Math.max(max, s.radius), 0),
+		radiusAt,
+		splitDistances: () => ordered.map((s) => s.at),
+	}
+}
+
+function closedRadiusProfile(
+	stations: readonly NormalizedRadiusStation[],
+	length: number
+): ChainRadiusProfile {
+	const L = length > 0 ? length : 1
+	const wrap = (distance: number): number => {
+		const r = distance % L
+		return r < 0 ? r + L : r
+	}
+	const normalized: NormalizedRadiusStation[] = []
+	for (const station of stations) {
+		const at = wrap(station.at)
+		const existing = normalized.find(
+			(candidate) =>
+				Math.abs(candidate.at - at) <= 1e-9 * Math.max(1, Math.abs(candidate.at), Math.abs(at))
+		)
+		if (existing) {
+			if (
+				Math.abs(existing.radius - station.radius) >
+				1e-12 * Math.max(1, existing.radius, station.radius)
+			)
+				throw new Error(
+					`fillet rejected: conflicting radius stations "${existing.id}" and "${station.id}" at distance ${at} on closed chain (${existing.radius} vs ${station.radius})`
+				)
+			continue
+		}
+		normalized.push({ ...station, at })
+	}
+	normalized.sort((a, b) => a.at - b.at)
+	const radiusAt = (distance: number): number => {
+		if (!normalized.length) return 0
+		if (normalized.length === 1) return normalized[0].radius
+		const s = wrap(distance)
+		const first = normalized[0]
+		const last = normalized[normalized.length - 1]
+		let lo: NormalizedRadiusStation
+		let hi: NormalizedRadiusStation
+		let loAt: number
+		let hiAt: number
+		if (s < first.at || s >= last.at) {
+			lo = last
+			hi = first
+			loAt = last.at
+			hiAt = first.at + L
+			if (s < first.at) {
+				loAt = last.at - L
+				hiAt = first.at
+			}
+		} else {
+			let index = 0
+			for (let i = 0; i + 1 < normalized.length; i++) {
+				if (s >= normalized[i].at && s < normalized[i + 1].at) {
+					index = i
+					break
+				}
+			}
+			lo = normalized[index]
+			hi = normalized[index + 1]
+			loAt = lo.at
+			hiAt = hi.at
+		}
+		const span = hiAt - loAt
+		const t = span > 0 ? Math.max(0, Math.min(1, (s - loAt) / span)) : 0
+		return lo.radius + (hi.radius - lo.radius) * t
+	}
+	return {
+		closed: true,
+		length: L,
+		stations: normalized,
+		maxRadius: normalized.reduce((max, s) => Math.max(max, s.radius), 0),
+		radiusAt,
+		splitDistances: () => normalized.map((s) => s.at),
+	}
+}
+
+function lexComparePoints(a: V3, b: V3): number {
+	for (let i = 0; i < 3; i++) {
+		const diff = a[i] - b[i]
+		if (Math.abs(diff) > 1e-12) return diff
+	}
+	return 0
+}
+
+function lexMinVertex(pos: readonly V3[], vertices: readonly number[]): number {
+	let best = vertices[0]
+	for (let i = 1; i < vertices.length; i++) {
+		const candidate = vertices[i]
+		if (lexComparePoints(pos[candidate], pos[best]) < 0) best = candidate
+	}
+	return best
+}
+
+function assignVariableChainCoords(
+	build: GeneralBuild,
+	selectedCands: readonly GCandidate[],
+	rawStations: readonly NormalizedRadiusStation[]
+): {
+	edgeInfo: Map<string, EdgeRadiusInfo>
+	vertexInfo: Map<number, VertexRadiusInfo>
+} {
+	const incident = new Map<number, GCandidate[]>()
+	for (const c of selectedCands) {
+		for (const v of [c.a, c.b]) {
+			const list = incident.get(v)
+			if (list) list.push(c)
+			else incident.set(v, [c])
+		}
+	}
+	const seenEdges = new Set<string>()
+	const edgeInfo = new Map<string, EdgeRadiusInfo>()
+	const vertexInfo = new Map<number, VertexRadiusInfo>()
+	for (const seed of selectedCands) {
+		if (seenEdges.has(seed.key)) continue
+		const compCands: GCandidate[] = []
+		const compEdges = new Set<string>()
+		const compVerts = new Set<number>()
+		const queue: GCandidate[] = [seed]
+		seenEdges.add(seed.key)
+		while (queue.length) {
+			const c = queue.pop()!
+			compCands.push(c)
+			compEdges.add(c.key)
+			compVerts.add(c.a)
+			compVerts.add(c.b)
+			for (const v of [c.a, c.b])
+				for (const next of incident.get(v) ?? []) {
+					if (seenEdges.has(next.key)) continue
+					seenEdges.add(next.key)
+					queue.push(next)
+				}
+		}
+		const degree = new Map<number, number>()
+		for (const c of compCands) {
+			degree.set(c.a, (degree.get(c.a) ?? 0) + 1)
+			degree.set(c.b, (degree.get(c.b) ?? 0) + 1)
+		}
+		const vertices = [...compVerts]
+		const isCycle =
+			compEdges.size === vertices.length && vertices.every((v) => (degree.get(v) ?? 0) === 2)
+		const endpoints = vertices.filter((v) => (degree.get(v) ?? 0) === 1)
+		const isPath =
+			!isCycle && endpoints.length === 2 && vertices.every((v) => (degree.get(v) ?? 0) <= 2)
+		let root: number
+		if (isCycle) root = lexMinVertex(build.pos, vertices)
+		else if (isPath) root = lexMinVertex(build.pos, endpoints)
+		else {
+			const branch = vertices.filter((v) => (degree.get(v) ?? 0) !== 2)
+			root = lexMinVertex(build.pos, branch.length ? branch : vertices)
+		}
+		if (isCycle) {
+			const orderVerts: number[] = []
+			const orderEdges: GCandidate[] = []
+			let current = root
+			let prevKey: string | undefined
+			for (let guard = 0; guard <= compCands.length + 1; guard++) {
+				orderVerts.push(current)
+				const options = (incident.get(current) ?? []).filter(
+					(c) => compEdges.has(c.key) && c.key !== prevKey
+				)
+				if (!options.length) break
+				let next: GCandidate
+				if (current === root && orderVerts.length === 1) {
+					options.sort((x, y) => {
+						const xo = x.a === current ? x.b : x.a
+						const yo = y.a === current ? y.b : y.a
+						return (
+							lexComparePoints(build.pos[xo], build.pos[yo]) || x.key.localeCompare(y.key)
+						)
+					})
+					next = options[0]
+				} else next = options[0]
+				orderEdges.push(next)
+				const nextVertex = next.a === current ? next.b : next.a
+				prevKey = next.key
+				current = nextVertex
+				if (current === root) break
+			}
+			const coords: { c: GCandidate; a: number; b: number }[] = []
+			const vertexCoords = new Map<number, number>()
+			vertexCoords.set(root, 0)
+			let s = 0
+			for (let i = 0; i < orderEdges.length; i++) {
+				const c = orderEdges[i]
+				const u = orderVerts[i]
+				const v = orderVerts[(i + 1) % orderVerts.length]
+				const nextS = s + c.length
+				coords.push({
+					c,
+					a: c.a === u ? s : nextS,
+					b: c.a === u ? nextS : s,
+				})
+				if (v !== root && !vertexCoords.has(v)) vertexCoords.set(v, nextS)
+				s = nextS
+			}
+			const profile = closedRadiusProfile(rawStations, s)
+			for (const entry of coords) edgeInfo.set(entry.c.key, { a: entry.a, b: entry.b, profile })
+			for (const v of vertices)
+				vertexInfo.set(v, { coord: vertexCoords.get(v) ?? 0, profile })
+			continue
+		}
+		// Open chains (paths, branched trees and graphs): shortest arc distance
+		// from the deterministic root along selected feature edges. Every
+		// vertex gets one distance, so all incident trims at a junction share
+		// the same radius.
+		const dist = new Map<number, number>()
+		const heap: { d: number; v: number }[] = [{ d: 0, v: root }]
+		while (heap.length) {
+			let best = 0
+			for (let i = 1; i < heap.length; i++) if (heap[i].d < heap[best].d) best = i
+			const { d, v } = heap.splice(best, 1)[0]
+			if (dist.has(v)) continue
+			dist.set(v, d)
+			for (const c of incident.get(v) ?? []) {
+				if (!compEdges.has(c.key)) continue
+				const to = c.a === v ? c.b : c.a
+				if (!dist.has(to)) heap.push({ d: d + c.length, v: to })
+			}
+		}
+		const profile = openRadiusProfile(rawStations)
+		for (const c of compCands) {
+			const a = dist.get(c.a) ?? 0
+			const b = dist.get(c.b) ?? 0
+			// Routes from opposite endpoints can meet inside a non-tree edge.
+			// Until they meet, distance grows at unit speed from either end.
+			const meetingAt = (c.length + b - a) / (2 * c.length)
+			edgeInfo.set(c.key, {
+				a,
+				b,
+				profile,
+				meetingAt: meetingAt > 1e-7 && meetingAt < 1 - 1e-7 ? meetingAt : undefined,
+			})
+		}
+		for (const v of vertices) vertexInfo.set(v, { coord: dist.get(v) ?? 0, profile })
+	}
+	return { edgeInfo, vertexInfo }
+}
+
+function collectVariableSplits(
+	selectedCands: readonly GCandidate[],
+	edgeInfo: ReadonlyMap<string, EdgeRadiusInfo>
+): Map<string, number[]> {
+	const splits = new Map<string, number[]>()
+	for (const c of selectedCands) {
+		const info = edgeInfo.get(c.key)
+		if (!info) continue
+		const ts: number[] = []
+		const { a, b, meetingAt, profile } = info
+		if (meetingAt !== undefined) ts.push(meetingAt)
+		for (const s of profile.splitDistances()) {
+			if (meetingAt !== undefined) {
+				const left = (s - a) / c.length
+				const right = 1 - (s - b) / c.length
+				if (left > 1e-7 && left < meetingAt) ts.push(left)
+				if (right < 1 - 1e-7 && right > meetingAt) ts.push(right)
+			} else if (a !== b) {
+				const t = (s - a) / (b - a)
+				if (t > 1e-7 && t < 1 - 1e-7) ts.push(t)
+			}
+		}
+		ts.sort((a, b) => a - b)
+		const unique: number[] = []
+		for (const t of ts)
+			if (!unique.length || Math.abs(t - unique[unique.length - 1]) > 1e-9) unique.push(t)
+		if (unique.length) splits.set(c.key, unique)
+	}
+	return splits
+}
+
+function subdivideSelectedMeshEdges(
+	mesh: AMesh,
+	splits: ReadonlyMap<string, readonly number[]>
+): {
+	mesh: MeshBase
+	verticesByEdge: Map<string, { t: number; idx: number }[]>
+} {
+	const vectors = mesh.vectors.map((v) => new Vector3(v[0], v[1], v[2]))
+	const verticesByEdge = new Map<string, { t: number; idx: number }[]>()
+	for (const [key, rawTs] of splits) {
+		const [a, b] = key.split(':').map(Number) as [number, number]
+		const pa = toV3(mesh.vectors[a])
+		const pb = toV3(mesh.vectors[b])
+		const ts = [...rawTs].sort((x, y) => x - y)
+		const entries: { t: number; idx: number }[] = []
+		for (const t of ts) {
+			if (!(t > 1e-7 && t < 1 - 1e-7)) continue
+			if (entries.length && Math.abs(t - entries[entries.length - 1].t) <= 1e-9) continue
+			const p = add(scale(pa, 1 - t), scale(pb, t))
+			const idx = vectors.length
+			vectors.push(new Vector3(p[0], p[1], p[2]))
+			entries.push({ t, idx })
+		}
+		if (entries.length) verticesByEdge.set(key, entries)
+	}
+	const faces: Numbers3[] = []
+	for (const face of mesh.faces) {
+		let split = false
+		for (let i = 0; i < 3; i++) {
+			if (verticesByEdge.has(edgeKey(face[i], face[(i + 1) % 3]))) {
+				split = true
+				break
+			}
+		}
+		if (!split) {
+			faces.push([face[0], face[1], face[2]])
+			continue
+		}
+		const poly: number[] = []
+		for (let i = 0; i < 3; i++) {
+			const u = face[i]
+			const v = face[(i + 1) % 3]
+			poly.push(u)
+			const entries = verticesByEdge.get(edgeKey(u, v))
+			if (!entries) continue
+			if (u < v) for (const entry of entries) poly.push(entry.idx)
+			else for (let j = entries.length - 1; j >= 0; j--) poly.push(entries[j].idx)
+		}
+		const origP0 = toV3(vectors[face[0]])
+		const origP1 = toV3(vectors[face[1]])
+		const origP2 = toV3(vectors[face[2]])
+		const normal = norm(cross(sub(origP1, origP0), sub(origP2, origP0)))
+		const centre = scale(add(add(origP0, origP1), origP2), 1 / 3)
+		const centreIdx = vectors.length
+		vectors.push(new Vector3(centre[0], centre[1], centre[2]))
+		// Fan from the original triangle centroid to every split boundary
+		// edge. This preserves all inserted boundary vertices without
+		// creating zero-area ears when split points are collinear on an
+		// edge (earcut can emit degenerate triangles in that case).
+		for (let i = 0; i < poly.length; i++) {
+			let a = poly[i]
+			let b = poly[(i + 1) % poly.length]
+			const pa = toV3(vectors[a])
+			const pb = toV3(vectors[b])
+			const pc = toV3(vectors[centreIdx])
+			const triNormal = cross(sub(pb, pa), sub(pc, pa))
+			if (len(triNormal) <= 1e-18) continue
+			if (dot(triNormal, normal) < 0) {
+				const tmp = a
+				a = b
+				b = tmp
+			}
+			faces.push([a, b, centreIdx])
+		}
+	}
+	return { mesh: MeshBase.preservingTopology(faces, vectors), verticesByEdge }
+}
+
+function prepareVariableFillet(
+	mesh: AMesh,
+	sel: NormalizedSelection,
+	rawStations: readonly RadiusStation[]
+): PreparedVariableFillet {
+	const stations = normalizeRadiusStations(rawStations)
+	const stationIds = stations.map((s) => s.id)
+	const maxStationRadius = stations.reduce((max, s) => Math.max(max, s.radius), 0)
+	const build0 = buildGeneral(mesh)
+	const selectedKeys0 = resolveSelection(build0, sel)
+	const selectedCands = build0.candidates.filter((c) => selectedKeys0.has(c.key))
+	const emptyResult: PreparedVariableFillet = {
+		mesh,
+		build: build0,
+		selectedKeys: new Set(),
+		edgeInfo: new Map(),
+		vertexInfo: new Map(),
+		stationIds,
+		maxStationRadius,
+		constantProfile: false,
+	}
+	if (!selectedCands.length || maxStationRadius === 0) return emptyResult
+	const { edgeInfo, vertexInfo } = assignVariableChainCoords(build0, selectedCands, stations)
+	const constantProfile = stations.every(
+		(s) =>
+			Math.abs(s.radius - stations[0].radius) <=
+			1e-12 * Math.max(1, stations[0].radius, s.radius)
+	)
+	// A constant profile is geometrically a uniform fillet; skipping the
+	// adaptive split work both preserves the uniform result exactly and
+	// avoids inserting interior vertices that the corner trims would
+	// discard.
+	const splits = constantProfile ? new Map<string, number[]>() : collectVariableSplits(selectedCands, edgeInfo)
+	if (!splits.size)
+		return {
+			mesh,
+			build: build0,
+			selectedKeys: selectedKeys0,
+			edgeInfo,
+			vertexInfo,
+			stationIds,
+			maxStationRadius,
+			constantProfile,
+		}
+	const subdivided = subdivideSelectedMeshEdges(mesh, splits)
+	const build = buildGeneral(subdivided.mesh)
+	const newSelected = new Set<string>()
+	const newEdgeInfo = new Map<string, EdgeRadiusInfo>()
+	const newVertexInfo = new Map<number, VertexRadiusInfo>(vertexInfo)
+	for (const c of selectedCands) {
+		const info = edgeInfo.get(c.key)!
+		const entries = subdivided.verticesByEdge.get(c.key) ?? []
+		const chainVerts = [c.a, ...entries.map((e) => e.idx), c.b]
+		const chainCoords = [
+			info.a,
+			...entries.map(({ t }) =>
+				info.meetingAt === undefined
+					? info.a + t * (info.b - info.a)
+					: Math.min(info.a + t * c.length, info.b + (1 - t) * c.length)
+			),
+			info.b,
+		]
+		for (let i = 1; i + 1 < chainVerts.length; i++)
+			newVertexInfo.set(chainVerts[i], { coord: chainCoords[i], profile: info.profile })
+		for (let i = 0; i + 1 < chainVerts.length; i++) {
+			const u = chainVerts[i]
+			const v = chainVerts[i + 1]
+			const key = edgeKey(u, v)
+			if (!build.candidateByKey.has(key))
+				throw new Error(
+					`fillet rejected: variable-radius subdivision produced unknown edge (${u}, ${v})`
+				)
+			newSelected.add(key)
+			const a = Math.min(u, v)
+			newEdgeInfo.set(key, {
+				a: a === u ? chainCoords[i] : chainCoords[i + 1],
+				b: a === u ? chainCoords[i + 1] : chainCoords[i],
+				profile: info.profile,
+			})
+		}
+	}
+	return {
+		mesh: subdivided.mesh,
+		build,
+		selectedKeys: newSelected,
+		edgeInfo: newEdgeInfo,
+		vertexInfo: newVertexInfo,
+		stationIds,
+		maxStationRadius,
+		constantProfile: false,
+	}
+}
+
+function variableRadiusModel(
+	prep: PreparedVariableFillet,
+	scale: number,
+	trimRails: boolean
+): RadiusModel {
+	const ids = prep.stationIds.join(', ')
+	return {
+		maxRadius: prep.maxStationRadius * scale,
+		variable: !prep.constantProfile,
+		trimRails: trimRails && !prep.constantProfile,
+		radiusAt: (c, t) => {
+			const info = prep.edgeInfo.get(c.key)
+			if (!info) return 0
+			return info.profile.radiusAt(info.a + t * (info.b - info.a)) * scale
+		},
+		radiusAtVertex: (vIdx) => {
+			const info = prep.vertexInfo.get(vIdx)
+			if (!info)
+				throw new Error(
+					`fillet rejected: variable-radius vertex ${vIdx} is not on a selected chain`
+				)
+			return info.profile.radiusAt(info.coord) * scale
+		},
+		collisionDetail: () =>
+			`variable radius stations [${ids}] (max radius ${prep.maxStationRadius * scale})`,
+	}
+}
+
 function generalOperationOnce(
 	mesh: AMesh,
-	size: number,
+	model: RadiusModel,
 	kind: 'chamfer' | 'fillet',
 	sel: NormalizedSelection,
-	segCount: number | undefined
+	segCount: number | undefined,
+	prepared?: { build: GeneralBuild; selectedKeys: Set<string> }
 ): MeshBase {
-	const build = buildGeneral(mesh)
-	const selectedKeys = resolveSelection(build, sel)
-	if (size === 0 || selectedKeys.size === 0) return copyMesh(mesh)
+	const build = prepared?.build ?? buildGeneral(mesh)
+	const selectedKeys = prepared?.selectedKeys ?? resolveSelection(build, sel)
+	if (model.maxRadius === 0 || selectedKeys.size === 0) return copyMesh(mesh)
 	const { facets, pos, diag } = build
 	const tolP = diag * 1e-7
 
-	const setbackOf = (c: GCandidate): number => {
-		if (kind === 'chamfer') return size
+	const setbackOf = (c: GCandidate, t: number): number => {
+		const radius = model.radiusAt(c, t)
+		if (kind === 'chamfer') return radius
 		const rad = (c.turnDegrees * Math.PI) / 180
 		if (rad >= Math.PI - 1e-6)
 			throw new Error(
 				`fillet rejected: colliding trims at edge (${c.a}, ${c.b}) (degenerate dihedral angle)`
 			)
-		return size * Math.tan(rad / 2)
+		return radius * Math.tan(rad / 2)
 	}
 
 	const to2Of = (fid: number) => {
@@ -1514,8 +2131,22 @@ function generalOperationOnce(
 				const segLine: Line2 = { p: pa2, d: dir }
 				let line: Line2 | undefined
 				if (selected && cand) {
-					const sOff = setbackOf(cand)
-					line = { p: [pa2[0] + inward[0] * sOff, pa2[1] + inward[1] * sOff], d: dir }
+					const tAtA = a === cand.a ? 0 : 1
+					const tAtB = bIdx === cand.a ? 0 : 1
+					const sA = setbackOf(cand, tAtA)
+					const sB = setbackOf(cand, tAtB)
+					const oa: [number, number] = [
+						pa2[0] + inward[0] * sA,
+						pa2[1] + inward[1] * sA,
+					]
+					const ob: [number, number] = [
+						pb2[0] + inward[0] * sB,
+						pb2[1] + inward[1] * sB,
+					]
+					const odx = ob[0] - oa[0]
+					const ody = ob[1] - oa[1]
+					const odl = Math.hypot(odx, ody) || 1
+					line = { p: oa, d: [odx / odl, ody / odl] }
 				}
 				segs.push({ selected, cand, line, segLine, inward, a, b: bIdx })
 			}
@@ -1537,11 +2168,180 @@ function generalOperationOnce(
 						p2 = [off.line.p[0] + off.line.d[0] * t, off.line.p[1] + off.line.d[1] * t]
 					} else p2 = to2(pos[vtx])
 				}
-				const cp: ClipPoint = { p2, p3: from2(p2), v: vtx }
-				const key = `${fid}:${vtx}`
-				if (!cornerPointOf.has(key)) cornerPointOf.set(key, cp.p3)
-				return cp
+				return { p2, p3: from2(p2), v: vtx }
 			})
+			if (model.variable && n >= 3) {
+				const sameSurfaceCollinear = (s1: GSeg, s2: GSeg): boolean => {
+					if (!s1.selected || !s2.selected || !s1.cand || !s2.cand) return false
+					if (s1.cand.facets[0] !== s2.cand.facets[0] || s1.cand.facets[1] !== s2.cand.facets[1])
+						return false
+					return s1.segLine.d[0] * s2.segLine.d[0] + s1.segLine.d[1] * s2.segLine.d[1] > 1 - 1e-9
+				}
+				const offsetPointAt = (seg: GSeg, vtx: number): [number, number] | undefined => {
+					if (!seg.selected || !seg.cand || !seg.line) return undefined
+					const base = to2(pos[vtx])
+					const t = vtx === seg.cand.a ? 0 : 1
+					const s = setbackOf(seg.cand, t)
+					return [base[0] + seg.inward[0] * s, base[1] + seg.inward[1] * s]
+				}
+				const isSplit = loopVerts.map((_vtx, i) => {
+					const prev = segs[(i - 1 + n) % n]
+					const next = segs[i]
+					return sameSurfaceCollinear(prev, next)
+				})
+				const hasNonSplit = isSplit.some((x) => !x)
+				if (hasNonSplit && isSplit.some((x) => x)) {
+					const base = isSplit.findIndex((x) => !x)
+					let cursor = 0
+					while (cursor < n) {
+						const vi = (base + cursor) % n
+						if (!isSplit[vi]) {
+							cursor++
+							continue
+						}
+						const startV = (base + cursor - 1) % n
+						const run: number[] = []
+						while (cursor < n && isSplit[(base + cursor) % n]) {
+							run.push((base + cursor) % n)
+							cursor++
+						}
+						const endV = (base + cursor) % n
+						const runVerts = [startV, ...run, endV]
+						const runSegCount = runVerts.length - 1
+						const chainPts: [number, number][] = runVerts.map((vtx, idx) => {
+							const seg = idx < runSegCount ? segs[vtx] : segs[runVerts[idx - 1]]
+							return offsetPointAt(seg, loopVerts[vtx]) ?? to2(pos[loopVerts[vtx]])
+						})
+						const d = segs[startV].segLine.d
+						const startPos = to2(pos[loopVerts[startV]])
+						const tau = (q: [number, number]): number =>
+							(q[0] - startPos[0]) * d[0] + (q[1] - startPos[1]) * d[1]
+						const buildNeighbourPolyline = (
+							fromStart: boolean
+						): [number, number][] | undefined => {
+							const firstIdx = fromStart ? (startV - 1 + n) % n : endV
+							let idx = firstIdx
+							let seg = segs[idx]
+							if (!seg.selected || !seg.cand || !seg.line) return undefined
+							const pts: [number, number][] = []
+							const atVertex = fromStart ? loopVerts[startV] : loopVerts[endV]
+							const p0 = offsetPointAt(seg, atVertex)
+							if (!p0) return undefined
+							pts.push(p0)
+							for (let guard = 0; guard < n; guard++) {
+								const farV = fromStart ? seg.a : seg.b
+								const pf = offsetPointAt(seg, farV)
+								if (!pf) break
+								pts.push(pf)
+								const nextIdx = fromStart ? (idx - 1 + n) % n : (idx + 1) % n
+								const next = segs[nextIdx]
+								if (!sameSurfaceCollinear(seg, next)) break
+								idx = nextIdx
+								seg = next
+							}
+							return pts.length >= 2 ? pts : undefined
+						}
+						const hitAgainstNeighbour = (fromStart: boolean): [number, number] | undefined => {
+							const poly = buildNeighbourPolyline(fromStart)
+							const lineOrder = Array.from(
+								{ length: chainPts.length - 1 },
+								(_, i) => (fromStart ? i : chainPts.length - 2 - i)
+							)
+							let best: [number, number] | undefined
+							let bestTau = fromStart ? Number.POSITIVE_INFINITY : Number.NEGATIVE_INFINITY
+							const consider = (
+								hit: [number, number],
+								uChain: number,
+								uOther: number
+							): void => {
+								const ok = (u: number): boolean => u >= -1e-6 && u <= 1 + 1e-6
+								if (!ok(uChain) || !ok(uOther)) return
+								const t = tau(hit)
+								if (fromStart ? t < bestTau : t > bestTau) {
+									bestTau = t
+									best = hit
+								}
+							}
+							if (poly) {
+								for (const k of lineOrder) {
+									const a = chainPts[k]
+									const b = chainPts[k + 1]
+									const adx = b[0] - a[0]
+									const ady = b[1] - a[1]
+									const al2 = adx * adx + ady * ady
+									if (al2 <= 1e-24) continue
+									const al = Math.sqrt(al2)
+									const chainLine: Line2 = { p: a, d: [adx / al, ady / al] }
+									for (let m = 0; m + 1 < poly.length; m++) {
+										const c = poly[m]
+										const e = poly[m + 1]
+										const bdx = e[0] - c[0]
+										const bdy = e[1] - c[1]
+										const bl2 = bdx * bdx + bdy * bdy
+										if (bl2 <= 1e-24) continue
+										const bl = Math.sqrt(bl2)
+										const otherLine: Line2 = { p: c, d: [bdx / bl, bdy / bl] }
+										const hit = lineIntersect(chainLine, otherLine)
+										if (!hit) continue
+										const uA = ((hit[0] - a[0]) * adx + (hit[1] - a[1]) * ady) / al2
+										const uB = ((hit[0] - c[0]) * bdx + (hit[1] - c[1]) * bdy) / bl2
+										consider(hit, uA, uB)
+									}
+								}
+							}
+							if (best) return best
+							const trimSeg = segs[fromStart ? (startV - 1 + n) % n : endV]
+							const trimLine: Line2 =
+								trimSeg.selected && trimSeg.line ? trimSeg.line : trimSeg.segLine
+							for (const k of lineOrder) {
+								const a = chainPts[k]
+								const b = chainPts[k + 1]
+								const dx = b[0] - a[0]
+								const dy = b[1] - a[1]
+								const dl = Math.hypot(dx, dy)
+								if (dl <= 1e-12) continue
+								const segLine: Line2 = { p: a, d: [dx / dl, dy / dl] }
+								const hit = lineIntersect(trimLine, segLine)
+								if (!hit) continue
+								const u = ((hit[0] - a[0]) * dx + (hit[1] - a[1]) * dy) / (dl * dl)
+								if (u >= -1e-7 && u <= 1 + 1e-7) return hit
+							}
+							return undefined
+						}
+						const hitS = hitAgainstNeighbour(true)
+						const hitE = hitAgainstNeighbour(false)
+						const startPt = hitS ?? corners[startV].p2
+						const endPt = hitE ?? corners[endV].p2
+						const tauS = tau(startPt)
+						const tauE = tau(endPt)
+						corners[startV].p2 = [startPt[0], startPt[1]]
+						corners[startV].p3 = from2(startPt)
+						corners[endV].p2 = [endPt[0], endPt[1]]
+						corners[endV].p3 = from2(endPt)
+						if (tauE > tauS + 1e-9) {
+							for (let ri = 0; ri < run.length; ri++) {
+								const vtx = run[ri]
+								const q = chainPts[ri + 1]
+								const t = tau(q)
+								if (t <= tauS + 1e-9) {
+									corners[vtx].p2 = [startPt[0], startPt[1]]
+									corners[vtx].p3 = corners[startV].p3
+								} else if (t >= tauE - 1e-9) {
+									corners[vtx].p2 = [endPt[0], endPt[1]]
+									corners[vtx].p3 = corners[endV].p3
+								} else {
+									corners[vtx].p2 = [q[0], q[1]]
+									corners[vtx].p3 = from2(q)
+								}
+							}
+						}
+					}
+				}
+			}
+			for (let i = 0; i < n; i++) {
+				const key = `${fid}:${loopVerts[i]}`
+				if (!cornerPointOf.has(key)) cornerPointOf.set(key, corners[i].p3)
+			}
 			perLoopSegs.push(segs)
 			perLoopCorners.push(corners)
 		}
@@ -1621,7 +2421,7 @@ function generalOperationOnce(
 					const ea = cand ? cand.a : loopVerts[i]
 					const eb = cand ? cand.b : loopVerts[(i + 1) % n]
 					throw new Error(
-						`chamfer/fillet rejected: colliding trims at edge (${ea}, ${eb}) (size ${size} does not fit facet ${fid})`
+						`chamfer/fillet rejected: colliding trims at edge (${ea}, ${eb}) (${model.collisionDetail()} does not fit facet ${fid})`
 					)
 				}
 			}
@@ -1641,7 +2441,7 @@ function generalOperationOnce(
 				) {
 					const cand = segs.find((sg) => sg.cand)?.cand
 					throw new Error(
-						`chamfer/fillet rejected: colliding trims at edge (${cand ? cand.a : loopVerts[0]}, ${cand ? cand.b : loopVerts[1]}) (size ${size} does not fit facet ${fid})`
+						`chamfer/fillet rejected: colliding trims at edge (${cand ? cand.a : loopVerts[0]}, ${cand ? cand.b : loopVerts[1]}) (${model.collisionDetail()} does not fit facet ${fid})`
 					)
 				}
 				clipped.push(flatLoop)
@@ -1655,6 +2455,66 @@ function generalOperationOnce(
 		facet.clipped = clipped
 		if (!facet.clipped.length)
 			throw new Error(`chamfer/fillet rejected: colliding trims (facet ${fid} is consumed)`)
+	}
+
+	// Variable-radius rails can be clipped to different edge-parameter
+	// intervals on the two facets sharing a selected edge (tilted offset
+	// lines intersect neighbouring rails at different locations). Trim
+	// each strip to the overlap of its two facet rail intervals so both
+	// cross-section endpoints share one edge parameter and radius. The
+	// removed rail pieces remain on the facet boundary and are closed by
+	// the junction patch through extraRailEdges.
+	const effectiveRailEnds = new Map<string, [V3, V3]>(railEnds)
+	const extraRailEdges = new Map<number, [V3, V3][]>()
+	const paramOnCandidate = (c: GCandidate, p: V3): number => {
+		const d = sub(pos[c.b], pos[c.a])
+		const l2 = dot(d, d)
+		return l2 > 0 ? dot(sub(p, pos[c.a]), d) / l2 : 0
+	}
+	if (model.variable && model.trimRails) {
+		const addExtraRailEdge = (vIdx: number, a: V3, b: V3): void => {
+			if (len(sub(a, b)) <= tolP) return
+			const list = extraRailEdges.get(vIdx)
+			if (list) list.push([a, b])
+			else extraRailEdges.set(vIdx, [[a, b]])
+		}
+		for (const c of selectedKeys) {
+			const cand = build.candidateByKey.get(c)
+			if (!cand) continue
+			const [fa, fb] = cand.facets
+			const railA = railEnds.get(`${fa}:${cand.key}`)
+			const railB = railEnds.get(`${fb}:${cand.key}`)
+			if (!railA || !railB) continue
+			const facetsRails = [
+				{ fid: fa, rail: railA },
+				{ fid: fb, rail: railB },
+			].map(({ fid, rail }) => {
+				const t0 = paramOnCandidate(cand, rail[0])
+				const t1 = paramOnCandidate(cand, rail[1])
+				return t0 <= t1
+					? { fid, p0: rail[0], p1: rail[1], t0, t1 }
+					: { fid, p0: rail[1], p1: rail[0], t0: t1, t1: t0 }
+			})
+			const tS = Math.max(facetsRails[0].t0, facetsRails[1].t0)
+			const tE = Math.min(facetsRails[0].t1, facetsRails[1].t1)
+			if (!(tE > tS + 1e-7)) continue
+			const minStart = Math.min(facetsRails[0].t0, facetsRails[1].t0)
+			const maxEnd = Math.max(facetsRails[0].t1, facetsRails[1].t1)
+			if (tS <= minStart + 1e-7 && tE >= maxEnd - 1e-7) continue
+			const makePointAt = (entry: (typeof facetsRails)[number]) => (t: number): V3 => {
+				const span = entry.t1 - entry.t0
+				const frac = span > 0 ? Math.max(0, Math.min(1, (t - entry.t0) / span)) : 0
+				return add(scale(entry.p0, 1 - frac), scale(entry.p1, frac))
+			}
+			for (const entry of facetsRails) {
+				const pointAt = makePointAt(entry)
+				const pS = pointAt(tS)
+				const pE = pointAt(tE)
+				effectiveRailEnds.set(`${entry.fid}:${cand.key}`, [pS, pE])
+				if (tS > entry.t0 + 1e-7) addExtraRailEdge(cand.a, entry.p0, pS)
+				if (tE < entry.t1 - 1e-7) addExtraRailEdge(cand.b, pE, entry.p1)
+			}
+		}
 	}
 
 	const b = new Builder(build.interior)
@@ -1685,9 +2545,14 @@ function generalOperationOnce(
 
 	// Triangulate clipped facets (earcut in the facet plane).
 	for (const facet of facets) {
+		const fid = facets.indexOf(facet)
 		const loops = facet.clipped
+		if (!loops.length)
+			throw new Error(`chamfer/fillet rejected: colliding trims (facet ${fid} has no trimmed loops)`)
 		const areas = loops.map((l) => polygonArea2(l.map((p) => p.p2)))
 		const outerIdx = areas.indexOf(Math.max(...areas.map(Math.abs), 0))
+		if (outerIdx < 0 || !loops[outerIdx])
+			throw new Error(`chamfer/fillet rejected: colliding trims (facet ${fid} has no outer trimmed loop)`)
 		const idsOf = loops.map((l) => l.map((p) => getOrPush(p.p3)))
 		const seq: number[][] = [idsOf[outerIdx]]
 		const seqFlat: number[] = []
@@ -1706,12 +2571,28 @@ function generalOperationOnce(
 			)
 		const all = seq.flat()
 		for (let t = 0; t + 2 < tris.length; t += 3) {
-			b.tri(all[tris[t]], all[tris[t + 1]], all[tris[t + 2]])
+			const ia = tris[t]
+			const ib = tris[t + 1]
+			const ic = tris[t + 2]
+			const ax = seqFlat[ia * 2]
+			const ay = seqFlat[ia * 2 + 1]
+			const bx = seqFlat[ib * 2]
+			const by = seqFlat[ib * 2 + 1]
+			const cx = seqFlat[ic * 2]
+			const cy = seqFlat[ic * 2 + 1]
+			const area2 = Math.abs((bx - ax) * (cy - ay) - (by - ay) * (cx - ax))
+			const maxLen2 = Math.max(
+				(bx - ax) * (bx - ax) + (by - ay) * (by - ay),
+				(cx - bx) * (cx - bx) + (cy - by) * (cy - by),
+				(ax - cx) * (ax - cx) + (ay - cy) * (ay - cy)
+			)
+			if (area2 <= maxLen2 * 1e-12) continue
+			b.tri(all[ia], all[ib], all[ic])
 		}
 	}
 
 	const railFor = (c: GCandidate, fid: number): [number, number] => {
-		const exact = railEnds.get(`${fid}:${c.key}`)
+		const exact = effectiveRailEnds.get(`${fid}:${c.key}`)
 		if (exact) {
 			// Zero-length rails are allowed (room-bound collapse): the band
 			// degenerates to a triangle and the junction patch closes it.
@@ -1742,10 +2623,18 @@ function generalOperationOnce(
 			}
 		}
 		const inward: [number, number] = [leftN[0] * inwardSign, leftN[1] * inwardSign]
-		const s = setbackOf(c)
-		const lineP: [number, number] = [pa2[0] + inward[0] * s, pa2[1] + inward[1] * s]
+		const sA = setbackOf(c, 0)
+		const sB = setbackOf(c, 1)
+		const lineStart: [number, number] = [pa2[0] + inward[0] * sA, pa2[1] + inward[1] * sA]
+		const lineEnd: [number, number] = [pb2[0] + inward[0] * sB, pb2[1] + inward[1] * sB]
+		const odx = lineEnd[0] - lineStart[0]
+		const ody = lineEnd[1] - lineStart[1]
+		const odl = Math.hypot(odx, ody) || 1
+		const railDir: [number, number] = [odx / odl, ody / odl]
+		const railNormal: [number, number] = [-railDir[1], railDir[0]]
+		const lineP = lineStart
 		const signed = (p: [number, number]): number =>
-			(p[0] - lineP[0]) * leftN[0] + (p[1] - lineP[1]) * leftN[1]
+			(p[0] - lineP[0]) * railNormal[0] + (p[1] - lineP[1]) * railNormal[1]
 		// Prefer endpoints of clipped-polygon segments lying on the offset
 		// line (the true rail); crossing points elsewhere on a concave
 		// facet are interior intersections, not rail ends.
@@ -1757,7 +2646,9 @@ function generalOperationOnce(
 				if (Math.abs(signed(cur.p2)) <= tolP && Math.abs(signed(nxt.p2)) <= tolP) {
 					for (const pt of [cur, nxt])
 						onLine.push({
-							t: (pt.p2[0] - lineP[0]) * dir[0] + (pt.p2[1] - lineP[1]) * dir[1],
+							t:
+								(pt.p2[0] - lineP[0]) * railDir[0] +
+								(pt.p2[1] - lineP[1]) * railDir[1],
 							idx: getOrPush(pt.p3),
 						})
 				}
@@ -1781,7 +2672,9 @@ function generalOperationOnce(
 				const sn = signed(nxt.p2)
 				if (Math.abs(sc) <= tolP)
 					cand.push({
-						t: (cur.p2[0] - lineP[0]) * dir[0] + (cur.p2[1] - lineP[1]) * dir[1],
+						t:
+							(cur.p2[0] - lineP[0]) * railDir[0] +
+							(cur.p2[1] - lineP[1]) * railDir[1],
 						idx: getOrPush(cur.p3),
 					})
 				if ((sc < -tolP && sn > tolP) || (sc > tolP && sn < -tolP)) {
@@ -1796,7 +2689,9 @@ function generalOperationOnce(
 						cur.p2[1] + (nxt.p2[1] - cur.p2[1]) * t,
 					]
 					cand.push({
-						t: (p2[0] - lineP[0]) * dir[0] + (p2[1] - lineP[1]) * dir[1],
+						t:
+							(p2[0] - lineP[0]) * railDir[0] +
+							(p2[1] - lineP[1]) * railDir[1],
 						idx: getOrPush(p3),
 					})
 				}
@@ -1822,7 +2717,12 @@ function generalOperationOnce(
 			if (typeof grain !== 'number' || !Number.isFinite(grain) || grain <= 0)
 				throw new Error('fillet: generation.grain must be a positive finite number')
 			let maxArc = 0
-			for (const c of selected) maxArc = Math.max(maxArc, (size * c.turnDegrees * Math.PI) / 180)
+			for (const c of selected) {
+				const radA = model.radiusAt(c, 0)
+				const radB = model.radiusAt(c, 1)
+				const rad = Math.max(radA, radB)
+				maxArc = Math.max(maxArc, (rad * c.turnDegrees * Math.PI) / 180)
+			}
 			arcS = Math.max(1, Math.ceil(maxArc / grain))
 		}
 	}
@@ -1843,9 +2743,23 @@ function generalOperationOnce(
 			const sign = c.concave ? 1 : -1
 			const dirA = scale(facets[fa].normal, -sign)
 			const dirB = scale(facets[fb].normal, -sign)
+			// Clipped rail endpoints are intersections with neighbouring
+			// trims, not necessarily the original edge endpoints. Recover
+			// their edge parameters so each cross-section uses the radius at
+			// its own plane position (matching the tilted rails).
+			const edgeVec = sub(pos[c.b], pos[c.a])
+			const edgeLen2 = dot(edgeVec, edgeVec)
+			const edgeParam = (p: V3): number =>
+				edgeLen2 > 0 ? dot(sub(p, pos[c.a]), edgeVec) / edgeLen2 : 0
+			const tA0 = edgeParam(pA0)
+			const tA1 = edgeParam(pA1)
+			const tB0 = edgeParam(pB0)
+			const tB1 = edgeParam(pB1)
 			const grid: number[][] = []
 			for (let si = 0; si <= arcS; si++) {
 				const frac = si / arcS
+				const tMid = 0.5 * (tA0 + (tA1 - tA0) * frac + tB0 + (tB1 - tB0) * frac)
+				const radius = model.radiusAt(c, tMid)
 				const pA = add(scale(pA0, 1 - frac), scale(pA1, frac))
 				const pB = add(scale(pB0, 1 - frac), scale(pB1, frac))
 				const row: number[] = []
@@ -1859,19 +2773,50 @@ function generalOperationOnce(
 						row.push(getOrPush(pB))
 						continue
 					}
-					const mid = scale(add(pA, pB), 0.5)
-					const centre = solve3(
-						[facets[fa].normal, facets[fb].normal, edgeDir],
-						[facets[fa].offset + sign * size, facets[fb].offset + sign * size, dot(edgeDir, mid)]
-					)
-					const md = norm(add(scale(dirA, 1 - tf), scale(dirB, tf)))
-					row.push(getOrPush(add(centre, scale(md, size))))
+					if (!model.variable) {
+						const mid = scale(add(pA, pB), 0.5)
+						const centre = solve3(
+							[facets[fa].normal, facets[fb].normal, edgeDir],
+							[
+								facets[fa].offset + sign * radius,
+								facets[fb].offset + sign * radius,
+								dot(edgeDir, mid),
+							]
+						)
+						const md = norm(add(scale(dirA, 1 - tf), scale(dirB, tf)))
+						row.push(getOrPush(add(centre, scale(md, radius))))
+						continue
+					}
+					// Subtract the unit arc's chord and add the resulting bulge
+					// to the actual rail chord. For aligned rails this is the
+					// circular section. For unequal trims the correction vanishes
+					// at both ends, so refinement never introduces a boundary jump.
+					const chord = add(scale(pA, 1 - tf), scale(pB, tf))
+					const d = add(scale(dirA, 1 - tf), scale(dirB, tf))
+					row.push(getOrPush(add(chord, scale(sub(norm(d), d), radius))))
 				}
 				grid.push(row)
 			}
+			// A strip advances along the edge and turns from facet A to B.
+			// Check the projected winding before Builder reorients triangles.
+			const outward = add(facets[fa].normal, facets[fb].normal)
+			const orientation = Math.sign(dot(cross(edgeDir, sub(dirB, dirA)), outward))
+			const stripTri = (i: number, j: number, k: number): void => {
+				if (model.variable) {
+					const p = toV3(b.verts[i])
+					const n = cross(sub(toV3(b.verts[j]), p), sub(toV3(b.verts[k]), p))
+					if (orientation * dot(n, outward) < -tolP * tolP)
+						throw new Error(
+							`fillet rejected: inverted triangle at edge (${c.a}, ${c.b}) (${model.collisionDetail()})`
+						)
+				}
+				b.tri(i, j, k)
+			}
 			for (let si = 0; si < arcS; si++)
-				for (let sj = 0; sj < arcS; sj++)
-					b.quad(grid[si][sj], grid[si + 1][sj], grid[si + 1][sj + 1], grid[si][sj + 1])
+				for (let sj = 0; sj < arcS; sj++) {
+					stripTri(grid[si][sj], grid[si + 1][sj], grid[si + 1][sj + 1])
+					stripTri(grid[si][sj], grid[si + 1][sj + 1], grid[si][sj + 1])
+				}
 			for (const endIdx of [c.a, c.b]) {
 				const row = endIdx === c.a ? grid[0] : grid[arcS]
 				const byVertex = stripEnds.get(c.key) ?? new Map<number, number[]>()
@@ -1896,7 +2841,7 @@ function generalOperationOnce(
 		const ptsMap = new Map<number, V3>()
 		const idxOf = (p3: V3): number => {
 			const idx = getOrPush(p3)
-			if (!ptsMap.has(idx)) ptsMap.set(idx, p3)
+			if (!ptsMap.has(idx)) ptsMap.set(idx, toV3(b.verts[idx]))
 			return idx
 		}
 		const adj = new Map<number, Set<number>>()
@@ -1953,6 +2898,11 @@ function generalOperationOnce(
 				const pb = pointOnEdgeIdx(fb, e)
 				if (pa !== undefined && pb !== undefined) addAdj(pa, pb)
 			}
+		}
+		for (const [pA, pB] of extraRailEdges.get(vIdx) ?? []) {
+			const ia = idxOf(pA)
+			const ib = idxOf(pB)
+			addAdj(ia, ib)
 		}
 		if (ptsMap.size < 3) continue
 		const nodes = [...ptsMap.keys()]
@@ -2069,7 +3019,11 @@ function generalOperationOnce(
 		// Trihedral fillet junction: use a barycentric spherical lattice
 		// (as in the legacy patch) instead of a centroid fan, which dents
 		// the corner. Boundary vertices reuse the strip-end arc points.
-		if (kind === 'fillet' && build.vertexFacets[vIdx].length === 3) {
+		if (
+			kind === 'fillet' &&
+			build.vertexFacets[vIdx].length === 3 &&
+			!(extraRailEdges.get(vIdx)?.length)
+		) {
 			const fids = build.vertexFacets[vIdx]
 			const incidentSelected = build.candidates.filter(
 				(e) => (e.a === vIdx || e.b === vIdx) && selectedKeys.has(e.key)
@@ -2077,13 +3031,14 @@ function generalOperationOnce(
 			const concaveFlags = new Set(incidentSelected.map((e) => e.concave))
 			if (incidentSelected.length === 3 && concaveFlags.size === 1) {
 				const sign = incidentSelected[0].concave ? 1 : -1
+				const radius = model.radiusAtVertex(vIdx)
 				const normals = fids.map((fid) => facets[fid].normal)
 				const centre = solve3(
 					[normals[0], normals[1], normals[2]] as [V3, V3, V3],
-					fids.map((fid) => facets[fid].offset + sign * size) as [number, number, number]
+					fids.map((fid) => facets[fid].offset + sign * radius) as [number, number, number]
 				)
 				const dirs = normals.map((n) => scale(n, -sign))
-				const tangentPts = dirs.map((d) => add(centre, scale(d, size)))
+				const tangentPts = dirs.map((d) => add(centre, scale(d, radius)))
 				const cornerIdxOf = fids.map((fid) => facetCornerIdx.get(fid)?.[0])
 				const chainsOk =
 					cornerIdxOf.every((idx) => idx !== undefined) &&
@@ -2126,7 +3081,7 @@ function generalOperationOnce(
 							idx = chainFor(fids[0], fids[1])![ib]
 						} else {
 							const dir = norm(add(add(scale(dirs[0], ia), scale(dirs[1], ib)), scale(dirs[2], ic)))
-							idx = getOrPush(add(centre, scale(dir, size)))
+							idx = getOrPush(add(centre, scale(dir, radius)))
 						}
 						lattice.set(key, idx)
 						return idx
@@ -2140,6 +3095,108 @@ function generalOperationOnce(
 									latticeVertex(ib + 1, ic),
 									latticeVertex(ib, ic + 1),
 									latticeVertex(ib + 1, ic + 1)
+								)
+						}
+					continue
+				}
+				if (model.variable && chainsOk) {
+					const chainFor = (fa: number, fb: number): number[] | undefined => {
+						const e = incidentSelected.find(
+							(c) =>
+								(c.facets[0] === fa && c.facets[1] === fb) ||
+								(c.facets[0] === fb && c.facets[1] === fa)
+						)
+						if (!e) return undefined
+						const row = stripEnds.get(e.key)!.get(vIdx)!
+						return e.facets[0] === fa ? row : [...row].reverse()
+					}
+					const S = arcS
+					const keyOf = (ib: number, ic: number): string => `${ib}:${ic}`
+					const coords = new Map<string, V3>()
+					const boundaryIdx = new Map<string, number>()
+					const interiorKeys: string[] = []
+					for (let ib = 0; ib <= S; ib++)
+						for (let ic = 0; ib + ic <= S; ic++) {
+							const ia = S - ib - ic
+							const key = keyOf(ib, ic)
+							let idx: number | undefined
+							if (ia === 0) idx = chainFor(fids[1], fids[2])![ic]
+							else if (ib === 0) idx = chainFor(fids[0], fids[2])![ic]
+							else if (ic === 0) idx = chainFor(fids[0], fids[1])![ib]
+							if (idx !== undefined) {
+								boundaryIdx.set(key, idx)
+								coords.set(key, toV3(b.verts[idx]))
+							} else interiorKeys.push(key)
+						}
+					const c0 = coords.get(keyOf(0, 0))!
+					const c1 = coords.get(keyOf(S, 0))!
+					const c2 = coords.get(keyOf(0, S))!
+					const rowBC = chainFor(fids[1], fids[2])!
+					const rowCA = chainFor(fids[0], fids[2])!
+					const rowAB = chainFor(fids[0], fids[1])!
+					const evalRow = (row: number[], t: number): V3 => {
+						const ft = Math.max(0, Math.min(1, t)) * S
+						const i0 = Math.min(S - 1, Math.floor(ft))
+						const frac = ft - i0
+						return add(
+							scale(toV3(b.verts[row[i0]]), 1 - frac),
+							scale(toV3(b.verts[row[i0 + 1]]), frac)
+						)
+					}
+					for (const key of interiorKeys) {
+						const [ib, ic] = key.split(':').map(Number) as [number, number]
+						const ia = S - ib - ic
+						const u = ia / S
+						const v = ib / S
+						const w = ic / S
+						const linear = add(
+							add(scale(c0, u), scale(c1, v)),
+							scale(c2, w)
+						)
+						const lA =
+							v + w > 0
+								? add(scale(c0, u), scale(evalRow(rowBC, w / (v + w)), 1 - u))
+								: c0
+						const lB =
+							u + w > 0
+								? add(scale(c1, v), scale(evalRow(rowCA, w / (u + w)), 1 - v))
+								: c1
+						const lC =
+							u + v > 0
+								? add(scale(c2, w), scale(evalRow(rowAB, v / (u + v)), 1 - w))
+								: c2
+						coords.set(
+							key,
+							add(
+								add(add(lA, lB), lC),
+								scale(linear, -2)
+							)
+						)
+					}
+					const idxOf = new Map<string, number>(boundaryIdx)
+					for (const key of interiorKeys) idxOf.set(key, getOrPush(coords.get(key)!))
+					const vertexAt = (ib: number, ic: number): number => idxOf.get(keyOf(ib, ic))!
+					// Traverse both halves of each lattice cell in the same order.
+					// A reversal in the corner projection signals a folded patch.
+					const ref = cross(sub(c1, c0), sub(c2, c0))
+					const patchTri = (i: number, j: number, k: number): void => {
+						const p = toV3(b.verts[i])
+						const n = cross(sub(toV3(b.verts[j]), p), sub(toV3(b.verts[k]), p))
+						if (dot(n, ref) < -tolP * tolP * len(ref))
+							throw new Error(
+								`fillet rejected: inverted triangle at junction ${vIdx} (${model.collisionDetail()})`
+							)
+						b.tri(i, j, k)
+					}
+					for (let ib = 0; ib <= S; ib++)
+						for (let ic = 0; ib + ic <= S; ic++) {
+							if (ib + ic < S)
+								patchTri(vertexAt(ib, ic), vertexAt(ib + 1, ic), vertexAt(ib, ic + 1))
+							if (ib + ic + 2 <= S)
+								patchTri(
+									vertexAt(ib + 1, ic),
+									vertexAt(ib + 1, ic + 1),
+									vertexAt(ib, ic + 1)
 								)
 						}
 					continue
@@ -2178,6 +3235,7 @@ function generalOperation(
 	// that never fits rethrows the original error, which names the
 	// offending edge. Post-validation failures throw immediately: they
 	// are never masked by clamping to a near-zero sliver.
+	const makeModel = (scale: number): RadiusModel => uniformRadiusModel(size, scale)
 	const isSizeFailure = (err: unknown): boolean => {
 		const msg = err instanceof Error ? err.message : String(err)
 		return msg.includes('colliding trims')
@@ -2195,7 +3253,7 @@ function generalOperation(
 		return Math.hypot(mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]) || 1
 	}
 	try {
-		return generalOperationOnce(mesh, size, kind, sel, segCount)
+		return generalOperationOnce(mesh, makeModel(1), kind, sel, segCount)
 	} catch (firstErr) {
 		if (!isSizeFailure(firstErr)) throw firstErr
 		// Phase A: exponentially bracket a fitting size.
@@ -2207,7 +3265,7 @@ function generalOperation(
 			probe /= 2
 			if (!(probe > 0)) break
 			try {
-				best = generalOperationOnce(mesh, probe, kind, sel, segCount)
+				best = generalOperationOnce(mesh, makeModel(probe / size), kind, sel, segCount)
 				lo = probe
 				hi = probe * 2
 				break
@@ -2221,7 +3279,7 @@ function generalOperation(
 		for (let i = 0; i < 40 && hi - lo > lo * 1e-6; i++) {
 			const mid = (lo + hi) / 2
 			try {
-				best = generalOperationOnce(mesh, mid, kind, sel, segCount)
+				best = generalOperationOnce(mesh, makeModel(mid / size), kind, sel, segCount)
 				lo = mid
 			} catch (err) {
 				if (!isSizeFailure(err)) throw err
@@ -2230,6 +3288,47 @@ function generalOperation(
 		}
 		return best
 	}
+}
+
+function variableOperation(
+	prep: PreparedVariableFillet,
+	sel: NormalizedSelection,
+	segCount: number | undefined,
+	trimRails = true
+): MeshBase {
+	const result = generalOperationOnce(
+		prep.mesh,
+		variableRadiusModel(prep, 1, trimRails),
+		'fillet',
+		sel,
+		segCount,
+		{
+			build: prep.build,
+			selectedKeys: prep.selectedKeys,
+		}
+	)
+	// Validate the welded, consistently oriented mesh on *each* attempt.
+	// Only use a radial test for fully rounded convex solids. A concavity
+	// or a partial selection can legitimately turn back toward the centre.
+	const { candidates, facets, interior, diag } = prep.build
+	if (
+		!prep.constantProfile &&
+		prep.selectedKeys.size === candidates.length &&
+		candidates.every((edge) => !edge.concave) &&
+		facets.every((f) => dot(f.normal, interior) < f.offset)
+	) {
+		const tolerance = diag ** 3 * 1e-13
+		for (const [i, j, k] of result.faces) {
+			const a = toV3(result.vectors[i])
+			const ab = sub(toV3(result.vectors[j]), a)
+			const ac = sub(toV3(result.vectors[k]), a)
+			if (dot(cross(ab, ac), sub(a, interior)) < -tolerance)
+				throw new Error(
+					`fillet rejected: inverted triangle (${i}, ${j}, ${k}) for radius stations [${prep.stationIds.join(', ')}]`
+				)
+		}
+	}
+	return result
 }
 
 function legacyAnalysis(mesh: AMesh): SolidFacetAnalysis | undefined {
@@ -2264,23 +3363,162 @@ export function chamferMesh(
 }
 
 /** Fillet selected feature edges of a solid (general selected-edge form). */
-export function filletMesh(mesh: AMesh, radius: number, segments?: SolidFilletOptions): MeshBase {
-	assertSize(radius, 'fillet radius')
-	const segObj =
-		segments !== null && typeof segments === 'object' && !Array.isArray(segments)
-			? (segments as { segments?: number })
+export function filletMesh(
+	mesh: AMesh,
+	radiusInput: SolidFilletRadiusInput,
+	segments?: SolidFilletOptions
+): MeshBase {
+	let baseRadius: number | undefined
+	let stations: readonly RadiusStation[] | undefined
+	let optionsInput: unknown = segments
+	if (typeof radiusInput === 'number') {
+		baseRadius = radiusInput
+	} else if (Array.isArray(radiusInput)) {
+		stations = radiusInput as readonly RadiusStation[]
+	} else if (radiusInput && typeof radiusInput === 'object') {
+		const opts = radiusInput as VariableFilletOptions & {
+			radius?: number
+			stations?: readonly RadiusStation[]
+		}
+		if (opts.radiusStations !== undefined) stations = opts.radiusStations
+		else if (opts.stations !== undefined) stations = opts.stations
+		if (typeof opts.radius === 'number') baseRadius = opts.radius
+		if (segments !== undefined) {
+			if (typeof segments === 'number')
+				optionsInput = { ...opts, segments }
+			else if (segments && typeof segments === 'object' && !Array.isArray(segments))
+				optionsInput = { ...opts, ...(segments as object) }
+			else optionsInput = opts
+		} else optionsInput = opts
+	} else {
+		throw new Error('fillet radius must be a finite non-negative number or radius stations')
+	}
+	const optObj =
+		optionsInput !== null &&
+		typeof optionsInput === 'object' &&
+		!Array.isArray(optionsInput) &&
+		typeof optionsInput !== 'function'
+			? (optionsInput as {
+					radius?: unknown
+					radiusStations?: unknown
+					stations?: unknown
+					segments?: unknown
+				})
 			: undefined
-	const segCount = assertSegments(typeof segments === 'number' ? segments : segObj?.segments)
-	const sel = normalizeSelection(segments)
+	if (optObj?.radiusStations !== undefined)
+		stations = optObj.radiusStations as readonly RadiusStation[]
+	else if (optObj?.stations !== undefined)
+		stations = optObj.stations as readonly RadiusStation[]
+	if (baseRadius === undefined && typeof optObj?.radius === 'number') baseRadius = optObj.radius
+	const segValue =
+		typeof optionsInput === 'number'
+			? optionsInput
+			: typeof segments === 'number'
+				? segments
+				: optObj?.segments
+	const segCount = assertSegments(
+		segValue as number | { segments?: number } | undefined
+	)
+	const sel = normalizeSelection(optionsInput as SolidFilletOptions | undefined)
+	if (stations !== undefined && stations.length > 0) {
+		if (baseRadius !== undefined) assertSize(baseRadius, 'fillet radius')
+		const prep = prepareVariableFillet(mesh, sel, stations)
+		const inwardCount = (candidate: MeshBase): number => {
+			let volume = 0
+			const centre: V3 = [0, 0, 0]
+			const af: V3 = [0, 0, 0]
+			for (const f of candidate.faces) {
+				const a = candidate.vectors[f[0]]
+				const b = candidate.vectors[f[1]]
+				const c = candidate.vectors[f[2]]
+				af[0] = a[0]
+				af[1] = a[1]
+				af[2] = a[2]
+				const v =
+					(af[0] * (b[1] * c[2] - b[2] * c[1]) -
+						af[1] * (b[0] * c[2] - b[2] * c[0]) +
+						af[2] * (b[0] * c[1] - b[1] * c[0])) /
+					6
+				volume += v
+				centre[0] += (v * (a[0] + b[0] + c[0])) / 4
+				centre[1] += (v * (a[1] + b[1] + c[1])) / 4
+				centre[2] += (v * (a[2] + b[2] + c[2])) / 4
+			}
+			const reference: V3 =
+				Math.abs(volume) > 1e-18
+					? [centre[0] / volume, centre[1] / volume, centre[2] / volume]
+					: prep.build.interior
+			let count = 0
+			for (const f of candidate.faces) {
+				const a = candidate.vectors[f[0]]
+				const b = candidate.vectors[f[1]]
+				const c = candidate.vectors[f[2]]
+				const u: V3 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]
+				const w: V3 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]]
+				const n = cross(u, w)
+				const cen: V3 = [
+					(a[0] + b[0] + c[0]) / 3 - reference[0],
+					(a[1] + b[1] + c[1]) / 3 - reference[1],
+					(a[2] + b[2] + c[2]) / 3 - reference[2],
+				]
+				if (dot(n, cen) < -1e-9) count++
+			}
+			return count
+		}
+		let result: MeshBase | undefined
+		let trimErr: unknown
+		let trimmed: MeshBase | undefined
+		try {
+			trimmed = variableOperation(prep, sel, segCount, true)
+		} catch (err) {
+			trimErr = err
+		}
+		if (trimmed) {
+			const trimCount = inwardCount(trimmed)
+			if (trimCount === 0) result = trimmed
+			else {
+				try {
+					const fallback = variableOperation(prep, sel, segCount, false)
+					result = inwardCount(fallback) < trimCount ? fallback : trimmed
+				} catch {
+					result = trimmed
+				}
+			}
+		} else {
+			try {
+				result = variableOperation(prep, sel, segCount, false)
+			} catch {
+				throw trimErr
+			}
+		}
+		if (!result) throw trimErr ?? new Error('fillet rejected: no variable-radius result')
+		copyMeshSelectionMetadata(mesh, result, {
+			operation: 'fillet',
+			radiusStations: stations,
+			segments: segCount,
+		})
+		return result
+	}
+	if (baseRadius === undefined)
+		throw new Error('fillet radius must be a finite non-negative number or radius stations')
+	assertSize(baseRadius, 'fillet radius')
 	if (!sel.hasCriteria && sel.crease === 30) {
 		const analysis = legacyAnalysis(mesh)
 		if (analysis) {
-			const result = filletMeshLegacy(mesh, radius, segCount, analysis)
-			copyMeshSelectionMetadata(mesh, result, { operation: 'fillet', radius, segments: segCount })
+			const result = filletMeshLegacy(mesh, baseRadius, segCount, analysis)
+			copyMeshSelectionMetadata(mesh, result, {
+				operation: 'fillet',
+				radius: baseRadius,
+				segments: segCount,
+			})
 			return result
 		}
 	}
-	const result = generalOperation(mesh, radius, 'fillet', sel, segCount)
-	copyMeshSelectionMetadata(mesh, result, { operation: 'fillet', radius, segments: segCount })
+	const result = generalOperation(mesh, baseRadius, 'fillet', sel, segCount)
+	copyMeshSelectionMetadata(mesh, result, {
+		operation: 'fillet',
+		radius: baseRadius,
+		segments: segCount,
+	})
 	return result
 }

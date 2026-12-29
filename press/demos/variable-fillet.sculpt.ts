@@ -1,0 +1,46 @@
+import { type Decimal, type Integer, box, v3 } from 'tsculpt'
+
+const RIB_WIDTH = 8
+const RIB_DEPTH = 16
+const RIB_HEIGHT = 20
+
+// A vertical rib whose selected corner blends from a thin base radius to a
+// thicker tip radius.
+export default function variableFillet({
+	'Base radius': baseRadius = 1 as Decimal<0.2, 2>,
+	'Tip radius': tipRadius = 3 as Decimal<0.2, 4>,
+	'Arc segments': segments = 4 as Integer<2, 10>,
+} = {}) {
+	const rib = box({
+		radius: v3(RIB_WIDTH / 2, RIB_DEPTH / 2, RIB_HEIGHT / 2),
+		center: v3(0, 0, RIB_HEIGHT / 2),
+	})
+	return rib.fillet(
+		[
+			{ id: 'base', at: 0, radius: baseRadius },
+			{ id: 'mid', at: RIB_HEIGHT / 2, radius: (baseRadius + tipRadius) / 2 },
+			{ id: 'tip', at: RIB_HEIGHT, radius: tipRadius },
+		],
+		{
+			segments,
+			predicate: (edge) =>
+				Math.abs(edge.midpoint[0] - RIB_WIDTH / 2) < 1e-6 &&
+				Math.abs(edge.midpoint[1] - RIB_DEPTH / 2) < 1e-6,
+		}
+	)
+}
+
+// A cube with a station at the distance-10 three-edge junctions.
+export function junction({
+	'Corner radius': cornerRadius = 1.5 as Decimal<0.2, 3>,
+	'Arc segments': segments = 4 as Integer<2, 10>,
+} = {}) {
+	return box({ radius: 5 }).fillet(
+		[
+			{ id: 'root', at: 0, radius: cornerRadius },
+			{ id: 'junction', at: 10, radius: cornerRadius * 1.5 },
+			{ id: 'far', at: 30, radius: cornerRadius },
+		],
+		{ segments }
+	)
+}

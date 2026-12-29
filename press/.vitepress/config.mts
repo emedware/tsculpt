@@ -100,6 +100,7 @@ function sidebar(zh: boolean) {
 				item('Shells', '壳体', 'solid-shell'),
 				item('Wall draft', '壁面拔模', 'wall-draft'),
 				item('Solid edge treatments', '实体边缘处理', 'solid-fillet-chamfer'),
+				item('Variable-radius fillets', '变半径圆角', 'variable-fillets'),
 			],
 		},
 		{

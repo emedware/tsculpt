@@ -12,6 +12,7 @@ Use the controls on these guide pages to see how each modeling operation changes
 | [Surface patches](./surface-patches.md) | Change lift and sag to reshape the four-boundary transition and its tangent continuity. |
 | [Wall draft](./wall-draft.md) | Change the draft angle to taper selected enclosure walls about a fixed neutral section. |
 | [Edge rounding](./solid-fillet-chamfer.md) | Change the edge size to compare the sharp and rounded shapes. |
+| [Variable-radius fillets](./variable-fillets.md) | Vary the base and tip radii along a rib and inspect the junction export. |
 | [Patterns](./geometry-patterns.md) | Change the count or spacing to see how copies are placed. |
 | [Projection and thickening](./mesh-projection.md) | Tilt the projection plane to change the footprint, then adjust plate thickness independently. |
 

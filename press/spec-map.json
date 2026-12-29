@@ -22,6 +22,15 @@
       "draft"
     ]
   },
+  "variable-fillets": {
+    "title": "variable-fillets",
+    "pages": [
+      "docs/variable-fillets.md"
+    ],
+    "demos": [
+      "variable-fillet"
+    ]
+  },
   "axis-rotation": {
     "title": "axis-rotation",
     "pages": [

@@ -76,6 +76,7 @@ export {
 	filletMesh,
 	selectSolidEdges,
 	type FilletOptions,
+	type RadiusStation,
 	type SolidChamferOptions,
 	type SolidEdgeInfo,
 	type SolidEdgeRef,
@@ -85,6 +86,8 @@ export {
 	type SolidFacetAnalysis,
 	type SolidFacetEdge,
 	type SolidFilletOptions,
+	type SolidFilletRadiusInput,
+	type VariableFilletOptions,
 } from './solid-fillet-chamfer'
 export { shellMesh } from './shell'
 export {

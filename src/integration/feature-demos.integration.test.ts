@@ -140,6 +140,18 @@ const variants = [
 		{ 'Edge radius': 0, 'Recess arc segments': 1 },
 		{ 'Edge radius': 0.5, 'Recess arc segments': 3 },
 	],
+	[
+		'variable-fillet',
+		'default',
+		{ 'Base radius': 0.2, 'Tip radius': 0.2, 'Arc segments': 2 },
+		{ 'Base radius': 2, 'Tip radius': 4, 'Arc segments': 10 },
+	],
+	[
+		'variable-fillet',
+		'junction',
+		{ 'Corner radius': 0.2, 'Arc segments': 2 },
+		{ 'Corner radius': 3, 'Arc segments': 8 },
+	],
 	['shell', 'default', { Wall: 1 }, { Wall: 4 }],
 	['shell', 'complete', { Wall: 1 }, { Wall: 4 }],
 	[
@@ -373,6 +385,27 @@ it.concurrent.each(variants)(
 				expect(high.faces.length).toBeGreaterThan(
 					(await compile(file, name, { 'Edge size': 4, 'Arc segments': 2 })).faces.length
 				)
+			}
+		}
+		if (file === 'variable-fillet') {
+			if (name === 'default') {
+				const b = bounds(high)
+				expect(b.minX).toBeCloseTo(-4, 2)
+				expect(b.maxX).toBeCloseTo(4, 2)
+				expect(b.minY).toBeCloseTo(-8, 2)
+				expect(b.maxY).toBeCloseTo(8, 2)
+				expect(b.minZ).toBeCloseTo(0, 2)
+				expect(b.maxZ).toBeCloseTo(20, 2)
+				expect(high.analyze().volume).toBeLessThan(8 * 16 * 20)
+				expect(high.analyze().volume).toBeLessThan(low.analyze().volume)
+			} else {
+				const b = bounds(high)
+				expect(b.minX).toBeCloseTo(-5, 2)
+				expect(b.maxX).toBeCloseTo(5, 2)
+				expect(b.minZ).toBeCloseTo(-5, 2)
+				expect(b.maxZ).toBeCloseTo(5, 2)
+				expect(high.analyze().volume).toBeLessThan(1000)
+				expect(high.analyze().volume).toBeGreaterThan(0)
 			}
 		}
 		if (file === 'shell') {

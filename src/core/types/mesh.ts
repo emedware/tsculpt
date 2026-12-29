@@ -43,6 +43,7 @@ import {
 import {
 	type SolidChamferOptions,
 	type SolidFilletOptions,
+	type SolidFilletRadiusInput,
 	chamferMesh,
 	filletMesh,
 } from '../solid-fillet-chamfer'
@@ -597,7 +598,7 @@ export abstract class AMesh {
 	 * edge and to the available in-plane room; 0 returns an unchanged copy;
 	 * invalid sizes/segments throw.
 	 */
-	fillet(radius: number, segments?: SolidFilletOptions): Mesh {
+	fillet(radius: SolidFilletRadiusInput, segments?: SolidFilletOptions): Mesh {
 		return filletMesh(this, radius, segments)
 	}
 
@@ -910,7 +911,9 @@ markComputedMethod(AMesh.prototype, 'thicken')
 markComputedMethod(AMesh.prototype, 'sew')
 markComputedMethod(AMesh.prototype, 'cutByPlane')
 markComputedMethod(AMesh.prototype, 'chamfer')
-markComputedMethod(AMesh.prototype, 'fillet')
+markComputedMethod(AMesh.prototype, 'fillet', {
+	optionFields: ['radiusStations', 'stations', 'edges', 'connectedTo', 'chainFrom', 'seedEdges'],
+})
 markComputedMethod(AMesh.prototype, 'shell')
 markComputedMethod(AMesh.prototype, 'draft', {
 	optionFields: ['selection', 'walls', 'pull', 'neutral', 'angle', 'tolerance'],

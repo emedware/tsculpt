@@ -1,0 +1,1 @@
+- src/core/solid-fillet-chamfer.ts | med | Uniform fillets on faceted cylinder rims can emit inward-facing junction-patch triangles via the centroid-fan fallback (cylinder({radius:10,height:4,segments:16}) top-rim fillet reports printable and consistent orientation, yet 32 triangles have negative centroid-normal dot).

@@ -27,7 +27,7 @@ import {
 	surfacePatch as publicSurfacePatch,
 	draftWalls as publicDraftWalls,
 } from '../core/public'
-import { filletMesh } from '../core/solid-fillet-chamfer'
+import { type RadiusStation, filletMesh, selectSolidEdges } from '../core/solid-fillet-chamfer'
 import type { AMesh } from '../core/types'
 import { v2 } from '../core/types/builders'
 import { v3 } from '../core/types/builders'
@@ -1641,6 +1641,112 @@ async function runSurfacePatch(build: SurfacePatchBuilder, label: string): Promi
 	return { stagesMs: stages, totalMs: Object.values(stages).reduce((a, b) => a + b, 0), geometry }
 }
 
+// --- Fixtures: variable-radius fillet rib (direct vs public) ----------------
+
+const VARIABLE_FILLET_TIP_RADII = [2, 3, 4] as const
+const FINAL_VARIABLE_FILLET_TIP_RADIUS = VARIABLE_FILLET_TIP_RADII[VARIABLE_FILLET_TIP_RADII.length - 1]
+const VARIABLE_FILLET_SEGMENTS = 4
+const VARIABLE_FILLET_STATIONS = (tipRadius: number): RadiusStation[] => [
+	{ id: 'base', at: 0, radius: 1 },
+	{ id: 'tip', at: 10, radius: tipRadius },
+]
+const VARIABLE_FILLET_EDGE_PREDICATE = (edge: {
+	midpoint: readonly [number, number, number]
+}) => Math.abs(edge.midpoint[0] - 5) < 1e-6 && Math.abs(edge.midpoint[1] - 5) < 1e-6
+
+/** Direct version: concrete cube plus the filletMesh helper. */
+function directVariableFillet(tipRadius: number): AMesh {
+	const mesh = box({ radius: 5 })
+	const edge = selectSolidEdges(mesh).find(VARIABLE_FILLET_EDGE_PREDICATE)
+	if (!edge) throw new Error('variable fillet benchmark: selected edge not found')
+	return filletMesh(mesh, VARIABLE_FILLET_STATIONS(tipRadius), {
+		edges: [edge.endpoints],
+		segments: VARIABLE_FILLET_SEGMENTS,
+	})
+}
+/** Public version: computed cube through the Mesh facade. */
+async function publicVariableFillet(tipRadius: number): Promise<AMesh> {
+	return (await publicBox({ radius: 5 })
+		.fillet(VARIABLE_FILLET_STATIONS(tipRadius), {
+			segments: VARIABLE_FILLET_SEGMENTS,
+			predicate: VARIABLE_FILLET_EDGE_PREDICATE,
+		})
+		.compute()) as AMesh
+}
+type VariableFilletBuilder = (tipRadius: number) => Promise<AMesh> | AMesh
+const variableFilletBuilderFor = (label: string): VariableFilletBuilder =>
+	label.includes('public') ? publicVariableFillet : directVariableFillet
+const variableFilletComparatorCache = new Map<string, AMesh>()
+async function variableFilletComparator(label: string): Promise<AMesh> {
+	const counterpart = label.includes('public')
+		? 'variable-fillet-direct'
+		: 'variable-fillet-public'
+	const key = `${counterpart}@${FINAL_VARIABLE_FILLET_TIP_RADIUS}`
+	let mesh = variableFilletComparatorCache.get(key)
+	if (!mesh) {
+		mesh = await variableFilletBuilderFor(counterpart)(FINAL_VARIABLE_FILLET_TIP_RADIUS)
+		variableFilletComparatorCache.set(key, mesh)
+	}
+	return mesh
+}
+
+async function runVariableFillet(buildOneStep: VariableFilletBuilder, label: string): Promise<Sample> {
+	const stages: StageMap = {}
+	const booleanBefore = booleanCallsNow()
+	const mesh = await timed(stages, 'computeMs', async () => {
+		let last: AMesh | undefined
+		for (const radius of VARIABLE_FILLET_TIP_RADII) last = await buildOneStep(radius)
+		return last as AMesh
+	})
+	const measuredBooleanCalls = booleanCallsNow() - booleanBefore
+	await timed(stages, 'packMs', () => packStage(mesh))
+	const geometry = await timed(stages, 'analyzeMs', () => metrics(mesh))
+	geometry.booleanCalls = measuredBooleanCalls
+
+	// Correctness gate before timing: dimensions, endpoint radii, boundary
+	// incidence, winding and topology at the final tip radius.
+	const stats = analyzeGeometry(mesh)
+	expect(geometry.backend, `${label} backend`).toBe('Mesh')
+	expect(measuredBooleanCalls, `${label} measured Boolean calls`).toBe(0)
+	expect(stats.printability, `${label} printability`).toBe('printable')
+	expect(stats.boundaryEdges, `${label} boundary edges`).toBe(0)
+	expect(stats.nonManifoldEdges, `${label} non-manifold edges`).toBe(0)
+	expect(stats.isConsistentOrientation, `${label} consistent orientation`).toBe(true)
+	expect(stats.volume, `${label} volume below source cube`).toBeLessThan(box({ radius: 5 }).analyze().volume)
+	expect(stats.volume, `${label} volume positive`).toBeGreaterThan(0)
+	const b = meshBounds(mesh)
+	expect(b.minX, `${label} minX`).toBeCloseTo(-5, 6)
+	expect(b.maxX, `${label} maxX`).toBeCloseTo(5, 6)
+	expect(b.minY, `${label} minY`).toBeCloseTo(-5, 6)
+	expect(b.maxY, `${label} maxY`).toBeCloseTo(5, 6)
+	expect(b.minZ, `${label} minZ`).toBeCloseTo(-5, 6)
+	expect(b.maxZ, `${label} maxZ`).toBeCloseTo(5, 6)
+	const hasVertex = (x: number, y: number, z: number) =>
+		mesh.vectors.some(
+			(v) => Math.abs(v[0] - x) < 1e-5 && Math.abs(v[1] - y) < 1e-5 && Math.abs(v[2] - z) < 1e-5
+		)
+	const tip = FINAL_VARIABLE_FILLET_TIP_RADIUS
+	expect(hasVertex(5, 5 - tip, 5), `${label} tip tangent y`).toBe(true)
+	expect(hasVertex(5 - tip, 5, 5), `${label} tip tangent x`).toBe(true)
+	expect(hasVertex(5, 4, -5), `${label} base tangent y`).toBe(true)
+	expect(hasVertex(4, 5, -5), `${label} base tangent x`).toBe(true)
+
+	// Cross-compare against the paired direct/public build at equal sampling.
+	const other = await variableFilletComparator(label)
+	const otherStats = analyzeGeometry(other)
+	expect(otherStats.volume, `${label} cross-compare volume`).toBeCloseTo(stats.volume, 6)
+	expect(otherStats.printability, `${label} cross-compare printability`).toBe('printable')
+	expect(otherStats.boundaryEdges, `${label} cross-compare boundary`).toBe(0)
+	expect(otherStats.nonManifoldEdges, `${label} cross-compare non-manifold`).toBe(0)
+	expect(otherStats.isConsistentOrientation, `${label} cross-compare winding`).toBe(true)
+	expect(other.faces.length, `${label} cross-compare triangles`).toBe(mesh.faces.length)
+	expect(other.vectors.length, `${label} cross-compare vertices`).toBe(mesh.vectors.length)
+	const ob = meshBounds(other)
+	for (const key of ['minX', 'maxX', 'minY', 'maxY', 'minZ', 'maxZ'] as const)
+		expect(Math.abs(b[key] - ob[key]), `${label} cross-compare bounds ${key}`).toBeLessThan(1e-6)
+	return { stagesMs: stages, totalMs: Object.values(stages).reduce((a, b) => a + b, 0), geometry }
+}
+
 // --- Fixtures: wall draft (direct vs public) -------------------------------
 // A 20 x 20 x 20 box (z in [0, 20]) with its +x wall drafted about the bottom
 // neutral plane z = 0 along +z. Each sample runs the draft-angle sequence
@@ -1910,6 +2016,22 @@ const ALL_FIXTURES: {
 		parameters: { rimRadiusSteps: RIM_RADIUS_STEPS },
 		expectedBackend: 'Mesh',
 		run: () => runRimFillet(publicRimFillet, 'solid-fillet-rim-public'),
+	},
+	{
+		id: 'variable-fillet-direct',
+		description:
+			'Direct variable-radius fillet: concrete 10 x 10 x 10 cube through filletMesh with one vertical feature edge selected and radius stations at distance 0 (radius 1) and distance 10 (tip radius sequence [2, 3, 4], segments 4); the final step is measured and cross-compared untimed against the public computed build at equal sampling. Bounds (-5..5), endpoint tangent radii, volume, winding, boundary and non-manifold counts are gated before timing; triangle counts and measured Boolean calls (expected 0) are recorded. Paired with variable-fillet-public.',
+		parameters: { tipRadiusSteps: VARIABLE_FILLET_TIP_RADII, segments: VARIABLE_FILLET_SEGMENTS },
+		expectedBackend: 'Mesh',
+		run: () => runVariableFillet(directVariableFillet, 'variable-fillet-direct'),
+	},
+	{
+		id: 'variable-fillet-public',
+		description:
+			'Public variable-radius fillet: the same 10 x 10 x 10 cube, selected vertical edge predicate and tip-radius sequence [2, 3, 4] through the computed Mesh facade (box(...).fillet(stations, {segments: 4, predicate})) at equal sampling; the final step is measured and cross-compared untimed against the direct build. Bounds (-5..5), endpoint tangent radii, volume, winding, boundary and non-manifold counts are gated before timing; triangle counts and measured Boolean calls (expected 0) are recorded. Paired with variable-fillet-direct.',
+		parameters: { tipRadiusSteps: VARIABLE_FILLET_TIP_RADII, segments: VARIABLE_FILLET_SEGMENTS },
+		expectedBackend: 'Mesh',
+		run: () => runVariableFillet(publicVariableFillet, 'variable-fillet-public'),
 	},
 	{
 		id: 'hole-plate-direct',
