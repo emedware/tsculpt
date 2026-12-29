@@ -155,8 +155,8 @@ describe('hole features (real Boolean backend)', () => {
 	})
 
 	it('cuts interacting counterbores on an inclined planar entry', async () => {
-		// Interacting cuts route through Boolean subtraction; planar entries
-		// use the split convex cutter attempts first and validate each result.
+		// Interacting cuts route through Boolean subtraction with one stepped
+		// (non-convex) cutter per hole and validate every result.
 		const src = box({ radius: v3(30, 30, 30) })
 		const tiltZ = v3(Math.sin(0.4), 0, -Math.cos(0.4))
 		const f1 = frameBase({ origin: v3(-3, 0, 30), z: tiltZ })
@@ -186,9 +186,8 @@ describe('hole features (real Boolean backend)', () => {
 	})
 
 	it('cuts through and blind counterbores on curved cylinder entries', async () => {
-		// Recent split-cutter attempt fails validation on curved entries; the
-		// ordered fallback to the single stepped cutter must keep these valid
-		// at both chord-interior and chord-midpoint entry positions.
+		// The single stepped cutter must stay valid through and blind at both
+		// chord-interior and chord-midpoint entry positions.
 		const src = cylinder({ radius: 20, height: 12, segments: 48 })
 		const delta = (2 * Math.PI) / 48
 		for (const phi of [delta / 4, delta / 2]) {

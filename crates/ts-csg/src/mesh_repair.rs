@@ -568,6 +568,26 @@ fn collapse_sliver_faces_local(mesh: &mut IndexedMesh) -> usize {
     total
 }
 
+fn pinch_edge_stage(mesh: &mut IndexedMesh, metrics: &mut Metrics, stats: &mut RepairStats) -> bool {
+    if metrics.defects.non_manifold_edges == 0 {
+        return false;
+    }
+    let Some((mut candidate, _flips)) = flip_pinch_edges(mesh) else {
+        return false;
+    };
+    let next = inspect(&mut candidate);
+    if next.defects.no_worse_than(metrics.defects)
+        && bad_total(next.defects) < bad_total(metrics.defects)
+        && validate_repair_geometry(metrics, &next).is_ok()
+    {
+        *mesh = candidate;
+        *metrics = next;
+        return true;
+    }
+    stats.reject("pinch-edges", Rejection::Topology);
+    false
+}
+
 fn seam_weld_stage(mesh: &mut IndexedMesh, metrics: &mut Metrics, stats: &mut RepairStats) -> bool {
     let Some(diagonal) = metrics.bounds.map(|b| b.diagonal()).filter(|&d| d > 0.0) else {
         return false;
@@ -1157,7 +1177,7 @@ fn split_boundary_junctions(mesh: &mut IndexedMesh, tolerance: f64) -> Option<In
         let (lo, hi) = (a[axis].min(b[axis]), a[axis].max(b[axis]));
         let first = order.partition_point(|&v| point(v)[axis] <= lo);
         let last = order.partition_point(|&v| point(v)[axis] < hi);
-        let mut near: Vec<(u32, f64)> = order[first..last]
+        let near: Vec<(u32, f64)> = order[first..last]
             .iter()
             .filter_map(|&v| {
                 if v == a_vertex || v == b_vertex || used.contains(&v) {
@@ -1337,7 +1357,7 @@ fn split_boundary_loop_chords(mesh: &mut IndexedMesh, diagonal: f64) -> Option<I
     }
     let tolerance = diagonal * 1e-4;
     let positions = mesh.positions().to_vec();
-    let mut faces = mesh.faces().to_vec();
+    let faces = mesh.faces().to_vec();
     let point = |vertex: u32| positions[vertex as usize].map(f64::from);
     let topology = mesh.topology();
     let boundary: Vec<(u32, u32)> = topology
@@ -1466,6 +1486,104 @@ fn split_boundary_loop_chords(mesh: &mut IndexedMesh, diagonal: f64) -> Option<I
         return None;
     }
     split_face_edges_at(faces, positions, &interior_by_edge)
+}
+
+/// Retriangulate coplanar face pairs that share a non-manifold edge with a
+/// second surface sheet (two surfaces tangent along an edge). Flipping the
+/// coplanar pair to its other diagonal removes that shared edge while
+/// preserving the surface and volume.
+fn flip_pinch_edges(mesh: &IndexedMesh) -> Option<(IndexedMesh, usize)> {
+    let positions = mesh.positions().to_vec();
+    let mut faces = mesh.faces().to_vec();
+    let mut flips = 0usize;
+    for _ in 0..64 {
+        let mut probe = IndexedMesh::new(positions.clone(), faces.clone()).ok()?;
+        let topology = probe.topology();
+        let mut chosen: Option<(usize, usize, [u32; 3], [u32; 3])> = None;
+        for edge in topology.edges() {
+            let incidences = topology.incidences(edge);
+            if incidences.len() != 4 {
+                continue;
+            }
+            'pairs: for i in 0..4 {
+                for j in (i + 1)..4 {
+                    let a1 = incidences[i];
+                    let a2 = incidences[j];
+                    if a1.from != a2.to || a1.to != a2.from {
+                        continue;
+                    }
+                    let third = |face: [u32; 3], from: u32, to: u32| -> Option<u32> {
+                        (0..3).find_map(|k| {
+                            (face[k] == from && face[(k + 1) % 3] == to)
+                                .then(|| face[(k + 2) % 3])
+                        })
+                    };
+                    let (Some(a), Some(b)) = (
+                        third(faces[a1.face], a1.from, a1.to),
+                        third(faces[a2.face], a2.from, a2.to),
+                    ) else {
+                        continue;
+                    };
+                    if a == b || a == a1.from || a == a1.to || b == a1.from || b == a1.to {
+                        continue;
+                    }
+                    let point = |v: u32| positions[v as usize].map(f64::from);
+                    let u = a1.from;
+                    let v = a1.to;
+                    let normal1 = cross(subtract(point(v), point(u)), subtract(point(a), point(u)));
+                    let normal2 =
+                        cross(subtract(point(u), point(v)), subtract(point(b), point(v)));
+                    let (length1, length2) = (length(normal1), length(normal2));
+                    if !(length1 > 0.0 && length2 > 0.0) {
+                        continue;
+                    }
+                    if dot(normal1, normal2) < 0.999999 * length1 * length2 {
+                        continue;
+                    }
+                    // The two triangles must form a convex quad [v, a, u, b]
+                    // so the other diagonal [a, b] lies inside it.
+                    let quad = [v, a, u, b];
+                    let mut convex = true;
+                    for k in 0..4 {
+                        let p0 = point(quad[k]);
+                        let p1 = point(quad[(k + 1) % 4]);
+                        let p2 = point(quad[(k + 2) % 4]);
+                        let turn = cross(subtract(p1, p0), subtract(p2, p1));
+                        if dot(turn, normal1) <= 0.0 {
+                            convex = false;
+                            break;
+                        }
+                    }
+                    if !convex {
+                        continue;
+                    }
+                    let diagonal_exists = topology.vertex_faces(a).iter().any(|&face| {
+                        face != a1.face && face != a2.face && faces[face].contains(&b)
+                    });
+                    if diagonal_exists {
+                        continue;
+                    }
+                    chosen = Some((a1.face, a2.face, [v, a, b], [a, u, b]));
+                    break 'pairs;
+                }
+            }
+            if chosen.is_some() {
+                break;
+            }
+        }
+        let Some((face1, face2, triangle1, triangle2)) = chosen else {
+            break;
+        };
+        faces[face1] = triangle1;
+        faces[face2] = triangle2;
+        flips += 1;
+    }
+    if flips == 0 {
+        return None;
+    }
+    IndexedMesh::new(positions, faces)
+        .ok()
+        .map(|candidate| (candidate, flips))
 }
 
 pub fn cleanup(mesh: IndexedMesh) -> IndexedMesh {
@@ -1633,6 +1751,7 @@ pub fn cleanup_with_stats(mut mesh: IndexedMesh) -> (IndexedMesh, RepairStats) {
                 progress = true;
             }
             let mut metrics = inspect(&mut mesh);
+            progress |= pinch_edge_stage(&mut mesh, &mut metrics, &mut stats);
             // Weld targeted seam twins before splitting: splitting first can
             // insert one twin while the opposite faces carry the other,
             // trading boundary for non-manifold subedges. Split closes
@@ -1823,7 +1942,7 @@ mod tests {
     #[test]
     fn records_rejection_reasons_and_stops_without_progress() {
         // A minimal closed solid has nothing to repair or simplify.
-        let (mut clean, clean_stats) = cleanup_with_stats(tetrahedron(vec![
+        let (clean, clean_stats) = cleanup_with_stats(tetrahedron(vec![
             [0, 2, 1],
             [0, 1, 3],
             [0, 3, 2],
@@ -1849,5 +1968,33 @@ mod tests {
             .rejections
             .contains(&("simplify", Rejection::Topology)));
         assert_eq!(inspect(&mut result).defects.boundary_edges, 3);
+    }
+
+    #[test]
+    fn flips_a_coplanar_pinch_pair_off_the_shared_edge() {
+        let mesh = IndexedMesh::new(
+            vec![
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.5, 1.0, 0.0],
+                [0.5, -1.0, 0.0],
+                [0.5, 1.0, 1.0],
+                [0.5, -1.0, 1.0],
+            ],
+            vec![[0, 1, 2], [1, 0, 3], [0, 1, 4], [1, 0, 5]],
+        )
+        .unwrap();
+        let (mut candidate, flips) = flip_pinch_edges(&mesh).expect("pinch pair flips");
+        assert_eq!(flips, 1);
+        let topology = candidate.topology();
+        for edge in topology.edges() {
+            let incidences = topology.incidences(edge);
+            assert!(
+                incidences.len() <= 2,
+                "shared pinch edge still has {} faces",
+                incidences.len()
+            );
+        }
+        assert_eq!(candidate.faces().len(), mesh.faces().len());
     }
 }

@@ -890,7 +890,7 @@ mod packed_reduce_tests {
 
         // C - B - A is empty: C survives B, then lies inside A.
         let (positions, indices, offsets) = pack_parts(&[c, b.clone(), a]);
-        let mut reversed = reduce_packed(
+        let reversed = reduce_packed(
             &positions,
             &indices,
             &offsets,
@@ -902,7 +902,7 @@ mod packed_reduce_tests {
 
         // One operand is the identity: unchanged, no reduction steps.
         let (positions, indices, offsets) = pack_parts(&[b]);
-        let mut single = reduce_packed(
+        let single = reduce_packed(
             &positions,
             &indices,
             &offsets,

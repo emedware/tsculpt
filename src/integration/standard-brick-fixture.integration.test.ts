@@ -374,6 +374,7 @@ it('builds the complete brick within 5,000 printable triangles with the referenc
 	// Plate regression: same body dimensions at 3.2 mm height (1/3 brick).
 	const plateMesh = await plate().compute()
 	const plateStats = expectPrintableMesh('plate', plateMesh)
+	expect(plateStats.faceCount).toBeLessThanOrEqual(5000)
 	const plateCheck = checkMeshStl(plateMesh)
 	expect(plateCheck).toMatchObject({
 		triangleCount: plateStats.faceCount,

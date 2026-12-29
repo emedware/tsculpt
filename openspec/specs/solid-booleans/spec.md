@@ -142,10 +142,10 @@ When a boolean result still fails closed, manifold or orientation validation aft
 - **WHEN** a boolean over malformed or open operands produces remaining boundary, non-manifold, orientation or degenerate counts
 - **THEN** the adapter logs a diagnostic naming those counts and returns the result instead of silently presenting it as clean
 
-#### Scenario: Exact corner coincidence is diagnosed
+#### Scenario: Exact corner coincidence is printable
 
 - **WHEN** a cylinder of radius equal to the box half-width is rotated by π/4 (or 3π/4) about X and subtracted from the box, so its surface passes exactly through box corners
-- **THEN** cleanup returns the mesh with the residual count-4 non-manifold edge reported by the diagnostic below, instead of throwing or silently presenting it as clean
+- **THEN** cleanup retriangulates the coplanar box-face pair sharing the tangent diagonal so the result is printable with zero boundary and non-manifold edges and a clean exact-coordinate STL
 
 ### Requirement: Rust-owned solid boolean execution
 

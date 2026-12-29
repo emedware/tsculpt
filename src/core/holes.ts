@@ -126,7 +126,6 @@ interface NormHole {
 	firstExit: number
 	lastExit: number
 	intervals: [number, number][]
-	entryCurved: boolean
 }
 
 function positive(value: unknown, label: string, index: number): number {
@@ -194,7 +193,7 @@ function normalizeFrame(spec: HoleSpec, index: number): { origin: V3; x: V3; y: 
 function normalizeSpec(
 	spec: HoleSpec,
 	index: number
-): Omit<NormHole, 'depth' | 'firstExit' | 'lastExit' | 'intervals' | 'entryCurved'> & {
+): Omit<NormHole, 'depth' | 'firstExit' | 'lastExit' | 'intervals'> & {
 	depth?: number
 } {
 	if (!spec || typeof spec !== 'object' || Array.isArray(spec))
@@ -798,42 +797,6 @@ function buildSteppedCutter(h: NormHole): MeshBase {
 	return buildCutterFromRings(h, rings)
 }
 
-/**
- * Ordered validated cutter attempts for one hole.  A stepped counterbore is
- * tried first as split convex cutters (main bore, then recess) because the
- * Boolean backend can fail on one non-convex stepped cutter on inclined planar
- * faces; if that attempt fails validation, fall back to the single stepped
- * cutter (stable for curved entries).  Non-counterbore holes have one attempt.
- */
-function buildCutterCandidates(h: NormHole): MeshBase[][] {
-	if (h.recess === 'counterbore') {
-		const ext = Math.max(h.maxR * 2, h.depth * 0.05, 1e-6)
-		const r0 = firstSegment(h).a
-		const recessRings: [number, number][] = [
-			[-ext, r0],
-			[0, r0],
-			[h.recessDepth, r0],
-		]
-		const mainRings: [number, number][] = [
-			[-ext, h.entryR],
-			[h.recessDepth, h.entryR],
-			[h.depth, h.endR],
-		]
-		if (h.through) {
-			const ms = mainSegment(h)
-			const rExt = Math.max(h.endR * 0.5, ms.a + ms.b * (h.depth + ext))
-			mainRings.push([h.depth + ext, rExt])
-		}
-		const split = [buildCutterFromRings(h, mainRings), buildCutterFromRings(h, recessRings)]
-		const stepped = [buildSteppedCutter(h)]
-		// Curved entries are stable with the single stepped cutter; inclined
-		// planar entries are stable with the split convex cutters.  The other
-		// attempt stays as a validated fallback.
-		return h.entryCurved ? [stepped, split] : [split, stepped]
-	}
-	return [[buildSteppedCutter(h)]]
-}
-
 // --- direct planar construction ----------------------------------------------
 
 interface DirectHole {
@@ -1370,7 +1333,6 @@ export function holesMesh(
 			firstExit: 0,
 			lastExit: 0,
 			intervals: [],
-			entryCurved: false,
 		} as NormHole
 	})
 	if (holes.length === 0) {
@@ -1446,7 +1408,6 @@ export function holesMesh(
 		const entryComp = entrySeed.size > 0 ? planeComponent(tris, entrySeed, tol) : null
 		const curvedEntry =
 			entryComp !== null && isCurvedSurfacePatch(tris, topo, entryComp.faceIdx, entryComp.normal)
-		h.entryCurved = curvedEntry
 		if (h.through) {
 			h.depth = h.lastExit
 			if (h.recess !== 'none' && !(h.recessDepth < h.depth))
@@ -1641,44 +1602,8 @@ export function holesMesh(
 			return (produced as Promise<AMesh>).then((m) => validateBooleanResult(m, h, beforeVolume))
 		return validateBooleanResult(produced as AMesh, h, beforeVolume)
 	}
-	const runCutterAttempt = (
-		current: AMesh,
-		h: NormHole,
-		cutters: MeshBase[]
-	): AMesh | Promise<AMesh> => {
-		let out: AMesh | Promise<AMesh> = current
-		for (const cutter of cutters) {
-			if ((out as PromiseLike<AMesh>).then) {
-				const prev = out as Promise<AMesh>
-				out = prev.then((m) => subtractCutter(m, h, cutter)) as Promise<AMesh>
-			} else {
-				out = subtractCutter(out as AMesh, h, cutter)
-			}
-		}
-		return out
-	}
-	const subtractOne = (current: AMesh, h: NormHole): AMesh | Promise<AMesh> => {
-		const candidates = buildCutterCandidates(h)
-		const tryCandidate = (idx: number): AMesh | Promise<AMesh> => {
-			let out: AMesh | Promise<AMesh>
-			try {
-				out = runCutterAttempt(current, h, candidates[idx])
-			} catch (e) {
-				if (e instanceof HoleError && idx + 1 < candidates.length) return tryCandidate(idx + 1)
-				throw e
-			}
-			if ((out as PromiseLike<AMesh>).then) {
-				const pending = out as Promise<AMesh>
-				if (idx + 1 >= candidates.length) return pending
-				return pending.catch((e: unknown) => {
-					if (e instanceof HoleError) return tryCandidate(idx + 1)
-					throw e
-				}) as Promise<AMesh>
-			}
-			return out as AMesh
-		}
-		return tryCandidate(0)
-	}
+	const subtractOne = (current: AMesh, h: NormHole): AMesh | Promise<AMesh> =>
+		subtractCutter(current, h, buildSteppedCutter(h))
 	for (const h of holes) {
 		if ((result as PromiseLike<AMesh>).then) {
 			const prev = result as Promise<AMesh>

@@ -801,7 +801,7 @@ mod tests {
 
         let mut stud_operands = vec![body];
         stud_operands.extend(studs);
-        let (mut studs_mesh, studs_stats) =
+        let (studs_mesh, studs_stats) =
             reduce(stud_operands, Operation::Union, default_strategy()).unwrap();
         let mut studs_mesh = studs_mesh.unwrap();
         let studs_metrics = inspect(&mut studs_mesh);
@@ -820,7 +820,7 @@ mod tests {
         assert_eq!(studs_stats.bsp_truncations, 0, "no BSP subtree dropped");
 
         let hollow_operands = vec![studs_mesh, cavity];
-        let (mut hollow_mesh, hollow_stats) =
+        let (hollow_mesh, hollow_stats) =
             reduce(hollow_operands, Operation::Subtract, default_strategy()).unwrap();
         let mut hollow_mesh = hollow_mesh.unwrap();
         let hollow_metrics = inspect(&mut hollow_mesh);
@@ -839,7 +839,7 @@ mod tests {
 
         let mut rings = Vec::new();
         for (index, (outer, inner)) in ring_pairs.into_iter().enumerate() {
-            let (mut ring, _) =
+            let (ring, _) =
                 reduce(vec![outer, inner], Operation::Subtract, default_strategy()).unwrap();
             let mut ring = ring.unwrap();
             let metrics = inspect(&mut ring);
@@ -859,7 +859,7 @@ mod tests {
 
         let mut brick_operands = vec![hollow_mesh];
         brick_operands.extend(rings);
-        let (mut brick, brick_stats) =
+        let (brick, brick_stats) =
             reduce(brick_operands, Operation::Union, default_strategy()).unwrap();
         let mut brick = brick.unwrap();
         let brick_metrics = inspect(&mut brick);

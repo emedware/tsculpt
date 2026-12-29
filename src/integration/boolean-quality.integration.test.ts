@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { box, cylinder } from '../core/geometries'
 import type { AMesh } from '../core/types'
 import { v3 } from '../core/types/builders'
@@ -239,31 +239,22 @@ describe('boolean mesh quality (fix-boolean-mesh-quality)', () => {
 		}
 	}, 300_000)
 
-	it('exact-corner-coincident subtract reports the diagnosed non-manifold residual', async () => {
+	it('exact-corner-coincident subtract is printable', async () => {
 		// At pi/4 and 3pi/4 the rotated cylinder (radius = box half-width)
 		// surface passes exactly through box corners: its surface contains
-		// the box-face diagonal as a straight generator, so the BSP result
-		// has one count-4 edge where the two surfaces kiss. This exact-
-		// coincidence contact is excluded from the printable guarantee
-		// (see spec): cleanup must return the mesh with a diagnostic naming
-		// the residual count instead of throwing or silently cleaning it.
+		// the box-face diagonal as a straight generator, so the raw BSP result
+		// has a count-4 edge where the two surfaces kiss. Cleanup retriangulates
+		// the coplanar box-face pair onto its other diagonal, leaving the
+		// tangent generator owned only by the cylinder sheet.
 		for (const angle of [Math.PI / 4, (3 * Math.PI) / 4]) {
-			const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-			try {
-				const a = box({ radius: v3(4, 4, 4) })
-				const b = cylinder({ radius: 4, height: 14, segments: 24 }).rotateX(angle) as AMesh
-				const cleaned: AMesh = await a.subtract(b)
-				const stats = cleaned.analyze()
-				expect(stats.boundaryEdges).toBe(0)
-				expect(stats.nonManifoldEdges).toBe(1)
-				expect(stats.degenerateFaces).toBe(0)
-				expect(stats.printability).toBe('non-manifold')
-				const messages = warn.mock.calls.map(([msg]) => String(msg)).join('\n')
-				expect(messages).toContain('unresolved counts after cleanup')
-				expect(messages).toContain('nonManifoldEdges=1')
-			} finally {
-				warn.mockRestore()
-			}
+			const a = box({ radius: v3(4, 4, 4) })
+			const b = cylinder({ radius: 4, height: 14, segments: 24 }).rotateX(angle) as AMesh
+			const cleaned: AMesh = await a.subtract(b)
+			const stats = expectPrintable(`exact-corner-${angle}`, cleaned)
+			expect(stats.volume).toBeGreaterThan(0)
+			expect(stats.volume).toBeLessThan(512)
+			expect(stats.boundingBox.min).toEqual([-4, -4, -4])
+			expect(stats.boundingBox.max).toEqual([4, 4, 4])
 		}
 	}, 300_000)
 
