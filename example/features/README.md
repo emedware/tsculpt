@@ -9,6 +9,7 @@ Run `npm run dev` from the repository root and open **features** in the viewer. 
 - [Shell](shell.sculpt.ts) — Measure the wall on the cutaway or export the whole enclosure.
 - [Loft](loft.sculpt.ts) — Change the top width and tilt, then compare capped and open ends. The `squareToCircle` export anchors the four square corners to a tilted circle and twists the seam; the `reducer` export tapers two identified bores while the upper sections list them in swapped order.
 - [Text](text.sculpt.ts) — Vary alignment, size and depth while inspecting the openings in B and O.
+- [Surface sewing](stitching.sculpt.ts) — Sew six independently built panels with unequal lid-edge sampling into a watertight box. Change the box size and lid segments; check the sew diagnostics and zero unmatched edges. The `lid` export shows the open subdivided lid panel alone.
 
 ## CLI examples
 
@@ -32,6 +33,7 @@ node bin/tsculpt.cjs compile example/features/repair.sculpt.ts --params '{"Mode"
 node bin/tsculpt.cjs compile example/features/repair.sculpt.ts --export seam --params '{"Mode":"Opt-in"}' -o separated.stl
 node bin/tsculpt.cjs compile example/features/mesh-resolution.sculpt.ts --params '{"Subdivide iterations":1,"Target triangles":24}' -o compare.stl
 node bin/tsculpt.cjs compile example/features/mesh-resolution.sculpt.ts --export openBox --params '{"Subdivide iterations":1,"Target triangles":4}' -o rim.stl
+node bin/tsculpt.cjs compile example/features/stitching.sculpt.ts --params '{"Box size":20,"Lid segments":4}' -o stitched.stl
 ```
 
 The open loft intentionally has two boundary loops. The [text example](./text.sculpt.ts) uses a [licensed local font](./OFL-LiberationSansNarrow-subset.txt). Its 2D contours and extruded meshes preserve all three openings as two disconnected closed solids: B has two counters and O has one.

@@ -28,6 +28,11 @@ import {
 	chamferMesh,
 	filletMesh,
 } from '../solid-fillet-chamfer'
+import {
+	type SurfaceSewingOptions,
+	type SurfaceSewingResult,
+	sewSurfacesBase,
+} from '../surface-sewing'
 import { MaybePromise } from '../ts/async'
 import { cached } from '../ts/decorators'
 import di from '../ts/di'
@@ -476,6 +481,16 @@ export abstract class AMesh {
 	}
 
 	/**
+	 * Sew this open surface together with `others` (see `sewSurfaces`):
+	 * coincident boundary edges are matched within the caller tolerance,
+	 * subdivisions are reconciled onto one ordered seam, and the report carries
+	 * gaps, overlaps and ambiguous joins. Inputs are never mutated.
+	 */
+	sew(others: readonly AMesh[], options?: SurfaceSewingOptions): SurfaceSewingResult {
+		return sewSurfacesBase([this as unknown as Mesh, ...(others as unknown as Mesh[])], options)
+	}
+
+	/**
 	 * Clip this mesh to the closed positive half-space of the plane through
 	 * `origin` (default origin) with the given `normal`, keeping the side
 	 * the normal points into (boundary included) and capping the cut
@@ -805,6 +820,7 @@ markComputedMethod(AMesh.prototype, 'decimate')
 markComputedMethod(AMesh.prototype, 'section')
 markComputedMethod(AMesh.prototype, 'project')
 markComputedMethod(AMesh.prototype, 'thicken')
+markComputedMethod(AMesh.prototype, 'sew')
 markComputedMethod(AMesh.prototype, 'cutByPlane')
 markComputedMethod(AMesh.prototype, 'chamfer')
 markComputedMethod(AMesh.prototype, 'fillet')

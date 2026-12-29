@@ -8,6 +8,7 @@ for (const [file, control, variant, variantControl] of [
 	['projection', 'Thickness', 'bracket', 'Height'],
 	['repair', 'Rise', 'seam', 'Length'],
 	['mesh-resolution', 'Subdivide iterations', 'openBox', 'Target triangles'],
+	['stitching', 'Box size', 'lid', 'Lid segments'],
 ]) {
 	test(`features/${file} supports edits and export switching`, async ({ page }) => {
 		const external: string[] = []
@@ -51,7 +52,8 @@ for (const [file, control, variant, variantControl] of [
 		await expect(metric).not.toHaveText(before)
 		const dimensions = await stat('dimensions').innerText()
 		await page.goto(`/module/features/${file}#${variant}`)
-		if (file === 'mesh-resolution') await expect(spinbutton(variantControl)).toBeVisible()
+		if (file === 'mesh-resolution' || (file === 'stitching' && variantControl === 'Lid segments'))
+			await expect(spinbutton(variantControl)).toBeVisible()
 		else await expect(slider(variantControl)).toBeVisible()
 		if (file === 'loft') await expect(stat('holes (boundary edges)')).toHaveText('8')
 		else await expect(stat('dimensions')).not.toHaveText(dimensions)

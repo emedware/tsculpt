@@ -49,3 +49,8 @@ Each demo SHALL expose labeled parameters and callable default and named geometr
 
 - **WHEN** a user refines and simplifies a closed box or an open box in `mesh-resolution.sculpt.ts`
 - **THEN** each subdivision iteration multiplies the face count by four while the part stays closed, decimation reduces toward the requested target and reports when topology stops it first, and the open box keeps its four-edge rim split into twice as many edges per iteration
+
+#### Scenario: Surface sewing
+
+- **WHEN** a user varies the box size and lid subdivision in `stitching.sculpt.ts`
+- **THEN** six independently built panels with unequal lid-edge sampling sew into a watertight cube without Boolean cuts, with volume equal to the requested cube and zero unmatched edges, and the `lid` export shows the open subdivided lid panel alone

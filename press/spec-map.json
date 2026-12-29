@@ -380,6 +380,13 @@
     ],
     "demos": []
   },
+  "surface-sewing": {
+    "title": "surface-sewing",
+    "pages": [
+      "docs/surface-sewing.md"
+    ],
+    "demos": []
+  },
   "text-contours": {
     "title": "text-contours",
     "pages": [

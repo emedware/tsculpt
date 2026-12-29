@@ -1,4 +1,3 @@
-add-surface-sewing
 add-persistent-selection
 add-guided-sweep
 add-surface-patches

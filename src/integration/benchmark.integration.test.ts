@@ -15,6 +15,7 @@ import {
 	frame as publicFrame,
 	loftSolid as publicLoftSolid,
 	planarFace as publicPlanarFace,
+	sewSurfaces as publicSewSurfaces,
 } from '../core/public'
 import { filletMesh } from '../core/solid-fillet-chamfer'
 import type { AMesh } from '../core/types'
@@ -1048,6 +1049,150 @@ async function runHolePlate(build: HolePlateBuilder, label: string): Promise<Sam
 	return { stagesMs: stages, totalMs: Object.values(stages).reduce((a, b) => a + b, 0), geometry }
 }
 
+// --- Fixtures: six-panel sewn cube (direct vs public sewing) ---------------
+// A cube whose lid edge is subdivided into `lidSegments` segments while the
+// matching front panel edge stays a single long edge. The public build makes
+// six independent planarFace panels and sews them without Boolean operations;
+// the direct build hand-triangulates the closed cube at equal sampling.
+
+const SEW_CUBE_STEPS = [
+	{ side: 8, lidSegments: 2 },
+	{ side: 10, lidSegments: 3 },
+	{ side: 12, lidSegments: 4 },
+] as const
+const FINAL_SEW_CUBE = SEW_CUBE_STEPS[SEW_CUBE_STEPS.length - 1]
+type SewCubeStep = (typeof SEW_CUBE_STEPS)[number]
+
+type Vec3Tuple = [number, number, number]
+const sewCubeVectors = (side: number, lidSegments: number): Vector3[] => {
+	const s = side
+	const corners: Vec3Tuple[] = [
+		[0, 0, 0],
+		[s, 0, 0],
+		[s, s, 0],
+		[0, s, 0],
+		[0, 0, s],
+		[s, 0, s],
+		[s, s, s],
+		[0, s, s],
+	]
+	const extras: Vec3Tuple[] = []
+	for (let i = 1; i < lidSegments; i++) extras.push([(s * i) / lidSegments, 0, s])
+	return [...corners, ...extras].map(([x, y, z]) => new Vector3(x, y, z))
+}
+
+function directSewCube(step: SewCubeStep): AMesh {
+	const { side: s, lidSegments } = step
+	const vectors = sewCubeVectors(s, lidSegments)
+	// Corner indices: 0..7, lid edge extras: 8..8+lidSegments-2 in x order.
+	const extras = Array.from({ length: lidSegments - 1 }, (_, i) => 8 + i)
+	const quad = (a: number, b: number, c: number, d: number): [number, number, number][] => [
+		[a, b, c],
+		[a, c, d],
+	]
+	const faces: [number, number, number][] = [
+		...quad(0, 3, 2, 1), // bottom -z
+		...quad(3, 7, 6, 2), // back +y
+		...quad(1, 2, 6, 5), // right +x
+		...quad(0, 4, 7, 3), // left -x
+	]
+	// Front -y: polygon 0,1,5,extras descending x,4 fanned from 0.
+	const frontRing = [0, 1, 5, ...[...extras].reverse(), 4]
+	for (let i = 1; i + 1 < frontRing.length; i++)
+		faces.push([frontRing[0], frontRing[i], frontRing[i + 1]])
+	// Top +z: polygon 4,extras ascending x,5,6,7 fanned from 7.
+	const topRing = [4, ...extras, 5, 6, 7]
+	for (let i = 0; i + 1 < topRing.length - 1; i++)
+		faces.push([topRing[topRing.length - 1], topRing[i], topRing[i + 1]])
+	return Mesh.preservingTopology(faces, vectors)
+}
+
+async function publicSewCube(step: SewCubeStep): Promise<AMesh> {
+	const { side: s, lidSegments } = step
+	const p = (x: number, y: number, z: number) => v3(x, y, z)
+	const lid: Vec3Tuple[] = []
+	for (let i = 0; i <= lidSegments; i++) lid.push([(s * i) / lidSegments, 0, s])
+	lid.push([s, s, s], [0, s, s])
+	const panels = [
+		publicPlanarFace({ outer: [p(0, 0, 0), p(0, s, 0), p(s, s, 0), p(s, 0, 0)] }),
+		publicPlanarFace({ outer: lid }),
+		publicPlanarFace({ outer: [p(0, 0, 0), p(s, 0, 0), p(s, 0, s), p(0, 0, s)] }),
+		publicPlanarFace({ outer: [p(0, s, 0), p(0, s, s), p(s, s, s), p(s, s, 0)] }),
+		publicPlanarFace({ outer: [p(s, 0, 0), p(s, s, 0), p(s, s, s), p(s, 0, s)] }),
+		publicPlanarFace({ outer: [p(0, 0, 0), p(0, 0, s), p(0, s, s), p(0, s, 0)] }),
+	]
+	return (await publicSewSurfaces(panels, { tolerance: 1e-6 }).compute()).mesh as AMesh
+}
+
+type SewCubeBuilder = (step: SewCubeStep) => Promise<AMesh> | AMesh
+const sewCubeBuilderFor = (label: string): SewCubeBuilder =>
+	label.includes('public') ? publicSewCube : directSewCube
+
+const sewCubeComparatorCache = new Map<string, AMesh>()
+async function sewCubeComparator(label: string): Promise<AMesh> {
+	const counterpart = label.includes('public') ? 'surface-sewing-direct' : 'surface-sewing-public'
+	const key = `${counterpart}@${FINAL_SEW_CUBE.side}:${FINAL_SEW_CUBE.lidSegments}`
+	let mesh = sewCubeComparatorCache.get(key)
+	if (!mesh) {
+		mesh = await sewCubeBuilderFor(counterpart)(FINAL_SEW_CUBE)
+		sewCubeComparatorCache.set(key, mesh)
+	}
+	return mesh
+}
+
+async function runSewCube(build: SewCubeBuilder, label: string): Promise<Sample> {
+	const stages: StageMap = {}
+	const booleanBefore = booleanCallsNow()
+	const mesh = await timed(stages, 'computeMs', async () => {
+		let last: AMesh | undefined
+		for (const step of SEW_CUBE_STEPS) last = await build(step)
+		return last as AMesh
+	})
+	const measuredBooleanCalls = booleanCallsNow() - booleanBefore
+	await timed(stages, 'packMs', () => packStage(mesh))
+	const geometry = await timed(stages, 'analyzeMs', () => metrics(mesh))
+	geometry.booleanCalls = measuredBooleanCalls
+	// Correctness gate before timing is interpreted: expected dimensions,
+	// volume/area, boundary incidence, winding and manifold counts.
+	const { side, lidSegments } = FINAL_SEW_CUBE
+	const expectedVolume = side ** 3
+	const expectedArea = 6 * side ** 2
+	const expectedVertices = 8 + lidSegments - 1
+	const expectedTriangles = 8 + 2 * (lidSegments + 1)
+	const stats = analyzeGeometry(mesh)
+	expect(geometry.backend, `${label} backend`).toBe('Mesh')
+	expect(measuredBooleanCalls, `${label} measured Boolean calls`).toBe(0)
+	expect(stats.isWatertight, `${label} watertight`).toBe(true)
+	expect(stats.isManifold, `${label} manifold`).toBe(true)
+	expect(stats.isConsistentOrientation, `${label} consistent orientation`).toBe(true)
+	expect(stats.boundaryEdges, `${label} boundary edges`).toBe(0)
+	expect(stats.nonManifoldEdges, `${label} non-manifold edges`).toBe(0)
+	expect(stats.printability, `${label} printability`).toBe('printable')
+	expect(stats.signedVolume, `${label} signed volume`).toBeGreaterThan(0)
+	expect(stats.volume, `${label} volume`).toBeCloseTo(expectedVolume, 6)
+	expect(stats.surfaceArea, `${label} surface area`).toBeCloseTo(expectedArea, 6)
+	expect(stats.vertexCount, `${label} vertices`).toBe(expectedVertices)
+	expect(stats.faceCount, `${label} triangles`).toBe(expectedTriangles)
+	const b = meshBounds(mesh)
+	expect(b.minX, `${label} minX`).toBeCloseTo(0, 9)
+	expect(b.maxX, `${label} maxX`).toBeCloseTo(side, 9)
+	expect(b.minY, `${label} minY`).toBeCloseTo(0, 9)
+	expect(b.maxY, `${label} maxY`).toBeCloseTo(side, 9)
+	expect(b.minZ, `${label} minZ`).toBeCloseTo(0, 9)
+	expect(b.maxZ, `${label} maxZ`).toBeCloseTo(side, 9)
+	// Cross-compare against the paired direct/public build at equal sampling.
+	const other = await sewCubeComparator(label)
+	const otherStats = analyzeGeometry(other)
+	expect(otherStats.volume, `${label} cross-compare volume`).toBeCloseTo(stats.volume, 6)
+	expect(otherStats.surfaceArea, `${label} cross-compare area`).toBeCloseTo(stats.surfaceArea, 6)
+	expect(other.faces.length, `${label} cross-compare triangles`).toBe(mesh.faces.length)
+	expect(other.vectors.length, `${label} cross-compare vertices`).toBe(mesh.vectors.length)
+	expect(otherStats.boundaryEdges, `${label} cross-compare boundary`).toBe(0)
+	expect(otherStats.nonManifoldEdges, `${label} cross-compare non-manifold`).toBe(0)
+	expect(otherStats.isConsistentOrientation, `${label} cross-compare winding`).toBe(true)
+	return { stagesMs: stages, totalMs: Object.values(stages).reduce((a, b) => a + b, 0), geometry }
+}
+
 const ALL_FIXTURES: {
 	id: string
 	description: string
@@ -1180,6 +1325,22 @@ const ALL_FIXTURES: {
 		parameters: { boreDiameterSteps: HOLE_DIAMETER_STEPS },
 		expectedBackend: 'Mesh',
 		run: () => runHolePlate(publicHolePlate, 'hole-plate-public'),
+	},
+	{
+		id: 'surface-sewing-direct',
+		description:
+			'Direct six-panel cube: hand-triangulated closed cube at equal sampling for the side/lid-subdivision parameter sequence [{side:8,lidSegments:2},{side:10,lidSegments:3},{side:12,lidSegments:4}], matching the sewn lid edge sampling; the final step is measured and cross-compared untimed against the public planarFace + sewSurfaces build. Boundary incidence, winding, dimensions, volume/area and counts are gated before timing; Boolean calls are measured counter deltas (expected 0). Paired with surface-sewing-public.',
+		parameters: { steps: SEW_CUBE_STEPS },
+		expectedBackend: 'Mesh',
+		run: () => runSewCube(directSewCube, 'surface-sewing-direct'),
+	},
+	{
+		id: 'surface-sewing-public',
+		description:
+			'Public six-panel cube sewing: the same side/lid-subdivision parameter sequence through six independent computed planarFace panels sewn with sewSurfaces (computed facade, tolerance 1e-6) at equal final sampling; the final step is measured and cross-compared untimed against the direct build. Boundary incidence, winding, dimensions, volume/area and counts are gated before timing; Boolean calls are measured counter deltas (expected 0). Paired with surface-sewing-direct.',
+		parameters: { steps: SEW_CUBE_STEPS },
+		expectedBackend: 'Mesh',
+		run: () => runSewCube(publicSewCube, 'surface-sewing-public'),
 	},
 	{
 		id: 'standard-brick',

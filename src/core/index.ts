@@ -30,6 +30,7 @@ export {
 	hemisphere,
 	loftSolid,
 	planarFace,
+	sewSurfaces,
 	rect,
 	square,
 	ellipse,
@@ -112,6 +113,16 @@ export {
 	type PlanarFaceOptions,
 } from './planar-face'
 export type { ComputablePlanarFaceOptions } from './public'
+export {
+	sewSurfacesBase,
+	type SurfaceBoundaryEdgeInfo,
+	type SurfaceSeamInfo,
+	type SurfaceSeamIssue,
+	type SurfaceSewingOptions,
+	type SurfaceSewingReport,
+	type SurfaceSewingResult,
+} from './surface-sewing'
+export type { ComputableSurfaceSewingOptions } from './public'
 
 export * from './algorithms'
 export {

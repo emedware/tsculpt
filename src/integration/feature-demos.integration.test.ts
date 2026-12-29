@@ -179,6 +179,18 @@ const variants = [
 		{ 'Bore diameter': 4, 'Blind depth': 2 },
 		{ 'Bore diameter': 12, 'Blind depth': 5 },
 	],
+	[
+		'stitching',
+		'default',
+		{ 'Box size': 10, 'Lid segments': 1 },
+		{ 'Box size': 30, 'Lid segments': 6 },
+	],
+	[
+		'stitching',
+		'lid',
+		{ 'Box size': 10, 'Lid segments': 1 },
+		{ 'Box size': 30, 'Lid segments': 6 },
+	],
 ] as const
 
 it.concurrent.each(variants)(
@@ -189,7 +201,10 @@ it.concurrent.each(variants)(
 		const [low, high] = await Promise.all([compile(file, name, min), compile(file, name, max)])
 		for (const mesh of [standard, low, high]) {
 			const stats = mesh.analyze()
-			const open = name === 'openEnds' || (file === 'mesh-resolution' && name === 'openBox')
+			const open =
+				name === 'openEnds' ||
+				(file === 'mesh-resolution' && name === 'openBox') ||
+				(file === 'stitching' && name === 'lid')
 			if (name === 'openEnds') expect(stats.boundaryEdges).toBe(8)
 			else if (open) expect(stats.boundaryEdges).toBeGreaterThan(0)
 			else expect(stats.boundaryEdges).toBe(0)
@@ -485,6 +500,43 @@ it.concurrent.each(variants)(
 				expect(bounds(left).minX).toBeGreaterThan(0)
 				expect(bounds(right).maxX).toBeLessThan(0)
 				expect(bounds(standard).minX).toBeCloseTo((bounds(left).minX + bounds(right).minX) / 2, 2)
+			}
+		}
+		if (file === 'stitching') {
+			if (name === 'default') {
+				for (const [mesh, size, segments] of [
+					[standard, 20, 3],
+					[low, 10, 1],
+					[high, 30, 6],
+				] as const) {
+					const stats = mesh.analyze()
+					expect(stats.boundaryEdges).toBe(0)
+					expect(stats.nonManifoldEdges).toBe(0)
+					expect(stats.printability).toBe('printable')
+					expect(stats.volume).toBeCloseTo(size ** 3, 2)
+					expect(mesh.faces).toHaveLength(2 * segments + 10)
+					const b = bounds(mesh)
+					expect(b.maxX - b.minX).toBeCloseTo(size, 2)
+					expect(b.maxY - b.minY).toBeCloseTo(size, 2)
+					expect(b.maxZ - b.minZ).toBeCloseTo(size, 2)
+				}
+				expect(standardResult.stderr).toContain(
+					'sew: 12 seams, 0 unmatched edges (6 panels, lid segments 3)'
+				)
+			}
+			if (name === 'lid') {
+				for (const [mesh, size, segments] of [
+					[standard, 20, 3],
+					[low, 10, 1],
+					[high, 30, 6],
+				] as const) {
+					expect(mesh.faces).toHaveLength(segments + 1)
+					expect(mesh.analyze().boundaryEdges).toBe(segments + 3)
+					const b = bounds(mesh)
+					expect(b.maxX - b.minX).toBeCloseTo(size, 2)
+					expect(b.maxY - b.minY).toBeCloseTo(size, 2)
+					expect(b.maxZ - b.minZ).toBeCloseTo(0, 2)
+				}
 			}
 		}
 	},

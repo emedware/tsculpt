@@ -19,7 +19,6 @@ The [feature demo specification](specs/feature-demos/spec.md) records shipped fe
 
 | Demo artifact | OpenSpec change | What to demonstrate and verify |
 |---|---|---|
-| `features/stitching.sculpt.ts` | `add-surface-sewing` | Sew independently built panels with unequal seam sampling into a watertight box without Boolean cuts. |
 | `features/selection.sculpt.ts` | `add-persistent-selection` | Resample a named rim and keep its attachment. Demonstrate diagnostics when the reference disappears. |
 | `features/sweep.sculpt.ts` | `add-guided-sweep` | Sweep a changing profile through an inflection with guide and twist controls. Verify closed-loop alignment. |
 | `features/patches.sculpt.ts` | `add-surface-patches` | Compare a ruled strip and a smooth four-boundary patch. Check seams and tangent continuity. |

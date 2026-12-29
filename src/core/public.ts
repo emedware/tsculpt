@@ -54,6 +54,11 @@ import {
 	type LoftSolidOptions,
 	loftSolidBase,
 } from './solid-loft'
+import {
+	type SurfaceSewingOptions,
+	type SurfaceSewingResult,
+	sewSurfacesBase,
+} from './surface-sewing'
 import { textContourBase } from './text'
 import type { ContourBase, MeshBase } from './types'
 
@@ -208,6 +213,72 @@ export function planarFace(
 			{ previewEligible: true }
 		)
 	) as Computed<MeshBase>
+}
+
+/** `sewSurfaces` options whose fields (or whole object) may be computed. */
+export interface ComputableSurfaceSewingOptions {
+	tolerance?: Computable<number>
+	pairs?: Computable<readonly (readonly [number, number])[]>
+	separate?: Computable<readonly (readonly [number, number])[]>
+}
+
+/**
+ * Computed `sewSurfaces(surfaces, options?)`: the surfaces array (or any
+ * element), and the options object or any of its fields, may be computed and
+ * resolve with the same semantics as concrete `sewSurfacesBase` inputs.
+ */
+export function sewSurfaces(
+	surfaces: readonly Computable<MeshBase>[] | Computable<readonly MeshBase[]>,
+	options: ComputableSurfaceSewingOptions | Computable<SurfaceSewingOptions> = {}
+): Computed<SurfaceSewingResult> {
+	const deps: unknown[] = []
+	const surfacesComputed = isComputableValue(surfaces)
+	if (surfacesComputed) {
+		deps.push(surfaces)
+	} else {
+		if (!Array.isArray(surfaces))
+			throw new Error('sewSurfaces: surfaces must be an array of meshes')
+		if (surfaces.length === 0)
+			throw new Error('sewSurfaces: surfaces must be a non-empty array of meshes')
+		for (const surface of surfaces) deps.push(surface)
+	}
+	const surfaceDepsCount = surfacesComputed ? 1 : (surfaces as readonly unknown[]).length
+	const optionsComputed = isComputableValue(options)
+	if (optionsComputed) {
+		deps.push(options)
+	} else {
+		if (!options || typeof options !== 'object' || Array.isArray(options))
+			throw new Error('sewSurfaces: options must be an object')
+		const opts = options as ComputableSurfaceSewingOptions
+		deps.push(opts.tolerance, opts.pairs, opts.separate)
+	}
+	return computedRegistry.wrap(
+		createDerivedComputation(
+			deps,
+			(resolved) => {
+				const resolvedSurfaces = surfacesComputed
+					? (resolved[0] as readonly MeshBase[])
+					: (resolved.slice(0, surfaceDepsCount) as readonly MeshBase[])
+				let resolvedOptions: SurfaceSewingOptions | undefined
+				if (optionsComputed) {
+					resolvedOptions = resolved[surfaceDepsCount] as SurfaceSewingOptions | undefined
+				} else {
+					const opts: SurfaceSewingOptions = {}
+					const tolerance = resolved[surfaceDepsCount] as number | undefined
+					const pairs = resolved[surfaceDepsCount + 1] as SurfaceSewingOptions['pairs'] | undefined
+					const separate = resolved[surfaceDepsCount + 2] as
+						| SurfaceSewingOptions['separate']
+						| undefined
+					if (tolerance !== undefined) opts.tolerance = tolerance
+					if (pairs !== undefined) opts.pairs = pairs
+					if (separate !== undefined) opts.separate = separate
+					resolvedOptions = opts
+				}
+				return sewSurfacesBase(resolvedSurfaces, resolvedOptions)
+			},
+			{ previewEligible: true }
+		)
+	) as Computed<SurfaceSewingResult>
 }
 
 /** A hole whose loop (or whole entry) may be computed. */

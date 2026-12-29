@@ -94,6 +94,7 @@ function sidebar(zh: boolean) {
 				item('Booleans & intersection', '布尔运算与相交', 'solid-booleans'),
 				item('Convex hull', '凸包', 'convex-hull'),
 				item('Lofting solids', '实体放样', 'solid-loft'),
+				item('Surface sewing', '曲面缝合', 'surface-sewing'),
 				item('Shells', '壳体', 'solid-shell'),
 				item('Solid edge treatments', '实体边缘处理', 'solid-fillet-chamfer'),
 			],
