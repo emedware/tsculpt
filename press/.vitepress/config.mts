@@ -96,6 +96,7 @@ function sidebar(zh: boolean) {
 				item('Lofting solids', '实体放样', 'solid-loft'),
 				item('Guided sweeps', '引导扫掠', 'guided-sweep'),
 				item('Surface sewing', '曲面缝合', 'surface-sewing'),
+				item('Surface patches', '曲面面片', 'surface-patches'),
 				item('Shells', '壳体', 'solid-shell'),
 				item('Solid edge treatments', '实体边缘处理', 'solid-fillet-chamfer'),
 			],

@@ -24,6 +24,7 @@ import {
 	planarFace as publicPlanarFace,
 	rect as publicRect,
 	sewSurfaces as publicSewSurfaces,
+	surfacePatch as publicSurfacePatch,
 } from '../core/public'
 import { filletMesh } from '../core/solid-fillet-chamfer'
 import type { AMesh } from '../core/types'
@@ -1505,6 +1506,140 @@ async function runGuidedSweep(build: GuidedSweepBuilder, label: string): Promise
 	return { stagesMs: stages, totalMs: Object.values(stages).reduce((a, b) => a + b, 0), geometry }
 }
 
+// --- Fixtures: surface patch (direct vs public) ----------------------------
+// A four-boundary transfinite/Coons patch whose lift parameter raises the top
+// boundary, producing the tilted plane z = lift * y / H over 0 <= x <= W,
+// 0 <= y <= H. The final step (lift 6) has exact dimensions 10 x 8 x 6,
+// surface area W * sqrt(H^2 + lift^2) = 100, 25 vertices and 32 triangles.
+
+const SURFACE_PATCH_SEGMENTS = 4
+const SURFACE_PATCH_WIDTH = 10
+const SURFACE_PATCH_DEPTH = 8
+const SURFACE_PATCH_LIFT_STEPS = [2, 4, 6] as const
+const FINAL_SURFACE_PATCH_LIFT = SURFACE_PATCH_LIFT_STEPS[SURFACE_PATCH_LIFT_STEPS.length - 1]
+type SurfacePatchStep = (typeof SURFACE_PATCH_LIFT_STEPS)[number]
+type SurfacePatchBuilder = (lift: SurfacePatchStep) => Promise<AMesh> | AMesh
+
+function directSurfacePatch(lift: SurfacePatchStep): AMesh {
+	const n = SURFACE_PATCH_SEGMENTS
+	const W = SURFACE_PATCH_WIDTH
+	const H = SURFACE_PATCH_DEPTH
+	const vectors: Vector3[] = []
+	for (let j = 0; j <= n; j++) {
+		for (let i = 0; i <= n; i++) {
+			const u = i / n
+			const v = j / n
+			vectors.push(new Vector3(W * u, H * v, lift * v))
+		}
+	}
+	const index = (i: number, j: number) => j * (n + 1) + i
+	const faces: [number, number, number][] = []
+	for (let j = 0; j < n; j++) {
+		for (let i = 0; i < n; i++) {
+			const a = index(i, j)
+			const b = index(i + 1, j)
+			const c = index(i + 1, j + 1)
+			const d = index(i, j + 1)
+			if ((i === n - 1 && j === 0) || (i === 0 && j === n - 1)) faces.push([a, b, d], [b, c, d])
+			else faces.push([a, b, c], [a, c, d])
+		}
+	}
+	return Mesh.preservingTopology(faces, vectors)
+}
+
+async function publicSurfacePatchStep(lift: SurfacePatchStep): Promise<AMesh> {
+	const n = SURFACE_PATCH_SEGMENTS
+	const W = SURFACE_PATCH_WIDTH
+	const H = SURFACE_PATCH_DEPTH
+	const point = (u: number, v: number) => v3(W * u, H * v, lift * v)
+	const t = (k: number) => k / n
+	const boundaries = {
+		bottom: Array.from({ length: n + 1 }, (_, i) => point(t(i), 0)),
+		right: Array.from({ length: n + 1 }, (_, i) => point(1, t(i))),
+		top: Array.from({ length: n + 1 }, (_, i) => point(t(i), 1)),
+		left: Array.from({ length: n + 1 }, (_, i) => point(0, t(i))),
+	}
+	const result = await publicSurfacePatch({ boundaries }).compute()
+	return result.mesh as AMesh
+}
+
+const surfacePatchBuilderFor = (label: string): SurfacePatchBuilder =>
+	label.includes('public') ? publicSurfacePatchStep : directSurfacePatch
+const surfacePatchComparatorCache = new Map<string, AMesh>()
+async function surfacePatchComparator(label: string): Promise<AMesh> {
+	const counterpart = label.includes('public') ? 'surface-patch-direct' : 'surface-patch-public'
+	const key = `${counterpart}@${FINAL_SURFACE_PATCH_LIFT}`
+	let mesh = surfacePatchComparatorCache.get(key)
+	if (!mesh) {
+		mesh = await surfacePatchBuilderFor(counterpart)(FINAL_SURFACE_PATCH_LIFT)
+		surfacePatchComparatorCache.set(key, mesh)
+	}
+	return mesh
+}
+
+async function runSurfacePatch(build: SurfacePatchBuilder, label: string): Promise<Sample> {
+	const stages: StageMap = {}
+	const booleanBefore = booleanCallsNow()
+	const mesh = await timed(stages, 'computeMs', async () => {
+		let last: AMesh | undefined
+		for (const lift of SURFACE_PATCH_LIFT_STEPS) last = await build(lift)
+		return last as AMesh
+	})
+	const measuredBooleanCalls = booleanCallsNow() - booleanBefore
+	await timed(stages, 'packMs', () => packStage(mesh))
+	const geometry = await timed(stages, 'analyzeMs', () => metrics(mesh))
+	geometry.booleanCalls = measuredBooleanCalls
+
+	// Correctness gate before timing: dimensions, area, winding, boundary
+	// incidence and counts.
+	const stats = analyzeGeometry(mesh)
+	const expectedArea =
+		SURFACE_PATCH_WIDTH * Math.sqrt(SURFACE_PATCH_DEPTH ** 2 + FINAL_SURFACE_PATCH_LIFT ** 2)
+	expect(geometry.backend, `${label} backend`).toBe('Mesh')
+	expect(measuredBooleanCalls, `${label} measured Boolean calls`).toBe(0)
+	expect(stats.nonManifoldEdges, `${label} non-manifold edges`).toBe(0)
+	expect(stats.isConsistentOrientation, `${label} consistent orientation`).toBe(true)
+	expect(stats.boundaryEdges, `${label} boundary edges`).toBe(16)
+	expect(stats.surfaceArea, `${label} area`).toBeCloseTo(expectedArea, 6)
+	expect(stats.vertexCount, `${label} vertices`).toBe(25)
+	expect(stats.faceCount, `${label} triangles`).toBe(32)
+	const b = meshBounds(mesh)
+	expect(b.minX, `${label} minX`).toBeCloseTo(0, 9)
+	expect(b.maxX, `${label} maxX`).toBeCloseTo(SURFACE_PATCH_WIDTH, 9)
+	expect(b.minY, `${label} minY`).toBeCloseTo(0, 9)
+	expect(b.maxY, `${label} maxY`).toBeCloseTo(SURFACE_PATCH_DEPTH, 9)
+	expect(b.minZ, `${label} minZ`).toBeCloseTo(0, 9)
+	expect(b.maxZ, `${label} maxZ`).toBeCloseTo(FINAL_SURFACE_PATCH_LIFT, 9)
+	const normalLength = Math.hypot(FINAL_SURFACE_PATCH_LIFT, SURFACE_PATCH_DEPTH)
+	const expectedNormal = [
+		0,
+		-FINAL_SURFACE_PATCH_LIFT / normalLength,
+		SURFACE_PATCH_DEPTH / normalLength,
+	]
+	for (const n of mesh.faceNormals()) {
+		const d = n[0] * expectedNormal[0] + n[1] * expectedNormal[1] + n[2] * expectedNormal[2]
+		expect(d, `${label} face normal agreement`).toBeGreaterThan(0.999)
+	}
+
+	// Cross-compare untimed against the paired direct/public build at equal
+	// sampling: area, bounds, counts, winding, boundary incidence.
+	const other = await surfacePatchComparator(label)
+	const otherStats = analyzeGeometry(other)
+	expect(otherStats.surfaceArea, `${label} cross-compare area`).toBeCloseTo(stats.surfaceArea, 6)
+	expect(other.faces.length, `${label} cross-compare triangles`).toBe(mesh.faces.length)
+	expect(other.vectors.length, `${label} cross-compare vertices`).toBe(mesh.vectors.length)
+	const ob = meshBounds(other)
+	for (const key of ['minX', 'maxX', 'minY', 'maxY', 'minZ', 'maxZ'] as const)
+		expect(Math.abs(b[key] - ob[key]), `${label} cross-compare bounds ${key}`).toBeLessThan(1e-6)
+	expect(boundarySegmentKeys(other), `${label} cross-compare boundary segments`).toEqual(
+		boundarySegmentKeys(mesh)
+	)
+	expect(otherStats.boundaryEdges, `${label} cross-compare boundary`).toBe(16)
+	expect(otherStats.nonManifoldEdges, `${label} cross-compare non-manifold`).toBe(0)
+	expect(otherStats.isConsistentOrientation, `${label} cross-compare winding`).toBe(true)
+	return { stagesMs: stages, totalMs: Object.values(stages).reduce((a, b) => a + b, 0), geometry }
+}
+
 const ALL_FIXTURES: {
 	id: string
 	description: string
@@ -1687,6 +1822,22 @@ const ALL_FIXTURES: {
 		run: () => runGuidedSweep(publicGuidedSweepStep, 'guided-sweep-public'),
 	},
 	{
+		id: 'surface-patch-direct',
+		description:
+			'Direct four-boundary surface patch: a 4x4 transfinite grid hand-built at equal sampling for the lift sequence [2,4,6] on the 10x8 boundary network forming z = lift*y/8 (25 vertices, 32 triangles); the final step is measured and cross-compared untimed against the public surfacePatch build. Dimensions 10 x 8 x 6, area 100, boundary incidence (16), winding and Boolean calls (expected 0) are gated first. Paired with surface-patch-public.',
+		parameters: { liftSteps: SURFACE_PATCH_LIFT_STEPS },
+		expectedBackend: 'Mesh',
+		run: () => runSurfacePatch(directSurfacePatch, 'surface-patch-direct'),
+	},
+	{
+		id: 'surface-patch-public',
+		description:
+			'Public four-boundary surface patch: the same 10x8 boundary network and lift sequence [2,4,6] through the computed surfacePatch facade (transfinite/Coons interpolation, locked boundary samples) at equal sampling; the final step is measured and cross-compared untimed against the direct build. Dimensions 10 x 8 x 6, area 100, boundary incidence (16), winding and Boolean calls (expected 0) are gated first. Paired with surface-patch-direct.',
+		parameters: { liftSteps: SURFACE_PATCH_LIFT_STEPS },
+		expectedBackend: 'Mesh',
+		run: () => runSurfacePatch(publicSurfacePatchStep, 'surface-patch-public'),
+	},
+	{
 		id: 'standard-brick',
 		description: 'Standard 48-segment brick from example/lego.sculpt.ts.',
 		parameters: standardBrickParameters,
@@ -1727,14 +1878,17 @@ describe('geometry benchmarks', () => {
 				// Orientation/watertight/manifold gate at report level too:
 				// a fixture reporting a non-printable geometry fails here
 				// even if its builder assertions were somehow bypassed.
-				if (fixture.id.startsWith('planar-face-')) {
-					// planarFace returns an intentionally open patch: not watertight,
-					// hence not "printable"; its exact boundary/area gates run inside
-					// runPerforatedPanel.
+				if (fixture.id.startsWith('planar-face-') || fixture.id.startsWith('surface-patch-')) {
+					// planarFace/surfacePatch return intentionally open patches: not
+					// watertight, hence not "printable"; their exact boundary/area gates
+					// run inside runPerforatedPanel/runSurfacePatch.
 					expect(group.geometry.printability, `${fixture.id} ${group.kind} printability`).not.toBe(
 						'printable'
 					)
-					expect(group.geometry.boundaryEdges, `${fixture.id} ${group.kind} boundary`).toBe(8)
+					const expectedBoundary = fixture.id.startsWith('planar-face-') ? 8 : 16
+					expect(group.geometry.boundaryEdges, `${fixture.id} ${group.kind} boundary`).toBe(
+						expectedBoundary
+					)
 				} else {
 					expect(group.geometry.printability, `${fixture.id} ${group.kind} printability`).toBe(
 						'printable'

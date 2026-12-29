@@ -405,6 +405,15 @@
     ],
     "demos": []
   },
+  "surface-patches": {
+    "title": "surface-patches",
+    "pages": [
+      "docs/surface-patches.md"
+    ],
+    "demos": [
+      "patches"
+    ]
+  },
   "text-contours": {
     "title": "text-contours",
     "pages": [

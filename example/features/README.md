@@ -11,6 +11,7 @@ Run `npm run dev` from the repository root and open **features** in the viewer. 
 - [Text](text.sculpt.ts) — Vary alignment, size and depth while inspecting the openings in B and O.
 - [Surface sewing](stitching.sculpt.ts) — Sew six independently built panels with unequal lid-edge sampling into a watertight box. Change the box size and lid segments; check the sew diagnostics and zero unmatched edges. The `lid` export shows the open subdivided lid panel alone.
 - [Guided sweep](sweep.sculpt.ts) — Sweep a tapered rectangular profile through an inflection with a guide rail and twist control. The `loop` export closes a circular rail with a full turn of twist and shares its seam instead of duplicating the end station.
+- [Surface patches](patches.sculpt.ts) — Compare a ruled strip with unequal 5/3 sample chains against a smooth four-boundary patch with a smooth planar neighbor on the bottom edge. Change lift and sag to reshape both patches; check the boundary error, tangent error and zero corner gaps in the console or CLI stderr.
 
 ## CLI examples
 
@@ -37,6 +38,8 @@ node bin/tsculpt.cjs compile example/features/mesh-resolution.sculpt.ts --export
 node bin/tsculpt.cjs compile example/features/stitching.sculpt.ts --params '{"Box size":20,"Lid segments":4}' -o stitched.stl
 node bin/tsculpt.cjs compile example/features/sweep.sculpt.ts --params '{"Taper":0.6,"Twist (degrees)":20}' -o sweep.stl
 node bin/tsculpt.cjs compile example/features/sweep.sculpt.ts --export loop --params '{"Radius":9}' -o loop.stl
+node bin/tsculpt.cjs compile example/features/patches.sculpt.ts --params '{"Lift":4,"Sag":1}' -o patch.stl
+node bin/tsculpt.cjs compile example/features/patches.sculpt.ts --export ruled --params '{"Lift":4,"Sag":1}' -o ruled.stl
 ```
 
 The open loft intentionally has two boundary loops. The [text example](./text.sculpt.ts) uses a [licensed local font](./OFL-LiberationSansNarrow-subset.txt). Its 2D contours and extruded meshes preserve all three openings as two disconnected closed solids: B has two counters and O has one.

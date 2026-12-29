@@ -200,6 +200,8 @@ const variants = [
 	['selection', 'trimmed', { 'Trim depth': 1 }, { 'Trim depth': 6 }],
 	['sweep', 'default', { Taper: 0.5, 'Twist (degrees)': -45 }, { Taper: 1, 'Twist (degrees)': 45 }],
 	['sweep', 'loop', { Radius: 7 }, { Radius: 10 }],
+	['patches', 'default', { Lift: 2, Sag: 0 }, { Lift: 8, Sag: 2 }],
+	['patches', 'ruled', { Lift: 2, Sag: 0 }, { Lift: 8, Sag: 2 }],
 ] as const
 
 it.concurrent.each(variants)(
@@ -213,7 +215,8 @@ it.concurrent.each(variants)(
 			const open =
 				name === 'openEnds' ||
 				(file === 'mesh-resolution' && name === 'openBox') ||
-				(file === 'stitching' && name === 'lid')
+				(file === 'stitching' && name === 'lid') ||
+				file === 'patches'
 			if (name === 'openEnds') expect(stats.boundaryEdges).toBe(8)
 			else if (open) expect(stats.boundaryEdges).toBeGreaterThan(0)
 			else expect(stats.boundaryEdges).toBe(0)
@@ -584,6 +587,57 @@ it.concurrent.each(variants)(
 					expect(b.maxZ).toBeCloseTo(4 - trim, 2)
 				}
 				expect(standardResult.stderr).toContain('selection: lost (lost reference)')
+			}
+		}
+		if (file === 'patches') {
+			if (name === 'default') {
+				for (const [mesh, lift, sag] of [
+					[standard, 4, 1],
+					[low, 2, 0],
+					[high, 8, 2],
+				] as const) {
+					const stats = mesh.analyze()
+					expect(stats.boundaryEdges).toBe(16)
+					expect(stats.nonManifoldEdges).toBe(0)
+					expect(stats.isConsistentOrientation).toBe(true)
+					expect(mesh.vectors).toHaveLength(25)
+					expect(mesh.faces).toHaveLength(32)
+					const b = bounds(mesh)
+					expect(b.minX).toBeCloseTo(0, 2)
+					expect(b.maxX).toBeCloseTo(20, 2)
+					expect(b.minY).toBeCloseTo(0, 2)
+					expect(b.maxY).toBeCloseTo(16, 2)
+					expect(b.minZ).toBeCloseTo(0, 2)
+					expect(b.maxZ).toBeCloseTo(lift, 2)
+					void sag
+				}
+				expect(standardResult.stderr).toContain(
+					'patches: smooth 4-boundary, tangent error 0.000 deg'
+				)
+				expect(standardResult.stderr).toContain('0 corner gaps')
+			}
+			if (name === 'ruled') {
+				for (const [mesh, lift, sag] of [
+					[standard, 4, 1],
+					[low, 2, 0],
+					[high, 8, 2],
+				] as const) {
+					const stats = mesh.analyze()
+					expect(stats.boundaryEdges).toBe(10)
+					expect(stats.nonManifoldEdges).toBe(0)
+					expect(stats.isConsistentOrientation).toBe(true)
+					expect(mesh.vectors).toHaveLength(10)
+					expect(mesh.faces).toHaveLength(8)
+					const b = bounds(mesh)
+					expect(b.minX).toBeCloseTo(0, 2)
+					expect(b.maxX).toBeCloseTo(20, 2)
+					expect(b.minY).toBeCloseTo(0, 2)
+					expect(b.maxY).toBeCloseTo(16, 2)
+					expect(b.minZ).toBeCloseTo(0, 2)
+					expect(b.maxZ).toBeCloseTo(lift + sag, 2)
+				}
+				expect(standardResult.stderr).toContain('patches: ruled 5/3 samples')
+				expect(standardResult.stderr).toContain('0 corner gaps')
 			}
 		}
 		if (file === 'sweep') {

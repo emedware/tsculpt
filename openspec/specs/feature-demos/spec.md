@@ -54,3 +54,8 @@ Each demo SHALL expose labeled parameters and callable default and named geometr
 
 - **WHEN** a user varies the box size and lid subdivision in `stitching.sculpt.ts`
 - **THEN** six independently built panels with unequal lid-edge sampling sew into a watertight cube without Boolean cuts, with volume equal to the requested cube and zero unmatched edges, and the `lid` export shows the open subdivided lid panel alone
+
+#### Scenario: Surface patches
+
+- **WHEN** a user varies lift and sag in `patches.sculpt.ts`
+- **THEN** the default export builds a smooth four-boundary patch whose four boundaries match the inputs with sampled tangent error within one degree and no corner gaps, and the `ruled` export preserves both unequal 5/3 sample chains without cracks or corner gaps

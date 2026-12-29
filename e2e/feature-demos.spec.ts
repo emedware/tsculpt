@@ -74,8 +74,12 @@ for (const [file, control, variant, variantControl] of [
 	})
 }
 
-for (const file of ['frames', 'perforated-panel']) {
-	test(`features/${file} updates when tilted`, async ({ page }) => {
+for (const [file, control] of [
+	['frames', 'Tilt (degrees)'],
+	['perforated-panel', 'Tilt (degrees)'],
+	['patches', 'Lift'],
+] as const) {
+	test(`features/${file} updates when ${control} changes`, async ({ page }) => {
 		await page.goto(`/module/features/${file}`)
 		await expect(page.locator('canvas')).toBeVisible()
 		const table = page.locator('.statistics-table')
@@ -86,7 +90,7 @@ for (const file of ['frames', 'perforated-panel']) {
 		await page
 			.locator('.parameter')
 			.filter({
-				has: page.getByText('Tilt (degrees)', { exact: true }),
+				has: page.getByText(control, { exact: true }),
 			})
 			.getByRole('slider')
 			.press('End')

@@ -32,6 +32,9 @@ export {
 	guidedSweep,
 	planarFace,
 	sewSurfaces,
+	surfacePatch,
+	ruledSurface,
+	boundaryPatch,
 	rect,
 	square,
 	ellipse,
@@ -133,6 +136,36 @@ export {
 	type SurfaceSewingResult,
 } from './surface-sewing'
 export type { ComputableSurfaceSewingOptions } from './public'
+export {
+	surfacePatchBase,
+	ruledSurfaceBase,
+	boundaryPatchBase,
+	DEFAULT_ANGLE_TOLERANCE,
+	DEFAULT_TOLERANCE,
+	type SurfacePatchBaseOptions,
+	type SurfacePatchBoundaries,
+	type SurfacePatchBoundaryReport,
+	type SurfacePatchCornerGap,
+	type SurfacePatchCurve,
+	type SurfacePatchOptions,
+	type SurfacePatchReport,
+	type SurfacePatchResult,
+	type SurfacePatchSegments,
+	type SurfacePatchSide,
+	type SurfacePatchTangent,
+	type SurfacePatchTangentMap,
+	type SurfacePatchTangents,
+} from './surface-patches'
+export type {
+	ComputableRuledSurfaceOptions,
+	ComputableSurfacePatchBoundaries,
+	ComputableSurfacePatchCurve,
+	ComputableSurfacePatchOptions,
+	ComputableSurfacePatchSegments,
+	ComputableSurfacePatchTangent,
+	ComputableSurfacePatchTangentEntry,
+	ComputableSurfacePatchTangents,
+} from './public'
 
 export * from './algorithms'
 export {

@@ -62,6 +62,16 @@ import {
 	loftSolidBase,
 } from './solid-loft'
 import {
+	type SurfacePatchBoundaries,
+	type SurfacePatchCurve,
+	type SurfacePatchOptions,
+	type SurfacePatchResult,
+	type SurfacePatchSegments,
+	type SurfacePatchTangent,
+	type SurfacePatchTangents,
+	surfacePatchBase,
+} from './surface-patches'
+import {
 	type SurfaceSewingOptions,
 	type SurfaceSewingResult,
 	sewSurfacesBase,
@@ -286,6 +296,388 @@ export function sewSurfaces(
 			{ previewEligible: true }
 		)
 	) as Computed<SurfaceSewingResult>
+}
+
+/** `surfacePatch` tangent whose fields may be computed. */
+export interface ComputableSurfacePatchTangent {
+	surface?: Computable<MeshBase>
+	neighbor?: Computable<MeshBase>
+	direction?:
+		| Computable<SurfacePatchTangent['direction']>
+		| readonly (Computable<Vec3Input> | Vec3Input)[]
+	angleTolerance?: Computable<number>
+}
+
+export type ComputableSurfacePatchTangentEntry =
+	| ComputableSurfacePatchTangent
+	| Computable<SurfacePatchTangent>
+	| undefined
+
+export type ComputableSurfacePatchTangents =
+	| Computable<SurfacePatchTangents>
+	| Partial<
+			Record<
+				'bottom' | 'right' | 'top' | 'left' | 'first' | 'second' | 'start' | 'end',
+				ComputableSurfacePatchTangentEntry
+			>
+	  >
+	| readonly ComputableSurfacePatchTangentEntry[]
+
+export interface ComputableSurfacePatchSegments {
+	u?: Computable<number>
+	v?: Computable<number>
+}
+
+export type ComputableSurfacePatchBoundaries =
+	| Computable<SurfacePatchBoundaries>
+	| readonly (Computable<SurfacePatchCurve> | SurfacePatchCurve)[]
+	| {
+			bottom: Computable<SurfacePatchCurve> | SurfacePatchCurve
+			right: Computable<SurfacePatchCurve> | SurfacePatchCurve
+			top: Computable<SurfacePatchCurve> | SurfacePatchCurve
+			left: Computable<SurfacePatchCurve> | SurfacePatchCurve
+	  }
+	| {
+			first: Computable<SurfacePatchCurve> | SurfacePatchCurve
+			second: Computable<SurfacePatchCurve> | SurfacePatchCurve
+	  }
+
+export type ComputableSurfacePatchCurve = Computable<SurfacePatchCurve> | SurfacePatchCurve
+
+/** `surfacePatch` options whose fields (or whole object) may be computed. */
+export interface ComputableSurfacePatchOptions {
+	boundaries?: ComputableSurfacePatchBoundaries
+	curves?: ComputableSurfacePatchBoundaries
+	bottom?: ComputableSurfacePatchCurve
+	right?: ComputableSurfacePatchCurve
+	top?: ComputableSurfacePatchCurve
+	left?: ComputableSurfacePatchCurve
+	first?: ComputableSurfacePatchCurve
+	second?: ComputableSurfacePatchCurve
+	tolerance?: Computable<number>
+	angleTolerance?: Computable<number>
+	segments?: Computable<number | SurfacePatchSegments> | ComputableSurfacePatchSegments
+	tangents?: ComputableSurfacePatchTangents
+	flip?: Computable<boolean>
+}
+
+export type ComputableRuledSurfaceOptions = Omit<
+	ComputableSurfacePatchOptions,
+	'boundaries' | 'curves' | 'bottom' | 'right' | 'top' | 'left' | 'first' | 'second'
+>
+
+type PatchBoundaryPlan =
+	| { kind: 'computed' }
+	| { kind: 'array'; raw: readonly unknown[] }
+	| { kind: 'object'; keys: string[] }
+	| { kind: 'plain' }
+
+function planPatchBoundaries(raw: unknown, deps: unknown[]): PatchBoundaryPlan {
+	if (isComputableValue(raw)) {
+		deps.push(raw)
+		return { kind: 'computed' }
+	}
+	if (Array.isArray(raw)) {
+		for (const entry of raw) deps.push(entry)
+		return { kind: 'array', raw }
+	}
+	if (raw && typeof raw === 'object') {
+		const obj = raw as Record<string, unknown>
+		const keys = Object.keys(obj)
+		for (const key of keys) deps.push(obj[key])
+		return { kind: 'object', keys }
+	}
+	deps.push(raw)
+	return { kind: 'plain' }
+}
+
+function resolvePatchBoundaries(
+	plan: PatchBoundaryPlan,
+	take: () => unknown
+): SurfacePatchBoundaries | undefined {
+	switch (plan.kind) {
+		case 'computed':
+			return take() as SurfacePatchBoundaries | undefined
+		case 'array':
+			return plan.raw.map(() => take()) as SurfacePatchBoundaries
+		case 'object': {
+			const out: Record<string, unknown> = {}
+			for (const key of plan.keys) out[key] = take()
+			return out as unknown as SurfacePatchBoundaries
+		}
+		default:
+			return take() as SurfacePatchBoundaries | undefined
+	}
+}
+
+type PatchSegmentsPlan =
+	| { kind: 'none' }
+	| { kind: 'computed' }
+	| { kind: 'plain' }
+	| { kind: 'object'; raw: Record<string, unknown> }
+
+function planPatchSegments(raw: unknown, deps: unknown[]): PatchSegmentsPlan {
+	if (raw === undefined) return { kind: 'none' }
+	if (isComputableValue(raw)) {
+		deps.push(raw)
+		return { kind: 'computed' }
+	}
+	if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+		const obj = raw as Record<string, unknown>
+		deps.push(obj.u)
+		deps.push(obj.v)
+		return { kind: 'object', raw: obj }
+	}
+	deps.push(raw)
+	return { kind: 'plain' }
+}
+
+function resolvePatchSegments(
+	plan: PatchSegmentsPlan,
+	take: () => unknown
+): number | SurfacePatchSegments | undefined {
+	switch (plan.kind) {
+		case 'none':
+			return undefined
+		case 'computed':
+		case 'plain':
+			return take() as number | SurfacePatchSegments | undefined
+		case 'object': {
+			const out = { ...plan.raw } as Record<string, unknown>
+			const u = take()
+			const v = take()
+			out.u = u === undefined ? undefined : u
+			out.v = v === undefined ? undefined : v
+			return out as SurfacePatchSegments
+		}
+	}
+}
+
+type PatchTangentEntryPlan =
+	| { kind: 'undefined' }
+	| { kind: 'computed' }
+	| { kind: 'plain' }
+	| {
+			kind: 'object'
+			raw: Record<string, unknown>
+			directionKind: 'computed' | 'array' | 'plain'
+			directionArrayRaw?: readonly unknown[]
+	  }
+
+type PatchTangentsPlan =
+	| { kind: 'none' }
+	| { kind: 'computed' }
+	| { kind: 'plain' }
+	| { kind: 'array'; entries: PatchTangentEntryPlan[] }
+	| { kind: 'object'; keys: string[]; entries: PatchTangentEntryPlan[] }
+
+function planPatchTangentEntry(raw: unknown, deps: unknown[]): PatchTangentEntryPlan {
+	if (raw === undefined) return { kind: 'undefined' }
+	if (isComputableValue(raw)) {
+		deps.push(raw)
+		return { kind: 'computed' }
+	}
+	if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+		const obj = raw as Record<string, unknown>
+		deps.push(obj.surface)
+		deps.push(obj.neighbor)
+		const direction = obj.direction
+		let directionKind: 'computed' | 'array' | 'plain' = 'plain'
+		let directionArrayRaw: readonly unknown[] | undefined
+		if (direction !== undefined && isComputableValue(direction)) {
+			deps.push(direction)
+			directionKind = 'computed'
+		} else if (
+			Array.isArray(direction) &&
+			!(direction.length === 3 && direction.every((c) => typeof c === 'number')) &&
+			direction.some(isComputableValue)
+		) {
+			for (const component of direction) deps.push(component)
+			directionKind = 'array'
+			directionArrayRaw = direction
+		} else {
+			deps.push(direction)
+		}
+		deps.push(obj.angleTolerance)
+		return { kind: 'object', raw: obj, directionKind, directionArrayRaw }
+	}
+	deps.push(raw)
+	return { kind: 'plain' }
+}
+
+function resolvePatchTangentEntry(
+	plan: PatchTangentEntryPlan,
+	take: () => unknown
+): SurfacePatchTangent | undefined {
+	switch (plan.kind) {
+		case 'undefined':
+			return undefined
+		case 'computed':
+		case 'plain':
+			return take() as SurfacePatchTangent | undefined
+		case 'object': {
+			const surface = take() as MeshBase | undefined
+			const neighbor = take() as MeshBase | undefined
+			let direction: unknown
+			if (plan.directionKind === 'computed') direction = take()
+			else if (plan.directionKind === 'array') direction = plan.directionArrayRaw!.map(() => take())
+			else direction = take()
+			const angleTolerance = take() as number | undefined
+			const out = { ...plan.raw } as Record<string, unknown>
+			out.surface = surface === undefined ? undefined : surface
+			out.neighbor = neighbor === undefined ? undefined : neighbor
+			out.direction = direction === undefined ? undefined : direction
+			out.angleTolerance = angleTolerance === undefined ? undefined : angleTolerance
+			return out as SurfacePatchTangent
+		}
+	}
+}
+
+function planPatchTangents(raw: unknown, deps: unknown[]): PatchTangentsPlan {
+	if (raw === undefined) return { kind: 'none' }
+	if (isComputableValue(raw)) {
+		deps.push(raw)
+		return { kind: 'computed' }
+	}
+	if (Array.isArray(raw)) {
+		return { kind: 'array', entries: raw.map((entry) => planPatchTangentEntry(entry, deps)) }
+	}
+	if (raw && typeof raw === 'object') {
+		const obj = raw as Record<string, unknown>
+		const keys = Object.keys(obj)
+		return {
+			kind: 'object',
+			keys,
+			entries: keys.map((key) => planPatchTangentEntry(obj[key], deps)),
+		}
+	}
+	deps.push(raw)
+	return { kind: 'plain' }
+}
+
+function resolvePatchTangents(plan: PatchTangentsPlan, take: () => unknown): unknown {
+	switch (plan.kind) {
+		case 'none':
+			return undefined
+		case 'computed':
+		case 'plain':
+			return take()
+		case 'array':
+			return plan.entries.map((entry) => resolvePatchTangentEntry(entry, take))
+		case 'object': {
+			const out: Record<string, unknown> = {}
+			for (let i = 0; i < plan.keys.length; i++)
+				out[plan.keys[i]] = resolvePatchTangentEntry(plan.entries[i], take)
+			return out
+		}
+	}
+}
+
+/**
+ * Computed `surfacePatch(options)`: build a ruled patch from two paired chains or
+ * a transfinite/Coons boundary patch from four curves with locked shared samples
+ * and optional tangent continuity to adjacent surfaces.
+ */
+export function surfacePatch(
+	options: ComputableSurfacePatchOptions | Computable<SurfacePatchOptions>
+): Computed<SurfacePatchResult> {
+	if (isComputableValue(options)) {
+		return computedRegistry.wrap(
+			createDerivedComputation(
+				[options],
+				([resolved]) => surfacePatchBase(resolved as SurfacePatchOptions),
+				{ previewEligible: true }
+			)
+		) as Computed<SurfacePatchResult>
+	}
+	if (!options || typeof options !== 'object' || Array.isArray(options))
+		throw new Error('surfacePatch: options must be an object')
+	const opts = options as ComputableSurfacePatchOptions
+	const deps: unknown[] = []
+	const boundaryKey =
+		opts.boundaries !== undefined ? 'boundaries' : opts.curves !== undefined ? 'curves' : undefined
+	const boundaryPlan = boundaryKey
+		? planPatchBoundaries((opts as unknown as Record<string, unknown>)[boundaryKey], deps)
+		: undefined
+	const sideKeys = ['bottom', 'right', 'top', 'left', 'first', 'second'] as const
+	for (const key of sideKeys) deps.push(opts[key])
+	deps.push(opts.tolerance)
+	deps.push(opts.angleTolerance)
+	const segmentsPlan = planPatchSegments(opts.segments, deps)
+	const tangentsPlan = planPatchTangents(opts.tangents, deps)
+	deps.push(opts.flip)
+	return computedRegistry.wrap(
+		createDerivedComputation(
+			deps,
+			(resolved) => {
+				let cursor = 0
+				const take = () => resolved[cursor++]
+				const built: SurfacePatchOptions = {}
+				if (boundaryKey && boundaryPlan) {
+					const boundaries = resolvePatchBoundaries(boundaryPlan, take)
+					if (boundaries !== undefined)
+						(built as unknown as Record<string, unknown>)[boundaryKey] = boundaries
+				}
+				for (const key of sideKeys) {
+					const value = take()
+					if (value !== undefined) (built as unknown as Record<string, unknown>)[key] = value
+				}
+				const tolerance = take()
+				if (tolerance !== undefined) built.tolerance = tolerance as number
+				const angleTolerance = take()
+				if (angleTolerance !== undefined) built.angleTolerance = angleTolerance as number
+				const segments = resolvePatchSegments(segmentsPlan, take)
+				if (segments !== undefined) built.segments = segments
+				const tangents = resolvePatchTangents(tangentsPlan, take)
+				if (tangents !== undefined) built.tangents = tangents as SurfacePatchTangents
+				const flip = take()
+				if (flip !== undefined) built.flip = flip as boolean
+				return surfacePatchBase(built)
+			},
+			{ previewEligible: true }
+		)
+	) as Computed<SurfacePatchResult>
+}
+
+/** Computed ruled surface wrapper; `boundaries` are oriented along the same u direction. */
+export function ruledSurface(
+	first: Computable<SurfacePatchCurve> | SurfacePatchCurve,
+	second: Computable<SurfacePatchCurve> | SurfacePatchCurve,
+	options:
+		| ComputableRuledSurfaceOptions
+		| Computable<
+				Omit<
+					SurfacePatchOptions,
+					'boundaries' | 'curves' | 'bottom' | 'right' | 'top' | 'left' | 'first' | 'second'
+				>
+		  > = {}
+): Computed<SurfacePatchResult> {
+	if (isComputableValue(options)) {
+		return computedRegistry.wrap(
+			createDerivedComputation(
+				[first, second, options],
+				([resolvedFirst, resolvedSecond, resolvedOptions]) =>
+					surfacePatchBase({
+						...(resolvedOptions as SurfacePatchOptions),
+						boundaries: [resolvedFirst as SurfacePatchCurve, resolvedSecond as SurfacePatchCurve],
+					}),
+				{ previewEligible: true }
+			)
+		) as Computed<SurfacePatchResult>
+	}
+	if (!options || typeof options !== 'object' || Array.isArray(options))
+		throw new Error('ruledSurface: options must be an object')
+	return surfacePatch({
+		...(options as ComputableRuledSurfaceOptions),
+		boundaries: [first, second],
+	} as ComputableSurfacePatchOptions)
+}
+
+/** Alias for {@link surfacePatch} for four-boundary network patches. */
+export function boundaryPatch(
+	options: ComputableSurfacePatchOptions | Computable<SurfacePatchOptions>
+): Computed<SurfacePatchResult> {
+	return surfacePatch(options)
 }
 
 /** A hole whose loop (or whole entry) may be computed. */
