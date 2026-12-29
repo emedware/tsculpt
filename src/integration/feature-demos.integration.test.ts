@@ -241,7 +241,7 @@ it.concurrent.each(variants)(
 					async (Mode) => [Mode, await compileResult(file, name, { Mode })] as const
 				)
 			)) {
-				if (Mode === 'Original') expect(stderr).toBe('')
+				if (Mode === 'Original') expect(stderr).toMatch(/^Successfully compiled to .+\n$/)
 				else {
 					expect(stderr).toContain('Default')
 					expect(stderr).toMatch(counts.default)

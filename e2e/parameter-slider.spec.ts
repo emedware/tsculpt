@@ -306,7 +306,7 @@ for (const [label, first, second] of [
 		await expect(input).toHaveValue(first)
 		await slider.press('ArrowLeft')
 		await expect(input).toHaveValue(second)
-		await control.getByRole('button').click()
+		await control.locator('button:not([data-testid="parameter-lock"])').click()
 		await expect(input).toHaveValue('')
 	})
 }
