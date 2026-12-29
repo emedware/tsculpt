@@ -322,6 +322,8 @@ const props = defineProps<{
 	paramAliases?: Record<string, string>
 	/** Sculpt file path scoping last-used state and field locks (configuration presets). */
 	fileId?: string
+	/** Loaded presets document shared with the host (used by export preset selection). */
+	presetDocument?: ParameterPresetDocument | null
 	selectedExport?: string
 	reachability?: Record<string, WorkspaceReachability>
 	/** Keys read by the host's last render evaluation (per-evaluation generation/model read set from the worker); merged only with active-context derived reads — never the raw config-dependency closure. */
@@ -332,6 +334,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
 	'update:parameters': [value: GenerationParameters]
+	'update:presetDocument': [value: ParameterPresetDocument | null]
 	repair: []
 	revert: []
 }>()
@@ -455,7 +458,10 @@ const parameterFileScope = computed({
 
 // --- Configuration presets (add-configuration-presets) ---
 const presetFileInput = ref<HTMLInputElement | null>(null)
-const presetDocument = ref<ParameterPresetDocument | null>(null)
+const presetDocument = computed<ParameterPresetDocument | null>({
+	get: () => props.presetDocument ?? null,
+	set: (value) => emit('update:presetDocument', value),
+})
 const selectedPreset = ref('')
 const presetNames = computed(() => Object.keys(presetDocument.value?.presets ?? {}))
 const presetMessage = ref<string | null>(null)
@@ -516,8 +522,9 @@ async function onPresetFile(event: Event) {
 	presetSkipped.value = []
 	try {
 		const text = await readParameterFile(file)
-		presetDocument.value = decodeStorePresets(text, file.name)
-		const names = Object.keys(presetDocument.value.presets)
+		const decoded = decodeStorePresets(text, file.name)
+		presetDocument.value = decoded
+		const names = Object.keys(decoded.presets)
 		selectedPreset.value = ''
 		presetMessage.value = names.length
 			? `Loaded ${names.length} preset(s) from ${file.name}: ${names.join(', ')}`

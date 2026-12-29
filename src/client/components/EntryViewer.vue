@@ -3,6 +3,11 @@ import { asError } from '@client/components/Await.vue'
 import ErrorView from '@client/components/ErrorView.vue'
 import Spinner from '@client/components/Spinner.vue'
 import Viewer from '@client/components/Viewer.vue'
+import {
+	browserPresetStorage,
+	loadPresetLocks,
+	resolveNamedPresetForExport,
+} from '@client/lib/configuration-presets'
 import { useMenuItems } from '@client/lib/menu'
 import { meshToMeshData } from '@client/lib/mesh-export'
 import { type MeshPack, unpackMesh } from '@client/lib/pack'
@@ -12,22 +17,25 @@ import {
 	PreviewSession,
 	entryDispatchConfig,
 	mergePreviewParameters,
+	modelParameterPrefix,
 	printabilityWarning,
 	readsForEntry,
 	splitDispatchParameters,
 	wirePreviewDispatch,
 } from '@client/lib/preview-controller'
 import { localStored } from '@client/lib/stores'
-import { repairReportText } from '@tsculpt'
+import { repairReportText, splitParameterConfigs } from '@tsculpt'
 import type {
 	AMesh,
 	GenerationParameters,
 	GeometryStats,
+	ParameterPresetDocument,
 	ParametersConfig,
 	QualityProfiles,
 	RepairReport,
+	SkippedPresetField,
 } from '@tsculpt'
-import { defaultGlobals } from '@tsculpt/globals'
+import { defaultGlobals, globalsConfig } from '@tsculpt/globals'
 import Splitter from 'primevue/splitter'
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { getHandler } from '../../io/index'
@@ -173,6 +181,12 @@ const showExportDialog = ref(false)
 const exportWarning = ref('')
 const currentMesh = shallowRef<AMesh | null>(null)
 const currentStats = ref<GeometryStats | null>(null)
+/** Presets loaded from the Parameters toolbar, shared with export options. */
+const presetDocument = ref<ParameterPresetDocument | null>(null)
+const exportPreset = ref('')
+const exportPresetError = ref<string | null>(null)
+const exportPresetSkipped = ref<SkippedPresetField[]>([])
+const exportPresetNames = computed(() => Object.keys(presetDocument.value?.presets ?? {}))
 
 interface RenderSnapshot {
 	module: string
@@ -411,6 +425,59 @@ type ExportFormat = (typeof exportFormats)[number]
 
 const exportFormat = ref<ExportFormat>('stl')
 
+watch(exportPresetNames, (names) => {
+	if (exportPreset.value && !names.includes(exportPreset.value)) exportPreset.value = ''
+})
+
+let exportPreviewRevision = 0
+watch(showExportDialog, (visible) => {
+	if (!visible) exportPreviewRevision++
+})
+
+/** Bare model + library configs for validating preset values before export. */
+function exportPresetConfigs(): {
+	modelConfig: ParametersConfig
+	libraryConfig: ParametersConfig
+} {
+	const parts = splitParameterConfigs(dispatchConfig.value, props.libraryConfig)
+	const modelConfig: ParametersConfig = {}
+	for (const [key, cfg] of Object.entries(parts.model)) {
+		modelConfig[
+			key.startsWith(modelParameterPrefix) ? key.slice(modelParameterPrefix.length) : key
+		] = cfg
+	}
+	return { modelConfig, libraryConfig: parts.library }
+}
+
+/** Resolve the store to export, applying the selected named preset when one is chosen. */
+function resolveExportParameters(): GenerationParameters {
+	if (!exportPreset.value) return { ...parameters.value }
+	const storage = browserPresetStorage()
+	const { modelConfig, libraryConfig } = exportPresetConfigs()
+	const result = resolveNamedPresetForExport(
+		parameters.value,
+		presetDocument.value,
+		exportPreset.value,
+		{
+			locks: storage ? loadPresetLocks(storage, props.module) : [],
+			modelConfig,
+			libraryConfig,
+			generationConfig: globalsConfig,
+		}
+	)
+	exportPresetSkipped.value = result.skipped
+	return result.store
+}
+
+async function renderFinalExport(store: GenerationParameters): Promise<MeshPack> {
+	const { generation, model } = splitDispatchParameters(
+		{ ...store },
+		effectiveQualityProfiles(),
+		'final'
+	)
+	return render(props.module, props.entry, generation, model)
+}
+
 function triggerDownload(data: ArrayBuffer | string, extension: string) {
 	const blob = new Blob([data], { type: 'application/octet-stream' })
 	const url = URL.createObjectURL(blob)
@@ -434,23 +501,31 @@ async function resolveExport(): Promise<{ mesh: AMesh; stats: GeometryStats }> {
 }
 
 async function doExport() {
+	exportPresetError.value = null
+	exportPresetSkipped.value = []
+	let exportStore: GenerationParameters
+	try {
+		exportStore = resolveExportParameters()
+	} catch (error) {
+		exportPresetError.value = error instanceof Error ? error.message : String(error)
+		return
+	}
+	exportPreviewRevision++
 	let mesh: AMesh | null = null
-	if (repairedMesh.value) {
+	if (repairedMesh.value && !exportPreset.value) {
 		mesh = repairedMesh.value
 	} else {
 		// Final/export path: re-render with the *final* quality profile instead
 		// of reusing the preview pack (which was rendered with 'preview').
 		try {
-			const { generation, model } = splitDispatchParameters(
-				{ ...parameters.value },
-				effectiveQualityProfiles(),
-				'final'
-			)
-			const pack = await render(props.module, props.entry, generation, model)
+			const pack = await renderFinalExport(exportStore)
 			mesh = unpackMesh(pack)
 		} catch {
-			mesh = (await resolveExport().catch(() => ({ mesh: currentMesh.value, stats: null })))
-				.mesh
+			if (exportPreset.value) {
+				exportPresetError.value = `Could not render preset "${exportPreset.value}".`
+				return
+			}
+			mesh = (await resolveExport().catch(() => ({ mesh: currentMesh.value, stats: null }))).mesh
 		}
 	}
 	if (!mesh) return
@@ -467,6 +542,41 @@ async function doExport() {
 	showExportDialog.value = false
 }
 
+async function onExportPresetChange() {
+	exportPresetError.value = null
+	exportPresetSkipped.value = []
+	const revision = ++exportPreviewRevision
+	try {
+		let exportStore: GenerationParameters
+		try {
+			exportStore = resolveExportParameters()
+		} catch (error) {
+			exportPresetError.value = error instanceof Error ? error.message : String(error)
+			return
+		}
+		if (!exportPreset.value) {
+			const { mesh, stats } = await resolveExport()
+			if (revision !== exportPreviewRevision || !showExportDialog.value) return
+			currentMesh.value = mesh
+			currentStats.value = stats
+			exportWarning.value = printabilityWarning(stats)
+			return
+		}
+		const pack = await renderFinalExport(exportStore)
+		if (revision !== exportPreviewRevision || !showExportDialog.value) return
+		currentMesh.value = unpackMesh(pack)
+		currentStats.value = null
+		exportWarning.value = ''
+		const stats = await analyzePackRemote(pack).catch(() => null)
+		if (revision !== exportPreviewRevision || !showExportDialog.value) return
+		currentStats.value = stats
+		exportWarning.value = stats ? printabilityWarning(stats) : ''
+	} catch (error) {
+		if (revision !== exportPreviewRevision) return
+		exportPresetError.value = error instanceof Error ? error.message : String(error)
+	}
+}
+
 async function openExportDialog(format: ExportFormat) {
 	// Resolve on demand, always awaiting the latest source (repaired mesh, or
 	// the newest worker pack — waiting out any in-flight render). unpackMesh
@@ -477,7 +587,10 @@ async function openExportDialog(format: ExportFormat) {
 	exportFormat.value = format
 	currentStats.value = stats
 	exportWarning.value = printabilityWarning(stats)
+	exportPresetError.value = null
+	exportPresetSkipped.value = []
 	showExportDialog.value = true
+	if (exportPreset.value) void onExportPresetChange()
 }
 
 // --- End export functionality ---
@@ -586,6 +699,7 @@ if (extraMenuItems) {
 		<SplitterPanel v-if="displaySettings.showParameters" :size="20" :style="{ minWidth: '300px' }">
 			<div class="parameters-panel">
 				<Parameters
+					v-model:presetDocument="presetDocument"
 					:viewed="repairedMesh ?? undefined"
 					:stats="repairedMesh ? null : (displayedStats ?? displayedPack?.stats ?? null)"
 					:vertex-count="
@@ -653,6 +767,36 @@ if (extraMenuItems) {
 			<div v-if="exportWarning" class="export-warning">
 				{{ exportWarning }}
 			</div>
+		</div>
+		<div class="export-preset">
+			<label>
+				Preset
+				<select
+					v-model="exportPreset"
+					data-testid="export-preset-select"
+					aria-label="Export preset"
+					:disabled="!exportPresetNames.length"
+					@change="onExportPresetChange"
+				>
+					<option value="">Current parameters</option>
+					<option v-for="name in exportPresetNames" :key="name" :value="name">{{ name }}</option>
+				</select>
+			</label>
+			<small v-if="exportPreset">
+				Export applies preset "{{ exportPreset }}" over the current settings.
+				<template v-if="repairedMesh">Repair is bypassed for preset exports.</template>
+			</small>
+			<small v-else-if="!exportPresetNames.length">
+				Load a presets file in Parameters to choose a named preset.
+			</small>
+			<div v-if="exportPresetError" class="parameter-validation-errors" role="alert">
+				{{ exportPresetError }}
+			</div>
+			<ul v-if="exportPresetSkipped.length" class="export-preset-skipped">
+				<li v-for="skip in exportPresetSkipped" :key="skip.id">
+					Skipped locked {{ skip.id }}
+				</li>
+			</ul>
 		</div>
 		<div class="quality-profiles">
 			<label>

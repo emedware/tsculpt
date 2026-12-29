@@ -1,13 +1,13 @@
-import { booleans, geometries, hulls } from '@jscad/modeling'
-import { Color, Geom3, Poly3 } from '@jscad/modeling/src/geometries/types'
-import { Mat4 } from '@jscad/modeling/src/maths/mat4'
-import { Vec3 } from '@jscad/modeling/src/maths/vec3'
+import modeling from '@jscad/modeling'
+import type { Color, Geom3, Poly3 } from '@jscad/modeling/src/geometries/types'
+import type { Mat4 } from '@jscad/modeling/src/maths/mat4'
+import type { Vec3 } from '@jscad/modeling/src/maths/vec3'
 import { Algorithms } from '@tsculpt/ts/di'
 import { type AMesh, IntermediateMesh, type MeshSpecification, Vector3 } from '@tsculpt/types'
-const { union, intersect, subtract } = booleans
-const { hull } = hulls
+const { union, intersect, subtract } = modeling.booleans
+const { hull } = modeling.hulls
 
-const { geom3, poly3 } = geometries
+const { geom3, poly3 } = modeling.geometries
 
 function triangles(polygon: [number, number, number][]) {
 	const vectors = polygon.map((v) => new Vector3(...v))

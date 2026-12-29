@@ -187,6 +187,26 @@ export function applyPresetNamesToStore(
 	}
 }
 
+/**
+ * Resolve a named preset (or no preset) for a viewer export. An empty name
+ * keeps the current store untouched; a missing name/document throws so the
+ * export dialog can report the problem instead of silently exporting current
+ * parameters.
+ */
+export function resolveNamedPresetForExport(
+	store: GenerationParameters,
+	document: ParameterPresetDocument | null,
+	name: string,
+	options: ApplyPresetsToStoreOptions = {}
+): { store: GenerationParameters; skipped: SkippedPresetField[] } {
+	if (!name) return { store, skipped: [] }
+	if (!document) throw new Error(`Preset "${name}" selected but no presets file is loaded.`)
+	if (!hasOwn(document.presets, name))
+		throw new Error(`Preset "${name}" not found in the loaded presets file.`)
+	const result = applyPresetNamesToStore(store, document, [name], options)
+	return { store: result.store, skipped: result.skipped }
+}
+
 /** Stable field id -> viewer store key. */
 export function storeKeyForFieldId(id: string): string {
 	const canonical = normalizeParameterFieldId(id)

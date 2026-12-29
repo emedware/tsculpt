@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { serialize as serializeAMF } from '@jscad/amf-serializer'
 import { serialize as serializeDXF } from '@jscad/dxf-serializer'
 import modeling from '@jscad/modeling'
@@ -38,8 +38,10 @@ import { serializeBinaryStl } from '../io/binary-stl'
 import { libraryDescriptorsFromModule } from '../meta'
 import { extractParameterMetadata } from '../vite/paramMetadata'
 
-// Use createRequire with __filename (will be transpiled correctly)
-const require = createRequire(__filename)
+// The bundled CJS CLI and Vitest provide `__filename`; unbundled ESM (tsx,
+// tsc output) does not, so fall back to this module's file URL there.
+const modulePath = typeof __filename !== 'undefined' ? __filename : fileURLToPath(import.meta.url)
+const require = createRequire(modulePath)
 
 /** Structural subset of the `typescript` module used by rewriteTsculptImports. */
 interface TsNode {
@@ -374,7 +376,7 @@ async function writeTranspiledSculptModule(
 	// instead would load a second DI instance (booleans fail with
 	// "No registration done/pending") whose AMesh class also fails
 	// instanceof checks against meshes returned by this bundle's backends.
-	const outputText = rewriteTsculptImports(result.outputText, __filename, ts)
+	const outputText = rewriteTsculptImports(result.outputText, modulePath, ts)
 	const tempModulePath = `${resolvedPath}.${randomUUID()}.temp.mjs`
 	try {
 		await writeFile(tempModulePath, outputText, { flag: 'wx' })

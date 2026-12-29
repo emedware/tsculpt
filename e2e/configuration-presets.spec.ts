@@ -104,6 +104,32 @@ test.describe('viewer configuration presets', () => {
 		await expect(page.locator('.parameter-preset-message')).toContainText('model:Show block')
 	})
 
+	test('export dialog chooses a named preset for the exported mesh', async ({ page }) => {
+		await openFixture(page)
+		const presets = 'version: 1\npresets:\n  big:\n    model:\n      Rod diameter: 26\n'
+		await page.getByTestId('preset-file').setInputFiles({
+			name: 'presets.yaml',
+			mimeType: 'text/yaml',
+			buffer: Buffer.from(presets),
+		})
+		// Current defaults: box 18 x 18 x 10 = 3240.
+		await expect(page.locator('.export-stats')).toBeHidden()
+		await page.getByText('Export', { exact: true }).first().click()
+		await page.getByText('Export STL', { exact: true }).click()
+		await expect(page.locator('.p-dialog')).toBeVisible()
+		const volume = page
+			.locator('.export-stats .stat-row')
+			.filter({ hasText: 'Volume:' })
+			.locator('.stat-value')
+		await expect(volume).toHaveText('3240.000')
+		const picker = page.getByTestId('export-preset-select')
+		await expect(picker).toBeEnabled()
+		await picker.selectOption('big')
+		// Preset Rod diameter 26: box 26 x 26 x 10 = 6760.
+		await expect(volume).toHaveText('6760.000')
+		await expect(page.getByText('Export applies preset "big"')).toBeVisible()
+	})
+
 	test('saving a preset downloads a named presets document', async ({ page }) => {
 		await openFixture(page)
 		// Set Rod diameter through the regular Load… flow (full scope default).

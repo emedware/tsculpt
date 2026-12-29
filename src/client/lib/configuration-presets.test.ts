@@ -9,6 +9,7 @@ import {
 	loadPresetLocks,
 	removeLastUsedParameters,
 	resetStoreParameters,
+	resolveNamedPresetForExport,
 	saveLastUsedParameters,
 	savePresetLocks,
 } from './configuration-presets'
@@ -218,6 +219,26 @@ describe('viewer preset reset (task 1.3)', () => {
 		expect(reset['model:Clearance']).toBe(0.2)
 		expect(reset['model:Material density']).toBe(1)
 		expect(reset.grain).toBe(0.25)
+	})
+})
+
+describe('viewer export preset selection', () => {
+	const doc = decodeStorePresets(
+		'version: 1\npresets:\n  big:\n    model:\n      Part size: 30\n',
+		'presets.yaml'
+	)
+
+	it('keeps the current store when no preset is selected and applies a named preset otherwise', () => {
+		const current = store()
+		expect(resolveNamedPresetForExport(current, doc, '').store).toBe(current)
+		const resolved = resolveNamedPresetForExport(current, doc, 'big', { modelConfig })
+		expect(resolved.store['model:Part size']).toBe(30)
+		expect(resolved.skipped).toEqual([])
+	})
+
+	it('reports missing preset documents and names instead of exporting silently', () => {
+		expect(() => resolveNamedPresetForExport(store(), null, 'big')).toThrow(/no presets file/i)
+		expect(() => resolveNamedPresetForExport(store(), doc, 'missing')).toThrow(/not found/i)
 	})
 })
 
