@@ -28,10 +28,9 @@ export function withCurve({
 	const block = box({ radius: v3(blockSize / 2, blockSize / 2, blockSize / 2) })
 	if (showCurve) {
 		const inner = curveRadius - wall
-		if (inner <= 0) throw new Error('Curve radius must exceed Wall thickness so Inner radius stays positive')
-		const stud = cylinder({ radius: curveRadius, height: 6 }).translate(
-			v3(0, 0, blockSize / 2 + 2),
-		)
+		if (inner <= 0)
+			throw new Error('Curve radius must exceed Wall thickness so Inner radius stays positive')
+		const stud = cylinder({ radius: curveRadius, height: 6 }).translate(v3(0, 0, blockSize / 2 + 2))
 		return union(block, stud)
 	}
 	return block

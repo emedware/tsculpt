@@ -36,19 +36,45 @@ describe('parameter-workspace demo (example/parameters/controls.sculpt.ts)', () 
 		const off = evaluateDerivedParameters(config, { ...base, 'Show curve': false })
 		// Its own @validate and the hidden derived context must not count as reads.
 		expect(off.reads).not.toContain('Curve radius')
-		const discovery = { 'Curve radius': reachabilityDiscovery(reachability, 'Curve radius', 'label')! }
-		const entries = [{ key: 'Curve radius', label: 'Curve radius', config: config['Curve radius']!, source: 'model' as const }]
+		const discovery = {
+			'Curve radius': reachabilityDiscovery(reachability, 'Curve radius', 'label')!,
+		}
+		const entries = [
+			{
+				key: 'Curve radius',
+				label: 'Curve radius',
+				config: config['Curve radius']!,
+				source: 'model' as const,
+			},
+		]
 		expect(
-			classifyParameters({ entries, discovery, selectedExport: 'withCurve', readKeys: off.reads })[0]?.status
+			classifyParameters({
+				entries,
+				discovery,
+				selectedExport: 'withCurve',
+				readKeys: off.reads,
+			})[0]?.status
 		).toBe('conditional')
 		// And with visibility values applied it is filtered out entirely when off.
 		expect(
-			classifyParameters({ entries, discovery, selectedExport: 'withCurve', readKeys: off.reads, values: { ...base, 'Show curve': false } })
+			classifyParameters({
+				entries,
+				discovery,
+				selectedExport: 'withCurve',
+				readKeys: off.reads,
+				values: { ...base, 'Show curve': false },
+			})
 		).toEqual([])
 		const on = evaluateDerivedParameters(config, { ...base, 'Show curve': true })
 		expect(on.reads).toContain('Curve radius')
 		expect(
-			classifyParameters({ entries, discovery, selectedExport: 'withCurve', readKeys: on.reads, values: { ...base, 'Show curve': true } })[0]?.status
+			classifyParameters({
+				entries,
+				discovery,
+				selectedExport: 'withCurve',
+				readKeys: on.reads,
+				values: { ...base, 'Show curve': true },
+			})[0]?.status
 		).toBe('active')
 	})
 
@@ -100,10 +126,16 @@ describe('parameter-workspace demo (example/parameters/controls.sculpt.ts)', () 
 		expect(Math.abs(signedVolume(await resolveComputable(block())))).toBeGreaterThan(0)
 		// Range edges of the toggled defaults still build.
 		await resolveComputable(
-			withCurve({ Assembly: { 'Show curve': true }, Dimensions: { 'Curve radius': 30, 'Wall thickness': 1 } })
+			withCurve({
+				Assembly: { 'Show curve': true },
+				Dimensions: { 'Curve radius': 30, 'Wall thickness': 1 },
+			})
 		)
 		await resolveComputable(
-			withCurve({ Assembly: { 'Show curve': true }, Dimensions: { 'Curve radius': 4, 'Wall thickness': 1 } })
+			withCurve({
+				Assembly: { 'Show curve': true },
+				Dimensions: { 'Curve radius': 4, 'Wall thickness': 1 },
+			})
 		)
 	})
 
@@ -125,7 +157,10 @@ describe('parameter-workspace demo (example/parameters/controls.sculpt.ts)', () 
 		expect(bad.ok).toBe(false)
 		expect(bad.values['Inner radius']).toBe(9)
 		expect(() =>
-			withCurve({ Assembly: { 'Show curve': true }, Dimensions: { 'Curve radius': 2, 'Wall thickness': 3 } }),
+			withCurve({
+				Assembly: { 'Show curve': true },
+				Dimensions: { 'Curve radius': 2, 'Wall thickness': 3 },
+			})
 		).toThrow(/exceed Wall thickness/)
 	})
 })

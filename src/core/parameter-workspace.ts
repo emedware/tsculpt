@@ -414,7 +414,7 @@ export function evaluateDerivedParameters(
 	let graphOk = true
 	for (const label of labels) if (!visit(label)) graphOk = false
 
-		const next: Record<string, unknown> = { ...(lastValid ?? {}), ...values }
+	const next: Record<string, unknown> = { ...(lastValid ?? {}), ...values }
 	const issues: ParameterValidationIssue[] = []
 	// Config-dependency closure != render reads. `reads` below records only
 	// labels actually consumed by derived expressions evaluated in an active
@@ -464,8 +464,7 @@ export function evaluateDerivedParameters(
 			const c = config[label]!
 			if (!c.validate) continue
 			if (!visibleInContext(label)) continue
-			const deps =
-				c.validate.dependsOn ?? expressionDependencies(c.validate.expression, labels)
+			const deps = c.validate.dependsOn ?? expressionDependencies(c.validate.expression, labels)
 			if (deps.some((d) => d in config && d !== label && !visibleInContext(d))) continue
 			try {
 				const result = evaluateParameterExpression(c.validate.expression, next)
@@ -582,7 +581,11 @@ export interface ReachabilityWithSources extends ReachabilityLike {
 
 /** Does a static import specifier denote package `pkg` (`gear-lib`, `./gear-lib`, `@scope/gear-lib`)? */
 export function sourceMatchesPackage(source: string, pkg: string): boolean {
-	const norm = (s: string) => s.replace(/^\.\.?\/+/, '').replace(/\/+$/, '').replace(/\.(ts|js|mts|cts)$/, '')
+	const norm = (s: string) =>
+		s
+			.replace(/^\.\.?\/+/, '')
+			.replace(/\/+$/, '')
+			.replace(/\.(ts|js|mts|cts)$/, '')
 	const a = norm(source)
 	const b = norm(pkg)
 	return a === b || a.endsWith(`/${b}`) || b.endsWith(`/${a}`)
@@ -755,16 +758,9 @@ export function classifyParameters(opts: ClassifyOptions): ClassifiedParameter[]
 					// by constructors) is retained as conditional and may be
 					// rescued by a real render read; union derived reads cannot
 					// rescue it (they are not attributed to this export).
-					if (
-						entry.source !== 'library' &&
-						info.uncertain &&
-						(info.exports?.length ?? 0) === 0
-					) {
+					if (entry.source !== 'library' && info.uncertain && (info.exports?.length ?? 0) === 0) {
 						status = hasRenderRead ? 'active' : 'conditional'
-					} else if (
-						entry.source === 'library' ||
-						(info.exports?.length ?? 0) === 0
-					) {
+					} else if (entry.source === 'library' || (info.exports?.length ?? 0) === 0) {
 						// Library controls whose package the selected export never
 						// references, or controls no export reaches, stay hidden.
 						status = 'hidden'
@@ -791,10 +787,7 @@ export function classifyParameters(opts: ClassifyOptions): ClassifiedParameter[]
 							? 'active'
 							: 'conditional'
 			}
-		} else if (
-			info?.reachable === false ||
-			(info?.exports && info.exports.length === 0)
-		) {
+		} else if (info?.reachable === false || (info?.exports && info.exports.length === 0)) {
 			// Explicitly unreachable (incl. unused library with exports: []):
 			// hidden even if some other export was globally uncertain.
 			status = 'hidden'
@@ -806,12 +799,7 @@ export function classifyParameters(opts: ClassifyOptions): ClassifiedParameter[]
 					: 'active'
 			if (wasRead) status = 'active'
 		} else if (info.exports?.includes(opts.selectedExport)) {
-			status =
-				info.conditional || info.uncertain
-					? wasRead
-						? 'active'
-						: 'conditional'
-					: 'active'
+			status = info.conditional || info.uncertain ? (wasRead ? 'active' : 'conditional') : 'active'
 		} else if (info.exports && info.exports.length > 0) {
 			status = 'disabled'
 		} else {

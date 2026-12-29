@@ -14,9 +14,7 @@ import { type Decimal, box, union, v3 } from 'tsculpt'
 // to `socket` restores it. An inline --params override wins over the file:
 //
 //   ... --params-file rack.yaml --params '{"Rod diameter":20}'
-export function pin({
-	'Rod diameter': diameter = 18 as Decimal<10, 30>,
-} = {}) {
+export function pin({ 'Rod diameter': diameter = 18 as Decimal<10, 30> } = {}) {
 	const radius = diameter / 2
 	return box({ radius: v3(radius, radius, 20), center: v3(-20, 0, 20) })
 }

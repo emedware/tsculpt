@@ -7,9 +7,7 @@ import { type Decimal, box, union, v3 } from 'tsculpt'
 // equivalent produces identical geometry, and an inline --params override
 // wins over the file. See ../../example/parameters/parameter-files.sculpt.ts
 // for the runnable CLI commands.
-export function pin({
-	'Rod diameter': diameter = 18 as Decimal<10, 30>,
-} = {}) {
+export function pin({ 'Rod diameter': diameter = 18 as Decimal<10, 30> } = {}) {
 	const radius = diameter / 2
 	return box({ radius: v3(radius, radius, 20), center: v3(-20, 0, 20) })
 }

@@ -491,7 +491,9 @@ test.describe('preview conditional rebuilds (preview-fixture)', () => {
 		expect(errors).toEqual([])
 	})
 
-	test('worker crash: __worker_error replaces worker, ErrorView shows, pending clears, next edit succeeds', async ({ page }) => {
+	test('worker crash: __worker_error replaces worker, ErrorView shows, pending clears, next edit succeeds', async ({
+		page,
+	}) => {
 		const errors: string[] = []
 		page.on('pageerror', (e) => errors.push(e.message))
 

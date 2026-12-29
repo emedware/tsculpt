@@ -416,7 +416,10 @@ describe('parameter-files library validation (round-1 regression)', () => {
 describe('parameter-files YAML sequences (configuration-presets regression)', () => {
 	it('decodes block and flow sequences as plain arrays instead of crashing in the map walk', () => {
 		const block = decodeParameterDocument(
-			parseParameterDocumentText('version: 1\nmodel:\n  Rod diameter:\n    - 10\n    - 20\n', 'rack.yaml'),
+			parseParameterDocumentText(
+				'version: 1\nmodel:\n  Rod diameter:\n    - 10\n    - 20\n',
+				'rack.yaml'
+			),
 			'rack.yaml'
 		)
 		expect(block.model['Rod diameter']).toEqual([10, 20])

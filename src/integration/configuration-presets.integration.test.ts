@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { pin, socket } from '../../example/parameters/presets.sculpt'
+import { planBatchOutputs } from '../cli/batch'
 import {
 	applyResolvedPreset,
 	composeParameterPresets,
@@ -10,7 +11,6 @@ import {
 	resolveParameterPreset,
 } from '../core/configuration-presets'
 import { resolveComputable } from '../core/ts/async'
-import { planBatchOutputs } from '../cli/batch'
 import { bounds, signedVolume } from './helpers'
 
 const presetsText = readFileSync(

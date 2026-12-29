@@ -4,15 +4,17 @@ import EntryViewer from '@client/components/EntryViewer.vue'
 import { useMenuItems } from '@client/lib/menu'
 import { ParametersConfig, QualityProfiles } from '@tsculpt'
 import { ref, watch } from 'vue'
-import { localStored } from '../lib/stores'
 import { entries, onModuleChanged, workspace } from '../lib/source'
+import { localStored } from '../lib/stores'
 
 const props = defineProps<{
 	path: string
 }>()
 let unregister: () => void = () => {}
 const moduleEntries = ref<Promise<Record<string, ParametersConfig>>>(new Promise(() => {}))
-const moduleWorkspace = ref<Promise<Awaited<ReturnType<typeof workspace>> | null>>(new Promise(() => {}))
+const moduleWorkspace = ref<Promise<Awaited<ReturnType<typeof workspace>> | null>>(
+	new Promise(() => {})
+)
 watch(
 	() => props.path,
 	(path) => {

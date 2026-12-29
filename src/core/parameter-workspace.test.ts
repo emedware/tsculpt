@@ -292,8 +292,20 @@ describe('parameter-workspace review blockers', () => {
 				functions: { block: { 'Block size': cfg() }, curved: { 'Curve radius': cfg() } },
 				bindings: { block: [], curved: [] },
 				reachability: {
-					block: { labels: { 'Block size': 'active' }, globals: {}, imports: [], sources: [], uncertain: false },
-					curved: { labels: { 'Curve radius': 'conditional' }, globals: { grain: 'conditional' }, imports: [], sources: [], uncertain: false },
+					block: {
+						labels: { 'Block size': 'active' },
+						globals: {},
+						imports: [],
+						sources: [],
+						uncertain: false,
+					},
+					curved: {
+						labels: { 'Curve radius': 'conditional' },
+						globals: { grain: 'conditional' },
+						imports: [],
+						sources: [],
+						uncertain: false,
+					},
 				},
 			},
 			block: Object.assign(() => {}, {}),
@@ -325,39 +337,77 @@ describe('parameter-workspace review blockers', () => {
 		const entries = [{ key: 'X', label: 'X', config: cfg(), source: 'model' as const }]
 		const discovery = { X: info }
 		// Active in selected export despite conditional+uncertain elsewhere.
-		expect(classifyParameters({ entries, discovery, selectedExport: 'active' })[0]?.status).toBe('active')
-		expect(
-			classifyParameters({ entries, discovery, selectedExport: 'cond' })[0]?.status
-		).toBe('conditional')
+		expect(classifyParameters({ entries, discovery, selectedExport: 'active' })[0]?.status).toBe(
+			'active'
+		)
+		expect(classifyParameters({ entries, discovery, selectedExport: 'cond' })[0]?.status).toBe(
+			'conditional'
+		)
 		// Not reached by selected (model): disabled, not leaked conditional.
-		expect(classifyParameters({ entries, discovery, selectedExport: 'none' })[0]?.status).toBe('disabled')
+		expect(classifyParameters({ entries, discovery, selectedExport: 'none' })[0]?.status).toBe(
+			'disabled'
+		)
 		// Unused library with exports: [] stays hidden even when uncertain elsewhere.
 		const libEntries = [
-			{ key: 'lib:gear-lib:Teeth', label: 'Teeth', config: cfg(), source: 'library' as const, namespace: 'gear-lib' },
+			{
+				key: 'lib:gear-lib:Teeth',
+				label: 'Teeth',
+				config: cfg(),
+				source: 'library' as const,
+				namespace: 'gear-lib',
+			},
 		]
-		const libDiscovery = { 'lib:gear-lib:Teeth': { exports: [], reachable: false, uncertain: true, perExport: {} } }
+		const libDiscovery = {
+			'lib:gear-lib:Teeth': { exports: [], reachable: false, uncertain: true, perExport: {} },
+		}
 		expect(
-			classifyParameters({ entries: libEntries, discovery: libDiscovery, selectedExport: 'cond', includeHidden: true })[0]?.status
+			classifyParameters({
+				entries: libEntries,
+				discovery: libDiscovery,
+				selectedExport: 'cond',
+				includeHidden: true,
+			})[0]?.status
 		).toBe('hidden')
 	})
 
 	it('[P1] library discovery classifies by package source (used vs unused)', () => {
 		const reachability = {
 			block: { labels: {}, globals: {}, imports: [], sources: ['tsculpt'], uncertain: false },
-			curved: { labels: {}, globals: {}, imports: ['gear'], sources: ['tsculpt', 'gear-lib'], uncertain: true },
+			curved: {
+				labels: {},
+				globals: {},
+				imports: ['gear'],
+				sources: ['tsculpt', 'gear-lib'],
+				uncertain: true,
+			},
 		}
 		const used = libraryReachabilityDiscovery(reachability, 'gear-lib')!
 		expect(used.exports).toEqual(['curved'])
 		const unused = libraryReachabilityDiscovery(reachability, 'unused-lib')!
 		expect(unused.exports).toEqual([])
 		const entries = [
-			{ key: 'lib:gear-lib:Teeth', label: 'Teeth', config: cfg(), source: 'library' as const, namespace: 'gear-lib' },
+			{
+				key: 'lib:gear-lib:Teeth',
+				label: 'Teeth',
+				config: cfg(),
+				source: 'library' as const,
+				namespace: 'gear-lib',
+			},
 		]
 		expect(
-			classifyParameters({ entries, discovery: { 'lib:gear-lib:Teeth': used }, selectedExport: 'curved' })[0]?.status
+			classifyParameters({
+				entries,
+				discovery: { 'lib:gear-lib:Teeth': used },
+				selectedExport: 'curved',
+			})[0]?.status
 		).toBe('conditional')
 		expect(
-			classifyParameters({ entries, discovery: { 'lib:gear-lib:Teeth': used }, selectedExport: 'block', includeHidden: true })[0]?.status
+			classifyParameters({
+				entries,
+				discovery: { 'lib:gear-lib:Teeth': used },
+				selectedExport: 'block',
+				includeHidden: true,
+			})[0]?.status
 		).toBe('hidden')
 		// Worker discovery: descriptors exported from the module are found.
 		const mod = {
@@ -376,10 +426,14 @@ describe('parameter-workspace review blockers', () => {
 		}
 		const ev = evaluateDerivedParameters(config, { A: 0, B: 2 })
 		expect(ev.reads).toContain('B')
-		const reachability = { e: { labels: { B: 'conditional' as const }, globals: {}, uncertain: false } }
+		const reachability = {
+			e: { labels: { B: 'conditional' as const }, globals: {}, uncertain: false },
+		}
 		const entries = [{ key: 'B', label: 'B', config: cfg(), source: 'model' as const }]
 		const discovery = { B: reachabilityDiscovery(reachability, 'B', 'label')! }
-		expect(classifyParameters({ entries, discovery, selectedExport: 'e' })[0]?.status).toBe('conditional')
+		expect(classifyParameters({ entries, discovery, selectedExport: 'e' })[0]?.status).toBe(
+			'conditional'
+		)
 		expect(
 			classifyParameters({ entries, discovery, selectedExport: 'e', readKeys: ev.reads })[0]?.status
 		).toBe('active')
@@ -393,12 +447,19 @@ describe('parameter-workspace review blockers', () => {
 		// This is the exact value Parameters.vue's immediate watcher receives on load.
 		const ev = evaluateDerivedParameters(cyclic, { A: 1, B: 2 })
 		expect(validationErrorsForEvaluation(ev).join('\n')).toContain('A -> B -> A')
-		expect(validationErrorsForEvaluation(evaluateDerivedParameters({ A: cfg() }, { A: 1 }))).toEqual([])
+		expect(
+			validationErrorsForEvaluation(evaluateDerivedParameters({ A: cfg() }, { A: 1 }))
+		).toEqual([])
 	})
 
 	it('[P1 round2] search filters non-matching and does not reveal conditionally hidden controls', () => {
 		const entries = [
-			{ key: 'Curve radius', label: 'Curve radius', config: cfg({ visibleWhen: `'Show curve'` }), source: 'model' as const },
+			{
+				key: 'Curve radius',
+				label: 'Curve radius',
+				config: cfg({ visibleWhen: `'Show curve'` }),
+				source: 'model' as const,
+			},
 			{ key: 'Block size', label: 'Block size', config: cfg(), source: 'model' as const },
 		]
 		const values = { 'Curve radius': 12, 'Block size': 20, 'Show curve': false }
@@ -406,7 +467,11 @@ describe('parameter-workspace review blockers', () => {
 		// Matching search does not leak a visibleWhen-hidden control.
 		expect(classifyParameters({ entries, search: 'curve', values }).map((c) => c.key)).toEqual([])
 		expect(
-			classifyParameters({ entries, search: 'curve', values: { ...values, 'Show curve': true } }).map((c) => c.key)
+			classifyParameters({
+				entries,
+				search: 'curve',
+				values: { ...values, 'Show curve': true },
+			}).map((c) => c.key)
 		).toEqual(['Curve radius'])
 	})
 
@@ -423,7 +488,11 @@ describe('parameter-workspace review blockers', () => {
 		expect(lib['lib:gear-lib:Gap']?.derived?.expression).toContain(`'lib:gear-lib:Teeth'`)
 		expect(lib['lib:gear-lib:Gap']?.validate?.expression).toContain(`'lib:gear-lib:Gap'`)
 		expect(lib['lib:gear-lib:Detail']?.visibleWhen).toMatchObject({ label: 'lib:gear-lib:Teeth' })
-		const ev = evaluateDerivedParameters(lib, { 'lib:gear-lib:Teeth': 12, 'lib:gear-lib:Gap': 2, 'lib:gear-lib:Detail': 1 })
+		const ev = evaluateDerivedParameters(lib, {
+			'lib:gear-lib:Teeth': 12,
+			'lib:gear-lib:Gap': 2,
+			'lib:gear-lib:Detail': 1,
+		})
 		expect(ev.ok).toBe(true)
 		expect(ev.values['lib:gear-lib:Gap']).toBe(2)
 		expect(ev.reads).toContain('lib:gear-lib:Teeth')
@@ -436,11 +505,12 @@ describe('parameter-workspace review blockers', () => {
 		const discovery = { grain: { exports: [], reachable: false, uncertain: true, perExport: {} } }
 		// Uncertain static analysis retains the key as conditional (not hidden);
 		// a real render read upgrades it to active.
+		expect(classifyParameters({ entries, discovery, selectedExport: 'e' })[0]?.status).toBe(
+			'conditional'
+		)
 		expect(
-			classifyParameters({ entries, discovery, selectedExport: 'e' })[0]?.status
-		).toBe('conditional')
-		expect(
-			classifyParameters({ entries, discovery, selectedExport: 'e', readKeys: ['grain'] })[0]?.status
+			classifyParameters({ entries, discovery, selectedExport: 'e', readKeys: ['grain'] })[0]
+				?.status
 		).toBe('active')
 	})
 
@@ -448,7 +518,15 @@ describe('parameter-workspace review blockers', () => {
 		const lib = namespacedLibraryConfig('gear-lib', { Teeth: cfg({ default: 12, group: 'Dims' }) })
 		expect(lib['lib:gear-lib:Teeth']?.group).toBe('Dims')
 		const classified = classifyParameters({
-			entries: [{ key: 'lib:gear-lib:Teeth', label: 'Teeth', config: lib['lib:gear-lib:Teeth']!, source: 'library' as const, namespace: 'gear-lib' }],
+			entries: [
+				{
+					key: 'lib:gear-lib:Teeth',
+					label: 'Teeth',
+					config: lib['lib:gear-lib:Teeth']!,
+					source: 'library' as const,
+					namespace: 'gear-lib',
+				},
+			],
 		})
 		const roots = buildParameterGroupTree(classified)
 		expect(roots).toHaveLength(1)
@@ -627,7 +705,8 @@ describe('parameter-workspace review blockers', () => {
 			namespace: config.namespace ?? key.split(':')[1],
 		}))
 		const discovery: Record<string, any> = {}
-		for (const e of modelEntries) discovery[e.key] = reachabilityDiscovery(reachability, e.label, 'label')!
+		for (const e of modelEntries)
+			discovery[e.key] = reachabilityDiscovery(reachability, e.label, 'label')!
 		for (const e of libraryEntries)
 			discovery[e.key] = libraryReachabilityDiscovery(reachability, e.namespace!)!
 		const classified = classifyParameters({
@@ -835,8 +914,8 @@ export function m({
 }
 `)
 		expect(reachability.m!.labels['In body']).toBe('conditional')
-		expect(reachability.m!.labels['Count']).toBe('active')
+		expect(reachability.m!.labels.Count).toBe('active')
 		expect(reachability.m!.labels['In iter']).toBe('active')
-		expect(reachability.m!.labels['After']).toBe('active')
+		expect(reachability.m!.labels.After).toBe('active')
 	})
 })

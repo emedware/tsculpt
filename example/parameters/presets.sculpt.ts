@@ -35,7 +35,10 @@ export function socket({
 } = {}) {
 	const half = size / 2 + clearance
 	// Offset along x; height scales with density like the pin.
-	return box({ radius: v3(half, half, (size * density) / 2), center: v3(size + clearance * 2, 0, 0) })
+	return box({
+		radius: v3(half, half, (size * density) / 2),
+		center: v3(size + clearance * 2, 0, 0),
+	})
 }
 
 export default function assembly({

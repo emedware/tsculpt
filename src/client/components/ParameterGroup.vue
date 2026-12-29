@@ -80,7 +80,8 @@ function valueFor(p: ClassifiedParameter): any {
 /** Stable preset field id for a classified control. */
 function fieldIdFor(p: ClassifiedParameter): string {
 	if (p.source === 'builtin') return `generation:${p.key}`
-	if (p.source === 'library') return `libraries:${p.namespace ?? p.key.split(':')[1] ?? ''}:${p.label}`
+	if (p.source === 'library')
+		return `libraries:${p.namespace ?? p.key.split(':')[1] ?? ''}:${p.label}`
 	return p.key.startsWith('model:') ? p.key : `model:${p.key}`
 }
 
