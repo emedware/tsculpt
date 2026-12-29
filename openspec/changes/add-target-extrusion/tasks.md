@@ -1,24 +1,24 @@
 # Tasks
 
-## 1. Integration
+## 1. Plane reference and API
 
-- [ ] 1.1 Confirm prerequisites (add-persistent-selection) and add a failing test in which a profile ends 2 mm short of an inclined plate that moves.
-- [ ] 1.2 Intersect directed profile samples with a selected face or the nearest positive hit using a spatial index. Refine at target triangle boundaries.
-- [ ] 1.3 Apply signed distance along the extrusion direction and clip the cap to target facets. Validate full footprint coverage.
-- [ ] 1.4 Compare a parameter edit against direct mesh construction at equal sampling using press/docs/benchmarks.md. Verify boundary incidence, winding and expected dimensions before timing.
+- [ ] 1.1 Inventory prototype callers and preserve a recoverable snapshot before replacement. Identify the ordinary extrusion helpers and persistent-selection resolution path to reuse.
+- [ ] 1.2 Narrow the concrete and computed entry points and aliases to one world-Z height or one selected planar face. Add type and runtime tests for missing, conflicting, multiple and unsupported references.
+- [ ] 1.3 Resolve the current selected face to a plane. Test coplanar triangulations, opposite winding, nonplanar and degenerate selections, and a lost selection after recomputation.
 
-## 2. Verification
+## 2. Analytic extrusion
 
-- [ ] 2.1 Test extrude to face / until intersection. When a profile ends 2 mm short of an inclined plate that moves, verify that all cap samples retain the 2 mm axial setback after recomputation.
-- [ ] 2.2 Test invalid or unresolved inputs. When a ray misses or multiple distinct surfaces tie, verify that the operation can report the affected region and competing targets.
+- [ ] 2.1 Implement the normalized ray-plane formula and signed axial offset. Test the spec's absolute-height, inclined, overhanging and positive-offset examples against analytic heights and volumes.
+- [ ] 2.2 Reuse ordinary extrusion topology. Verify concave profiles, a through-hole and separate components with incidence, winding, nondegenerate faces and volume checks.
+- [ ] 2.3 Reject invalid frames, zero or parallel directions, intersections behind or crossing the base and offset collapse at any vertex. Assert a diagnostic and no solid for each case.
+- [ ] 2.4 Exercise the computed workflow through the public API. Move and tilt the selected face, vary the offset and verify the 2 mm setback, recomputation and stale-output handling.
+- [ ] 2.5 Remove the prototype's mesh search, coverage and subdivision paths, obsolete public options and reports, and generalized fixtures. Check references and run targeted tests plus type checks after removal.
 
-- [ ] 2.3 Verify that when two plates intersect the extrusion path, nearest-hit mode stops at the nearer plate while explicit targeting can select the farther one.
+## 3. Delivery and acceptance
 
-## 3. Delivery
+- [ ] 3.1 Update the runnable example, Press demo, feature index and browser expectations to demonstrate a moving inclined reference with signed clearance. Run the targeted demo integration and browser checks.
+- [ ] 3.2 Update the Press API page, translation status, capability map and OpenSpec backlog. Explain infinite supporting planes and the supported failure cases. Verify examples and run `npm --prefix press run check:docs`. Repository skills need no changes because the development workflow is unchanged.
+- [ ] 3.3 Adapt the paired direct and public benchmark fixtures to the same planar reference. Verify equal dimensions, volume, winding and connectivity before timing, then reconcile the benchmark page.
+- [ ] 3.4 Run targeted unit and integration tests and `npm run test:smoke` during implementation and review. Record final results for those checks, `npm run check:type`, Press docs checks and `openspec validate add-target-extrusion --strict`. Reserve the full CI tier for GitHub Actions.
 
-- [ ] 3.1 Document defaults, failure behavior and a runnable example for extrude to face / until intersection. Update openspec/missing.md.
-- [ ] 3.2 Run npm run check:type, npm run test:smoke during implementation and targeted tests for changed areas; leave npm run test:ci to GitHub Actions. Exercise the public workflow in src/core public and computed geometry APIs and record results.
-
-## 4. Demo
-
-- [ ] 4.1 Implement and verify the demo for this change as specified in the [demo backlog](../../demos.md). Remove its entry once the demo and checks pass.
+Acceptance covers the scenarios in the [planar extrusion spec](specs/target-extrusion/spec.md). The former arbitrary-surface matrix is retired.

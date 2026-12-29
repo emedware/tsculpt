@@ -22,6 +22,15 @@
       "draft"
     ]
   },
+  "target-extrusion": {
+    "title": "target-extrusion",
+    "pages": [
+      "docs/target-extrusion.md"
+    ],
+    "demos": [
+      "extrude-to-face"
+    ]
+  },
   "variable-fillets": {
     "title": "variable-fillets",
     "pages": [

@@ -2,18 +2,21 @@
 
 ## Why
 
-Fixed extrusion lengths become stale as nearby targets move.
+A fixed extrusion length becomes stale when a reference plate moves or tilts. A model should be able to follow that plate and preserve a specified clearance without recalculating the extrusion length by hand.
 
 ## What Changes
 
-- The public API will stop at a selected face or first intersection, with signed offset and diagnostics for missed or ambiguous targets.
-- When a ray misses or multiple distinct surfaces tie, the operation will report the affected region and competing targets.
+- Extrude an existing closed profile to a horizontal plane defined by its height.
+- Use the infinite supporting plane of one explicitly selected planar face, including an inclined face. The face supplies the plane even when the profile extends beyond its edges.
+- Apply a signed axial offset and recompute the cap when the reference moves.
+
+General surface intersection, finite-face clipping and automatic choice among targets are deferred. They would require a separate proposal and are outside the acceptance criteria for this change.
 
 ## Capabilities
 
 ### New Capabilities
 
-- `target-extrusion` — Extrude to face / until intersection.
+- `target-extrusion` — Extrude to a horizontal plane or one selected planar face with signed axial clearance.
 
 ### Modified Capabilities
 
@@ -21,4 +24,4 @@ None.
 
 ## Impact
 
-Affects src/core public and computed geometry APIs. Builds on add-persistent-selection. See [modeling and workflow backlog](../../../openspec/missing.md) for examples.
+Affects the concrete and computed geometry APIs, persistent face selection integration, the extrude-to-face demo, Press documentation and paired benchmarks. The broader implementation in the working tree is a prototype. Replace its geometry path as part of this change.

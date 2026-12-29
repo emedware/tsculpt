@@ -1,0 +1,1 @@
+- src/core/geometry-utils.ts | low | analyzeGeometry still classifies valid tiny closed solids as printability 'degenerate' via a fixed `absVolume < 1e-12` cutoff (e.g. an extruded 1e-7 square has volume 8e-14 and zero boundary/degenerate faces); printability needs a scale-relative near-zero volume test.
