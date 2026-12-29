@@ -174,3 +174,4 @@ tsculpt compile example/manufacturing/calibration.sculpt.ts -o calibration.stl
 
 - [Parameter files](./parameter-files.md) — saving the manufacturing bucket.
 - [Parameter workspace](./parameter-workspace.md) — reachability and library buckets.
+- [Mating fits](./mating-fits.md) — deriving matched male/female pairs with signed clearance from one profile.

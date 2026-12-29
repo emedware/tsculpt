@@ -56,7 +56,7 @@ Each capability links to its OpenSpec plan. The first three form a useful end-to
 
 | Capability | Expected behavior | Priority |
 |---|---|---|
-| [Mating profiles](../openspec/changes/add-mating-fits/proposal.md) | Derive both parts from one nominal interface, including asymmetric, round, keyed, polygonal and tapered profiles. Specify signed normal clearance per side and independent axial end play. Keep either part nominal or distribute the allowance between them. Report collapsed offsets and lost details. | Very high |
+| [Mating profiles](../openspec/changes/archive/2026-12-29-add-mating-fits/proposal.md) | Delivered: `matingPair(profile, options)` derives both members from one nominal interface (round, asymmetric, keyed, polygonal, tapered) by offsetting along adjacent edge normals in a common frame; signed per-side allowance resolves explicit > calibrated fit > default > zero (unknown fits throw, sampling never changes nominal clearance), splits by `femaleShare` (default 1, male fixed; negative = interference), with independent `axialClearance` at the seated stop and measurement at `seatingPlane` for tapers. `matingSocketCutter` returns the single bore cutter. The report carries requested vs measured clearance, nominal/sampled diameters and deviation separately from fit; collapsed offsets and eliminated named features throw naming the feature/member and failed allowance before either member is returned. Demo: `example/manufacturing/clearance.sculpt.ts`; press page `mating-fits.md`. | Very high |
 | [Calibration coupons and profiles](../openspec/changes/archive/2026-12-29-add-manufacturing-profiles/proposal.md) | Delivered: `generateLabeledCoupons` builds labeled pin/socket pairs over candidate gaps in the target orientation (`vertical` = bore axis Z, `horizontal` = X); `calibrationRecordFromCoupon`/`recordCouponMeasurement` save version-1 records keyed by printer, material, process, orientation, feature class and fit, with user measurements separate from nominal values. `resolveCalibration` reports a missing context (e.g. vertical bore with only a horizontal sliding record) instead of reusing another correction; `resolveInputAllowance` resolves explicit allowance, then calibrated fit, then bucket default, then zero. | Very high |
 | [Assembly checks](../openspec/changes/add-assembly-checks/proposal.md) | Measure minimum gap and locate interference along insertion, sliding or rotation paths. Check tolerance extremes, distinguish intentional interference from collisions and report sampling resolution. | Very high |
 | [Dimensional compensation](../openspec/changes/archive/2026-12-29-add-manufacturing-profiles/proposal.md) | Delivered: opt-in XY/Z shrinkage, internal hole correction and first-layer relief via `applyManufacturingCompensation`/`compensateMesh`, applied once in build coordinates after placement (reuse of a compensated mesh is a reported no-op), with nominal vs compensated dimensions in the report and duplicate correction flagged only from a caller-supplied `slicerDeclared` (actual slicer state never inferred). | High |
@@ -72,18 +72,18 @@ With the male diameter fixed, apply twice the signed per-side allowance to the f
 | 0.00 | 10.00 | 10.00 |
 | −0.05 | 10.00 | 9.90 |
 
-The following proposed API illustrates two ways to specify the same interface. It is not implemented. The first example keeps the male profile fixed and adjusts the female profile. The second uses a sliding fit chosen from a printed calibration coupon for this printer and material.
+The following API specifies the same interface in two ways. The first example keeps the male profile fixed and adjusts the female profile. The second uses a sliding fit chosen from a printed calibration coupon for this printer and material.
 
 ```ts
 const { male, female } = matingPair(profile, {
-  clearance: 0.15,
-  axialClearance: 0.3,
-  compensate: 'female',
+	clearance: 0.15,
+	axialClearance: 0.3,
+	femaleShare: 1,
 })
 
 const joint = matingPair(profile, {
-  fit: 'sliding',
-  calibration: myPrinterPLA,
+	fit: 'sliding',
+	calibrationRecords: [myPrinterPLA],
 })
 ```
 
@@ -147,7 +147,7 @@ Readable sculpt code and direct mesh performance are joint acceptance criteria. 
 - [YAML and JSON parameter files](../openspec/changes/add-parameter-files/proposal.md) — implemented: version-1 YAML/JSON documents (`model`/`generation`/`libraries` buckets (keyed by label/control/package) with one strict data-only decoder (duplicate keys, tags, non-finite, unsafe keys rejected with paths), layered resolution (defaults < project `defaultParams` < ordered profiles < document < `--params`) exposing the winning source, viewer Save…/Load… (atomic, bucket-aware) and CLI `--params-file`/`--save-params` with separate atomic geometry/settings paths. Demo: `example/parameters/parameter-files.sculpt.ts` with matching `rack.yaml`/`rack.json`; press page `parameter-files.md`.
 - [Presets, inheritance and batch variants](../openspec/changes/archive/2026-12-29-add-configuration-presets/proposal.md) — implemented: version-1 presets documents (named partial snapshots with ordered `parents`, active-path cycle detection, per-key provenance, stable field ids), viewer save/apply presets with per-field locks (locked skips listed with attempted/kept values), field/bucket/model reset by layer removal, snapshot compare by stable id + unit, viewer-only last-used restore scoped to file + schema version (CLI never reads it), and CLI `--presets-file`/`--preset`/`--lock` plus `--batch` cartesian axes×exports with full preflight (cycles, incompatible snapshots, duplicate outputs naming both combos), per-variant failure isolation and a JSON manifest. Demo: `example/parameters/presets.sculpt.ts` with `presets.yaml`; press page `parameter-files.md` (Presets and batches).
 - [Optional manufacturing profiles](../openspec/changes/archive/2026-12-29-add-manufacturing-profiles/proposal.md) — implemented: `tsculpt/manufacturing` entry point publishing printer/material catalogs (stable ids, editable copies, explicit units), fit/compensation/validation controls via the library descriptor contract (granular per-concern descriptors for reachable-only controls), versioned calibration records and one-time compensation. Demo: `example/manufacturing/calibration.sculpt.ts`; press page `manufacturing-profiles.md`.
-- [Mating fits and clearances](../openspec/changes/add-mating-fits/proposal.md)
+- [Mating fits and clearances](../openspec/changes/archive/2026-12-29-add-mating-fits/proposal.md) — implemented: `matingPair`/`matingSocketCutter` derive matched male/female solids from one profile with signed allowance distribution, axial play and seating-plane measurement; collapsed offsets and lost keys throw naming the feature and allowance. Demo: `example/manufacturing/clearance.sculpt.ts`; press page `mating-fits.md`.
 
 Keep labeled function parameters as the source of model controls. Use the same discovery, validation, editing and persistence mechanism for three bucket sources. Avoid a separate global/local switch and a second file-level declaration such as `export const parameters` or `export const config`.
 

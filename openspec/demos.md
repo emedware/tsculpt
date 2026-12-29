@@ -19,7 +19,6 @@ The [feature demo specification](specs/feature-demos/spec.md) records shipped fe
 
 | Demo artifact | OpenSpec change | What to demonstrate and verify |
 |---|---|---|
-| `manufacturing/clearance.sculpt.ts` | `add-mating-fits` | Compare round and keyed pairs, signed allowance, axial play and calibrated fits. A fixed 10 mm pin at +0.15 mm per side needs a 10.30 mm bore. |
 | `features/stitching.sculpt.ts` | `add-surface-sewing` | Sew independently built panels with unequal seam sampling into a watertight box without Boolean cuts. |
 | `features/selection.sculpt.ts` | `add-persistent-selection` | Resample a named rim and keep its attachment. Demonstrate diagnostics when the reference disappears. |
 | `features/sweep.sculpt.ts` | `add-guided-sweep` | Sweep a changing profile through an inflection with guide and twist controls. Verify closed-loop alignment. |

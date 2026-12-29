@@ -154,6 +154,15 @@
       "manufacturing-calibration"
     ]
   },
+  "mating-fits": {
+    "title": "mating-fits",
+    "pages": [
+      "docs/mating-fits.md"
+    ],
+    "demos": [
+      "mating-fits"
+    ]
+  },
   "mesh-decimation": {
     "title": "mesh-decimation",
     "pages": [
