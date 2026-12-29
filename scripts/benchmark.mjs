@@ -80,6 +80,8 @@ const FIXTURE_IDS = [
 	'guided-sweep-public',
 	'surface-patch-direct',
 	'surface-patch-public',
+	'wall-draft-direct',
+	'wall-draft-public',
 	'standard-brick',
 ]
 // Per-fixture backend labels: the reference hub (original ID) and the
@@ -107,6 +109,8 @@ const EXPECTED_BACKENDS = {
 	'guided-sweep-public': 'Mesh',
 	'surface-patch-direct': 'Mesh',
 	'surface-patch-public': 'Mesh',
+	'wall-draft-direct': 'Mesh',
+	'wall-draft-public': 'Mesh',
 	'standard-brick': 'ts-csg-wasm',
 }
 const isWindows = process.platform === 'win32'

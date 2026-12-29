@@ -21,6 +21,7 @@ import {
 	subdivideMesh,
 } from '../mesh-subdivision-decimation'
 import { VectorMap } from '../optimizations'
+import type { SelectionHandle as WallDraftHandle } from '../persistent-selection'
 import {
 	type ResolveSelectionOptions,
 	type SelectionCriteria,
@@ -32,6 +33,13 @@ import {
 } from '../persistent-selection'
 import { copyMeshSelectionMetadata } from '../selection-metadata'
 import { shellMesh } from '../shell'
+import {
+	type ComputableWallDraftOptions,
+	type WallDraftOptions,
+	type WallDraftResult,
+	type WallDraftSelection,
+	draftMesh,
+} from '../wall-draft'
 import {
 	type SolidChamferOptions,
 	type SolidFilletOptions,
@@ -623,6 +631,34 @@ export abstract class AMesh {
 		return holesMesh(this, [spec]) as MaybePromise<Mesh>
 	}
 
+	/**
+	 * Draft or taper selected planar walls about a neutral plane along a pull
+	 * direction (see `draftMesh`). Positive `angle` (radians) tapers toward
+	 * `+pull`, vertices on the neutral plane stay fixed, and incident neighbors
+	 * retrim along shared edges. When displacement collapses or inverts a wall,
+	 * or the selection is unresolved, the result omits `mesh` and the report
+	 * identifies the offending face (`failedFace`, `failedName`).
+	 */
+	draft(
+		selectionOrOptions: WallDraftSelection | WallDraftOptions | ComputableWallDraftOptions,
+		maybeOptions?: Omit<ComputableWallDraftOptions, 'selection' | 'walls'>
+	): WallDraftResult {
+		const isHandle = (value: unknown): value is WallDraftHandle =>
+			!!value &&
+			typeof value === 'object' &&
+			'kind' in (value as object) &&
+			'snapshot' in (value as object)
+		const first = selectionOrOptions as unknown
+		if (Array.isArray(first) || isHandle(first)) {
+			const options = maybeOptions as WallDraftOptions | undefined
+			return draftMesh(this, {
+				...(options ?? {}),
+				selection: selectionOrOptions as WallDraftSelection,
+			})
+		}
+		return draftMesh(this, selectionOrOptions as WallDraftOptions)
+	}
+
 	/** Cut a batch of dimensioned holes; see {@link AMesh.hole}. */
 	holes(specs: readonly HoleSpec[]): MaybePromise<Mesh> {
 		return holesMesh(this, specs) as MaybePromise<Mesh>
@@ -876,6 +912,9 @@ markComputedMethod(AMesh.prototype, 'cutByPlane')
 markComputedMethod(AMesh.prototype, 'chamfer')
 markComputedMethod(AMesh.prototype, 'fillet')
 markComputedMethod(AMesh.prototype, 'shell')
+markComputedMethod(AMesh.prototype, 'draft', {
+	optionFields: ['selection', 'walls', 'pull', 'neutral', 'angle', 'tolerance'],
+})
 markComputedMethod(AMesh.prototype, 'hole')
 markComputedMethod(AMesh.prototype, 'holes')
 

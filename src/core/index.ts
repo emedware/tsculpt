@@ -35,6 +35,8 @@ export {
 	surfacePatch,
 	ruledSurface,
 	boundaryPatch,
+	draftWalls,
+	draft,
 	rect,
 	square,
 	ellipse,
@@ -120,6 +122,16 @@ export {
 	type GuidedSweepVec2Input,
 } from './guided-sweep'
 export type { ComputableGuidedSweepOptions } from './public'
+export type { ComputableWallDraftOptions } from './public'
+export {
+	draftMesh,
+	draftWallsBase,
+	type WallDraftOptions,
+	type WallDraftReport,
+	type WallDraftResult,
+	type WallDraftSelection,
+	type WallDraftWallReport,
+} from './wall-draft'
 export type { TextContourOptions } from './text'
 export {
 	planarFaceBase,

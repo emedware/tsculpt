@@ -98,6 +98,7 @@ function sidebar(zh: boolean) {
 				item('Surface sewing', '曲面缝合', 'surface-sewing'),
 				item('Surface patches', '曲面面片', 'surface-patches'),
 				item('Shells', '壳体', 'solid-shell'),
+				item('Wall draft', '壁面拔模', 'wall-draft'),
 				item('Solid edge treatments', '实体边缘处理', 'solid-fillet-chamfer'),
 			],
 		},

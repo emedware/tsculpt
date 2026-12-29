@@ -59,3 +59,8 @@ Each demo SHALL expose labeled parameters and callable default and named geometr
 
 - **WHEN** a user varies lift and sag in `patches.sculpt.ts`
 - **THEN** the default export builds a smooth four-boundary patch whose four boundaries match the inputs with sampled tangent error within one degree and no corner gaps, and the `ruled` export preserves both unequal 5/3 sample chains without cracks or corner gaps
+
+#### Scenario: Wall draft
+
+- **WHEN** a user varies the draft angle in `draft.sculpt.ts`
+- **THEN** the four selected enclosure walls tilt about the fixed bottom neutral plane while holding the bottom dimensions, and the `reversed` export reverses the wall slope and pull direction without moving the neutral section

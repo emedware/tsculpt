@@ -10,6 +10,7 @@ for (const [file, control, variant, variantControl] of [
 	['mesh-resolution', 'Subdivide iterations', 'openBox', 'Target triangles'],
 	['stitching', 'Box size', 'lid', 'Lid segments'],
 	['sweep', 'Taper', 'loop', 'Radius'],
+	['draft', 'Draft (degrees)', 'reversed', 'Draft (degrees)'],
 ]) {
 	test(`features/${file} supports edits and export switching`, async ({ page }) => {
 		const external: string[] = []

@@ -77,7 +77,14 @@ import {
 	sewSurfacesBase,
 } from './surface-sewing'
 import { textContourBase } from './text'
-import type { ContourBase, MeshBase } from './types'
+import {
+	type ComputableWallDraftOptions,
+	type WallDraftOptions,
+	type WallDraftResult,
+	draftMesh,
+} from './wall-draft'
+export type { ComputableWallDraftOptions } from './wall-draft'
+import type { AMesh, ContourBase, MeshBase } from './types'
 
 export const rect = lift(rectBase, { name: 'rect', previewEligible: true })
 export const square = lift(squareBase, { name: 'square', previewEligible: true })
@@ -714,6 +721,74 @@ export interface ComputableLoftSolidOptions {
 }
 
 const isComputableValue = (v: unknown): boolean => isComputation(v) || isPromiseLike(v)
+
+/**
+ * Computed `draftWalls(mesh, options)`: the mesh, the whole options object or
+ * any option field (including a computed selection handle or list of handles)
+ * may be computed and resolves with the same semantics as `draftMesh`/`draftWallsBase`.
+ */
+export function draftWalls(
+	mesh: Computable<AMesh>,
+	options: ComputableWallDraftOptions | Computable<WallDraftOptions>
+): Computed<WallDraftResult> {
+	if (isComputableValue(options)) {
+		return computedRegistry.wrap(
+			createDerivedComputation(
+				[mesh, options],
+				([resolvedMesh, resolvedOptions]) =>
+					draftMesh(resolvedMesh as AMesh, resolvedOptions as WallDraftOptions),
+				{ previewEligible: true }
+			)
+		) as Computed<WallDraftResult>
+	}
+	if (!options || typeof options !== 'object' || Array.isArray(options))
+		throw new Error('draftWalls: options must be an object')
+	const opts = options as ComputableWallDraftOptions
+	const deps: unknown[] = [mesh]
+	const selectionKey =
+		opts.selection !== undefined ? 'selection' : opts.walls !== undefined ? 'walls' : undefined
+	const rawSelection = selectionKey
+		? (opts as unknown as Record<string, unknown>)[selectionKey]
+		: undefined
+	const selectionIsArray = Array.isArray(rawSelection)
+	const selectionCount = selectionIsArray ? (rawSelection as readonly unknown[]).length : 1
+	if (selectionKey) {
+		if (selectionIsArray) for (const entry of rawSelection as readonly unknown[]) deps.push(entry)
+		else deps.push(rawSelection)
+	}
+	deps.push(opts.pull, opts.neutral, opts.angle, opts.tolerance)
+	return computedRegistry.wrap(
+		createDerivedComputation(
+			deps,
+			(resolved) => {
+				let cursor = 1
+				let selection: unknown
+				if (selectionKey) {
+					selection = selectionIsArray
+						? resolved.slice(cursor, cursor + selectionCount)
+						: resolved[cursor]
+					cursor += selectionCount
+				}
+				const pull = resolved[cursor++]
+				const neutral = resolved[cursor++]
+				const angle = resolved[cursor++]
+				const tolerance = resolved[cursor++]
+				const built: WallDraftOptions = {}
+				if (selectionKey && selection !== undefined)
+					(built as unknown as Record<string, unknown>)[selectionKey] = selection
+				if (pull !== undefined) built.pull = pull as WallDraftOptions['pull']
+				if (neutral !== undefined) built.neutral = neutral as WallDraftOptions['neutral']
+				if (angle !== undefined) built.angle = angle as number
+				if (tolerance !== undefined) built.tolerance = tolerance as number
+				return draftMesh(resolved[0] as AMesh, built)
+			},
+			{ previewEligible: true }
+		)
+	) as Computed<WallDraftResult>
+}
+
+/** Alias for {@link draftWalls}. */
+export const draft = draftWalls
 
 /**
  * Computed `loftSolid`: the whole options object or any of its fields

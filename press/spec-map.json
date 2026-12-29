@@ -13,6 +13,15 @@
     ],
     "demos": []
   },
+  "wall-draft": {
+    "title": "wall-draft",
+    "pages": [
+      "docs/wall-draft.md"
+    ],
+    "demos": [
+      "draft"
+    ]
+  },
   "axis-rotation": {
     "title": "axis-rotation",
     "pages": [

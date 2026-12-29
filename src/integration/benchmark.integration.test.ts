@@ -25,6 +25,7 @@ import {
 	rect as publicRect,
 	sewSurfaces as publicSewSurfaces,
 	surfacePatch as publicSurfacePatch,
+	draftWalls as publicDraftWalls,
 } from '../core/public'
 import { filletMesh } from '../core/solid-fillet-chamfer'
 import type { AMesh } from '../core/types'
@@ -1640,6 +1641,159 @@ async function runSurfacePatch(build: SurfacePatchBuilder, label: string): Promi
 	return { stagesMs: stages, totalMs: Object.values(stages).reduce((a, b) => a + b, 0), geometry }
 }
 
+// --- Fixtures: wall draft (direct vs public) -------------------------------
+// A 20 x 20 x 20 box (z in [0, 20]) with its +x wall drafted about the bottom
+// neutral plane z = 0 along +z. Each sample runs the draft-angle sequence
+// [3, 5, 7] degrees; at the final 7 degrees, the neutral bottom edge stays at
+// x = 10 and the opposite top edge moves inward by 20 * tan(7 degrees).
+
+const WALL_DRAFT_ANGLES = [3, 5, 7].map((degrees) => (degrees * Math.PI) / 180) as [
+	number,
+	number,
+	number,
+]
+const FINAL_WALL_DRAFT_ANGLE = WALL_DRAFT_ANGLES[WALL_DRAFT_ANGLES.length - 1]
+const WALL_DRAFT_HALF = 10
+const WALL_DRAFT_HEIGHT = 20
+
+type WallDraftStep = number
+type WallDraftBuilder = (angle: WallDraftStep) => Promise<AMesh> | AMesh
+
+function directWallDraft(angle: WallDraftStep): AMesh {
+	const h = WALL_DRAFT_HALF
+	const height = WALL_DRAFT_HEIGHT
+	const movement = height * Math.tan(angle)
+	// Same vertex/face layout as box({radius: v3(h,h,h), center: v3(0,0,h)}):
+	// vertices 5 and 6 are the +x wall's top edge (z = height).
+	const vectors = [
+		new Vector3(-h, -h, 0),
+		new Vector3(h, -h, 0),
+		new Vector3(h, h, 0),
+		new Vector3(-h, h, 0),
+		new Vector3(-h, -h, height),
+		new Vector3(h - movement, -h, height),
+		new Vector3(h - movement, h, height),
+		new Vector3(-h, h, height),
+	]
+	const faces: [number, number, number][] = [
+		[0, 2, 1],
+		[0, 3, 2],
+		[5, 6, 4],
+		[6, 7, 4],
+		[1, 2, 6],
+		[1, 6, 5],
+		[4, 7, 3],
+		[4, 3, 0],
+		[3, 7, 6],
+		[3, 6, 2],
+		[1, 5, 4],
+		[1, 4, 0],
+	]
+	return Mesh.preservingTopology(faces, vectors)
+}
+
+async function publicWallDraftStep(angle: WallDraftStep): Promise<AMesh> {
+	const body = publicBox({
+		radius: v3(WALL_DRAFT_HALF, WALL_DRAFT_HALF, WALL_DRAFT_HALF),
+		center: v3(0, 0, WALL_DRAFT_HALF),
+	})
+	const wall = body.select('right wall', {
+		kind: 'face',
+		predicate: (face) => face.normal[0] > 0.99,
+	})
+	const result = await publicDraftWalls(body, {
+		selection: wall,
+		pull: v3(0, 0, 1),
+		neutral: v3(0, 0, 0),
+		angle,
+	}).compute()
+	if (!result.mesh || !result.report.ok)
+		throw new Error(`wall draft benchmark failed: ${result.report.message}`)
+	return result.mesh as AMesh
+}
+
+const wallDraftBuilderFor = (label: string): WallDraftBuilder =>
+	label.includes('public') ? publicWallDraftStep : directWallDraft
+const wallDraftComparatorCache = new Map<string, AMesh>()
+async function wallDraftComparator(label: string): Promise<AMesh> {
+	const counterpart = label.includes('public') ? 'wall-draft-direct' : 'wall-draft-public'
+	const key = `${counterpart}@${FINAL_WALL_DRAFT_ANGLE}`
+	let mesh = wallDraftComparatorCache.get(key)
+	if (!mesh) {
+		mesh = await wallDraftBuilderFor(counterpart)(FINAL_WALL_DRAFT_ANGLE)
+		wallDraftComparatorCache.set(key, mesh)
+	}
+	return mesh
+}
+
+async function runWallDraft(build: WallDraftBuilder, label: string): Promise<Sample> {
+	const stages: StageMap = {}
+	const booleanBefore = booleanCallsNow()
+	const mesh = await timed(stages, 'computeMs', async () => {
+		let last: AMesh | undefined
+		for (const angle of WALL_DRAFT_ANGLES) last = await build(angle)
+		return last as AMesh
+	})
+	const measuredBooleanCalls = booleanCallsNow() - booleanBefore
+	await timed(stages, 'packMs', () => packStage(mesh))
+	const geometry = await timed(stages, 'analyzeMs', () => metrics(mesh))
+	geometry.booleanCalls = measuredBooleanCalls
+
+	// Correctness gate before timing: dimensions, boundary incidence, winding,
+	// volume and topology at the final 7-degree step.
+	const movement = WALL_DRAFT_HEIGHT * Math.tan(FINAL_WALL_DRAFT_ANGLE)
+	const expectedVolume =
+		((2 * WALL_DRAFT_HALF + (2 * WALL_DRAFT_HALF - movement)) / 2) *
+		(2 * WALL_DRAFT_HALF) *
+		WALL_DRAFT_HEIGHT
+	const stats = analyzeGeometry(mesh)
+	expect(geometry.backend, `${label} backend`).toBe('Mesh')
+	expect(measuredBooleanCalls, `${label} measured Boolean calls`).toBe(0)
+	expect(stats.printability, `${label} printability`).toBe('printable')
+	expect(stats.isWatertight, `${label} watertight`).toBe(true)
+	expect(stats.isManifold, `${label} manifold`).toBe(true)
+	expect(stats.isConsistentOrientation, `${label} consistent orientation`).toBe(true)
+	expect(stats.boundaryEdges, `${label} boundary edges`).toBe(0)
+	expect(stats.nonManifoldEdges, `${label} non-manifold edges`).toBe(0)
+	expect(stats.signedVolume, `${label} signed volume`).toBeGreaterThan(0)
+	expect(stats.volume, `${label} volume`).toBeCloseTo(expectedVolume, 6)
+	expect(stats.vertexCount, `${label} vertices`).toBe(8)
+	expect(stats.faceCount, `${label} triangles`).toBe(12)
+	const b = meshBounds(mesh)
+	expect(b.minX, `${label} minX`).toBeCloseTo(-WALL_DRAFT_HALF, 9)
+	expect(b.maxX, `${label} maxX`).toBeCloseTo(WALL_DRAFT_HALF, 9)
+	expect(b.minY, `${label} minY`).toBeCloseTo(-WALL_DRAFT_HALF, 9)
+	expect(b.maxY, `${label} maxY`).toBeCloseTo(WALL_DRAFT_HALF, 9)
+	expect(b.minZ, `${label} minZ`).toBeCloseTo(0, 9)
+	expect(b.maxZ, `${label} maxZ`).toBeCloseTo(WALL_DRAFT_HEIGHT, 9)
+	// Neutral edge is fixed at x = 10; opposite edge moved inward by 20*tan(7 deg).
+	const hasVertex = (x: number, y: number, z: number) =>
+		mesh.vectors.some(
+			(v) => Math.abs(v[0] - x) < 1e-7 && Math.abs(v[1] - y) < 1e-7 && Math.abs(v[2] - z) < 1e-7
+		)
+	expect(hasVertex(WALL_DRAFT_HALF, -WALL_DRAFT_HALF, 0), `${label} neutral edge`).toBe(true)
+	expect(
+		hasVertex(WALL_DRAFT_HALF - movement, WALL_DRAFT_HALF, WALL_DRAFT_HEIGHT),
+		`${label} opposite edge`
+	).toBe(true)
+
+	// Cross-compare untimed against the paired direct/public build at equal
+	// sampling (same 8 vertices and 12 triangles).
+	const other = await wallDraftComparator(label)
+	const otherStats = analyzeGeometry(other)
+	expect(otherStats.volume, `${label} cross-compare volume`).toBeCloseTo(stats.volume, 6)
+	expect(otherStats.printability, `${label} cross-compare printability`).toBe('printable')
+	expect(otherStats.boundaryEdges, `${label} cross-compare boundary`).toBe(0)
+	expect(otherStats.nonManifoldEdges, `${label} cross-compare non-manifold`).toBe(0)
+	expect(otherStats.isConsistentOrientation, `${label} cross-compare winding`).toBe(true)
+	expect(other.faces.length, `${label} cross-compare triangles`).toBe(mesh.faces.length)
+	expect(other.vectors.length, `${label} cross-compare vertices`).toBe(mesh.vectors.length)
+	const ob = meshBounds(other)
+	for (const key of ['minX', 'maxX', 'minY', 'maxY', 'minZ', 'maxZ'] as const)
+		expect(Math.abs(b[key] - ob[key]), `${label} cross-compare bounds ${key}`).toBeLessThan(1e-6)
+	return { stagesMs: stages, totalMs: Object.values(stages).reduce((a, b) => a + b, 0), geometry }
+}
+
 const ALL_FIXTURES: {
 	id: string
 	description: string
@@ -1836,6 +1990,22 @@ const ALL_FIXTURES: {
 		parameters: { liftSteps: SURFACE_PATCH_LIFT_STEPS },
 		expectedBackend: 'Mesh',
 		run: () => runSurfacePatch(publicSurfacePatchStep, 'surface-patch-public'),
+	},
+	{
+		id: 'wall-draft-direct',
+		description:
+			'Direct drafted box wall: a hand-built 20 x 20 x 20 box (z in [0,20], 8 vertices, 12 triangles) with the +x top edge moved inward by 20*tan(angle) for the angle sequence [3,5,7] degrees about the bottom neutral plane z = 0 along +z; the final 7-degree step is measured and cross-compared untimed against the public draftWalls build at equal sampling. Dimensions, volume, boundary incidence (0), winding, printability and Boolean calls (expected 0) are gated first. Paired with wall-draft-public.',
+		parameters: { anglesRadians: WALL_DRAFT_ANGLES },
+		expectedBackend: 'Mesh',
+		run: () => runWallDraft(directWallDraft, 'wall-draft-direct'),
+	},
+	{
+		id: 'wall-draft-public',
+		description:
+			'Public drafted box wall: the same 20 x 20 x 20 box, selected +x wall (computed select) and angle sequence [3,5,7] degrees through the computed draftWalls facade, holding the neutral section at z = 0 fixed and retrimming incident neighbors; the final 7-degree step is measured and cross-compared untimed against the direct build at equal sampling. Dimensions, volume, boundary incidence (0), winding, printability and Boolean calls (expected 0) are gated first. Paired with wall-draft-direct.',
+		parameters: { anglesRadians: WALL_DRAFT_ANGLES },
+		expectedBackend: 'Mesh',
+		run: () => runWallDraft(publicWallDraftStep, 'wall-draft-public'),
 	},
 	{
 		id: 'standard-brick',

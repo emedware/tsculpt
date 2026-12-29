@@ -202,6 +202,8 @@ const variants = [
 	['sweep', 'loop', { Radius: 7 }, { Radius: 10 }],
 	['patches', 'default', { Lift: 2, Sag: 0 }, { Lift: 8, Sag: 2 }],
 	['patches', 'ruled', { Lift: 2, Sag: 0 }, { Lift: 8, Sag: 2 }],
+	['draft', 'default', { 'Draft (degrees)': 0 }, { 'Draft (degrees)': 15 }],
+	['draft', 'reversed', { 'Draft (degrees)': 0 }, { 'Draft (degrees)': 15 }],
 ] as const
 
 it.concurrent.each(variants)(
@@ -639,6 +641,41 @@ it.concurrent.each(variants)(
 				expect(standardResult.stderr).toContain('patches: ruled 5/3 samples')
 				expect(standardResult.stderr).toContain('0 corner gaps')
 			}
+		}
+		if (file === 'draft') {
+			const width = 30
+			const depth = 20
+			const height = 16
+			const sign = name === 'reversed' ? 1 : -1
+			for (const [mesh, degrees] of [
+				[standard, 5],
+				[low, 0],
+				[high, 15],
+			] as const) {
+				const movement = height * Math.tan((degrees * Math.PI) / 180)
+				const extra = sign > 0 ? 2 * movement : 0
+				const b = bounds(mesh)
+				expect(b.maxX - b.minX).toBeCloseTo(width + extra, 2)
+				expect(b.maxY - b.minY).toBeCloseTo(depth + extra, 2)
+				expect(b.minZ).toBeCloseTo(0, 2)
+				expect(b.maxZ).toBeCloseTo(height, 2)
+				const expectedVolume =
+					height *
+					(width * depth +
+						sign * movement * (width + depth) +
+						(4 / 3) * movement * movement)
+				expect(mesh.analyze().volume).toBeCloseTo(expectedVolume, 0)
+			}
+			// Reversed pull widens the far section while keeping the fixed
+			// neutral bottom and bounding dimensions unchanged.
+			const other = await compile(file, name === 'default' ? 'reversed' : 'default', {
+				'Draft (degrees)': 5,
+			})
+			const defaultMesh = name === 'default' ? standard : other
+			const reversedMesh = name === 'reversed' ? standard : other
+			expect(reversedMesh.analyze().volume).toBeGreaterThan(defaultMesh.analyze().volume)
+			expect(standardResult.stderr).toContain('draft: 4 walls')
+			expect(standardResult.stderr).toContain('5 deg')
 		}
 		if (file === 'sweep') {
 			if (name === 'default') {

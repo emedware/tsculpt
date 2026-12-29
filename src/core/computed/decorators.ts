@@ -2,10 +2,17 @@ export type ComputedReturnMode = 'self' | 'registry' | 'value'
 
 export interface ComputedDecoratorOptions {
 	returns?: ComputedReturnMode
+	/**
+	 * Resolve computed values nested directly inside plain options-object method
+	 * arguments (and arrays under those field names). Used by methods whose
+	 * options appear as a single object as well as a leading-argument form.
+	 */
+	optionFields?: readonly string[]
 }
 
 export interface ComputedMethodMetadata {
 	readonly returns: ComputedReturnMode
+	readonly optionFields?: readonly string[]
 }
 
 const computedMethodMetadata = new WeakMap<object, Map<PropertyKey, ComputedMethodMetadata>>()
@@ -13,6 +20,7 @@ const computedMethodMetadata = new WeakMap<object, Map<PropertyKey, ComputedMeth
 function normalizeComputedOptions(options: ComputedDecoratorOptions): ComputedMethodMetadata {
 	return {
 		returns: options.returns ?? 'registry',
+		...(options.optionFields?.length ? { optionFields: [...options.optionFields] } : {}),
 	}
 }
 

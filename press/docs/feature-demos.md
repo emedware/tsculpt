@@ -10,6 +10,7 @@ Use the controls on these guide pages to see how each modeling operation changes
 | [Solid loft](./solid-loft.md) | Change the size and tilt of the upper profile to see how the connecting sides change. |
 | [Guided sweep](./guided-sweep.md) | Change the taper and twist, or switch to the closed loop carrying a full turn of twist. |
 | [Surface patches](./surface-patches.md) | Change lift and sag to reshape the four-boundary transition and its tangent continuity. |
+| [Wall draft](./wall-draft.md) | Change the draft angle to taper selected enclosure walls about a fixed neutral section. |
 | [Edge rounding](./solid-fillet-chamfer.md) | Change the edge size to compare the sharp and rounded shapes. |
 | [Patterns](./geometry-patterns.md) | Change the count or spacing to see how copies are placed. |
 | [Projection and thickening](./mesh-projection.md) | Tilt the projection plane to change the footprint, then adjust plate thickness independently. |

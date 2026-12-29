@@ -77,6 +77,82 @@ function callResolvedMethod(
 	return Reflect.apply(method, target, args)
 }
 
+interface ExpandedMethodArguments {
+	readonly deps: readonly unknown[]
+	rebuild(resolved: readonly unknown[]): readonly unknown[]
+}
+
+const isPlainOptionsObject = (value: unknown): value is Record<string, unknown> => {
+	if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+	const proto = Object.getPrototypeOf(value)
+	if (proto !== Object.prototype && proto !== null) return false
+	// A selection handle is a plain object too; it is a value, not options.
+	return !(
+		'kind' in (value as object) &&
+		'snapshot' in (value as object) &&
+		'lineage' in (value as object)
+	)
+}
+
+type OptionEntryPlan = { readonly key: string; readonly arrayLength?: number }
+
+function expandMethodArguments(
+	args: readonly unknown[],
+	optionFields: readonly string[] | undefined
+): ExpandedMethodArguments {
+	if (!optionFields || optionFields.length === 0) {
+		return { deps: args, rebuild: (resolved) => resolved }
+	}
+	const fieldSet = new Set(optionFields)
+	const deps: unknown[] = []
+	const plans: (
+		| { readonly kind: 'argument' }
+		| { readonly kind: 'options'; readonly entries: readonly OptionEntryPlan[] }
+	)[] = []
+	for (const arg of args) {
+		if (!isPlainOptionsObject(arg)) {
+			deps.push(arg)
+			plans.push({ kind: 'argument' })
+			continue
+		}
+		const entries: OptionEntryPlan[] = []
+		for (const [key, value] of Object.entries(arg)) {
+			if (fieldSet.has(key) && Array.isArray(value)) {
+				for (const entry of value) deps.push(entry)
+				entries.push({ key, arrayLength: value.length })
+			} else {
+				deps.push(value)
+				entries.push({ key })
+			}
+		}
+		plans.push({ kind: 'options', entries })
+	}
+	return {
+		deps,
+		rebuild: (resolved) => {
+			let cursor = 0
+			const out: unknown[] = []
+			for (const plan of plans) {
+				if (plan.kind === 'argument') {
+					out.push(resolved[cursor++])
+					continue
+				}
+				const rebuilt: Record<string, unknown> = {}
+				for (const entry of plan.entries) {
+					if (entry.arrayLength !== undefined) {
+						rebuilt[entry.key] = resolved.slice(cursor, cursor + entry.arrayLength)
+						cursor += entry.arrayLength
+					} else {
+						rebuilt[entry.key] = resolved[cursor++]
+					}
+				}
+				out.push(rebuilt)
+			}
+			return out
+		},
+	}
+}
+
 function wrapMethodResult<Base extends Constructor>(
 	computedClass: InternalComputedClass<Base>,
 	computation: Computation<unknown>,
@@ -134,10 +210,12 @@ export function computedClass<Base extends Constructor>(
 					}
 
 					return (...methodArgs: readonly unknown[]) => {
+						const expanded = expandMethodArguments(methodArgs, metadata.optionFields)
 						const resultComputation = createDerivedComputation(
-							[computation, ...methodArgs],
+							[computation, ...expanded.deps],
 							(resolvedInputs) => {
 								const [self, ...resolvedArgs] = resolvedInputs
+								const callArgs = expanded.rebuild(resolvedArgs)
 
 								if ((typeof self !== 'object' && typeof self !== 'function') || self === null) {
 									throw new Error(
@@ -145,7 +223,7 @@ export function computedClass<Base extends Constructor>(
 									)
 								}
 
-								return callResolvedMethod(self, property, resolvedArgs)
+								return callResolvedMethod(self, property, callArgs)
 							},
 							{ previewEligible: options.previewEligible ?? false }
 						)
