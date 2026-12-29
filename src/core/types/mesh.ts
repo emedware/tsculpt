@@ -34,13 +34,6 @@ import {
 import { copyMeshSelectionMetadata } from '../selection-metadata'
 import { shellMesh } from '../shell'
 import {
-	type ComputableWallDraftOptions,
-	type WallDraftOptions,
-	type WallDraftResult,
-	type WallDraftSelection,
-	draftMesh,
-} from '../wall-draft'
-import {
 	type SolidChamferOptions,
 	type SolidFilletOptions,
 	type SolidFilletRadiusInput,
@@ -55,6 +48,13 @@ import {
 import { MaybePromise } from '../ts/async'
 import { cached } from '../ts/decorators'
 import di from '../ts/di'
+import {
+	type ComputableWallDraftOptions,
+	type WallDraftOptions,
+	type WallDraftResult,
+	type WallDraftSelection,
+	draftMesh,
+} from '../wall-draft'
 import { Matrix4, Vector, Vector3 } from './bunches'
 import type { AContour, Contour } from './contour'
 

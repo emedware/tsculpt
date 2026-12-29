@@ -17,12 +17,12 @@ import { box, v3 } from 'tsculpt'
 
 const rib = box({ radius: v3(4, 8, 10), center: v3(0, 0, 10) })
 const mesh = rib.fillet(
-  [
-    { id: 'base', at: 0, radius: 1 },
-    { id: 'mid', at: 10, radius: 2 },
-    { id: 'tip', at: 20, radius: 3 },
-  ],
   {
+    radiusStations: {
+      base: { at: 0, radius: 1 },
+      mid: { at: 10, radius: 2 },
+      tip: { at: 20, radius: 3 },
+    },
     segments: 4,
     predicate: (edge) => edge.midpoint[0] > 3.99 && edge.midpoint[1] > 7.99,
   }
@@ -38,6 +38,23 @@ const mesh = rib.fillet(
 站点也可通过 `options.radiusStations`（或别名 `stations`）传入，也接受带 `radiusStations` 的首个选项对象参数。同时提供等半径与站点时以站点为准；无站点时使用等半径。
 
 `segments` 控制弧采样，与等半径圆角一致；省略时依据 `generation.grain` 和最大站点半径推导。位于选中边内部的站点会自适应剖分该边，使相切导轨跟随分段线性半径。计算式 `Mesh` 门面提供相同调用并解析 `radiusStations`、`edges` 等选项字段。
+
+### 键名站点记录
+
+`options.radiusStations` 及其别名 `stations`（包括首个选项对象参数）都接受以站点 ID 为键的记录，与位置站点数组并存。记录值是不含 `id` 的 `{ at, radius }` 载荷：每个自有可枚举键提供 ID，因此声明顺序无关，逆序声明的距离仍与数组形式一样按距离排序。空键、非对象载荷和内联 `id` 字段（即使等于键）都会连同集合与键上下文被拒绝；空记录与空数组行为相同，回退到等半径；继承属性不会参与。冲突与碰撞诊断会给出记录键。
+
+选项类型为 `NamedOrAnonymousCollection<RadiusStationPayload>`，其中 `RadiusStationPayload` 包含 `at` 与 `radius`；位置 `{ id?, at, radius }[]` 数组仍满足该联合类型。读取未收窄的站点选项时，先用 `Array.isArray(stations)` 收窄再调用数组方法。
+
+```ts
+const stations = {
+  base: { at: 0, radius: 1 },
+  tip: { at: 10, radius: 3 },
+}
+const rounded = box({ radius: 5 }).fillet(1, {
+  radiusStations: stations, // 或 stations: stations
+  segments: 4,
+})
+```
 
 ## 几何与失败行为
 

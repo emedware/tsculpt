@@ -181,6 +181,15 @@
       "manufacturing-calibration"
     ]
   },
+  "named-collections": {
+    "title": "named-collections",
+    "pages": [
+      "docs/solid-loft.md",
+      "docs/mating-fits.md",
+      "docs/variable-fillets.md"
+    ],
+    "demos": []
+  },
   "mating-fits": {
     "title": "mating-fits",
     "pages": [

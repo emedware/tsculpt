@@ -36,6 +36,46 @@ When a section has a non-finite origin, a zero-length axis, or axes that are not
 
 When two consecutive sections place every vertex of the same profile at the same position, an error naming the coincident section pair is thrown.
 
+### Keyed explicit holes
+
+Explicit section `holes` accept either an identified array (`[{ id, polygon }]`) or a record keyed by hole id (`{ inlet: { polygon } }`). Each own enumerable string key supplies the hole id, so matching uses keys across sections regardless of declaration order and the matched passages stay open. Duplicate record keys collapse in JavaScript before evaluation; duplicate identified-array ids still throw.
+
+Record values are payloads without `id`: empty keys, non-object payloads and inline `id` fields (even equal to the key) are rejected with section and key context. An empty record behaves like an empty array, and inherited properties never contribute. `LoftSection['holes']` is `readonly LoftHoleInput[] | NamedCollection<LoftHolePayload>` (also exported as `LoftHolesInput`); when reading an un-narrowed option field, narrow with `Array.isArray(holes)` before calling array methods.
+
+Computed `loftSolid` resolves a whole computed holes collection, computed entries and computed loop fields with the same key rules. A mixed submission pairs keyed lower holes with an identified upper array in a different order:
+
+```ts
+import { loftSolid, square, v2, v3 } from 'tsculpt'
+
+const ring = (cx: number) => [
+  v2(cx - 1, -1),
+  v2(cx + 1, -1),
+  v2(cx + 1, 1),
+  v2(cx - 1, 1),
+]
+const lower = {
+  contour: square({ size: 20 }),
+  origin: v3(0, 0, 0),
+  xAxis: v3(1, 0, 0),
+  yAxis: v3(0, 1, 0),
+  holes: {
+    inlet: { polygon: ring(-5) },
+    outlet: { polygon: ring(5) },
+  },
+}
+const upper = {
+  ...lower,
+  origin: v3(0, 0, 4),
+  holes: [
+    { id: 'outlet', polygon: ring(5) },
+    { id: 'inlet', polygon: ring(-5) },
+  ],
+}
+const duct = loftSolid([lower, upper])
+```
+
+Both passages connect by key and produce the same volume as two identified arrays.
+
 ### Computed loft access
 
 `loftSolid` is exported through the public API as a computed function so section contours and options may themselves be computed values, like other public constructors.

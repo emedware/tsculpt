@@ -65,6 +65,55 @@ built rings. A polygon sampled from a circle deviates by fractions of a
 micrometre at fine segment counts; coarse polygons (a hexagon's flats)
 deviate more — the report says by how much instead of hiding it in the fit.
 
+## Keyed features
+
+`features` accepts either an identified array (`[{ id, points }]`) or a
+record keyed by feature id (`{ key: { points } }`). Matching, measured gaps
+and survival checks use the same geometry in both forms. Record values are
+`{ points }` payloads without `id`: each own enumerable key supplies the id,
+empty keys, non-object payloads and inline `id` fields (even equal to the
+key) are rejected with collection and key context, an empty record behaves
+like an empty array, and inherited properties never contribute. A collapsed
+key names its record key in the diagnostic.
+
+The type is `MatingFeaturesInput = readonly MatingFeature[] |
+NamedCollection<MatingFeaturePayload>`; positional arrays still require
+their `id`. When reading an un-narrowed `features` option field, narrow with
+`Array.isArray(features)` before calling array methods.
+
+```ts
+import { ContourBase, v2 } from 'tsculpt'
+import { matingPair } from 'tsculpt/manufacturing'
+
+const bodyHalf = 3
+const keyWidth = 1.2
+const keyedProfile = ContourBase.from([
+  v2(-bodyHalf, -bodyHalf),
+  v2(bodyHalf, -bodyHalf),
+  v2(bodyHalf, -keyWidth / 2),
+  v2(bodyHalf + 1.4, -keyWidth / 2),
+  v2(bodyHalf + 1.4, keyWidth / 2),
+  v2(bodyHalf, keyWidth / 2),
+  v2(bodyHalf, bodyHalf),
+  v2(-bodyHalf, bodyHalf),
+])
+const { male, female } = matingPair(keyedProfile, {
+  clearance: 0.2,
+  femaleShare: 0.5,
+  length: 8,
+  features: {
+    key: {
+      points: [
+        [3, -0.6],
+        [4.4, -0.6],
+        [4.4, 0.6],
+        [3, 0.6],
+      ],
+    },
+  },
+})
+```
+
 ## Failure behavior
 
 Nothing is returned on failure — the operation throws before either member
@@ -73,8 +122,8 @@ is built:
 - a collapsing or self-intersecting offset names the member and the failed
   allowance (e.g. `female: offset collapses the profile … (allowance -3mm
   per side)`);
-- a negative offset that eliminates a declared key (`features: [{ id,
-  points }]`) names the key and the allowance;
+- a negative offset that eliminates a declared key (identified array or keyed
+  record) names the key and the allowance;
 - unknown fits, out-of-range `femaleShare`, invalid lengths/walls, seating
   deeper than the pin, and multi-shape profiles are rejected up front;
 - a profile shape with holes is rejected rather than silently dropping

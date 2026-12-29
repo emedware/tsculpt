@@ -2,6 +2,7 @@ import earcut from 'earcut'
 import { analyzeGeometry } from './geometry-utils'
 import { generation } from './globals'
 import { epsilon } from './math'
+import { type NamedOrAnonymousCollection, normalizeNamedCollection } from './named-collections'
 import { copyMeshSelectionMetadata } from './selection-metadata'
 import { Vector3 } from './types/bunches'
 import { AMesh, MeshBase } from './types/mesh'
@@ -126,26 +127,34 @@ export interface SolidEdgeSelectionOptions {
 	where?: SolidEdgeSelectionPredicate
 }
 
-export interface RadiusStation {
-	/** Stable station identifier used in diagnostics. Defaults to `station[<index>]`. */
-	id?: string
+/** Station payload without identity, used by keyed station records. */
+export interface RadiusStationPayload {
 	/** Distance along the selected chain arc length from its start. */
 	at: number
 	/** Non-negative fillet radius at this station. */
 	radius: number
 }
 
+export interface RadiusStation extends RadiusStationPayload {
+	/** Stable station identifier used in diagnostics. Defaults to `station[<index>]`. */
+	id?: string
+}
+
 export interface FilletOptions extends SolidEdgeSelectionOptions {
 	segments?: number
 	/** Radius profile stations interpolated by selected-chain arc length. */
-	radiusStations?: readonly RadiusStation[]
+	radiusStations?: NamedOrAnonymousCollection<RadiusStationPayload>
 	/** Alias for `radiusStations`. */
-	stations?: readonly RadiusStation[]
+	stations?: NamedOrAnonymousCollection<RadiusStationPayload>
 }
 
 export interface VariableFilletOptions extends SolidEdgeSelectionOptions {
 	segments?: number
-	radiusStations: readonly RadiusStation[]
+	radiusStations?: NamedOrAnonymousCollection<RadiusStationPayload>
+	/** Alias for `radiusStations`. */
+	stations?: NamedOrAnonymousCollection<RadiusStationPayload>
+	/** Uniform fallback radius when stations are empty or omitted. */
+	radius?: number
 }
 
 export type SolidChamferOptions =
@@ -160,10 +169,7 @@ export type SolidFilletOptions =
 	| SolidEdgeSelectionPredicate
 	| { segments?: number }
 
-export type SolidFilletRadiusInput =
-	| number
-	| readonly RadiusStation[]
-	| VariableFilletOptions
+export type SolidFilletRadiusInput = number | readonly RadiusStation[] | VariableFilletOptions
 
 function edgeRefPair(ref: SolidEdgeRef): [number, number] {
 	if (Array.isArray(ref)) return [ref[0], ref[1]]
@@ -1741,9 +1747,7 @@ function assignVariableChainCoords(
 					options.sort((x, y) => {
 						const xo = x.a === current ? x.b : x.a
 						const yo = y.a === current ? y.b : y.a
-						return (
-							lexComparePoints(build.pos[xo], build.pos[yo]) || x.key.localeCompare(y.key)
-						)
+						return lexComparePoints(build.pos[xo], build.pos[yo]) || x.key.localeCompare(y.key)
 					})
 					next = options[0]
 				} else next = options[0]
@@ -1772,8 +1776,7 @@ function assignVariableChainCoords(
 			}
 			const profile = closedRadiusProfile(rawStations, s)
 			for (const entry of coords) edgeInfo.set(entry.c.key, { a: entry.a, b: entry.b, profile })
-			for (const v of vertices)
-				vertexInfo.set(v, { coord: vertexCoords.get(v) ?? 0, profile })
+			for (const v of vertices) vertexInfo.set(v, { coord: vertexCoords.get(v) ?? 0, profile })
 			continue
 		}
 		// Open chains (paths, branched trees and graphs): shortest arc distance
@@ -1947,14 +1950,15 @@ function prepareVariableFillet(
 	const { edgeInfo, vertexInfo } = assignVariableChainCoords(build0, selectedCands, stations)
 	const constantProfile = stations.every(
 		(s) =>
-			Math.abs(s.radius - stations[0].radius) <=
-			1e-12 * Math.max(1, stations[0].radius, s.radius)
+			Math.abs(s.radius - stations[0].radius) <= 1e-12 * Math.max(1, stations[0].radius, s.radius)
 	)
 	// A constant profile is geometrically a uniform fillet; skipping the
 	// adaptive split work both preserves the uniform result exactly and
 	// avoids inserting interior vertices that the corner trims would
 	// discard.
-	const splits = constantProfile ? new Map<string, number[]>() : collectVariableSplits(selectedCands, edgeInfo)
+	const splits = constantProfile
+		? new Map<string, number[]>()
+		: collectVariableSplits(selectedCands, edgeInfo)
 	if (!splits.size)
 		return {
 			mesh,
@@ -2135,14 +2139,8 @@ function generalOperationOnce(
 					const tAtB = bIdx === cand.a ? 0 : 1
 					const sA = setbackOf(cand, tAtA)
 					const sB = setbackOf(cand, tAtB)
-					const oa: [number, number] = [
-						pa2[0] + inward[0] * sA,
-						pa2[1] + inward[1] * sA,
-					]
-					const ob: [number, number] = [
-						pb2[0] + inward[0] * sB,
-						pb2[1] + inward[1] * sB,
-					]
+					const oa: [number, number] = [pa2[0] + inward[0] * sA, pa2[1] + inward[1] * sA]
+					const ob: [number, number] = [pb2[0] + inward[0] * sB, pb2[1] + inward[1] * sB]
 					const odx = ob[0] - oa[0]
 					const ody = ob[1] - oa[1]
 					const odl = Math.hypot(odx, ody) || 1
@@ -2216,9 +2214,7 @@ function generalOperationOnce(
 						const startPos = to2(pos[loopVerts[startV]])
 						const tau = (q: [number, number]): number =>
 							(q[0] - startPos[0]) * d[0] + (q[1] - startPos[1]) * d[1]
-						const buildNeighbourPolyline = (
-							fromStart: boolean
-						): [number, number][] | undefined => {
+						const buildNeighbourPolyline = (fromStart: boolean): [number, number][] | undefined => {
 							const firstIdx = fromStart ? (startV - 1 + n) % n : endV
 							let idx = firstIdx
 							let seg = segs[idx]
@@ -2243,17 +2239,12 @@ function generalOperationOnce(
 						}
 						const hitAgainstNeighbour = (fromStart: boolean): [number, number] | undefined => {
 							const poly = buildNeighbourPolyline(fromStart)
-							const lineOrder = Array.from(
-								{ length: chainPts.length - 1 },
-								(_, i) => (fromStart ? i : chainPts.length - 2 - i)
+							const lineOrder = Array.from({ length: chainPts.length - 1 }, (_, i) =>
+								fromStart ? i : chainPts.length - 2 - i
 							)
 							let best: [number, number] | undefined
 							let bestTau = fromStart ? Number.POSITIVE_INFINITY : Number.NEGATIVE_INFINITY
-							const consider = (
-								hit: [number, number],
-								uChain: number,
-								uOther: number
-							): void => {
+							const consider = (hit: [number, number], uChain: number, uOther: number): void => {
 								const ok = (u: number): boolean => u >= -1e-6 && u <= 1 + 1e-6
 								if (!ok(uChain) || !ok(uOther)) return
 								const t = tau(hit)
@@ -2501,11 +2492,13 @@ function generalOperationOnce(
 			const minStart = Math.min(facetsRails[0].t0, facetsRails[1].t0)
 			const maxEnd = Math.max(facetsRails[0].t1, facetsRails[1].t1)
 			if (tS <= minStart + 1e-7 && tE >= maxEnd - 1e-7) continue
-			const makePointAt = (entry: (typeof facetsRails)[number]) => (t: number): V3 => {
-				const span = entry.t1 - entry.t0
-				const frac = span > 0 ? Math.max(0, Math.min(1, (t - entry.t0) / span)) : 0
-				return add(scale(entry.p0, 1 - frac), scale(entry.p1, frac))
-			}
+			const makePointAt =
+				(entry: (typeof facetsRails)[number]) =>
+				(t: number): V3 => {
+					const span = entry.t1 - entry.t0
+					const frac = span > 0 ? Math.max(0, Math.min(1, (t - entry.t0) / span)) : 0
+					return add(scale(entry.p0, 1 - frac), scale(entry.p1, frac))
+				}
 			for (const entry of facetsRails) {
 				const pointAt = makePointAt(entry)
 				const pS = pointAt(tS)
@@ -2548,11 +2541,15 @@ function generalOperationOnce(
 		const fid = facets.indexOf(facet)
 		const loops = facet.clipped
 		if (!loops.length)
-			throw new Error(`chamfer/fillet rejected: colliding trims (facet ${fid} has no trimmed loops)`)
+			throw new Error(
+				`chamfer/fillet rejected: colliding trims (facet ${fid} has no trimmed loops)`
+			)
 		const areas = loops.map((l) => polygonArea2(l.map((p) => p.p2)))
 		const outerIdx = areas.indexOf(Math.max(...areas.map(Math.abs), 0))
 		if (outerIdx < 0 || !loops[outerIdx])
-			throw new Error(`chamfer/fillet rejected: colliding trims (facet ${fid} has no outer trimmed loop)`)
+			throw new Error(
+				`chamfer/fillet rejected: colliding trims (facet ${fid} has no outer trimmed loop)`
+			)
 		const idsOf = loops.map((l) => l.map((p) => getOrPush(p.p3)))
 		const seq: number[][] = [idsOf[outerIdx]]
 		const seqFlat: number[] = []
@@ -2646,9 +2643,7 @@ function generalOperationOnce(
 				if (Math.abs(signed(cur.p2)) <= tolP && Math.abs(signed(nxt.p2)) <= tolP) {
 					for (const pt of [cur, nxt])
 						onLine.push({
-							t:
-								(pt.p2[0] - lineP[0]) * railDir[0] +
-								(pt.p2[1] - lineP[1]) * railDir[1],
+							t: (pt.p2[0] - lineP[0]) * railDir[0] + (pt.p2[1] - lineP[1]) * railDir[1],
 							idx: getOrPush(pt.p3),
 						})
 				}
@@ -2672,9 +2667,7 @@ function generalOperationOnce(
 				const sn = signed(nxt.p2)
 				if (Math.abs(sc) <= tolP)
 					cand.push({
-						t:
-							(cur.p2[0] - lineP[0]) * railDir[0] +
-							(cur.p2[1] - lineP[1]) * railDir[1],
+						t: (cur.p2[0] - lineP[0]) * railDir[0] + (cur.p2[1] - lineP[1]) * railDir[1],
 						idx: getOrPush(cur.p3),
 					})
 				if ((sc < -tolP && sn > tolP) || (sc > tolP && sn < -tolP)) {
@@ -2689,9 +2682,7 @@ function generalOperationOnce(
 						cur.p2[1] + (nxt.p2[1] - cur.p2[1]) * t,
 					]
 					cand.push({
-						t:
-							(p2[0] - lineP[0]) * railDir[0] +
-							(p2[1] - lineP[1]) * railDir[1],
+						t: (p2[0] - lineP[0]) * railDir[0] + (p2[1] - lineP[1]) * railDir[1],
 						idx: getOrPush(p3),
 					})
 				}
@@ -3022,7 +3013,7 @@ function generalOperationOnce(
 		if (
 			kind === 'fillet' &&
 			build.vertexFacets[vIdx].length === 3 &&
-			!(extraRailEdges.get(vIdx)?.length)
+			!extraRailEdges.get(vIdx)?.length
 		) {
 			const fids = build.vertexFacets[vIdx]
 			const incidentSelected = build.candidates.filter(
@@ -3149,29 +3140,11 @@ function generalOperationOnce(
 						const u = ia / S
 						const v = ib / S
 						const w = ic / S
-						const linear = add(
-							add(scale(c0, u), scale(c1, v)),
-							scale(c2, w)
-						)
-						const lA =
-							v + w > 0
-								? add(scale(c0, u), scale(evalRow(rowBC, w / (v + w)), 1 - u))
-								: c0
-						const lB =
-							u + w > 0
-								? add(scale(c1, v), scale(evalRow(rowCA, w / (u + w)), 1 - v))
-								: c1
-						const lC =
-							u + v > 0
-								? add(scale(c2, w), scale(evalRow(rowAB, v / (u + v)), 1 - w))
-								: c2
-						coords.set(
-							key,
-							add(
-								add(add(lA, lB), lC),
-								scale(linear, -2)
-							)
-						)
+						const linear = add(add(scale(c0, u), scale(c1, v)), scale(c2, w))
+						const lA = v + w > 0 ? add(scale(c0, u), scale(evalRow(rowBC, w / (v + w)), 1 - u)) : c0
+						const lB = u + w > 0 ? add(scale(c1, v), scale(evalRow(rowCA, w / (u + w)), 1 - v)) : c1
+						const lC = u + v > 0 ? add(scale(c2, w), scale(evalRow(rowAB, v / (u + v)), 1 - w)) : c2
+						coords.set(key, add(add(add(lA, lB), lC), scale(linear, -2)))
 					}
 					const idxOf = new Map<string, number>(boundaryIdx)
 					for (const key of interiorKeys) idxOf.set(key, getOrPush(coords.get(key)!))
@@ -3193,11 +3166,7 @@ function generalOperationOnce(
 							if (ib + ic < S)
 								patchTri(vertexAt(ib, ic), vertexAt(ib + 1, ic), vertexAt(ib, ic + 1))
 							if (ib + ic + 2 <= S)
-								patchTri(
-									vertexAt(ib + 1, ic),
-									vertexAt(ib + 1, ic + 1),
-									vertexAt(ib, ic + 1)
-								)
+								patchTri(vertexAt(ib + 1, ic), vertexAt(ib + 1, ic + 1), vertexAt(ib, ic + 1))
 						}
 					continue
 				}
@@ -3369,7 +3338,7 @@ export function filletMesh(
 	segments?: SolidFilletOptions
 ): MeshBase {
 	let baseRadius: number | undefined
-	let stations: readonly RadiusStation[] | undefined
+	let stations: NamedOrAnonymousCollection<RadiusStationPayload> | undefined
 	let optionsInput: unknown = segments
 	if (typeof radiusInput === 'number') {
 		baseRadius = radiusInput
@@ -3378,14 +3347,13 @@ export function filletMesh(
 	} else if (radiusInput && typeof radiusInput === 'object') {
 		const opts = radiusInput as VariableFilletOptions & {
 			radius?: number
-			stations?: readonly RadiusStation[]
+			stations?: NamedOrAnonymousCollection<RadiusStationPayload>
 		}
 		if (opts.radiusStations !== undefined) stations = opts.radiusStations
 		else if (opts.stations !== undefined) stations = opts.stations
 		if (typeof opts.radius === 'number') baseRadius = opts.radius
 		if (segments !== undefined) {
-			if (typeof segments === 'number')
-				optionsInput = { ...opts, segments }
+			if (typeof segments === 'number') optionsInput = { ...opts, segments }
 			else if (segments && typeof segments === 'object' && !Array.isArray(segments))
 				optionsInput = { ...opts, ...(segments as object) }
 			else optionsInput = opts
@@ -3406,23 +3374,28 @@ export function filletMesh(
 				})
 			: undefined
 	if (optObj?.radiusStations !== undefined)
-		stations = optObj.radiusStations as readonly RadiusStation[]
+		stations = optObj.radiusStations as NamedOrAnonymousCollection<RadiusStationPayload>
 	else if (optObj?.stations !== undefined)
-		stations = optObj.stations as readonly RadiusStation[]
+		stations = optObj.stations as NamedOrAnonymousCollection<RadiusStationPayload>
 	if (baseRadius === undefined && typeof optObj?.radius === 'number') baseRadius = optObj.radius
+	const normalizedStations =
+		stations === undefined
+			? undefined
+			: (normalizeNamedCollection<RadiusStationPayload>(
+					stations,
+					'fillet radius stations'
+				) as readonly RadiusStation[])
 	const segValue =
 		typeof optionsInput === 'number'
 			? optionsInput
 			: typeof segments === 'number'
 				? segments
 				: optObj?.segments
-	const segCount = assertSegments(
-		segValue as number | { segments?: number } | undefined
-	)
+	const segCount = assertSegments(segValue as number | { segments?: number } | undefined)
 	const sel = normalizeSelection(optionsInput as SolidFilletOptions | undefined)
-	if (stations !== undefined && stations.length > 0) {
+	if (normalizedStations !== undefined && normalizedStations.length > 0) {
 		if (baseRadius !== undefined) assertSize(baseRadius, 'fillet radius')
-		const prep = prepareVariableFillet(mesh, sel, stations)
+		const prep = prepareVariableFillet(mesh, sel, normalizedStations)
 		const inwardCount = (candidate: MeshBase): number => {
 			let volume = 0
 			const centre: V3 = [0, 0, 0]
@@ -3494,7 +3467,7 @@ export function filletMesh(
 		if (!result) throw trimErr ?? new Error('fillet rejected: no variable-radius result')
 		copyMeshSelectionMetadata(mesh, result, {
 			operation: 'fillet',
-			radiusStations: stations,
+			radiusStations: normalizedStations,
 			segments: segCount,
 		})
 		return result

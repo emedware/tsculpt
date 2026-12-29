@@ -24,15 +24,21 @@ function checkSurface(mesh: MeshBase): void {
 		for (let i = 0; i < 3; i++) {
 			const a = vertices[i]
 			const b = vertices[(i + 1) % 3]
-			if (a === target.a || a === target.b || a === target.c ||
-				b === target.a || b === target.b || b === target.c) continue
+			if (
+				a === target.a ||
+				a === target.b ||
+				a === target.c ||
+				b === target.a ||
+				b === target.b ||
+				b === target.c
+			)
+				continue
 			ray.origin.copy(a)
 			ray.direction.subVectors(b, a)
 			if (!ray.intersectTriangle(target.a, target.b, target.c, false, hit)) continue
 			const t = hit.distanceTo(a) / ray.direction.length()
 			if (t <= 1e-8 || t >= 1 - 1e-8) continue
-			if (target.getBarycoord(hit, bary) && Math.min(bary.x, bary.y, bary.z) > 1e-8)
-				return true
+			if (target.getBarycoord(hit, bary) && Math.min(bary.x, bary.y, bary.z) > 1e-8) return true
 		}
 		return false
 	}
@@ -43,7 +49,9 @@ function checkSurface(mesh: MeshBase): void {
 			if (b.bounds.min.x > a.bounds.max.x) break
 			if (!a.bounds.intersectsBox(b.bounds)) continue
 			if (crosses(a.vertices, b.triangle) || crosses(b.vertices, a.triangle))
-				throw new Error(`Crossing triangles at ${a.vertices[0].toArray()} and ${b.vertices[0].toArray()}`)
+				throw new Error(
+					`Crossing triangles at ${a.vertices[0].toArray()} and ${b.vertices[0].toArray()}`
+				)
 		}
 	}
 }
@@ -60,14 +68,22 @@ for (const [mesh, at, radius] of [
 	[pentagonal, 17.6336, 2],
 	[heptagonal, 12, 3],
 ] as const) {
-	const samples = mesh === cube && at === 12
-		? [undefined, 4, 8, 10, 11, 12, 14, 16, 20, 32]
-		: mesh === heptagonal
-			? [undefined, 4, 8, 10, 11, 12, 14, 16, 20, 24]
-			: [undefined, 4, 8, 12, 16, 32]
+	const samples =
+		mesh === cube && at === 12
+			? [undefined, 4, 8, 10, 11, 12, 14, 16, 20, 32]
+			: mesh === heptagonal
+				? [undefined, 4, 8, 10, 11, 12, 14, 16, 20, 24]
+				: [undefined, 4, 8, 12, 16, 32]
 	for (const segments of samples) {
 		it(`keeps ${mesh === cube ? 'cube' : 'prism'} station ${at} unfolded at ${segments ?? 'default'} segments`, () => {
-			const out = filletMesh(mesh, [{ at: 0, radius: 1 }, { at, radius }], { segments })
+			const out = filletMesh(
+				mesh,
+				[
+					{ at: 0, radius: 1 },
+					{ at, radius },
+				],
+				{ segments }
+			)
 			const stats = out.analyze()
 			expect(stats.printability).toBe('printable')
 			expect(stats.boundaryEdges).toBe(0)

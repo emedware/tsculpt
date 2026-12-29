@@ -12,7 +12,7 @@ import { loftSolid } from './public'
 import { rect as rectBase, square as squareBase } from './shapes'
 import { regularPolygon } from './shapes'
 import {
-	type LoftHoleInput,
+	type LoftHolesInput,
 	type LoftSection,
 	type LoftSolidOptions,
 	loftSolidBase,
@@ -342,6 +342,151 @@ describe('loftSolid', () => {
 		expect([...base.contour[0].polygon.array].map((v) => [v.x, v.y])).toEqual(snapshot)
 	})
 
+	it('keyed explicit holes match arrays across reordered mixed sections', async () => {
+		const holePoly = (cx: number, size: number) =>
+			new Polygon(
+				v2(cx - size / 2, -size / 2),
+				v2(cx + size / 2, -size / 2),
+				v2(cx + size / 2, size / 2),
+				v2(cx - size / 2, size / 2)
+			)
+		const keyed: LoftSection[] = [
+			{
+				...section(squareContour(20)),
+				holes: {
+					'bore-a': { polygon: holePoly(-5, 2) },
+					'bore-b': { polygon: holePoly(5, 4) },
+				},
+			},
+			{
+				...section(squareContour(20), v3(0, 0, 4)),
+				holes: [
+					{ id: 'bore-b', polygon: holePoly(5, 4) },
+					{ id: 'bore-a', polygon: holePoly(-5, 2) },
+				],
+			},
+		]
+		const arrays: LoftSection[] = [
+			{
+				...section(squareContour(20)),
+				holes: [
+					{ id: 'bore-a', polygon: holePoly(-5, 2) },
+					{ id: 'bore-b', polygon: holePoly(5, 4) },
+				],
+			},
+			{
+				...section(squareContour(20), v3(0, 0, 4)),
+				holes: [
+					{ id: 'bore-b', polygon: holePoly(5, 4) },
+					{ id: 'bore-a', polygon: holePoly(-5, 2) },
+				],
+			},
+		]
+		const mesh = await loftSolidBase(keyed)
+		const reference = await loftSolidBase(arrays)
+		expect(mesh.analyze().printability).toBe('printable')
+		expect(boundaryEdgeCount(mesh)).toBe(0)
+		expect(mesh.analyze().volume).toBeCloseTo((400 - 4 - 16) * 4, 4)
+		expect(mesh.analyze().volume).toBeCloseTo(reference.analyze().volume, 6)
+	})
+
+	it('rejects keyed hole missing IDs and duplicate identified arrays with section context', async () => {
+		const holePoly = (cx: number) =>
+			new Polygon(v2(cx - 1, -1), v2(cx + 1, -1), v2(cx + 1, 1), v2(cx - 1, 1))
+		const base: LoftSection = {
+			...section(squareContour(20)),
+			holes: { a: { polygon: holePoly(-5) } },
+		}
+		const missing: LoftSection = {
+			...section(squareContour(20), v3(0, 0, 4)),
+			holes: { b: { polygon: holePoly(-5) } },
+		}
+		await expect(loftSolidBase([base, missing])).rejects.toThrow(/missing hole ID.*"a".*section 1/)
+		const duplicate: LoftSection = {
+			...section(squareContour(20)),
+			holes: [
+				{ id: 'a', polygon: holePoly(-5) },
+				{ id: 'a', polygon: holePoly(-5) },
+			],
+		}
+		await expect(
+			loftSolidBase([duplicate, { ...section(squareContour(20), v3(0, 0, 4)), holes: base.holes! }])
+		).rejects.toThrow(/duplicate hole ID "a"/)
+	})
+
+	it('computed keyed holes preserve an own __proto__ key like concrete lofting', async () => {
+		const holePoly = (cx: number, size: number) =>
+			new Polygon(
+				v2(cx - size / 2, -size / 2),
+				v2(cx + size / 2, -size / 2),
+				v2(cx + size / 2, size / 2),
+				v2(cx - size / 2, size / 2)
+			)
+		const holes = Object.fromEntries([['__proto__', { polygon: holePoly(0, 2) }]]) as LoftHolesInput
+		expect(Object.prototype.hasOwnProperty.call(holes, '__proto__')).toBe(true)
+		const sections: LoftSection[] = [
+			{ ...section(squareContour(20)), holes },
+			{ ...section(squareContour(20), v3(0, 0, 4)), holes },
+		]
+		const concrete = await loftSolidBase(sections)
+		const computed = (await loftSolid(sections).compute()) as MeshBase
+		expect(concrete.analyze().volume).toBeCloseTo((400 - 4) * 4, 4)
+		expect(computed.analyze().volume).toBeCloseTo(concrete.analyze().volume, 4)
+		expect(computed.analyze().printability).toBe('printable')
+	})
+
+	it('computed loftSolid resolves keyed hole collections, entries and changing loop fields', async () => {
+		const holePoly = (cx: number, size: number) =>
+			new Polygon(
+				v2(cx - size / 2, -size / 2),
+				v2(cx + size / 2, -size / 2),
+				v2(cx + size / 2, size / 2),
+				v2(cx - size / 2, size / 2)
+			)
+		// (a) Whole computed collection resolving to a keyed record.
+		const collectionC = lift(() => ({ bore: { polygon: holePoly(-5, 2) } }))()
+		const whole = loftSolid([
+			{ ...section(squareContour(20)), holes: collectionC as never },
+			{ ...section(squareContour(20), v3(0, 0, 4)), holes: collectionC as never },
+		])
+		expect(((await whole.compute()) as MeshBase).analyze().volume).toBeCloseTo((400 - 4) * 4, 4)
+
+		// (b) Computed entry whose record key supplies the missing id.
+		const entryC = lift(() => ({ polygon: holePoly(5, 4) }))()
+		const entry = loftSolid([
+			{ ...section(squareContour(20)), holes: { bore: entryC as never } },
+			{ ...section(squareContour(20), v3(0, 0, 4)), holes: { bore: entryC as never } },
+		])
+		expect(((await entry.compute()) as MeshBase).analyze().volume).toBeCloseTo((400 - 16) * 4, 4)
+
+		// (c) Computed loop field inside a keyed entry changing with params.
+		const holeC = lift(() => {
+			const s = generation.grain * 8 // .5 -> 4 ; 1 -> 8
+			return holePoly(0, s)
+		})()
+		const changing = loftSolid([
+			{ ...section(squareContour(20)), holes: { bore: { polygon: holeC as never } } },
+			{
+				...section(squareContour(20), v3(0, 0, 4)),
+				holes: { bore: { polygon: holeC as never } },
+			},
+		])
+		const render = async (grain: number) =>
+			withGlobals(
+				() => {
+					invalidateComputationsForParameters(changing as never, { grain })
+					return changing.compute()
+				},
+				{ grain }
+			)
+		const first = (await render(0.5)) as MeshBase
+		expect(first.analyze().volume).toBeCloseTo((400 - 16) * 4, 4)
+		const second = (await render(1)) as MeshBase
+		expect(second.analyze().volume).toBeCloseTo((400 - 64) * 4, 4)
+		const third = (await render(0.5)) as MeshBase
+		expect(third.faces).toEqual(first.faces)
+	})
+
 	it('seam anchors pin a rotated starting vertex; crossed anchors reject', async () => {
 		const rotatedPts = [...squareContour(10)[0].polygon.array]
 		const rotated = Contour.from(new Polygon(...[...rotatedPts.slice(1), rotatedPts[0]]))
@@ -663,7 +808,7 @@ describe('loftSolid', () => {
 
 	it('type-level: concrete sections and computed sections both accept correspondence options', () => {
 		expectTypeOf<LoftSolidOptions['correspondence']>().toEqualTypeOf<'auto' | 'index' | undefined>()
-		expectTypeOf<LoftSection['holes']>().toEqualTypeOf<readonly LoftHoleInput[] | undefined>()
+		expectTypeOf<LoftSection['holes']>().toEqualTypeOf<LoftHolesInput | undefined>()
 	})
 
 	it('pad-to-neck transition (coat-rack foot profile) via sections, no manual triangle loops', async () => {

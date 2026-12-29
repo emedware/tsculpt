@@ -127,6 +127,49 @@ describe('mating fits on real backends', () => {
 		expect(hexPair.report.deviationFromRequestedMm).toBeGreaterThan(0)
 	})
 
+	it('keyed feature records match identified arrays on real backends', () => {
+		const keyed = Contour.from(
+			new Polygon(
+				v2(-3, -3),
+				v2(3, -3),
+				v2(3, -0.6),
+				v2(4.4, -0.6),
+				v2(4.4, 0.6),
+				v2(3, 0.6),
+				v2(3, 3),
+				v2(-3, 3)
+			)
+		)
+		const points = [
+			[3, -0.6],
+			[4.4, -0.6],
+			[4.4, 0.6],
+			[3, 0.6],
+		] as [number, number][]
+		const options = { clearance: 0.2, femaleShare: 0.5, length: 8 }
+		const array = matingPair(keyed, { ...options, features: [{ id: 'key', points }] })
+		const record = matingPair(keyed, { ...options, features: { key: { points } } })
+		expect(record.report.measuredClearancePerSideMm).toBeCloseTo(
+			array.report.measuredClearancePerSideMm,
+			9
+		)
+		expect(extent(ringOf(record.maleProfile))).toBeCloseTo(extent(ringOf(array.maleProfile)), 9)
+		expect(extent(ringOf(record.femaleProfile))).toBeCloseTo(extent(ringOf(array.femaleProfile)), 9)
+		for (const mesh of [record.male, record.female]) {
+			const stats = analyzeGeometry(mesh)
+			expect(stats.isWatertight).toBe(true)
+			expect(stats.isManifold).toBe(true)
+		}
+		expect(() =>
+			matingPair(keyed, {
+				clearance: -1,
+				femaleShare: 1,
+				length: 8,
+				features: { key: { points } },
+			})
+		).toThrow(/eliminates feature "key"[\s\S]*-1/)
+	})
+
 	it('a Clipper2-backed contour offset supplies the nominal profile for a mating pair', async () => {
 		// Real Clipper2 offset: a 10mm square grown by 1mm per side is a
 		// 12mm square profile (integer offset keeps WASM output exact).

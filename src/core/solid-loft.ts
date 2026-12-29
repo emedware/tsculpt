@@ -1,5 +1,6 @@
 import { analyzeGeometry } from './geometry-utils'
 import { epsilon } from './math'
+import { type NamedCollection, normalizeNamedCollection } from './named-collections'
 import { VectorMap } from './optimizations'
 import { planarFaceBase } from './planar-face'
 import { Vector3 } from './types/bunches'
@@ -17,21 +18,29 @@ export interface LoftSection {
 	 * a 2D loop in the same section coordinates as `contour`. Alternatively
 	 * holes may live in `contour`'s shape with ids supplied via `holeIds`
 	 * (parallel to the shape holes) or an `id` property on each hole polygon.
+	 * Explicit holes accept an identified array or a record keyed by hole id.
 	 */
-	holes?: readonly LoftHoleInput[]
+	holes?: LoftHolesInput
 	/** Ids parallel to `contour[0].holes` when holes are carried by the shape. */
 	holeIds?: readonly string[]
 }
 
-/** One identified hole loop of a loft section, in section (2D) coordinates. */
-export interface LoftHoleInput {
-	id: string
+/** One hole loop payload without identity, used by keyed hole records. */
+export interface LoftHolePayload {
 	/** The hole loop: a polygon, plain `{x,y}` points, or a single-shape contour. */
 	polygon?: APolygon | readonly { x: number; y: number }[]
 	contour?: AContour
 	points?: readonly { x: number; y: number }[]
 	ring?: APolygon | readonly { x: number; y: number }[]
 }
+
+/** One identified hole loop of a loft section, in section (2D) coordinates. */
+export interface LoftHoleInput extends LoftHolePayload {
+	id: string
+}
+
+/** Explicit section holes: identified array or record keyed by persistent id. */
+export type LoftHolesInput = readonly LoftHoleInput[] | NamedCollection<LoftHolePayload>
 
 /** Holes under their persistent ids; alias kept for readability at call sites. */
 export type LoftHole = LoftHoleInput
@@ -745,9 +754,13 @@ export async function loftSolidBase(
 			throw new Error(
 				`${label}: holes supplied both in the section 'holes' list and in the contour shape; supply them in one place (an explicit 'holes' list, even empty, takes precedence and does not fall back to shape holes)`
 			)
-		if (explicitHoles) {
-			for (const hole of explicitHoles) {
-				const srcRaw = hole.polygon ?? hole.contour ?? hole.points ?? hole.ring
+		if (explicitHoles !== undefined) {
+			const holeList = normalizeNamedCollection<LoftHolePayload>(
+				explicitHoles as LoftHolesInput,
+				`${label} holes`
+			) as readonly LoftHoleInput[]
+			for (const hole of holeList) {
+				const srcRaw = hole?.polygon ?? hole?.contour ?? hole?.points ?? hole?.ring
 				if (srcRaw === undefined)
 					throw new Error(
 						`${label}: hole ${JSON.stringify(hole?.id)} must supply a polygon, contour, points or ring`

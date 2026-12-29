@@ -9,11 +9,13 @@ import {
 } from './computed'
 import { box as boxBase } from './geometries'
 import { analyzeGeometry } from './geometry-utils'
+import { type NamedCollection, normalizeNamedCollection } from './named-collections'
 import { type LibraryParameterDescriptor, libraryParameterDescriptor } from './parameter-workspace'
 import { Vector2, Vector3, v2, v3 } from './types'
 import { AContour, Contour, Polygon } from './types/contour'
 import { AMesh, Mesh } from './types/mesh'
 import type { ParametersConfig } from './types/parameters'
+export type { NamedCollection, NamedOrAnonymousCollection } from './named-collections'
 
 /**
  * Optional manufacturing profiles (`tsculpt/manufacturing`): printer and
@@ -1280,12 +1282,19 @@ export function manufacturingSelectionFromValues(
 // Mating fits: matched interfaces and signed clearance
 // ---------------------------------------------------------------------------
 
-/** A named feature of the nominal profile (e.g. a key) that must survive offsetting. */
-export interface MatingFeature {
-	id: string
+/** Feature footprint payload without identity, used by keyed feature records. */
+export interface MatingFeaturePayload {
 	/** Feature footprint in the same 2D coordinates as the profile ring. */
 	points: readonly (readonly [number, number] | Vector2 | { x: number; y: number })[]
 }
+
+/** A named feature of the nominal profile (e.g. a key) that must survive offsetting. */
+export interface MatingFeature extends MatingFeaturePayload {
+	id: string
+}
+
+/** Explicit features: identified array or record keyed by feature id. */
+export type MatingFeaturesInput = readonly MatingFeature[] | NamedCollection<MatingFeaturePayload>
 
 export interface MatingPairOptions {
 	/** Explicit signed per-side allowance (mm). Wins over fit/default. Negative = interference. */
@@ -1325,7 +1334,7 @@ export interface MatingPairOptions {
 	/** Which section defines the measured gap for tapered profiles. Default `base`. */
 	seatingPlane?: 'base' | 'top'
 	/** Named features that must survive; a collapsed feature throws naming it. */
-	features?: readonly MatingFeature[]
+	features?: MatingFeaturesInput
 }
 
 export interface MatingReport {
@@ -2157,9 +2166,12 @@ function resolveMatingOptions(options: MatingPairOptions): MatingResolved {
 	const g = requested
 	const femaleOffset = femaleShare * g === 0 ? 0 : femaleShare * g
 	const maleOffset = -(1 - femaleShare) * g === 0 ? 0 : -(1 - femaleShare) * g
-	const features = (options.features ?? []).map((feature) => {
+	const features = normalizeNamedCollection<MatingFeaturePayload>(
+		(options.features ?? []) as MatingFeaturesInput,
+		'mating features'
+	).map((feature) => {
 		if (!feature.id) throw new Error('mating feature must have a non-empty id')
-		return normalizeMatingFeature(feature, requested)
+		return normalizeMatingFeature(feature as MatingFeature, requested)
 	})
 	return {
 		allowance,

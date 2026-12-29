@@ -21,19 +21,19 @@ import { box, v3 } from 'tsculpt'
 
 const rib = box({ radius: v3(4, 8, 10), center: v3(0, 0, 10) })
 const mesh = rib.fillet(
-  [
-    { id: 'base', at: 0, radius: 1 },
-    { id: 'mid', at: 10, radius: 2 },
-    { id: 'tip', at: 20, radius: 3 },
-  ],
   {
+    radiusStations: {
+      base: { at: 0, radius: 1 },
+      mid: { at: 10, radius: 2 },
+      tip: { at: 20, radius: 3 },
+    },
     segments: 4,
     predicate: (edge) => edge.midpoint[0] > 3.99 && edge.midpoint[1] > 7.99,
   }
 )
 ```
 
-Each station is `{ id?, at, radius }`:
+Named stations use object keys as their IDs and `{ at, radius }` values. Anonymous arrays also accept `{ id?, at, radius }` entries.
 
 - `at` is a finite non-negative distance measured by arc length along the
   selected chain from its start. For an open chain, the start is the
@@ -58,6 +58,23 @@ derived from `generation.grain` and the largest station radius. Stations that
 fall inside a selected edge subdivide that edge adaptively so the tangent rails
 follow the piecewise-linear profile. The computed `Mesh` facade exposes the
 same call and resolves option fields such as `radiusStations` and `edges`.
+
+### Keyed station records
+
+Both `options.radiusStations` and its `stations` alias (including a first-argument options object) accept a record keyed by station id alongside the positional station array. Record values are `{ at, radius }` payloads without `id`: each own enumerable key supplies the id, so declaration order is irrelevant and reversed distances sort the same way as the array form. Empty keys, non-object payloads and inline `id` fields (even equal to the key) are rejected with collection and key context; an empty record behaves like an empty array and falls back to the uniform radius; inherited properties never contribute. Conflict and collision diagnostics name the record keys.
+
+The option type is `NamedOrAnonymousCollection<RadiusStationPayload>`, where `RadiusStationPayload` has `at` and `radius`; positional `{ id?, at, radius }[]` arrays still satisfy the union. When reading an un-narrowed station option, narrow with `Array.isArray(stations)` before calling array methods.
+
+```ts
+const stations = {
+  base: { at: 0, radius: 1 },
+  tip: { at: 10, radius: 3 },
+}
+const rounded = box({ radius: 5 }).fillet(1, {
+  radiusStations: stations, // or stations: stations
+  segments: 4,
+})
+```
 
 ## Geometry and failure behavior
 

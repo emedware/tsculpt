@@ -1,11 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { box, cylinder, prism } from './geometries'
 import { box as computedBox } from './public'
-import {
-	type RadiusStation,
-	filletMesh,
-	selectSolidEdges,
-} from './solid-fillet-chamfer'
+import { type RadiusStation, filletMesh, selectSolidEdges } from './solid-fillet-chamfer'
 import { v3 } from './types/builders'
 import { MeshBase } from './types/mesh'
 
@@ -120,12 +116,16 @@ describe('variable-radius fillets', () => {
 	it('measures shortest paths from both ends of a branched prism rim', () => {
 		const mesh = prism({ sides: 3, radius: 10, height: 10 })
 		const side = 10 * Math.sqrt(3)
-		const out = filletMesh(mesh, [
-			{ at: 0, radius: 1 },
-			{ at: 10 + side, radius: 1 },
-			{ at: 10 + 1.25 * side, radius: 1.25 },
-			{ at: 10 + 1.5 * side, radius: 2 },
-		], { segments: 4 })
+		const out = filletMesh(
+			mesh,
+			[
+				{ at: 0, radius: 1 },
+				{ at: 10 + side, radius: 1 },
+				{ at: 10 + 1.25 * side, radius: 1.25 },
+				{ at: 10 + 1.5 * side, radius: 2 },
+			],
+			{ segments: 4 }
+		)
 		// The opposite top edge has equidistant ends. Its midpoint is farthest
 		// from the root, with the side tangent two units below the top.
 		const y = hasVertex(out, [2.5, side / 4, 3]) ? side / 4 : -side / 4
@@ -179,9 +179,9 @@ describe('variable-radius fillets', () => {
 	it('rejects negative and non-finite station radii and distances', () => {
 		const mesh = cube()
 		const edge = verticalEdgeAt(mesh, 5, 5)
-		expect(() =>
-			filletMesh(mesh, [{ id: 'neg', at: 0, radius: -1 }], { edges: [edge] })
-		).toThrow(/station neg radius/)
+		expect(() => filletMesh(mesh, [{ id: 'neg', at: 0, radius: -1 }], { edges: [edge] })).toThrow(
+			/station neg radius/
+		)
 		expect(() =>
 			filletMesh(mesh, [{ id: 'nan', at: Number.NaN, radius: 1 }], { edges: [edge] })
 		).toThrow(/station nan distance/)
@@ -215,6 +215,132 @@ describe('variable-radius fillets', () => {
 		const resolved = await computed.compute()
 		expect(resolved.vectors.length).toBe(viaOption.vectors.length)
 		expect(resolved.analyze().printability).toBe('printable')
+	})
+
+	it('accepts keyed station records under both option aliases and sorts reversed distances', () => {
+		const mesh = cube()
+		const edge = verticalEdgeAt(mesh, 5, 5)
+		const reversed = {
+			tip: { at: 10, radius: 3 },
+			root: { at: 0, radius: 1 },
+		} as const
+		const array = filletMesh(
+			mesh,
+			[
+				{ at: 0, radius: 1 },
+				{ at: 10, radius: 3 },
+			],
+			{ edges: [edge], segments: 8 }
+		)
+		const viaRadiusStations = mesh.fillet(1, {
+			edges: [edge],
+			radiusStations: reversed,
+			segments: 8,
+		})
+		const viaStations = filletMesh(mesh, 1, {
+			edges: [edge],
+			stations: reversed,
+			segments: 8,
+		})
+		for (const out of [viaRadiusStations, viaStations]) {
+			expect(out.faces).toEqual(array.faces)
+			expect(out.vectors.map((v) => [...v])).toEqual(array.vectors.map((v) => [...v]))
+			expect(out.analyze().printability).toBe('printable')
+		}
+		const positional = filletMesh(
+			mesh,
+			[
+				{ id: 'root', at: 0, radius: 1 },
+				{ id: 'tip', at: 10, radius: 3 },
+			],
+			{ edges: [edge], segments: 8 }
+		)
+		expect(positional.faces).toEqual(array.faces)
+	})
+
+	it('reports keyed station IDs on conflicts and rejects inline ids and empty keys', () => {
+		const mesh = cube()
+		const edge = verticalEdgeAt(mesh, 5, 5)
+		expect(() =>
+			filletMesh(
+				mesh,
+				{
+					radiusStations: {
+						first: { at: 4, radius: 1 },
+						second: { at: 4, radius: 2 },
+					},
+				},
+				{ edges: [edge] }
+			)
+		).toThrow(/conflicting radius stations.*(first.*second|second.*first)/)
+		expect(() =>
+			filletMesh(mesh, 1, {
+				edges: [edge],
+				stations: { first: { id: 'first', at: 0, radius: 1 } } as never,
+			})
+		).toThrow(/fillet radius stations.*"first".*inline "id"/)
+		expect(() =>
+			filletMesh(mesh, 1, {
+				edges: [edge],
+				stations: { '': { at: 0, radius: 1 } },
+			})
+		).toThrow(/fillet radius stations.*non-empty string/)
+	})
+
+	it('treats an empty station record like an empty array and falls back to the uniform radius', () => {
+		const mesh = cube()
+		const edge = verticalEdgeAt(mesh, 5, 5)
+		const uniform = filletMesh(mesh, 1, { edges: [edge], segments: 8 })
+		const emptyRecord = filletMesh(mesh, 1, {
+			edges: [edge],
+			radiusStations: {},
+			segments: 8,
+		})
+		const emptyArray = filletMesh(mesh, 1, {
+			edges: [edge],
+			stations: [],
+			segments: 8,
+		})
+		for (const out of [emptyRecord, emptyArray]) {
+			expect(out.faces).toEqual(uniform.faces)
+			expect(out.vectors.map((v) => [...v])).toEqual(uniform.vectors.map((v) => [...v]))
+		}
+	})
+
+	it('resolves keyed station records through the computed Mesh facade for both aliases', async () => {
+		const mesh = cube()
+		const edge = verticalEdgeAt(mesh, 5, 5)
+		const stations = {
+			root: { at: 0, radius: 1 },
+			tip: { at: 10, radius: 3 },
+		} as const
+		const reference = filletMesh(mesh, 1, { edges: [edge], radiusStations: stations, segments: 8 })
+		const computedRadius = computedBox({ radius: v3(5, 5, 5) }).fillet(1, {
+			edges: [edge],
+			radiusStations: stations,
+			segments: 8,
+		})
+		const computedAlias = computedBox({ radius: v3(5, 5, 5) }).fillet(1, {
+			edges: [edge],
+			stations,
+			segments: 8,
+		})
+		for (const computed of [computedRadius, computedAlias]) {
+			const resolved = await computed.compute()
+			expect(resolved.vectors.length).toBe(reference.vectors.length)
+			expect(resolved.faces.length).toBe(reference.faces.length)
+			expect(resolved.analyze().printability).toBe('printable')
+		}
+		const conflicted = computedBox({ radius: v3(5, 5, 5) }).fillet({
+			radiusStations: {
+				first: { at: 4, radius: 1 },
+				second: { at: 4, radius: 2 },
+			},
+			edges: [edge],
+		} as never)
+		await expect(conflicted.compute()).rejects.toThrow(
+			/conflicting radius stations.*(first.*second|second.*first)/
+		)
 	})
 
 	it('subdivides the leading edge of a face traversal without dropping triangles', () => {
@@ -430,8 +556,7 @@ describe('variable-radius fillets', () => {
 		const rim = selectSolidEdges(cyl)
 			.filter(
 				(e) =>
-					Math.abs(cyl.vectors[e.a][2] - topZ) < 1e-6 &&
-					Math.abs(cyl.vectors[e.b][2] - topZ) < 1e-6
+					Math.abs(cyl.vectors[e.a][2] - topZ) < 1e-6 && Math.abs(cyl.vectors[e.b][2] - topZ) < 1e-6
 			)
 			.map((e) => e.endpoints)
 		const uniformCyl = filletMesh(cyl, 2, { segments: 4, edges: rim })
@@ -476,8 +601,7 @@ describe('variable-radius fillets', () => {
 		const rim = selectSolidEdges(cyl)
 			.filter(
 				(e) =>
-					Math.abs(cyl.vectors[e.a][2] - topZ) < 1e-6 &&
-					Math.abs(cyl.vectors[e.b][2] - topZ) < 1e-6
+					Math.abs(cyl.vectors[e.a][2] - topZ) < 1e-6 && Math.abs(cyl.vectors[e.b][2] - topZ) < 1e-6
 			)
 			.map((e) => e.endpoints)
 		const cylOut = filletMesh(
@@ -620,7 +744,14 @@ describe('variable-radius fillets', () => {
 			[cube(), 18, 12],
 			[triangular, 18, 12],
 		] as const) {
-			const out = filletMesh(mesh, [{ at: 0, radius: 1 }, { at, radius: 3 }], { segments })
+			const out = filletMesh(
+				mesh,
+				[
+					{ at: 0, radius: 1 },
+					{ at, radius: 3 },
+				],
+				{ segments }
+			)
 			expect(out.analyze().printability).toBe('printable')
 			expect(inwardTriangles(out).count).toBe(0)
 		}
@@ -661,8 +792,7 @@ describe('variable-radius fillets', () => {
 		const topZ = Math.max(...mesh.vectors.map((v) => v[2]))
 		const rim = selectSolidEdges(mesh).filter(
 			(e) =>
-				Math.abs(mesh.vectors[e.a][2] - topZ) < 1e-6 &&
-				Math.abs(mesh.vectors[e.b][2] - topZ) < 1e-6
+				Math.abs(mesh.vectors[e.a][2] - topZ) < 1e-6 && Math.abs(mesh.vectors[e.b][2] - topZ) < 1e-6
 		)
 		const perimeter = rim.reduce((sum, e) => sum + e.length, 0)
 		const out = filletMesh(

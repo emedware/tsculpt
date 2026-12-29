@@ -1,5 +1,5 @@
-import { analyzeGeometry } from './geometry-utils'
 import type { Computable } from './computed/types'
+import { analyzeGeometry } from './geometry-utils'
 import type { Vec3Input } from './local-coordinate-frames'
 import { type SelectionHandle, resolveSelectionBase } from './persistent-selection'
 import { copyMeshSelectionMetadata } from './selection-metadata'
@@ -45,7 +45,9 @@ export interface ComputableWallDraftOptions {
 	selection?:
 		| Computable<WallDraftSelection>
 		| readonly (Computable<SelectionHandle> | SelectionHandle)[]
-	walls?: Computable<WallDraftSelection> | readonly (Computable<SelectionHandle> | SelectionHandle)[]
+	walls?:
+		| Computable<WallDraftSelection>
+		| readonly (Computable<SelectionHandle> | SelectionHandle)[]
 	pull?: Computable<Vec3Input>
 	neutral?: Computable<Vec3Input | number>
 	angle?: Computable<number>
@@ -331,9 +333,13 @@ export function draftMesh(mesh: AMesh, options: WallDraftOptions): WallDraftResu
 	const toleranceOption = options.tolerance
 	if (
 		toleranceOption !== undefined &&
-		(typeof toleranceOption !== 'number' || !Number.isFinite(toleranceOption) || toleranceOption < 0)
+		(typeof toleranceOption !== 'number' ||
+			!Number.isFinite(toleranceOption) ||
+			toleranceOption < 0)
 	)
-		throw new Error(`draft: tolerance must be a finite non-negative number (got ${toleranceOption})`)
+		throw new Error(
+			`draft: tolerance must be a finite non-negative number (got ${toleranceOption})`
+		)
 
 	const baseReport = {
 		angle,
@@ -349,7 +355,9 @@ export function draftMesh(mesh: AMesh, options: WallDraftOptions): WallDraftResu
 	const fail = (
 		status: WallDraftReport['status'],
 		message: string,
-		extra: Partial<Pick<WallDraftReport, 'failedFace' | 'failedName' | 'selectedFaces' | 'walls'>> = {}
+		extra: Partial<
+			Pick<WallDraftReport, 'failedFace' | 'failedName' | 'selectedFaces' | 'walls'>
+		> = {}
 	): WallDraftResult => ({
 		report: {
 			ok: false,
@@ -504,7 +512,8 @@ export function draftMesh(mesh: AMesh, options: WallDraftOptions): WallDraftResu
 			inputVectors.map((p) => new Vector3(p[0], p[1], p[2]))
 		)
 		let minFaceArea = Number.POSITIVE_INFINITY
-		for (const face of inputFaces) minFaceArea = Math.min(minFaceArea, faceArea(inputVectors, face.idx))
+		for (const face of inputFaces)
+			minFaceArea = Math.min(minFaceArea, faceArea(inputVectors, face.idx))
 		if (!Number.isFinite(minFaceArea)) minFaceArea = 0
 		copyMeshSelectionMetadata(mesh, resultMesh, {
 			operation: 'draft',
@@ -699,7 +708,8 @@ export function draftMesh(mesh: AMesh, options: WallDraftOptions): WallDraftResu
 	}
 
 	let minFaceArea = Number.POSITIVE_INFINITY
-	for (const face of resultingFaceList) minFaceArea = Math.min(minFaceArea, faceArea(movedVectors, face))
+	for (const face of resultingFaceList)
+		minFaceArea = Math.min(minFaceArea, faceArea(movedVectors, face))
 	if (!Number.isFinite(minFaceArea)) minFaceArea = 0
 
 	copyMeshSelectionMetadata(mesh, resultMesh, {

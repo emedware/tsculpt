@@ -38,8 +38,6 @@ export default async function wallDraft({
 
 // Reversing the pull axis reverses the wall slope while the neutral plane
 // (and its dimensions) stays fixed.
-export async function reversed({
-	'Draft (degrees)': draftDegrees = 5 as Decimal<0, 15>,
-} = {}) {
+export async function reversed({ 'Draft (degrees)': draftDegrees = 5 as Decimal<0, 15> } = {}) {
 	return draftEnclosure(draftDegrees, v3(0, 0, -1))
 }

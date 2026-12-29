@@ -1,16 +1,12 @@
 import { describe, expect, expectTypeOf, it } from 'vitest'
 import { isComputed } from './computed/base'
 import { lift } from './computed/factories'
-import { analyzeGeometry } from './geometry-utils'
 import { box } from './geometries'
+import { analyzeGeometry } from './geometry-utils'
 import { nameSelectionBase, resolveSelectionBase } from './persistent-selection'
-import { box as publicBox, draftWalls } from './public'
+import { draftWalls, box as publicBox } from './public'
 import { AMesh, MeshBase, Vector3, v3 } from './types'
-import {
-	type WallDraftResult,
-	draftMesh,
-	draftWallsBase,
-} from './wall-draft'
+import { type WallDraftResult, draftMesh, draftWallsBase } from './wall-draft'
 
 const BOX_RADIUS = 10
 const DEG = Math.PI / 180
@@ -299,9 +295,9 @@ describe('wall draft', () => {
 			draftMesh(mesh, { selection: right, pull: v3(0, 0, 1), angle: Number.NaN })
 		).toThrow(/angle/)
 		expect(() => draftMesh(mesh, { pull: v3(0, 0, 1) })).toThrow(/selection/)
-		expect(() =>
-			draftMesh(mesh, { selection: right, pull: v3(0, 0, 1), tolerance: -1 })
-		).toThrow(/tolerance/)
+		expect(() => draftMesh(mesh, { selection: right, pull: v3(0, 0, 1), tolerance: -1 })).toThrow(
+			/tolerance/
+		)
 
 		const open = MeshBase.preservingTopology(
 			[[0, 1, 2]],

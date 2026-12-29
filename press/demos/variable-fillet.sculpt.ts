@@ -15,19 +15,17 @@ export default function variableFillet({
 		radius: v3(RIB_WIDTH / 2, RIB_DEPTH / 2, RIB_HEIGHT / 2),
 		center: v3(0, 0, RIB_HEIGHT / 2),
 	})
-	return rib.fillet(
-		[
-			{ id: 'base', at: 0, radius: baseRadius },
-			{ id: 'mid', at: RIB_HEIGHT / 2, radius: (baseRadius + tipRadius) / 2 },
-			{ id: 'tip', at: RIB_HEIGHT, radius: tipRadius },
-		],
-		{
-			segments,
-			predicate: (edge) =>
-				Math.abs(edge.midpoint[0] - RIB_WIDTH / 2) < 1e-6 &&
-				Math.abs(edge.midpoint[1] - RIB_DEPTH / 2) < 1e-6,
-		}
-	)
+	return rib.fillet({
+		radiusStations: {
+			base: { at: 0, radius: baseRadius },
+			mid: { at: RIB_HEIGHT / 2, radius: (baseRadius + tipRadius) / 2 },
+			tip: { at: RIB_HEIGHT, radius: tipRadius },
+		},
+		segments,
+		predicate: (edge) =>
+			Math.abs(edge.midpoint[0] - RIB_WIDTH / 2) < 1e-6 &&
+			Math.abs(edge.midpoint[1] - RIB_DEPTH / 2) < 1e-6,
+	})
 }
 
 // A cube with a station at the distance-10 three-edge junctions.
@@ -35,12 +33,12 @@ export function junction({
 	'Corner radius': cornerRadius = 1.5 as Decimal<0.2, 3>,
 	'Arc segments': segments = 4 as Integer<2, 10>,
 } = {}) {
-	return box({ radius: 5 }).fillet(
-		[
-			{ id: 'root', at: 0, radius: cornerRadius },
-			{ id: 'junction', at: 10, radius: cornerRadius * 1.5 },
-			{ id: 'far', at: 30, radius: cornerRadius },
-		],
-		{ segments }
-	)
+	return box({ radius: 5 }).fillet({
+		radiusStations: {
+			root: { at: 0, radius: cornerRadius },
+			junction: { at: 10, radius: cornerRadius * 1.5 },
+			far: { at: 30, radius: cornerRadius },
+		},
+		segments,
+	})
 }

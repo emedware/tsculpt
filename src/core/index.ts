@@ -1,4 +1,5 @@
 export * from './types'
+export * from './named-collections'
 export * from './computed'
 export * from './parameter-workspace'
 export * from './parameter-files'
@@ -77,6 +78,7 @@ export {
 	selectSolidEdges,
 	type FilletOptions,
 	type RadiusStation,
+	type RadiusStationPayload,
 	type SolidChamferOptions,
 	type SolidEdgeInfo,
 	type SolidEdgeRef,
@@ -112,6 +114,8 @@ export {
 	type LoftCorrespondence,
 	type LoftHole,
 	type LoftHoleInput,
+	type LoftHolePayload,
+	type LoftHolesInput,
 	type LoftSeamAnchor,
 	type LoftSection,
 	type LoftSolidOptions,

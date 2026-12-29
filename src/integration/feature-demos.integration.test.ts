@@ -694,9 +694,7 @@ it.concurrent.each(variants)(
 				expect(b.maxZ).toBeCloseTo(height, 2)
 				const expectedVolume =
 					height *
-					(width * depth +
-						sign * movement * (width + depth) +
-						(4 / 3) * movement * movement)
+					(width * depth + sign * movement * (width + depth) + (4 / 3) * movement * movement)
 				expect(mesh.analyze().volume).toBeCloseTo(expectedVolume, 0)
 			}
 			// Reversed pull widens the far section while keeping the fixed

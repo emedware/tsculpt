@@ -36,6 +36,46 @@ title: 实体放样
 
 当两个相邻截面把同一轮廓的每个顶点放在相同位置时，抛出指出重合截面对的错误。
 
+### 键名显式孔
+
+显式截面 `holes` 既接受带 ID 的数组（`[{ id, polygon }]`），也接受以孔 ID 为键的记录（`{ inlet: { polygon } }`）。每个自有可枚举字符串键都提供孔 ID，因此跨截面匹配按 ID 进行，与声明顺序无关，匹配的通道保持贯通。JavaScript 会在求值前合并重复的记录键；重复的数组 ID 仍会抛出错误。
+
+记录值是省略 `id` 的载荷：空键、非对象载荷以及内联 `id` 字段（即使等于键）都会连同截面与键上下文一起被拒绝。空记录与空数组行为相同，继承属性不会参与。`LoftSection['holes']` 类型为 `readonly LoftHoleInput[] | NamedCollection<LoftHolePayload>`（同时导出为 `LoftHolesInput`）；读取未收窄的选项字段时，先用 `Array.isArray(holes)` 收窄再调用数组方法。
+
+计算式 `loftSolid` 以相同的键规则解析整个计算式孔集合、计算式条目与计算式环字段。下面的混合输入把带键的下截面孔与顺序相反、带 ID 的上截面数组配对：
+
+```ts
+import { loftSolid, square, v2, v3 } from 'tsculpt'
+
+const ring = (cx: number) => [
+  v2(cx - 1, -1),
+  v2(cx + 1, -1),
+  v2(cx + 1, 1),
+  v2(cx - 1, 1),
+]
+const lower = {
+  contour: square({ size: 20 }),
+  origin: v3(0, 0, 0),
+  xAxis: v3(1, 0, 0),
+  yAxis: v3(0, 1, 0),
+  holes: {
+    inlet: { polygon: ring(-5) },
+    outlet: { polygon: ring(5) },
+  },
+}
+const upper = {
+  ...lower,
+  origin: v3(0, 0, 4),
+  holes: [
+    { id: 'outlet', polygon: ring(5) },
+    { id: 'inlet', polygon: ring(-5) },
+  ],
+}
+const duct = loftSolid([lower, upper])
+```
+
+两条通道按 ID 连接，体积与两个带 ID 数组的等价放样相同。
+
 ### 计算式放样访问
 
 `loftSolid` 通过公开 API 以计算式函数导出，截面轮廓与选项本身可为计算式值，与其他公开构造器相同。

@@ -18,6 +18,7 @@ import { planarFaceBase } from '../core/planar-face'
 import {
 	box as publicBox,
 	cylinder as publicCylinder,
+	draftWalls as publicDraftWalls,
 	frame as publicFrame,
 	guidedSweep as publicGuidedSweep,
 	loftSolid as publicLoftSolid,
@@ -25,7 +26,6 @@ import {
 	rect as publicRect,
 	sewSurfaces as publicSewSurfaces,
 	surfacePatch as publicSurfacePatch,
-	draftWalls as publicDraftWalls,
 } from '../core/public'
 import { type RadiusStation, filletMesh, selectSolidEdges } from '../core/solid-fillet-chamfer'
 import type { AMesh } from '../core/types'
@@ -1644,7 +1644,8 @@ async function runSurfacePatch(build: SurfacePatchBuilder, label: string): Promi
 // --- Fixtures: variable-radius fillet rib (direct vs public) ----------------
 
 const VARIABLE_FILLET_TIP_RADII = [2, 3, 4] as const
-const FINAL_VARIABLE_FILLET_TIP_RADIUS = VARIABLE_FILLET_TIP_RADII[VARIABLE_FILLET_TIP_RADII.length - 1]
+const FINAL_VARIABLE_FILLET_TIP_RADIUS =
+	VARIABLE_FILLET_TIP_RADII[VARIABLE_FILLET_TIP_RADII.length - 1]
 const VARIABLE_FILLET_SEGMENTS = 4
 const VARIABLE_FILLET_STATIONS = (tipRadius: number): RadiusStation[] => [
 	{ id: 'base', at: 0, radius: 1 },
@@ -1678,9 +1679,7 @@ const variableFilletBuilderFor = (label: string): VariableFilletBuilder =>
 	label.includes('public') ? publicVariableFillet : directVariableFillet
 const variableFilletComparatorCache = new Map<string, AMesh>()
 async function variableFilletComparator(label: string): Promise<AMesh> {
-	const counterpart = label.includes('public')
-		? 'variable-fillet-direct'
-		: 'variable-fillet-public'
+	const counterpart = label.includes('public') ? 'variable-fillet-direct' : 'variable-fillet-public'
 	const key = `${counterpart}@${FINAL_VARIABLE_FILLET_TIP_RADIUS}`
 	let mesh = variableFilletComparatorCache.get(key)
 	if (!mesh) {
@@ -1690,7 +1689,10 @@ async function variableFilletComparator(label: string): Promise<AMesh> {
 	return mesh
 }
 
-async function runVariableFillet(buildOneStep: VariableFilletBuilder, label: string): Promise<Sample> {
+async function runVariableFillet(
+	buildOneStep: VariableFilletBuilder,
+	label: string
+): Promise<Sample> {
 	const stages: StageMap = {}
 	const booleanBefore = booleanCallsNow()
 	const mesh = await timed(stages, 'computeMs', async () => {
@@ -1712,7 +1714,9 @@ async function runVariableFillet(buildOneStep: VariableFilletBuilder, label: str
 	expect(stats.boundaryEdges, `${label} boundary edges`).toBe(0)
 	expect(stats.nonManifoldEdges, `${label} non-manifold edges`).toBe(0)
 	expect(stats.isConsistentOrientation, `${label} consistent orientation`).toBe(true)
-	expect(stats.volume, `${label} volume below source cube`).toBeLessThan(box({ radius: 5 }).analyze().volume)
+	expect(stats.volume, `${label} volume below source cube`).toBeLessThan(
+		box({ radius: 5 }).analyze().volume
+	)
 	expect(stats.volume, `${label} volume positive`).toBeGreaterThan(0)
 	const b = meshBounds(mesh)
 	expect(b.minX, `${label} minX`).toBeCloseTo(-5, 6)

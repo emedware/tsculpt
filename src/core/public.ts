@@ -39,6 +39,7 @@ import {
 	type GuidedSweepTwistStation,
 	guidedSweepBase,
 } from './guided-sweep'
+import type { NamedCollection } from './named-collections'
 import { type PlanarFaceOptions, planarFaceBase } from './planar-face'
 import {
 	annulus as annulusBase,
@@ -57,6 +58,8 @@ import {
 import {
 	type LoftAnchor,
 	type LoftHoleInput,
+	type LoftHolePayload,
+	type LoftHolesInput,
 	type LoftSection,
 	type LoftSolidOptions,
 	loftSolidBase,
@@ -687,14 +690,25 @@ export function boundaryPatch(
 	return surfacePatch(options)
 }
 
-/** A hole whose loop (or whole entry) may be computed. */
-export interface ComputableLoftHoleInput {
-	id: string
+/** A hole payload whose loop fields may be computed. */
+export interface ComputableLoftHolePayload {
 	polygon?: Computable<NonNullable<LoftHoleInput['polygon']>>
 	contour?: Computable<ContourBase>
 	points?: Computable<NonNullable<LoftHoleInput['points']>>
 	ring?: Computable<NonNullable<LoftHoleInput['ring']>>
 }
+
+/** A hole whose loop (or whole entry) may be computed. */
+export interface ComputableLoftHoleInput extends ComputableLoftHolePayload {
+	id: string
+}
+
+export type ComputableLoftHoleEntry = ComputableLoftHolePayload | Computable<LoftHolePayload>
+
+export type ComputableLoftHoles =
+	| Computable<LoftHolesInput>
+	| readonly (ComputableLoftHoleInput | Computable<LoftHoleInput>)[]
+	| NamedCollection<ComputableLoftHoleEntry>
 
 export type ComputableLoftSection = Omit<
 	LoftSection,
@@ -704,9 +718,7 @@ export type ComputableLoftSection = Omit<
 	origin: Computable<LoftSection['origin']>
 	xAxis: Computable<LoftSection['xAxis']>
 	yAxis: Computable<LoftSection['yAxis']>
-	holes?:
-		| Computable<readonly LoftHoleInput[]>
-		| readonly (ComputableLoftHoleInput | Computable<LoftHoleInput>)[]
+	holes?: ComputableLoftHoles
 	holeIds?: Computable<readonly string[]> | readonly Computable<string>[]
 }
 
@@ -809,6 +821,7 @@ export function loftSolid(
 	// Collect dependencies in a fixed traversal order; the resolver below
 	// walks the same order with a cursor over the resolved values.
 	const deps: unknown[] = []
+	const capturedHoleEntries: (readonly [string, unknown][] | undefined)[] = []
 	const pushValue = (v: unknown) => {
 		deps.push(v)
 	}
@@ -818,18 +831,34 @@ export function loftSolid(
 		pushValue(s?.xAxis)
 		pushValue(s?.yAxis)
 		const holes = s?.holes
+		let captured: readonly [string, unknown][] | undefined
 		if (holes !== undefined && !isComputableValue(holes)) {
-			if (!Array.isArray(holes))
-				throw new Error('loftSolid: section holes must be an array of identified holes')
-			for (const hole of holes) {
-				if (isComputableValue(hole)) pushValue(hole)
-				else if (hole && typeof hole === 'object') {
-					const h = hole as ComputableLoftHoleInput
-					for (const key of ['polygon', 'contour', 'points', 'ring'] as const)
-						if (isComputableValue(h[key])) pushValue(h[key])
+			if (Array.isArray(holes)) {
+				for (const hole of holes) {
+					if (isComputableValue(hole)) pushValue(hole)
+					else if (hole && typeof hole === 'object') {
+						const h = hole as ComputableLoftHoleInput
+						for (const key of ['polygon', 'contour', 'points', 'ring'] as const)
+							if (isComputableValue(h[key])) pushValue(h[key])
+					}
 				}
+			} else if (holes && typeof holes === 'object') {
+				captured = Object.entries(holes as Record<string, unknown>)
+				for (const [, hole] of captured) {
+					if (isComputableValue(hole)) pushValue(hole)
+					else if (hole && typeof hole === 'object') {
+						const h = hole as ComputableLoftHolePayload
+						for (const key of ['polygon', 'contour', 'points', 'ring'] as const)
+							if (isComputableValue(h[key])) pushValue(h[key])
+					}
+				}
+			} else {
+				throw new Error(
+					'loftSolid: section holes must be an array of identified holes or a record keyed by hole ID'
+				)
 			}
 		} else if (holes !== undefined) pushValue(holes)
+		capturedHoleEntries.push(captured)
 		const holeIds = s?.holeIds
 		if (holeIds !== undefined && !isComputableValue(holeIds) && Array.isArray(holeIds)) {
 			for (const id of holeIds) if (isComputableValue(id)) pushValue(id)
@@ -857,17 +886,17 @@ export function loftSolid(
 				// pushed only when its raw value is computable.
 				const take = (raw: unknown, always = false): unknown =>
 					always || isComputableValue(raw) ? resolved[cur++] : raw
-				const resolvedSections = sections.map((s) => {
+				const resolvedSections = sections.map((s, si) => {
 					const contour = take(s?.contour, true) as ContourBase
 					const origin = take(s?.origin, true) as LoftSection['origin']
 					const xAxis = take(s?.xAxis, true) as LoftSection['xAxis']
 					const yAxis = take(s?.yAxis, true) as LoftSection['yAxis']
-					let holes: LoftHoleInput[] | undefined
+					let holes: LoftHolesInput | undefined
 					const rawHoles = s?.holes
 					if (rawHoles !== undefined) {
 						if (isComputableValue(rawHoles)) {
-							holes = take(rawHoles) as LoftHoleInput[]
-						} else {
+							holes = take(rawHoles) as LoftHolesInput
+						} else if (Array.isArray(rawHoles)) {
 							holes = (rawHoles as readonly unknown[]).map((hole) => {
 								if (isComputableValue(hole)) return take(hole) as LoftHoleInput
 								const h = hole as ComputableLoftHoleInput
@@ -879,6 +908,23 @@ export function loftSolid(
 								}
 								return out
 							})
+						} else {
+							const entries: [string, unknown][] = []
+							for (const [key, rawEntry] of capturedHoleEntries[si] ?? []) {
+								if (isComputableValue(rawEntry)) {
+									entries.push([key, take(rawEntry)])
+								} else if (rawEntry && typeof rawEntry === 'object') {
+									const h = rawEntry as ComputableLoftHolePayload
+									const out: Record<string, unknown> = { ...(rawEntry as object) }
+									for (const field of ['polygon', 'contour', 'points', 'ring'] as const) {
+										if (h[field] !== undefined) out[field] = take(h[field])
+									}
+									entries.push([key, out])
+								} else {
+									entries.push([key, rawEntry])
+								}
+							}
+							holes = Object.fromEntries(entries) as LoftHolesInput
 						}
 					}
 					let holeIds: string[] | undefined

@@ -813,3 +813,77 @@ describe('mating failure reporting (task 2.3)', () => {
 		expect(() => matingPair(multi, { length: 6 })).toThrow(/single/)
 	})
 })
+
+describe('keyed mating features', () => {
+	const keyPoints = [
+		[3, -0.6],
+		[4.4, -0.6],
+		[4.4, 0.6],
+		[3, 0.6],
+	] as [number, number][]
+
+	it('keyed footprints match identified arrays in geometry, gaps and survival checks', () => {
+		const profile = keyedProfile(1.2, 3)
+		const array = matingPair(profile, {
+			clearance: 0.2,
+			femaleShare: 0.5,
+			length: 8,
+			features: [{ id: 'key', points: keyPoints }],
+		})
+		const keyed = matingPair(profile, {
+			clearance: 0.2,
+			femaleShare: 0.5,
+			length: 8,
+			features: { key: { points: keyPoints } },
+		})
+		expect(keyed.report.measuredClearancePerSideMm).toBeCloseTo(
+			array.report.measuredClearancePerSideMm,
+			9
+		)
+		expect(keyed.report.deviationFromRequestedMm).toBeCloseTo(
+			array.report.deviationFromRequestedMm,
+			9
+		)
+		expect(ringOf(keyed.maleProfile)).toEqual(ringOf(array.maleProfile))
+		expect(ringOf(keyed.femaleProfile)).toEqual(ringOf(array.femaleProfile))
+		for (const mesh of [keyed.male, keyed.female]) {
+			const stats = analyzeGeometry(mesh)
+			expect(stats.isWatertight).toBe(true)
+			expect(stats.isManifold).toBe(true)
+		}
+	})
+
+	it('reports the key on collapse and rejects inline ids/empty keys with context', () => {
+		const profile = keyedProfile(1.2)
+		expect(() =>
+			matingPair(profile, {
+				clearance: -1.0,
+				femaleShare: 1,
+				length: 8,
+				features: { key: { points: keyPoints } },
+			})
+		).toThrow(/eliminates feature "key"[\s\S]*-1/)
+		expect(() =>
+			matingPair(profile, {
+				length: 8,
+				features: { key: { id: 'key', points: keyPoints } } as never,
+			})
+		).toThrow(/mating features.*"key".*inline "id"/)
+		expect(() =>
+			matingPair(profile, {
+				length: 8,
+				features: { '': { points: keyPoints } },
+			})
+		).toThrow(/mating features.*non-empty string/)
+	})
+
+	it('treats an empty feature record like an empty array', () => {
+		const profile = circle({ radius: 5, segments: 32 })
+		const emptyRecord = matingPair(profile, { clearance: 0.1, length: 6, features: {} })
+		const emptyArray = matingPair(profile, { clearance: 0.1, length: 6, features: [] })
+		expect(emptyRecord.report.measuredClearancePerSideMm).toBeCloseTo(
+			emptyArray.report.measuredClearancePerSideMm,
+			9
+		)
+	})
+})

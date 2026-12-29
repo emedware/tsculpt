@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { generalSubtractStats, planarSubtractStats } from '../algorithms/ts-csg'
 import { lift } from '../core/computed/factories'
 import { analyzeGeometry } from '../core/geometry-utils'
-import { box as publicBox, draftWalls } from '../core/public'
+import { draftWalls, box as publicBox } from '../core/public'
 import { MeshBase, v3 } from '../core/types'
 
 const BOX_RADIUS = 10
