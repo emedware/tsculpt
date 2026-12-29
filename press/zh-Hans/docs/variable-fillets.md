@@ -12,6 +12,8 @@ title: 变半径圆角
 
 ## API
 
+用对象的键命名站点。无需名称时可用数组 `[{ at: 0, radius: 1 }]`。也支持程序生成的带 ID 数组。
+
 ```ts
 import { box, v3 } from 'tsculpt'
 

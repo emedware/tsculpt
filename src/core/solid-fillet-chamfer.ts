@@ -2795,15 +2795,10 @@ function generalOperationOnce(
 					}
 					if (!model.variable) {
 						const md = norm(add(scale(dirA, 1 - tf), scale(dirB, tf)))
-						const along =
-							axial(c.a, pA0, pB0, md) * (1 - frac) + axial(c.b, pA1, pB1, md) * frac
+						const along = axial(c.a, pA0, pB0, md) * (1 - frac) + axial(c.b, pA1, pB1, md) * frac
 						const centre = solve3(
 							[facets[fa].normal, facets[fb].normal, edgeDir],
-							[
-								facets[fa].offset + sign * radius,
-								facets[fb].offset + sign * radius,
-								along,
-							]
+							[facets[fa].offset + sign * radius, facets[fb].offset + sign * radius, along]
 						)
 						row.push(getOrPush(add(centre, scale(md, radius))))
 						continue

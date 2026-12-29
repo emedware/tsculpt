@@ -38,11 +38,11 @@ title: 实体放样
 
 ### 键名显式孔
 
-显式截面 `holes` 既接受带 ID 的数组（`[{ id, polygon }]`），也接受以孔 ID 为键的记录（`{ inlet: { polygon } }`）。每个自有可枚举字符串键都提供孔 ID，因此跨截面匹配按 ID 进行，与声明顺序无关，匹配的通道保持贯通。JavaScript 会在求值前合并重复的记录键；重复的数组 ID 仍会抛出错误。
+建议用对象的键命名孔，如 `holes: { inlet: { polygon } }`。也支持程序生成的带 ID 数组（`[{ id, polygon }]`）。每个自有可枚举字符串键都提供孔 ID，因此跨截面匹配按 ID 进行，与声明顺序无关，匹配的通道保持贯通。JavaScript 会在求值前合并重复的记录键；重复的数组 ID 仍会抛出错误。
 
 记录值是省略 `id` 的载荷：空键、非对象载荷以及内联 `id` 字段（即使等于键）都会连同截面与键上下文一起被拒绝。空记录与空数组行为相同，继承属性不会参与。`LoftSection['holes']` 类型为 `readonly LoftHoleInput[] | NamedCollection<LoftHolePayload>`（同时导出为 `LoftHolesInput`）；读取未收窄的选项字段时，先用 `Array.isArray(holes)` 收窄再调用数组方法。
 
-计算式 `loftSolid` 以相同的键规则解析整个计算式孔集合、计算式条目与计算式环字段。下面的混合输入把带键的下截面孔与顺序相反、带 ID 的上截面数组配对：
+计算式 `loftSolid` 以相同的键规则解析整个计算式孔集合、计算式条目与计算式环字段。上下截面使用相同的键，因此上截面的孔可以按相反顺序列出。
 
 ```ts
 import { loftSolid, square, v2, v3 } from 'tsculpt'
@@ -66,10 +66,10 @@ const lower = {
 const upper = {
   ...lower,
   origin: v3(0, 0, 4),
-  holes: [
-    { id: 'outlet', polygon: ring(5) },
-    { id: 'inlet', polygon: ring(-5) },
-  ],
+  holes: {
+    outlet: { polygon: ring(5) },
+    inlet: { polygon: ring(-5) },
+  },
 }
 const duct = loftSolid([lower, upper])
 ```

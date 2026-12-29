@@ -67,8 +67,8 @@ deviate more — the report says by how much instead of hiding it in the fit.
 
 ## Keyed features
 
-`features` accepts either an identified array (`[{ id, points }]`) or a
-record keyed by feature id (`{ key: { points } }`). Matching, measured gaps
+Name features with object keys, as in `features: { key: { points } }`.
+Generated arrays such as `[{ id, points }]` also work. Matching, measured gaps
 and survival checks use the same geometry in both forms. Record values are
 `{ points }` payloads without `id`: each own enumerable key supplies the id,
 empty keys, non-object payloads and inline `id` fields (even equal to the

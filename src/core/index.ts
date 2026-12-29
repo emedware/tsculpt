@@ -110,15 +110,23 @@ export {
 export { projectMesh, thickenMesh } from './mesh-projection-thickening'
 export {
 	loftSolidBase,
+	LoftTopologyError,
 	type LoftAnchor,
 	type LoftCorrespondence,
 	type LoftHole,
 	type LoftHoleInput,
 	type LoftHolePayload,
 	type LoftHolesInput,
+	type LoftLoopInput,
+	type LoftLoopsInput,
+	type LoftLoopPayload,
+	type LoftLoopRole,
 	type LoftSeamAnchor,
 	type LoftSection,
+	type LoftSectionInput,
 	type LoftSolidOptions,
+	type LoftTopologyEvent,
+	type LoftTopologySection,
 } from './solid-loft'
 export {
 	guidedSweepBase,
@@ -128,6 +136,16 @@ export {
 	type GuidedSweepTwistStation,
 	type GuidedSweepVec2Input,
 } from './guided-sweep'
+export type {
+	ComputableLoftLoopEntry,
+	ComputableLoftLoops,
+	ComputableLoftLoopInput,
+	ComputableLoftLoopPayload,
+	ComputableLoftSection,
+	ComputableLoftSectionInput,
+	ComputableLoftSolidOptions,
+	ComputableLoftTopologySection,
+} from './public'
 export type { ComputableGuidedSweepOptions } from './public'
 export type { ComputableWallDraftOptions } from './public'
 export {

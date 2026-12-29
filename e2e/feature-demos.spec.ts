@@ -79,6 +79,7 @@ for (const [file, control] of [
 	['frames', 'Tilt (degrees)'],
 	['perforated-panel', 'Tilt (degrees)'],
 	['patches', 'Lift'],
+	['branching-loft', 'Outlet offset'],
 ] as const) {
 	test(`features/${file} updates when ${control} changes`, async ({ page }) => {
 		await page.goto(`/module/features/${file}`)
@@ -98,6 +99,22 @@ for (const [file, control] of [
 		await expect(dimensions).not.toHaveText(before)
 	})
 }
+
+test('features/branching-loft Bore size changes volume', async ({ page }) => {
+	await page.goto('/module/features/branching-loft')
+	await expect(page.locator('canvas')).toBeVisible()
+	const table = page.locator('.statistics-table')
+	if (!(await table.isVisible())) await page.getByText('Status', { exact: true }).click()
+	const volume = table.getByText('volume', { exact: true }).locator('xpath=../td')
+	await expect(volume).toHaveText(/\d/)
+	const before = await volume.innerText()
+	await page
+		.locator('.parameter')
+		.filter({ has: page.getByText('Bore size', { exact: true }) })
+		.getByRole('slider')
+		.press('End')
+	await expect(volume).not.toHaveText(before)
+})
 
 for (const [variant, control, closed] of [
 	['squareToCircle', 'Seam twist (degrees)', false],

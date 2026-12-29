@@ -216,6 +216,13 @@ const variants = [
 	['patches', 'ruled', { Lift: 2, Sag: 0 }, { Lift: 8, Sag: 2 }],
 	['draft', 'default', { 'Draft (degrees)': 0 }, { 'Draft (degrees)': 15 }],
 	['draft', 'reversed', { 'Draft (degrees)': 0 }, { 'Draft (degrees)': 15 }],
+	[
+		'branching-loft',
+		'default',
+		{ 'Outlet offset': 4.5, 'Bore size': 1 },
+		{ 'Outlet offset': 6.5, 'Bore size': 3 },
+	],
+	['branching-loft', 'sealedPassage', { 'Cavity diameter': 2 }, { 'Cavity diameter': 6 }],
 ] as const
 
 it.concurrent.each(variants)(
@@ -707,6 +714,55 @@ it.concurrent.each(variants)(
 			expect(reversedMesh.analyze().volume).toBeGreaterThan(defaultMesh.analyze().volume)
 			expect(standardResult.stderr).toContain('draft: 4 walls')
 			expect(standardResult.stderr).toContain('5 deg')
+		}
+		if (file === 'branching-loft') {
+			if (name === 'default') {
+				for (const [mesh, offset] of [
+					[standard, 5],
+					[low, 4.5],
+					[high, 6.5],
+				] as const) {
+					const stats = mesh.analyze()
+					expect(stats.printability).toBe('printable')
+					expect(stats.vertexCount).toBe(50)
+					expect(stats.faceCount).toBe(104)
+					const b = bounds(mesh)
+					expect(b.minX).toBeCloseTo(-(offset + 4), 6)
+					expect(b.maxX).toBeCloseTo(offset + 4, 6)
+					expect(b.minY).toBeCloseTo(-8, 6)
+					expect(b.maxY).toBeCloseTo(8, 6)
+					expect(b.minZ).toBeCloseTo(0, 6)
+					expect(b.maxZ).toBeCloseTo(4, 6)
+				}
+				// Isolate the bore control: same outlet offset, different bore
+				// diameters must change the solid volume.
+				const narrowBore = await compile(file, 'default', {
+					'Outlet offset': 5,
+					'Bore size': 1,
+				})
+				const wideBore = await compile(file, 'default', {
+					'Outlet offset': 5,
+					'Bore size': 3,
+				})
+				expect(narrowBore.analyze().volume).toBeGreaterThan(wideBore.analyze().volume)
+				expect(narrowBore.analyze().volume).not.toBeCloseTo(wideBore.analyze().volume, 2)
+			}
+			if (name === 'sealedPassage') {
+				for (const [mesh, diameter] of [
+					[standard, 4],
+					[low, 2],
+					[high, 6],
+				] as const) {
+					const stats = mesh.analyze()
+					expect(stats.printability).toBe('printable')
+					expect(stats.vertexCount).toBe(44)
+					expect(stats.faceCount).toBe(76)
+					expect(stats.volume).toBeCloseTo(20 * 20 * 24 - 2 * diameter * diameter * 4, 4)
+					const b = bounds(mesh)
+					expect(b.minZ).toBeCloseTo(0, 6)
+					expect(b.maxZ).toBeCloseTo(24, 6)
+				}
+			}
 		}
 		if (file === 'sweep') {
 			if (name === 'default') {

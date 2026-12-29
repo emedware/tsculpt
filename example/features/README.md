@@ -13,6 +13,7 @@ Run `npm run dev` from the repository root and open **features** in the viewer. 
 - [Guided sweep](sweep.sculpt.ts) — Sweep a tapered rectangular profile through an inflection with a guide rail and twist control. The `loop` export closes a circular rail with a full turn of twist and shares its seam instead of duplicating the end station.
 - [Surface patches](patches.sculpt.ts) — Compare a ruled strip with unequal 5/3 sample chains against a smooth four-boundary patch with a smooth planar neighbor on the bottom edge. Change lift and sag to reshape both patches; check the boundary error, tangent error and zero corner gaps in the console or CLI stderr.
 - [Wall draft](draft.sculpt.ts) — Select the four vertical enclosure walls and tilt them about the fixed bottom neutral plane. Change the draft angle to taper the housing; the `reversed` export reverses the pull axis and wall slope while keeping the neutral section fixed.
+- [Branching lofts](branching-loft.sculpt.ts) — Split a hollow square inlet into two hollow outlets by loop ids and split events. Change the outlet offset and bore size to move the branches and resize the bores; the `sealedPassage` export starts and stops two separate blind cavities between section stations.
 
 ## CLI examples
 
@@ -43,6 +44,8 @@ node bin/tsculpt.cjs compile example/features/patches.sculpt.ts --params '{"Lift
 node bin/tsculpt.cjs compile example/features/patches.sculpt.ts --export ruled --params '{"Lift":4,"Sag":1}' -o ruled.stl
 node bin/tsculpt.cjs compile example/features/draft.sculpt.ts --params '{"Draft (degrees)":5}' -o draft.stl
 node bin/tsculpt.cjs compile example/features/draft.sculpt.ts --export reversed --params '{"Draft (degrees)":5}' -o reversed.stl
+node bin/tsculpt.cjs compile example/features/branching-loft.sculpt.ts --params '{"Outlet offset":5.5,"Bore size":2}' -o branch.stl
+node bin/tsculpt.cjs compile example/features/branching-loft.sculpt.ts --export sealedPassage --params '{"Cavity diameter":4}' -o sealed.stl
 ```
 
 The open loft intentionally has two boundary loops. The [text example](./text.sculpt.ts) uses a [licensed local font](./OFL-LiberationSansNarrow-subset.txt). Its 2D contours and extruded meshes preserve all three openings as two disconnected closed solids: B has two counters and O has one.

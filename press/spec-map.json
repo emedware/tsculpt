@@ -185,6 +185,7 @@
     "title": "named-collections",
     "pages": [
       "docs/solid-loft.md",
+      "docs/branching-lofts.md",
       "docs/mating-fits.md",
       "docs/variable-fillets.md"
     ],
@@ -416,6 +417,15 @@
     ],
     "demos": [
       "loft"
+    ]
+  },
+  "branching-lofts": {
+    "title": "branching-lofts",
+    "pages": [
+      "docs/branching-lofts.md"
+    ],
+    "demos": [
+      "branching-loft"
     ]
   },
   "solid-shell": {

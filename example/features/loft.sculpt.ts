@@ -74,11 +74,9 @@ export function reducer({
 	const section = (width: number, z: number, swapped: boolean) => {
 		const offset = width / 4
 		const boreA = {
-			id: 'bore-a',
 			contour: circle({ radius: large, center: v2(-offset, 0), segments: 16 }),
 		}
 		const boreB = {
-			id: 'bore-b',
 			contour: circle({ radius: small, center: v2(offset, 0), segments: 16 }),
 		}
 		return {
@@ -86,7 +84,7 @@ export function reducer({
 			origin: v3(0, 0, z),
 			xAxis: v3(1, 0, 0),
 			yAxis: v3(0, 1, 0),
-			holes: swapped ? [boreB, boreA] : [boreA, boreB],
+			holes: swapped ? { 'bore-b': boreB, 'bore-a': boreA } : { 'bore-a': boreA, 'bore-b': boreB },
 		}
 	}
 	const mid = (20 + neck) / 2

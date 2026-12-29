@@ -170,7 +170,7 @@ describe('variable-radius fillets', () => {
 			}
 		}
 		expect(corners.size).toBe(8)
-		expect(worst * 180 / Math.PI).toBeLessThan(0.01)
+		expect((worst * 180) / Math.PI).toBeLessThan(0.01)
 	})
 
 	it('closes three-edge junctions when a radius station lies there without holes or inverted triangles', () => {
@@ -823,7 +823,12 @@ describe('variable-radius fillets', () => {
 		).toThrow(/fillet rejected:|colliding trims|failed validation/)
 	})
 
-	it.each([[1, 4], [1.5, 4], [2, 4], [2, 16]])('joins uniform rim strips at radius %s with %i segments', (radius, segments) => {
+	it.each([
+		[1, 4],
+		[1.5, 4],
+		[2, 4],
+		[2, 16],
+	])('joins uniform rim strips at radius %s with %i segments', (radius, segments) => {
 		const mesh = cylinder({ radius: 10, height: 4, segments: 16 })
 		const rim = selectSolidEdges(mesh).filter((edge) => edge.midpoint[2] > 1.999)
 		const out = filletMesh(mesh, radius, { edges: rim.map((edge) => edge.endpoints), segments })
@@ -832,7 +837,9 @@ describe('variable-radius fillets', () => {
 		// In the bisector plane the radial setback projects onto either
 		// wall normal by cos(pi/16). Every seam follows the same quarter circle.
 		const cosine = Math.cos(Math.PI / 16)
-		const seam = out.vectors.filter(([x, y, z]) => Math.abs(y) < 1e-6 && x > 0 && z >= 2 - radius - 1e-6)
+		const seam = out.vectors.filter(
+			([x, y, z]) => Math.abs(y) < 1e-6 && x > 0 && z >= 2 - radius - 1e-6
+		)
 		expect(seam).toHaveLength(segments + 1)
 		for (const [x, , z] of seam)
 			expect(Math.hypot(radius - (10 - x) * cosine, z - (2 - radius))).toBeCloseTo(radius, 6)

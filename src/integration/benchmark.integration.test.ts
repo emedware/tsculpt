@@ -839,6 +839,158 @@ async function runDuctReducer(
 	return { stagesMs: stages, totalMs: Object.values(stages).reduce((a, b) => a + b, 0), geometry }
 }
 
+// --- Fixtures: branching loft hole terminations (direct vs public) ---------
+// A 20 x 20 x 24 solid with two interior d x d x 4 cavities (final step 6 x 6 x 4), each started and
+// stopped explicitly between section stations (z 4..8 and 16..20). Each sample
+// runs the cavity-diameter sequence [2, 4, 6]; the final step is measured and
+// cross-compared against the paired direct mesh build at equal sampling.
+
+const BRANCHING_LOFT_DIAMETERS = [2, 4, 6] as const
+const BRANCHING_LOFT_Z = [0, 4, 8, 12, 16, 20, 24] as const
+
+const branchingSquare = (cx: number, cy: number, size: number): Pt2[] => [
+	{ x: cx - size / 2, y: cy - size / 2 },
+	{ x: cx + size / 2, y: cy - size / 2 },
+	{ x: cx + size / 2, y: cy + size / 2 },
+	{ x: cx - size / 2, y: cy + size / 2 },
+]
+const branchingExpectedVolume = (diameter: number): number =>
+	20 * 20 * 24 - 2 * diameter * diameter * 4
+const branchingContour = (pts: readonly Pt2[]) =>
+	Contour.from(new Polygon(...pts.map((p) => v2(p.x, p.y))))
+
+async function publicBranchingLoft(diameter: number): Promise<AMesh> {
+	const outer = branchingSquare(0, 0, 20)
+	const hole = (cx: number) => branchingSquare(cx, 0, diameter)
+	const sections = BRANCHING_LOFT_Z.map((z) => ({
+		contour: branchingContour(outer),
+		origin: v3(0, 0, z),
+		xAxis: v3(1, 0, 0),
+		yAxis: v3(0, 1, 0),
+		holes:
+			z === 4 || z === 8
+				? [{ id: 'a', polygon: hole(-5) }]
+				: z === 16 || z === 20
+					? [{ id: 'b', polygon: hole(5) }]
+					: [],
+	}))
+	return (await publicLoftSolid(sections, {
+		events: [
+			{ kind: 'hole-start', pair: 0, loop: 'a' },
+			{ kind: 'hole-stop', pair: 2, loop: 'a' },
+			{ kind: 'hole-start', pair: 3, loop: 'b' },
+			{ kind: 'hole-stop', pair: 5, loop: 'b' },
+		],
+	}).compute()) as AMesh
+}
+
+function directBranchingLoft(diameter: number): AMesh {
+	const vectors: Vector3[] = []
+	const faces: [number, number, number][] = []
+	const outer = branchingSquare(0, 0, 20)
+	const hole = (cx: number) => branchingSquare(cx, 0, diameter)
+	const outerOffsets: number[] = []
+	const holeOffsets = new Map<string, number>()
+	for (const z of BRANCHING_LOFT_Z) {
+		outerOffsets.push(vectors.length)
+		for (const p of outer) vectors.push(v3(p.x, p.y, z))
+		const holes: { id: string; cx: number }[] =
+			z === 4 || z === 8 ? [{ id: 'a', cx: -5 }] : z === 16 || z === 20 ? [{ id: 'b', cx: 5 }] : []
+		for (const h of holes) {
+			holeOffsets.set(`${z}:${h.id}`, vectors.length)
+			for (const p of hole(h.cx)) vectors.push(v3(p.x, p.y, z))
+		}
+	}
+	const quad = (loBase: number, hiBase: number, n: number, flip: boolean) => {
+		for (let j = 0; j < n; j++) {
+			const a0 = loBase + j
+			const a1 = loBase + ((j + 1) % n)
+			const b0 = hiBase + j
+			const b1 = hiBase + ((j + 1) % n)
+			if (flip) faces.push([a0, b0, a1], [a1, b0, b1])
+			else faces.push([a0, a1, b0], [a1, b1, b0])
+		}
+	}
+	for (let s = 0; s + 1 < BRANCHING_LOFT_Z.length; s++)
+		quad(outerOffsets[s], outerOffsets[s + 1], 4, false)
+	quad(holeOffsets.get('4:a')!, holeOffsets.get('8:a')!, 4, true)
+	quad(holeOffsets.get('16:b')!, holeOffsets.get('20:b')!, 4, true)
+	const cap = (offset: number, normal: 1 | -1) => {
+		if (normal > 0) faces.push([offset, offset + 1, offset + 2], [offset, offset + 2, offset + 3])
+		else faces.push([offset, offset + 2, offset + 1], [offset, offset + 3, offset + 2])
+	}
+	cap(outerOffsets[0], -1)
+	cap(outerOffsets[outerOffsets.length - 1], 1)
+	for (const key of ['4:a', '16:b']) cap(holeOffsets.get(key)!, 1)
+	for (const key of ['8:a', '20:b']) cap(holeOffsets.get(key)!, -1)
+	return Mesh.preservingTopology(faces, vectors)
+}
+
+const branchingLoftComparatorCache = new Map<string, AMesh>()
+async function branchingLoftComparator(label: string): Promise<AMesh> {
+	const counterpart = label.includes('public') ? 'branching-loft-direct' : 'branching-loft-public'
+	const key = `${counterpart}@${BRANCHING_LOFT_DIAMETERS[BRANCHING_LOFT_DIAMETERS.length - 1]}`
+	let mesh = branchingLoftComparatorCache.get(key)
+	if (!mesh) {
+		const step = BRANCHING_LOFT_DIAMETERS[BRANCHING_LOFT_DIAMETERS.length - 1]
+		mesh = counterpart.includes('public')
+			? await publicBranchingLoft(step)
+			: directBranchingLoft(step)
+		branchingLoftComparatorCache.set(key, mesh)
+	}
+	return mesh
+}
+
+async function runBranchingLoft(
+	build: (diameter: number) => Promise<AMesh> | AMesh,
+	label: string
+): Promise<Sample> {
+	const stages: StageMap = {}
+	const booleanBefore = booleanCallsNow()
+	const mesh = await timed(stages, 'computeMs', async () => {
+		let last: AMesh | undefined
+		for (const step of BRANCHING_LOFT_DIAMETERS) last = await build(step)
+		return last as AMesh
+	})
+	const measuredBooleanCalls = booleanCallsNow() - booleanBefore
+	await timed(stages, 'packMs', () => packStage(mesh))
+	const finalStep = BRANCHING_LOFT_DIAMETERS[BRANCHING_LOFT_DIAMETERS.length - 1]
+	const geometry = await timed(stages, 'analyzeMs', () =>
+		metrics(mesh, branchingExpectedVolume(finalStep))
+	)
+	geometry.booleanCalls = measuredBooleanCalls
+	const stats = analyzeGeometry(mesh)
+	expect(geometry.backend, `${label} backend`).toBe('Mesh')
+	expect(measuredBooleanCalls, `${label} measured Boolean calls`).toBe(0)
+	expect(stats.printability, `${label} printability`).toBe('printable')
+	expect(stats.isManifold, `${label} manifold`).toBe(true)
+	expect(stats.isConsistentOrientation, `${label} consistent orientation`).toBe(true)
+	expect(stats.boundaryEdges, `${label} boundary edges`).toBe(0)
+	expect(stats.nonManifoldEdges, `${label} non-manifold edges`).toBe(0)
+	expect(stats.volume, `${label} volume`).toBeCloseTo(branchingExpectedVolume(finalStep), 6)
+	expect(stats.vertexCount, `${label} vertices`).toBe(44)
+	expect(stats.faceCount, `${label} triangles`).toBe(76)
+	const b = meshBounds(mesh)
+	for (const [key, value] of [
+		['minX', -10],
+		['maxX', 10],
+		['minY', -10],
+		['maxY', 10],
+		['minZ', 0],
+		['maxZ', 24],
+	] as const)
+		expect(b[key], `${label} bounds ${key}`).toBeCloseTo(value, 9)
+	const other = await branchingLoftComparator(label)
+	const otherStats = analyzeGeometry(other)
+	expect(otherStats.volume, `${label} cross-compare volume`).toBeCloseTo(stats.volume, 6)
+	expect(other.faces.length, `${label} cross-compare triangles`).toBe(mesh.faces.length)
+	expect(other.vectors.length, `${label} cross-compare vertices`).toBe(mesh.vectors.length)
+	const ob = meshBounds(other)
+	for (const key of ['minX', 'maxX', 'minY', 'maxY', 'minZ', 'maxZ'] as const)
+		expect(Math.abs(b[key] - ob[key]), `${label} cross-compare bounds ${key}`).toBeLessThan(1e-6)
+	return { stagesMs: stages, totalMs: Object.values(stages).reduce((a, b) => a + b, 0), geometry }
+}
+
 async function benchmarkFixture(
 	id: string,
 	description: string,
@@ -2004,6 +2156,22 @@ const ALL_FIXTURES: {
 		parameters: { holeSizeSteps: DUCT_STEPS },
 		expectedBackend: 'Mesh',
 		run: () => runDuctReducer(publicDuct, 'solid-loft-duct-public'),
+	},
+	{
+		id: 'branching-loft-direct',
+		description:
+			'Direct branching loft with sealed hole terminations: a hand-built 20 x 20 x 24 box with two reversed d x d x 4 interior cavities (final 6 x 6 x 4; started at z=4/16 and stopped at z=8/20), hand-triangulated walls and end caps at equal section sampling; each sample runs the cavity-diameter sequence [2, 4, 6] and the final step is measured and cross-compared untimed against the public loftSolid build. Dimensions, volume, winding, printability, boundary (0), non-manifold (0) and vertex/triangle counts (44/76) are gated before timing; Boolean calls are measured counter deltas (expected 0). Paired with branching-loft-public.',
+		parameters: { diameterSteps: BRANCHING_LOFT_DIAMETERS },
+		expectedBackend: 'Mesh',
+		run: () => runBranchingLoft(directBranchingLoft, 'branching-loft-direct'),
+	},
+	{
+		id: 'branching-loft-public',
+		description:
+			'Public branching loft with sealed hole terminations: the same 20 x 20 x 24 sections through loftSolid with explicit hole-start/hole-stop events keyed by loop ids; each sample runs the cavity-diameter sequence [2, 4, 6] and the final step is measured and cross-compared untimed against the direct build at equal sampling. Dimensions, volume, winding, printability, boundary (0), non-manifold (0) and vertex/triangle counts (44/76) are gated before timing; Boolean calls are measured counter deltas (expected 0). Paired with branching-loft-direct.',
+		parameters: { diameterSteps: BRANCHING_LOFT_DIAMETERS },
+		expectedBackend: 'Mesh',
+		run: () => runBranchingLoft(publicBranchingLoft, 'branching-loft-public'),
 	},
 	{
 		id: 'solid-fillet-rim-direct',

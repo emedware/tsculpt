@@ -16,6 +16,8 @@ separate loft or sweep.
 
 ## API
 
+For named stations, use object keys as shown below. For anonymous stations, pass an array such as `[{ at: 0, radius: 1 }]`. Generated arrays can also include an `id` on each entry.
+
 ```ts
 import { box, v3 } from 'tsculpt'
 

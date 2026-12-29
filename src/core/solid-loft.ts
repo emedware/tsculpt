@@ -7,9 +7,82 @@ import { Vector3 } from './types/bunches'
 import type { AContour, APolygon } from './types/contour'
 import { MeshBase } from './types/mesh'
 
+/** Role of a loft loop: an outer boundary or an internal hole passage. */
+export type LoftLoopRole = 'outer' | 'hole'
+
+/** One loop payload without identity, used by explicit `loops` sections. */
+export interface LoftLoopPayload {
+	polygon?: APolygon | readonly { x: number; y: number }[]
+	contour?: AContour
+	points?: readonly { x: number; y: number }[]
+	ring?: APolygon | readonly { x: number; y: number }[]
+	/** Defaults to `'outer'`; holes must set `role: 'hole'`. */
+	role?: LoftLoopRole
+	/** For a hole: the outer loop id that contains it (required when a section has multiple outers). */
+	parent?: string
+}
+
+/** One identified loop in an array of topology-changing section loops. */
+export interface LoftLoopInput extends LoftLoopPayload {
+	id: string
+}
+
+export type LoftLoopsInput = NamedCollection<LoftLoopPayload> | readonly LoftLoopInput[]
+
+/** Explicit topology change between two consecutive section stations. */
+export type LoftTopologyEvent =
+	| {
+			kind: 'split'
+			/** Zero-based section pair index: between sections `pair` and `pair + 1`; inferred when omitted. */
+			pair?: number
+			/** Parent loop id present only in the lower section. */
+			from: string
+			/** Child loop ids present only in the upper section. */
+			to: readonly string[]
+	  }
+	| {
+			kind: 'merge'
+			pair?: number
+			/** Parent loop ids present only in the lower section. */
+			from: readonly string[]
+			/** Child loop id present only in the upper section. */
+			to: string
+	  }
+	| {
+			kind: 'hole-start'
+			pair?: number
+			/** Hole loop id that starts in the upper section and is sealed there. */
+			loop: string
+	  }
+	| {
+			kind: 'hole-stop'
+			pair?: number
+			/** Hole loop id that ends in the lower section and is sealed there. */
+			loop: string
+	  }
+
+/** Structured failure for an unmatched topology loop or event before meshing. */
+export class LoftTopologyError extends Error {
+	readonly pair: number
+	readonly event: string
+	readonly unmatchedLoops: readonly string[]
+	constructor(
+		message: string,
+		info: { pair: number; event: string; unmatchedLoops: readonly string[] }
+	) {
+		super(message)
+		this.name = 'LoftTopologyError'
+		this.pair = info.pair
+		this.event = info.event
+		this.unmatchedLoops = info.unmatchedLoops
+	}
+}
+
 /** A closed 2D profile placed in 3D: `(u, v) ↦ origin + u·xAxis + v·yAxis`. */
 export interface LoftSection {
 	contour: AContour
+	/** Id for the implicit outer loop when `loops` is not used. Default `'outer'`. */
+	loopId?: string
 	origin: Vector3 | readonly [number, number, number]
 	xAxis: Vector3 | readonly [number, number, number]
 	yAxis: Vector3 | readonly [number, number, number]
@@ -24,6 +97,22 @@ export interface LoftSection {
 	/** Ids parallel to `contour[0].holes` when holes are carried by the shape. */
 	holeIds?: readonly string[]
 }
+
+/** A section that lists all loops explicitly, for topology-changing lofts. */
+export interface LoftTopologySection {
+	contour?: undefined
+	/** Id for the implicit outer loop; ignored when `loops` is supplied. */
+	loopId?: string
+	/** Explicit loops for topology-changing sections (outer and hole loops keyed by id). */
+	loops: LoftLoopsInput
+	origin: Vector3 | readonly [number, number, number]
+	xAxis: Vector3 | readonly [number, number, number]
+	yAxis: Vector3 | readonly [number, number, number]
+	holes?: undefined
+	holeIds?: undefined
+}
+
+export type LoftSectionInput = LoftSection | LoftTopologySection
 
 /** One hole loop payload without identity, used by keyed hole records. */
 export interface LoftHolePayload {
@@ -78,6 +167,8 @@ export interface LoftSolidOptions {
 	anchors?: readonly LoftAnchor[]
 	/** Alias for `anchors`. */
 	seamAnchors?: readonly LoftAnchor[]
+	/** Explicit topology-change events keyed by loop ids between section pairs. */
+	events?: readonly LoftTopologyEvent[]
 }
 
 type V3 = readonly [number, number, number]
@@ -679,12 +770,1096 @@ function checkIntersectingStrips(faces: readonly FaceRec[], vectors: readonly Ve
  * the same set of hole ids and consistent winding, and each frame must be
  * finite with distinct non-parallel axes.
  */
+interface ParsedTopologyEvent {
+	kind: 'split' | 'merge' | 'hole-start' | 'hole-stop'
+	pair?: number
+	from?: string | readonly string[]
+	to?: string | readonly string[]
+	loop?: string
+	description: string
+}
+
+interface TopoLoop extends HoleRing {
+	role: LoftLoopRole
+	parent?: string
+}
+
+interface TopoPrepared {
+	origin: [number, number, number]
+	xAxis: [number, number, number]
+	yAxis: [number, number, number]
+	frameNormal: V3
+	winding: number
+	loops: Map<string, TopoLoop>
+}
+
+interface TopoPairPlan {
+	continuous: { id: string; role: LoftLoopRole }[]
+	junctions: {
+		kind: 'split' | 'merge'
+		role: LoftLoopRole
+		hub: string
+		children: string[]
+	}[]
+	holeStarts: string[]
+	holeStops: string[]
+}
+
+function describeTopologyEvent(raw: unknown): string {
+	if (!raw || typeof raw !== 'object') return JSON.stringify(raw)
+	const o = raw as Record<string, unknown>
+	const kind = o.kind ?? o.type
+	const pair = o.pair
+	const parts = [String(kind ?? 'event'), `pair=${JSON.stringify(pair)}`]
+	if (o.from !== undefined) parts.push(`from=${JSON.stringify(o.from)}`)
+	if (o.to !== undefined) parts.push(`to=${JSON.stringify(o.to)}`)
+	if (o.loop !== undefined) parts.push(`loop=${JSON.stringify(o.loop)}`)
+	return parts.join(' ')
+}
+
+function parseTopologyEvents(raw: unknown): ParsedTopologyEvent[] {
+	if (raw === undefined) return []
+	if (!Array.isArray(raw))
+		throw new Error('loftSolid: events must be an array of topology-change events')
+	const out: ParsedTopologyEvent[] = []
+	for (const item of raw as unknown[]) {
+		if (!item || typeof item !== 'object' || Array.isArray(item))
+			throw new Error(`loftSolid: topology event ${JSON.stringify(item)} must be an object`)
+		const o = item as Record<string, unknown>
+		const rawKind = o.kind ?? o.type
+		const kind =
+			rawKind === 'holeStart' || rawKind === 'hole_start'
+				? 'hole-start'
+				: rawKind === 'holeStop' || rawKind === 'hole_stop'
+					? 'hole-stop'
+					: rawKind
+		if (kind !== 'split' && kind !== 'merge' && kind !== 'hole-start' && kind !== 'hole-stop')
+			throw new Error(
+				`loftSolid: invalid topology event kind ${JSON.stringify(rawKind)}: expected split, merge, hole-start or hole-stop`
+			)
+		const rawPair = o.pair ?? o.between ?? o.section
+		if (
+			rawPair !== undefined &&
+			(typeof rawPair !== 'number' || !Number.isInteger(rawPair) || rawPair < 0)
+		)
+			throw new Error(
+				`loftSolid: topology event ${describeTopologyEvent(item)} must name a non-negative integer section pair`
+			)
+		const pair = rawPair as number | undefined
+		const description = describeTopologyEvent(item)
+		if (kind === 'split') {
+			const from = o.from ?? o.parent ?? o.loop ?? o.loopId
+			const to = o.to ?? o.children
+			if (typeof from !== 'string' || from.length === 0)
+				throw new Error(`loftSolid: topology event ${description} needs a parent loop id 'from'`)
+			if (
+				!Array.isArray(to) ||
+				to.length < 2 ||
+				!to.every((id) => typeof id === 'string' && id.length > 0)
+			)
+				throw new Error(
+					`loftSolid: topology event ${description} needs at least two child loop ids in 'to'`
+				)
+			out.push({ kind, pair, from, to: to as string[], description })
+		} else if (kind === 'merge') {
+			const from = o.from ?? o.parents ?? o.children
+			const to = o.to ?? o.parent ?? o.loop ?? o.loopId
+			if (
+				!Array.isArray(from) ||
+				from.length < 2 ||
+				!from.every((id) => typeof id === 'string' && id.length > 0)
+			)
+				throw new Error(
+					`loftSolid: topology event ${description} needs at least two parent loop ids in 'from'`
+				)
+			if (typeof to !== 'string' || to.length === 0)
+				throw new Error(`loftSolid: topology event ${description} needs a child loop id 'to'`)
+			out.push({ kind, pair, from: from as string[], to, description })
+		} else {
+			const loop = o.loop ?? o.hole ?? o.id ?? o.loopId
+			if (typeof loop !== 'string' || loop.length === 0)
+				throw new Error(`loftSolid: topology event ${description} needs a loop id`)
+			out.push({ kind, pair, loop, description })
+		}
+	}
+	return out
+}
+
+function projectPlacedTo2D(p: Vector3 | V3, origin: V3, xAxis: V3, yAxis: V3): Pt2 {
+	const d: V3 = [p[0] - origin[0], p[1] - origin[1], p[2] - origin[2]]
+	const xl = len(xAxis) || 1
+	const yl = len(yAxis) || 1
+	const ux: V3 = [xAxis[0] / xl, xAxis[1] / xl, xAxis[2] / xl]
+	const uy: V3 = [yAxis[0] / yl, yAxis[1] / yl, yAxis[2] / yl]
+	return { x: dot(d, ux), y: dot(d, uy) }
+}
+
+function topologyUnmatchedError(
+	pair: number,
+	event: string,
+	loop: string,
+	detail: string
+): LoftTopologyError {
+	const message = `loftSolid: topology event ${event} at section pair ${pair}: unmatched loop ${JSON.stringify(loop)} has no assigned parent before meshing; ${detail}`
+	return new LoftTopologyError(message, { pair, event, unmatchedLoops: [loop] })
+}
+
+async function loftSolidTopologyBase(
+	sections: readonly LoftSectionInput[],
+	options: LoftSolidOptions
+): Promise<MeshBase> {
+	const caps = options?.caps !== false
+	const correspondence = resolveCorrespondence(options ?? {})
+	const anchorsPerPair = parseAnchors(options ?? {}, sections.length - 1)
+	const events = parseTopologyEvents(options?.events)
+	const prepared: TopoPrepared[] = []
+
+	for (let i = 0; i < sections.length; i++) {
+		const section = sections[i]
+		const label = `loftSolid section ${i}`
+		if (!section || typeof section !== 'object')
+			throw new Error(
+				`${label}: loft section must be an object with contour, origin, xAxis and yAxis`
+			)
+		const origin = components(section.origin, `${label}: invalid frame origin`)
+		const xAxis = components(section.xAxis, `${label}: invalid frame xAxis`)
+		const yAxis = components(section.yAxis, `${label}: invalid frame yAxis`)
+		const xLen = len(xAxis)
+		const yLen = len(yAxis)
+		if (xLen === 0) throw new Error(`${label}: invalid frame xAxis: axis must be non-zero`)
+		if (yLen === 0) throw new Error(`${label}: invalid frame yAxis: axis must be non-zero`)
+		const frameNormal = cross(xAxis, yAxis) as V3
+		if (!(len(frameNormal) > 1e-12 * xLen * yLen))
+			throw new Error(
+				`${label}: invalid frame: xAxis and yAxis must be non-parallel (axes must point in distinct, non-parallel directions)`
+			)
+
+		const loops = new Map<string, TopoLoop>()
+		const addLoop = (
+			id: unknown,
+			role: LoftLoopRole,
+			src: { pts: Pt2[] },
+			parent: string | undefined,
+			loopLabel: string
+		) => {
+			if (typeof id !== 'string' || id.length === 0)
+				throw new Error(
+					`${label}: missing loop ID for ${loopLabel}; loops must carry a persistent id`
+				)
+			if (loops.has(id)) throw new Error(`${label}: duplicate loop ID ${JSON.stringify(id)}`)
+			const hPlaced = placedPoints(src.pts, origin, xAxis, yAxis, loopLabel)
+			const hWinding = ringWinding(hPlaced, frameNormal, loopLabel)
+			loops.set(id, { id, role, parent, pts: src.pts, placed: hPlaced, winding: hWinding })
+		}
+
+		const rawLoops = (section as LoftTopologySection).loops
+		if (rawLoops !== undefined) {
+			if (
+				section.contour !== undefined ||
+				section.holes !== undefined ||
+				section.holeIds !== undefined
+			)
+				throw new Error(
+					`${label}: supplies both 'loops' and contour/holes; use either explicit loops or contour with holes`
+				)
+			const explicitLoops = normalizeNamedCollection<LoftLoopPayload>(
+				rawLoops,
+				`${label} loops`
+			) as readonly LoftLoopInput[]
+			if (explicitLoops.length === 0)
+				throw new Error(`${label}: loops must be a non-empty record or array of identified loops`)
+			const outerIds: string[] = []
+			for (let li = 0; li < explicitLoops.length; li++) {
+				const loop = explicitLoops[li]
+				if (!loop || typeof loop !== 'object')
+					throw new Error(`${label}: loop ${li} must be an object with an id and loop payload`)
+				const role = loop.role ?? 'outer'
+				if (role !== 'outer' && role !== 'hole')
+					throw new Error(
+						`${label}: loop ${JSON.stringify(loop.id)} has invalid role ${JSON.stringify(role)}: expected 'outer' or 'hole'`
+					)
+				const srcRaw = loop.polygon ?? loop.contour ?? loop.points ?? loop.ring
+				if (srcRaw === undefined)
+					throw new Error(
+						`${label}: loop ${JSON.stringify(loop.id)} must supply a polygon, contour, points or ring`
+					)
+				if (role === 'outer' && loop.parent !== undefined)
+					throw new Error(
+						`${label}: outer loop ${JSON.stringify(loop.id)} cannot name a parent loop`
+					)
+				addLoop(
+					loop.id,
+					role,
+					ringPoints(srcRaw, `${label} loop ${JSON.stringify(loop.id)}`),
+					loop.parent,
+					`${label} loop ${JSON.stringify(loop.id)}`
+				)
+				if (role === 'outer') outerIds.push(loop.id)
+			}
+			if (outerIds.length === 0)
+				throw new Error(`${label}: loops must include at least one outer loop`)
+			for (const loop of loops.values()) {
+				if (loop.role !== 'hole') continue
+				let parent = loop.parent
+				if (parent === undefined) {
+					if (outerIds.length !== 1)
+						throw new Error(
+							`${label}: hole ${JSON.stringify(loop.id)} must name its parent outer loop when the section has multiple outers`
+						)
+					parent = outerIds[0]
+					loop.parent = parent
+				}
+				const parentLoop = loops.get(parent)
+				if (!parentLoop || parentLoop.role !== 'outer')
+					throw new Error(
+						`${label}: hole ${JSON.stringify(loop.id)} names missing parent outer loop ${JSON.stringify(parent)}`
+					)
+			}
+		} else {
+			const contour = section.contour as AContour | undefined
+			if (
+				!contour ||
+				typeof contour !== 'object' ||
+				typeof (contour as { length?: unknown }).length !== 'number'
+			)
+				throw new Error(`${label}: contour is required and must be a Contour`)
+			if (contour.length !== 1)
+				throw new Error(
+					`${label}: loft sections take a single outer polygon (got ${contour.length} shapes); a single outer polygon is required`
+				)
+			const shape = contour[0]
+			if (!shape || !shape.polygon)
+				throw new Error(`${label}: loft sections take a single outer polygon`)
+			const outerSrc = ringPoints(shape.polygon as APolygon, label)
+			if (outerSrc.pts.length < 3)
+				throw new Error(
+					`${label}: loft sections take a single outer polygon with at least 3 vertices (got ${outerSrc.pts.length})`
+				)
+			const outerId =
+				typeof section.loopId === 'string' && section.loopId.length > 0 ? section.loopId : 'outer'
+			addLoop(outerId, 'outer', outerSrc, undefined, label)
+
+			const explicitHoles = section.holes
+			const shapeHoles = (shape.holes ?? []) as readonly APolygon[]
+			if (explicitHoles !== undefined && shapeHoles.length > 0)
+				throw new Error(
+					`${label}: holes supplied both in the section 'holes' list and in the contour shape; supply them in one place (an explicit 'holes' list, even empty, takes precedence and does not fall back to shape holes)`
+				)
+			if (explicitHoles !== undefined) {
+				const holeList = normalizeNamedCollection<LoftHolePayload>(
+					explicitHoles as LoftHolesInput,
+					`${label} holes`
+				) as readonly LoftHoleInput[]
+				for (const hole of holeList) {
+					const srcRaw = hole?.polygon ?? hole?.contour ?? hole?.points ?? hole?.ring
+					if (srcRaw === undefined)
+						throw new Error(
+							`${label}: hole ${JSON.stringify(hole?.id)} must supply a polygon, contour, points or ring`
+						)
+					addLoop(
+						hole.id,
+						'hole',
+						ringPoints(srcRaw, `${label} hole ${JSON.stringify(hole.id)}`),
+						outerId,
+						`${label} hole ${JSON.stringify(hole.id)}`
+					)
+				}
+			} else if (shapeHoles.length > 0) {
+				shapeHoles.forEach((holePoly, hi) => {
+					const attached = (holePoly as { id?: unknown }).id
+					const id = section.holeIds?.[hi] ?? attached
+					addLoop(
+						id,
+						'hole',
+						ringPoints(holePoly, `${label} hole ${hi}`),
+						outerId,
+						`${label} hole ${hi}`
+					)
+				})
+			}
+			if (section.holeIds && section.holeIds.length !== shapeHoles.length)
+				throw new Error(
+					`${label}: holeIds has ${section.holeIds.length} entries but the contour shape has ${shapeHoles.length} holes`
+				)
+		}
+
+		const loopList = [...loops.values()]
+		const baseSign = Math.sign(loopList[0].winding)
+		for (const loop of loopList) {
+			if (Math.sign(loop.winding) !== baseSign)
+				throw new Error(
+					`${label}: winding inconsistency for loop ${JSON.stringify(loop.id)}: loops in a section must traverse in the same direction`
+				)
+		}
+		prepared.push({ origin, xAxis, yAxis, frameNormal, winding: loopList[0].winding, loops })
+	}
+
+	const baseWinding = Math.sign(prepared[0].winding)
+	for (let i = 1; i < prepared.length; i++) {
+		for (const loop of prepared[i].loops.values()) {
+			if (Math.sign(loop.winding) !== baseWinding)
+				throw new Error(
+					`loftSolid: winding inconsistency for loop ${JSON.stringify(loop.id)} between section 0 and section ${i}: loops traverse in opposite directions; all sections must have consistent winding`
+				)
+		}
+	}
+
+	// Validate every topology transition before building any mesh data.
+	const eventsByPair = new Map<number, ParsedTopologyEvent[]>()
+	for (const rawEvent of events) {
+		let pair = rawEvent.pair
+		if (pair === undefined) {
+			const matching: number[] = []
+			for (let p = 0; p + 1 < prepared.length; p++) {
+				const lower = prepared[p].loops
+				const upper = prepared[p + 1].loops
+				if (rawEvent.kind === 'split') {
+					const from = rawEvent.from as string
+					const to = rawEvent.to as readonly string[]
+					if (
+						lower.has(from) &&
+						!upper.has(from) &&
+						to.every((id) => upper.has(id) && !lower.has(id))
+					)
+						matching.push(p)
+				} else if (rawEvent.kind === 'merge') {
+					const from = rawEvent.from as readonly string[]
+					const to = rawEvent.to as string
+					if (
+						upper.has(to) &&
+						!lower.has(to) &&
+						from.every((id) => lower.has(id) && !upper.has(id))
+					)
+						matching.push(p)
+				} else if (rawEvent.kind === 'hole-start') {
+					const id = rawEvent.loop as string
+					if (upper.has(id) && !lower.has(id)) matching.push(p)
+				} else {
+					const id = rawEvent.loop as string
+					if (lower.has(id) && !upper.has(id)) matching.push(p)
+				}
+			}
+			if (matching.length !== 1)
+				throw new Error(
+					`loftSolid: topology event ${rawEvent.description} does not name a section pair and ${
+						matching.length === 0
+							? 'matches no section transition'
+							: `matches multiple section pairs (${matching.join(', ')})`
+					}; add an explicit integer 'pair'`
+				)
+			pair = matching[0]
+		}
+		if (pair >= sections.length - 1)
+			throw new Error(
+				`loftSolid: topology event ${rawEvent.description} names section pair ${pair} but the loft has ${sections.length - 1} pair(s)`
+			)
+		const resolvedEvent: ParsedTopologyEvent = { ...rawEvent, pair }
+		const list = eventsByPair.get(pair) ?? []
+		list.push(resolvedEvent)
+		eventsByPair.set(pair, list)
+	}
+
+	const pairPlans: TopoPairPlan[] = []
+	for (let s = 0; s + 1 < prepared.length; s++) {
+		const lower = prepared[s].loops
+		const upper = prepared[s + 1].loops
+		const pairEvents = eventsByPair.get(s) ?? []
+		const plan: TopoPairPlan = { continuous: [], junctions: [], holeStarts: [], holeStops: [] }
+		const consumedLower = new Set<string>()
+		const consumedUpper = new Set<string>()
+		const consume = (side: 'lower' | 'upper', id: string, event: ParsedTopologyEvent) => {
+			const set = side === 'lower' ? consumedLower : consumedUpper
+			if (set.has(id))
+				throw new LoftTopologyError(
+					`loftSolid: topology event ${event.description} at section pair ${s}: loop ${JSON.stringify(id)} is claimed by more than one event`,
+					{ pair: s, event: event.description, unmatchedLoops: [id] }
+				)
+			set.add(id)
+		}
+		for (const event of pairEvents) {
+			if (event.kind === 'split') {
+				const from = event.from as string
+				const to = event.to as readonly string[]
+				const fromLoop = lower.get(from)
+				if (!fromLoop)
+					throw topologyUnmatchedError(
+						s,
+						event.description,
+						from,
+						"split 'from' must name a loop present in the lower section"
+					)
+				if (upper.has(from))
+					throw topologyUnmatchedError(
+						s,
+						event.description,
+						from,
+						"split 'from' names a loop that is still present in the upper section"
+					)
+				if (new Set(to).size !== to.length)
+					throw topologyUnmatchedError(
+						s,
+						event.description,
+						to.find((id, k) => to.indexOf(id) !== k) ?? to[0],
+						'split child loop ids must be distinct'
+					)
+				for (const child of to) {
+					const childLoop = upper.get(child)
+					if (!childLoop)
+						throw topologyUnmatchedError(
+							s,
+							event.description,
+							child,
+							"split 'to' must name loops present only in the upper section"
+						)
+					if (lower.has(child))
+						throw topologyUnmatchedError(
+							s,
+							event.description,
+							child,
+							'split child loop is still present in the lower section'
+						)
+					if (childLoop.role !== fromLoop.role)
+						throw topologyUnmatchedError(
+							s,
+							event.description,
+							child,
+							`split child role ${childLoop.role} differs from parent role ${fromLoop.role}`
+						)
+				}
+				consume('lower', from, event)
+				for (const child of to) consume('upper', child, event)
+				plan.junctions.push({ kind: 'split', role: fromLoop.role, hub: from, children: [...to] })
+			} else if (event.kind === 'merge') {
+				const from = event.from as readonly string[]
+				const to = event.to as string
+				const toLoop = upper.get(to)
+				if (!toLoop)
+					throw topologyUnmatchedError(
+						s,
+						event.description,
+						to,
+						"merge 'to' must name a loop present only in the upper section"
+					)
+				if (lower.has(to))
+					throw topologyUnmatchedError(
+						s,
+						event.description,
+						to,
+						"merge 'to' names a loop still present in the lower section"
+					)
+				if (new Set(from).size !== from.length)
+					throw topologyUnmatchedError(
+						s,
+						event.description,
+						from.find((id, k) => from.indexOf(id) !== k) ?? from[0],
+						'merge parent loop ids must be distinct'
+					)
+				for (const parent of from) {
+					const parentLoop = lower.get(parent)
+					if (!parentLoop)
+						throw topologyUnmatchedError(
+							s,
+							event.description,
+							parent,
+							"merge 'from' must name loops present only in the lower section"
+						)
+					if (upper.has(parent))
+						throw topologyUnmatchedError(
+							s,
+							event.description,
+							parent,
+							'merge parent loop is still present in the upper section'
+						)
+					if (parentLoop.role !== toLoop.role)
+						throw topologyUnmatchedError(
+							s,
+							event.description,
+							parent,
+							`merge parent role ${parentLoop.role} differs from child role ${toLoop.role}`
+						)
+				}
+				consume('upper', to, event)
+				for (const parent of from) consume('lower', parent, event)
+				plan.junctions.push({ kind: 'merge', role: toLoop.role, hub: to, children: [...from] })
+			} else if (event.kind === 'hole-start') {
+				const id = event.loop as string
+				const loop = upper.get(id)
+				if (!loop)
+					throw topologyUnmatchedError(
+						s,
+						event.description,
+						id,
+						'hole-start must name a hole loop present in the upper section'
+					)
+				if (lower.has(id))
+					throw topologyUnmatchedError(
+						s,
+						event.description,
+						id,
+						'hole-start names a loop already present in the lower section'
+					)
+				if (loop.role !== 'hole')
+					throw topologyUnmatchedError(
+						s,
+						event.description,
+						id,
+						'hole-start may only start a hole loop'
+					)
+				consume('upper', id, event)
+				plan.holeStarts.push(id)
+			} else {
+				const id = event.loop as string
+				const loop = lower.get(id)
+				if (!loop)
+					throw topologyUnmatchedError(
+						s,
+						event.description,
+						id,
+						'hole-stop must name a hole loop present in the lower section'
+					)
+				if (upper.has(id))
+					throw topologyUnmatchedError(
+						s,
+						event.description,
+						id,
+						'hole-stop names a loop still present in the upper section'
+					)
+				if (loop.role !== 'hole')
+					throw topologyUnmatchedError(
+						s,
+						event.description,
+						id,
+						'hole-stop may only stop a hole loop'
+					)
+				consume('lower', id, event)
+				plan.holeStops.push(id)
+			}
+		}
+		const pairEventList = pairEvents.map((e) => e.description).join('; ') || 'no declared event'
+		for (const [id, loop] of lower) {
+			if (consumedLower.has(id)) continue
+			const other = upper.get(id)
+			if (!other)
+				throw topologyUnmatchedError(
+					s,
+					pairEventList,
+					id,
+					`lower loop ${JSON.stringify(id)} disappears without a merge or hole-stop event`
+				)
+			if (other.role !== loop.role)
+				throw topologyUnmatchedError(
+					s,
+					pairEventList,
+					id,
+					`loop role changes from ${loop.role} to ${other.role} without a topology event`
+				)
+			plan.continuous.push({ id, role: loop.role })
+		}
+		for (const [id] of upper) {
+			if (consumedUpper.has(id) || lower.has(id)) continue
+			throw topologyUnmatchedError(
+				s,
+				pairEventList,
+				id,
+				`upper loop ${JSON.stringify(id)} appears without a split or hole-start event naming its parent`
+			)
+		}
+		pairPlans.push(plan)
+	}
+
+	// Loops taking part in a junction get one midpoint per edge so the trimmed
+	// patch can pick seam anchors and bases on edge midpoints rather than
+	// forcing corners. The same loop id is subdivided in every section that
+	// carries it so continuous pairs stay conforming.
+	const junctionLoopIds = new Set<string>()
+	for (const plan of pairPlans)
+		for (const junction of plan.junctions) {
+			junctionLoopIds.add(junction.hub)
+			for (const child of junction.children) junctionLoopIds.add(child)
+		}
+	for (const p of prepared)
+		for (const loop of p.loops.values()) {
+			if (!junctionLoopIds.has(loop.id)) continue
+			const pts: Pt2[] = []
+			const placed: Vector3[] = []
+			for (let i = 0; i < loop.pts.length; i++) {
+				const a = loop.pts[i]
+				const b = loop.pts[(i + 1) % loop.pts.length]
+				pts.push({ x: a.x, y: a.y }, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })
+				const pa = loop.placed[i]
+				const pb = loop.placed[(i + 1) % loop.placed.length]
+				placed.push(pa, new Vector3((pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2, (pa[2] + pb[2]) / 2))
+			}
+			loop.pts = pts
+			loop.placed = placed
+		}
+
+	for (let s = 0; s + 1 < prepared.length; s++) {
+		const allA = [...prepared[s].loops.values()].flatMap((l) => l.placed)
+		const allB = [...prepared[s + 1].loops.values()].flatMap((l) => l.placed)
+		const centroid = (pts: readonly Vector3[]): V3 => {
+			const c: [number, number, number] = [0, 0, 0]
+			for (const p of pts) {
+				c[0] += p[0]
+				c[1] += p[1]
+				c[2] += p[2]
+			}
+			return [c[0] / pts.length, c[1] / pts.length, c[2] / pts.length]
+		}
+		const displacement = sub(centroid(allB), centroid(allA))
+		const nPrev = prepared[s].frameNormal
+		const nNext = prepared[s + 1].frameNormal
+		let avgNormal: V3 = [nPrev[0] + nNext[0], nPrev[1] + nNext[1], nPrev[2] + nNext[2]]
+		if (len(avgNormal) === 0) avgNormal = nPrev
+		if (!(dot(displacement, avgNormal) > 0))
+			throw new Error(
+				'loftSolid: built mesh failed validation: side faces are inside-out relative to the section order and frames (sections progress opposite to their frame orientation)'
+			)
+	}
+
+	const vectorMap = new VectorMap<Vector3>()
+	const loopIndices = prepared.map((p) => {
+		const m = new Map<string, number[]>()
+		for (const [id, loop] of p.loops)
+			m.set(
+				id,
+				loop.placed.map((v) => vectorMap.index(v))
+			)
+		return m
+	})
+
+	const sideFaces: FaceRec[] = []
+	const frameOf = (sectionsSide: TopoPrepared) => ({
+		origin: sectionsSide.origin,
+		xAxis: sectionsSide.xAxis,
+		yAxis: sectionsSide.yAxis,
+	})
+
+	const buildJunction = (
+		hub: TopoLoop,
+		hubGlobal: number[],
+		children: TopoLoop[],
+		childGlobals: number[][],
+		frame: { origin: V3; xAxis: V3; yAxis: V3 },
+		flipForCCW: boolean,
+		pairIndex: number,
+		addVertex: (v: Vector3) => number
+	) => {
+		const baseFlip = flipForCCW ? Math.sign(hub.winding) < 0 : Math.sign(hub.winding) > 0
+		const project = (p: Vector3 | V3) =>
+			projectPlacedTo2D(p, frame.origin, frame.xAxis, frame.yAxis)
+		const centroidPlaced = (pts: readonly Vector3[]): V3 => {
+			const c: [number, number, number] = [0, 0, 0]
+			for (const p of pts) {
+				c[0] += p[0]
+				c[1] += p[1]
+				c[2] += p[2]
+			}
+			return [c[0] / pts.length, c[1] / pts.length, c[2] / pts.length]
+		}
+		const normAngle = (a: number) => {
+			let out = a
+			while (out <= -Math.PI) out += 2 * Math.PI
+			while (out > Math.PI) out -= 2 * Math.PI
+			return out
+		}
+		const angDist = (a: number, b: number) => Math.abs(normAngle(a - b))
+		const k = children.length
+		const nHub = hub.pts.length
+		const hubCenter3 = centroidPlaced(hub.placed)
+		const childCenters3 = children.map((c) => centroidPlaced(c.placed))
+		const hubCenter2 = project(hubCenter3)
+		const hubVertexAngles = hub.pts.map((p) => Math.atan2(p.y - hubCenter2.y, p.x - hubCenter2.x))
+		const orderedChildren = children
+			.map((child, i) => {
+				const c2 = project(childCenters3[i])
+				return {
+					i,
+					child,
+					global: childGlobals[i],
+					angle: Math.atan2(c2.y - hubCenter2.y, c2.x - hubCenter2.x),
+				}
+			})
+			.sort((a, b) => a.angle - b.angle)
+		if (nHub < k)
+			throw new Error(
+				`loftSolid: section pair ${pairIndex} junction splits ${JSON.stringify(hub.id)} into ${k} loops but the hub loop has only ${nHub} vertices`
+			)
+		// Boundary anchors sit at the angular midpoints between adjacent child
+		// sectors, on the closest hub-loop sample (edge midpoints after
+		// subdivision give natural top/bottom seams for side-by-side branches).
+		const usedAnchors = new Set<number>()
+		const boundaryAnchors: number[] = []
+		for (let j = 0; j < k; j++) {
+			const a0 = orderedChildren[j].angle
+			let next = orderedChildren[(j + 1) % k].angle
+			while (next <= a0) next += 2 * Math.PI
+			const boundary = a0 + (next - a0) / 2
+			let best = -1
+			let bestDist = Number.POSITIVE_INFINITY
+			for (let vi = 0; vi < nHub; vi++) {
+				if (usedAnchors.has(vi)) continue
+				const d = angDist(hubVertexAngles[vi], boundary)
+				if (d < bestDist) {
+					bestDist = d
+					best = vi
+				}
+			}
+			usedAnchors.add(best)
+			boundaryAnchors.push(best)
+		}
+		const sortedAnchors = [...boundaryAnchors].sort((a, b) => a - b)
+		const arcs = sortedAnchors.map((start, j) => {
+			const end = sortedAnchors[(j + 1) % k]
+			const seq: number[] = []
+			let cur = start
+			for (let guard = 0; guard <= nHub; guard++) {
+				seq.push(cur)
+				if (cur === end) break
+				cur = (cur + 1) % nHub
+			}
+			return seq
+		})
+		// Match arcs to children by angular order around the hub centroid.
+		const arcAngles = arcs.map((seq) => {
+			let sx = 0
+			let sy = 0
+			for (const idx of seq) {
+				sx += hub.pts[idx].x
+				sy += hub.pts[idx].y
+			}
+			return Math.atan2(sy / seq.length - hubCenter2.y, sx / seq.length - hubCenter2.x)
+		})
+		const arcOrder = arcs.map((_, i) => i).sort((a, b) => arcAngles[a] - arcAngles[b])
+		let bestShift = 0
+		let bestScore = Number.POSITIVE_INFINITY
+		for (let shift = 0; shift < k; shift++) {
+			let score = 0
+			for (let j = 0; j < k; j++)
+				score += angDist(arcAngles[arcOrder[(j + shift) % k]], orderedChildren[j].angle)
+			if (score < bestScore) {
+				bestScore = score
+				bestShift = shift
+			}
+		}
+		const arcForChild = new Map<number, number>()
+		for (let j = 0; j < k; j++) arcForChild.set(orderedChildren[j].i, arcOrder[(j + bestShift) % k])
+
+		const faceStart = sideFaces.length
+		const arcData: {
+			child: TopoLoop
+			childGlobal: number[]
+			uIdx: number
+			vIdx: number
+			outerChain: number[]
+		}[] = new Array(k)
+		for (const entry of orderedChildren) {
+			const { i: childIndex, child, global: childGlobal } = entry
+			const arcIndex = arcForChild.get(childIndex)!
+			const startIdx = sortedAnchors[arcIndex]
+			const endIdx = sortedAnchors[(arcIndex + 1) % k]
+			const startPoint = hub.placed[startIdx]
+			const endPoint = hub.placed[endIdx]
+			const nChild = child.placed.length
+			if (nChild < 2)
+				throw new Error(
+					`loftSolid: section pair ${pairIndex} junction ${JSON.stringify(hub.id)} child loop ${JSON.stringify(child.id)} needs at least two samples`
+				)
+			// Pick two distinct cut vertices on the child: the samples facing
+			// the two hub arc anchors. The child ring between them on the parent
+			// side becomes the strip; the complementary chain faces the crotch.
+			let uIdx = 0
+			let vIdx = 1
+			let bestScore = Number.POSITIVE_INFINITY
+			for (let u = 0; u < nChild; u++) {
+				const pu = child.placed[u]
+				const du = Math.hypot(pu[0] - startPoint[0], pu[1] - startPoint[1], pu[2] - startPoint[2])
+				for (let v = 0; v < nChild; v++) {
+					if (u === v) continue
+					const pv = child.placed[v]
+					const score =
+						du + Math.hypot(pv[0] - endPoint[0], pv[1] - endPoint[1], pv[2] - endPoint[2])
+					if (score < bestScore) {
+						bestScore = score
+						uIdx = u
+						vIdx = v
+					}
+				}
+			}
+			const outerChain: number[] = [uIdx]
+			let cur = uIdx
+			while (cur !== vIdx) {
+				cur = (cur + 1) % nChild
+				outerChain.push(cur)
+			}
+			arcData[arcIndex] = { child, childGlobal, uIdx, vIdx, outerChain }
+			const arcSeq = arcs[arcIndex]
+			mergeSpans(
+				hub,
+				child,
+				arcSeq,
+				outerChain,
+				baseFlip,
+				hubGlobal,
+				childGlobal,
+				sideFaces,
+				pairIndex
+			)
+		}
+
+		// Close the crotch between adjacent branch strips with a fan around an
+		// interior center vertex. The fan boundary runs through the
+		// complementary (inner) child chains and the strip seam edges, so no
+		// station-plane chord connects sibling loops and strips cannot wrap
+		// across the child interior. The center alternates above/below
+		// mid-height by role so outer and hole junction patches stay nested.
+		const childCentroid3: V3 = [
+			childCenters3.reduce((a, c) => a + c[0], 0) / k,
+			childCenters3.reduce((a, c) => a + c[1], 0) / k,
+			childCenters3.reduce((a, c) => a + c[2], 0) / k,
+		]
+		const fraction = flipForCCW ? 0.7 : 0.3
+		const center: V3 = [
+			hubCenter3[0] + fraction * (childCentroid3[0] - hubCenter3[0]),
+			hubCenter3[1] + fraction * (childCentroid3[1] - hubCenter3[1]),
+			hubCenter3[2] + fraction * (childCentroid3[2] - hubCenter3[2]),
+		]
+		const centerIndex = addVertex(new Vector3(center[0], center[1], center[2]))
+		const cycle: number[] = []
+		for (let arcIndex = 0; arcIndex < k; arcIndex++) {
+			const data = arcData[arcIndex]
+			const nChild = data.child.placed.length
+			cycle.push(hubGlobal[sortedAnchors[arcIndex]])
+			cycle.push(data.childGlobal[data.uIdx])
+			let idx = (data.uIdx - 1 + nChild) % nChild
+			while (idx !== data.vIdx) {
+				cycle.push(data.childGlobal[idx])
+				idx = (idx - 1 + nChild) % nChild
+			}
+			cycle.push(data.childGlobal[data.vIdx])
+		}
+		const stripFaces = sideFaces.slice(faceStart)
+		const edgeDirectedInStrips = (u: number, v: number): boolean => {
+			for (const face of stripFaces) {
+				const tri = face.tri
+				for (let e = 0; e < 3; e++) if (tri[e] === u && tri[(e + 1) % 3] === v) return true
+			}
+			return false
+		}
+		let fanReverse: boolean | undefined
+		for (let j = 0; j < cycle.length && fanReverse === undefined; j++) {
+			const u = cycle[j]
+			const v = cycle[(j + 1) % cycle.length]
+			if (edgeDirectedInStrips(u, v)) fanReverse = true
+			else if (edgeDirectedInStrips(v, u)) fanReverse = false
+		}
+		if (fanReverse === undefined)
+			throw new Error(
+				`loftSolid: section pair ${pairIndex} junction ${JSON.stringify(hub.id)} could not orient crotch fan`
+			)
+		for (let j = 0; j < cycle.length; j++) {
+			const u = cycle[j]
+			const v = cycle[(j + 1) % cycle.length]
+			sideFaces.push({
+				tri: fanReverse ? [v, u, centerIndex] : [u, v, centerIndex],
+				pair: pairIndex,
+			})
+		}
+	}
+
+	for (let s = 0; s + 1 < prepared.length; s++) {
+		const pa = prepared[s]
+		const pb = prepared[s + 1]
+		const plan = pairPlans[s]
+		const anchors = anchorsPerPair[s]
+		let anchorLoopUsed = false
+		for (const cont of plan.continuous) {
+			const loopA = pa.loops.get(cont.id)!
+			const loopB = pb.loops.get(cont.id)!
+			const useAnchors = cont.role === 'outer' && anchors.length > 0 && !anchorLoopUsed
+			if (useAnchors) anchorLoopUsed = true
+			loftRingPair(
+				loopA,
+				loopB,
+				loopIndices[s].get(cont.id)!,
+				loopIndices[s + 1].get(cont.id)!,
+				correspondence,
+				useAnchors
+					? junctionLoopIds.has(cont.id)
+						? anchors.map((anchor) => ({ ...anchor, a: anchor.a * 2, b: anchor.b * 2 }))
+						: anchors
+					: [],
+				cont.role === 'outer',
+				sideFaces,
+				s,
+				cont.role === 'outer'
+					? `outer loop ${JSON.stringify(cont.id)}`
+					: `hole ${JSON.stringify(cont.id)}`
+			)
+		}
+		if (anchors.length > 0 && !anchorLoopUsed)
+			throw new Error(
+				`loftSolid: seam anchors target a single continuous outer loop, but section pair ${s} has no continuous outer loop`
+			)
+		for (const junction of plan.junctions) {
+			if (junction.kind === 'split') {
+				const hubLoop = pa.loops.get(junction.hub)!
+				const children = junction.children.map((id) => pb.loops.get(id)!)
+				buildJunction(
+					hubLoop,
+					loopIndices[s].get(junction.hub)!,
+					children,
+					junction.children.map((id) => loopIndices[s + 1].get(id)!),
+					frameOf(pa),
+					junction.role === 'outer',
+					s,
+					(v) => vectorMap.index(v)
+				)
+			} else {
+				const hubLoop = pb.loops.get(junction.hub)!
+				const children = junction.children.map((id) => pa.loops.get(id)!)
+				// Reversed station order: flip the junction winding so the
+				// merged branch keeps the outward orientation.
+				const frame = frameOf(pb)
+				const before = sideFaces.length
+				buildJunction(
+					hubLoop,
+					loopIndices[s + 1].get(junction.hub)!,
+					children,
+					junction.children.map((id) => loopIndices[s].get(id)!),
+					frame,
+					junction.role === 'outer',
+					s,
+					(v) => vectorMap.index(v)
+				)
+				for (let k = before; k < sideFaces.length; k++) {
+					const t = sideFaces[k].tri
+					sideFaces[k].tri = [t[0], t[2], t[1]]
+				}
+			}
+		}
+	}
+
+	checkIntersectingStrips(sideFaces, vectorMap.vectors)
+	const faces: [number, number, number][] = sideFaces.map((f) => f.tri)
+
+	const addLoopCap = async (
+		secIdx: number,
+		loop: TopoLoop,
+		indices: number[],
+		normalSign: 1 | -1,
+		context: string
+	) => {
+		const n = cross(prepared[secIdx].xAxis, prepared[secIdx].yAxis)
+		let capMesh: MeshBase
+		try {
+			capMesh = await planarFaceBase({
+				outer: loop.placed,
+				normal: [n[0] * normalSign, n[1] * normalSign, n[2] * normalSign],
+			})
+		} catch (e) {
+			throw new Error(
+				`loftSolid section ${secIdx}: ${context} triangulation failed (${e instanceof Error ? e.message : String(e)})`
+			)
+		}
+		for (const tri of capMesh.faces) {
+			const mapped = tri.map((i) => indices[i]) as [number, number, number]
+			if (mapped.length === 3 && mapped.every((i) => Number.isInteger(i))) faces.push(mapped)
+		}
+	}
+
+	if (caps) {
+		const capSection = async (secIdx: number, outwardSign: 1 | -1) => {
+			const p = prepared[secIdx]
+			for (const outer of p.loops.values()) {
+				if (outer.role !== 'outer') continue
+				const holes = [...p.loops.values()].filter(
+					(h) => h.role === 'hole' && h.parent === outer.id
+				)
+				const loops: Vector3[][] = [outer.placed, ...holes.map((h) => h.placed)]
+				const combined = [
+					...loopIndices[secIdx].get(outer.id)!,
+					...holes.flatMap((h) => loopIndices[secIdx].get(h.id)!),
+				]
+				const n = cross(p.xAxis, p.yAxis)
+				let capMesh: MeshBase
+				try {
+					capMesh = await planarFaceBase({
+						outer: loops[0],
+						holes: loops.slice(1),
+						normal: [n[0] * outwardSign, n[1] * outwardSign, n[2] * outwardSign],
+					})
+				} catch (e) {
+					throw new Error(
+						`loftSolid section ${secIdx}: cap triangulation failed (${e instanceof Error ? e.message : String(e)})`
+					)
+				}
+				for (const tri of capMesh.faces) {
+					const mapped = tri.map((i) => combined[i]) as [number, number, number]
+					if (mapped.length === 3 && mapped.every((i) => Number.isInteger(i))) faces.push(mapped)
+				}
+			}
+		}
+		await capSection(0, -1)
+		await capSection(prepared.length - 1, 1)
+	}
+
+	// Seal hole terminations inside the loft (hole-start faces +frame normal,
+	// hole-stop faces -frame normal), keeping each termination separate.
+	for (let s = 0; s + 1 < prepared.length; s++) {
+		const plan = pairPlans[s]
+		for (const id of plan.holeStarts) {
+			const loop = prepared[s + 1].loops.get(id)!
+			await addLoopCap(
+				s + 1,
+				loop,
+				loopIndices[s + 1].get(id)!,
+				1,
+				`hole-start ${JSON.stringify(id)} cap`
+			)
+		}
+		for (const id of plan.holeStops) {
+			const loop = prepared[s].loops.get(id)!
+			await addLoopCap(s, loop, loopIndices[s].get(id)!, -1, `hole-stop ${JSON.stringify(id)} cap`)
+		}
+	}
+
+	const mesh = new MeshBase(faces, vectorMap.vectors)
+	const stats = analyzeGeometry(mesh)
+	if (caps) {
+		if (stats.printability !== 'printable')
+			throw new Error(
+				`loftSolid: built mesh failed validation (printability=${stats.printability}, watertight=${stats.isWatertight}, manifold=${stats.isManifold}, consistentOrientation=${stats.isConsistentOrientation}, signedVolume=${stats.signedVolume}, degenerateFaces=${stats.degenerateFaces}, invalidIndices=${stats.invalidIndices}, nonFiniteVertices=${stats.nonFiniteVertices}): ${stats.issues.join('; ') || stats.printability}`
+			)
+	} else if (
+		!stats.isManifold ||
+		!stats.isConsistentOrientation ||
+		stats.degenerateFaces > 0 ||
+		stats.invalidIndices > 0 ||
+		stats.nonFiniteVertices > 0 ||
+		stats.faceCount === 0
+	) {
+		throw new Error(
+			`loftSolid: built mesh failed validation (caps:false requires a manifold, consistently oriented strip with no degenerate faces; manifold=${stats.isManifold}, consistentOrientation=${stats.isConsistentOrientation}, degenerateFaces=${stats.degenerateFaces}, invalidIndices=${stats.invalidIndices}, nonFiniteVertices=${stats.nonFiniteVertices}): ${stats.issues.join('; ') || stats.printability}`
+		)
+	}
+	return mesh
+}
+
 export async function loftSolidBase(
-	sections: readonly LoftSection[],
+	sections: readonly LoftSectionInput[],
 	options: LoftSolidOptions = {}
 ): Promise<MeshBase> {
 	if (!Array.isArray(sections) || sections.length < 2)
 		throw new Error('loftSolid: lofting needs at least two sections')
+
+	if (
+		options?.events !== undefined ||
+		sections.some(
+			(s) => s && ((s as LoftTopologySection).loops !== undefined || s.loopId !== undefined)
+		)
+	)
+		return loftSolidTopologyBase(sections, options)
 
 	const caps = options?.caps !== false
 	const correspondence = resolveCorrespondence(options ?? {})

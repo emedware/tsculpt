@@ -8,6 +8,7 @@ Use the controls on these guide pages to see how each modeling operation changes
 | [Boolean cuts](./solid-booleans.md) | Change **Hole diameter** to resize the four mounting holes. |
 | [Convex hull](./convex-hull.md) | Change the spacing between the input bodies and inspect the envelope that encloses them. |
 | [Solid loft](./solid-loft.md) | Change the size and tilt of the upper profile to see how the connecting sides change. |
+| [Branching lofts](./branching-lofts.md) | Change the outlet offset and bore size to split a hollow inlet into two outlets, or inspect the sealed passage export. |
 | [Guided sweep](./guided-sweep.md) | Change the taper and twist, or switch to the closed loop carrying a full turn of twist. |
 | [Surface patches](./surface-patches.md) | Change lift and sag to reshape the four-boundary transition and its tangent continuity. |
 | [Wall draft](./wall-draft.md) | Change the draft angle to taper selected enclosure walls about a fixed neutral section. |
