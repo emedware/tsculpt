@@ -2718,6 +2718,24 @@ function generalOperationOnce(
 		}
 	}
 
+	// Two uniform fillets around a cap perpendicular to both walls
+	// intersect along a shared arc in the walls' bisector plane.
+	const rimCaps = new Map<number, number>()
+	if (kind === 'fillet' && !model.variable) {
+		const incident = new Map<number, GCandidate[]>()
+		for (const edge of selected)
+			for (const vertex of [edge.a, edge.b]) {
+				const edges = incident.get(vertex) ?? []
+				edges.push(edge)
+				incident.set(vertex, edges)
+			}
+		for (const [vertex, edges] of incident) {
+			if (edges.length !== 2 || build.vertexFacets[vertex].length !== 3) continue
+			if (edges.some((edge) => edge.concave || Math.abs(edge.turnDegrees - 90) > 1e-7)) continue
+			const cap = edges[0].facets.find((fid) => edges[1].facets.includes(fid))
+			if (cap !== undefined) rimCaps.set(vertex, cap)
+		}
+	}
 	const endRadii = new Map<string, number>()
 	const stripEnds = new Map<string, Map<number, number[]>>()
 	for (const c of selected) {
@@ -2747,6 +2765,14 @@ function generalOperationOnce(
 			const tA1 = edgeParam(pA1)
 			const tB0 = edgeParam(pB0)
 			const tB1 = edgeParam(pB1)
+			// Interpolate between corresponding points on the two end
+			// sections. At a miter the wall-normal component of the arc
+			// determines the lateral fraction along the cap-to-wall chord.
+			const axial = (vertex: number, a: V3, b: V3, md: V3): number => {
+				const cap = rimCaps.get(vertex)
+				const weight = cap === fa ? dot(md, dirB) : cap === fb ? 1 - dot(md, dirA) : 0.5
+				return dot(edgeDir, a) * (1 - weight) + dot(edgeDir, b) * weight
+			}
 			const grid: number[][] = []
 			for (let si = 0; si <= arcS; si++) {
 				const frac = si / arcS
@@ -2768,16 +2794,17 @@ function generalOperationOnce(
 						continue
 					}
 					if (!model.variable) {
-						const mid = scale(add(pA, pB), 0.5)
+						const md = norm(add(scale(dirA, 1 - tf), scale(dirB, tf)))
+						const along =
+							axial(c.a, pA0, pB0, md) * (1 - frac) + axial(c.b, pA1, pB1, md) * frac
 						const centre = solve3(
 							[facets[fa].normal, facets[fb].normal, edgeDir],
 							[
 								facets[fa].offset + sign * radius,
 								facets[fb].offset + sign * radius,
-								dot(edgeDir, mid),
+								along,
 							]
 						)
-						const md = norm(add(scale(dirA, 1 - tf), scale(dirB, tf)))
 						row.push(getOrPush(add(centre, scale(md, radius))))
 						continue
 					}
@@ -2907,20 +2934,15 @@ function generalOperationOnce(
 		// loop along the path (fan wrap-around edge) instead of sorting
 		// those non-planar points angularly.
 		const isSimplePath = degrees.every((d) => d <= 2) && degrees.filter((d) => d === 1).length === 2
-		// A straight chain of selected sub-segments through a degree-2
-		// vertex where both strips share the same end-arc points: the
-		// strips already meet along the path, so there is no junction
-		// hole to fill.
+		// Straight chains and mitered rims need no patch when both strips
+		// already share the entire end row. A lone strip still needs a cap.
 		{
-			// Only skip when the path is provably a strip-end chain shared
-			// by two strips meeting straight through this vertex: exactly
-			// two incident facets, two selected edges between the same
-			// facet pair running in opposite directions, and identical
-			// strip-end point rows. An unmatched endpoint (e.g. a single
-			// selected edge ending at a reflex corner) must still be
-			// closed by a junction patch below.
-			let straightShared = false
-			if (isSimplePath && kind === 'fillet' && build.vertexFacets[vIdx].length === 2) {
+			let sharedRow = false
+			if (
+				isSimplePath &&
+				kind === 'fillet' &&
+				(build.vertexFacets[vIdx].length === 2 || rimCaps.has(vIdx))
+			) {
 				const incident = build.candidates.filter(
 					(e) => (e.a === vIdx || e.b === vIdx) && selectedKeys.has(e.key)
 				)
@@ -2939,10 +2961,10 @@ function generalOperationOnce(
 						!!r2 &&
 						r1.length === r2.length &&
 						(r1.every((x, i) => x === r2[i]) || r1.every((x, i) => x === r2[r2.length - 1 - i]))
-					straightShared = samePair && straight && rowsEqual
+					sharedRow = rowsEqual && (rimCaps.has(vIdx) || (samePair && straight))
 				}
 			}
-			if (isSimplePath && straightShared) continue
+			if (sharedRow) continue
 		}
 		// Traverse the cycle if the adjacency graph is a simple cycle.
 		let ordered: { idx: number; p3: V3 }[] | undefined
