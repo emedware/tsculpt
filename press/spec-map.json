@@ -537,6 +537,15 @@
       "fasteners"
     ]
   },
+  "printable-threads": {
+    "title": "printable-threads",
+    "pages": [
+      "docs/printable-threads.md"
+    ],
+    "demos": [
+      "threads"
+    ]
+  },
   "model-diagnostics": {
     "title": "model-diagnostics",
     "pages": [

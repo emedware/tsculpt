@@ -19,7 +19,6 @@ The [feature demo specification](specs/feature-demos/spec.md) records shipped fe
 
 | Demo artifact | OpenSpec change | What to demonstrate and verify |
 |---|---|---|
-| `manufacturing/threads.sculpt.ts` | `add-printable-threads` | Match internal and external threads. Vary pitch, starts, handedness, lead-in and flank clearance. |
 | `manufacturing/print-in-place.sculpt.ts` | `add-captive-mechanisms` | Move a captive hinge and slider through their limits. Highlight first-layer fusion and trapped supports. |
 | `manufacturing/feature-gauge.sculpt.ts` | `add-print-feature-analysis` | Sweep wall, pin, slot and lettering sizes across process thresholds. Locate undersized features. |
 | `manufacturing/orientation.sculpt.ts` | `add-build-orientation` | Rotate a bracket and compare bed contact, bridges, islands, overhangs, self-supporting holes and removable supports. |

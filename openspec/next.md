@@ -1,4 +1,4 @@
-add-printable-threads
+track-module-init-promises
 add-captive-mechanisms
 add-print-feature-analysis
 add-build-orientation

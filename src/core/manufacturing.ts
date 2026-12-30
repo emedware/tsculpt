@@ -26,6 +26,7 @@ export type { NamedCollection, NamedOrAnonymousCollection } from './named-collec
 export * from './assembly-checks'
 export * from './print-joints'
 export * from './fastener-seats'
+export * from './printable-threads'
 
 /**
  * Optional manufacturing profiles (`tsculpt/manufacturing`): printer and
