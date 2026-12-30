@@ -14,6 +14,7 @@ import {
 } from './local-coordinate-frames'
 export { Contour, Mesh } from './facades'
 import {
+	type CurvePoint,
 	bezier as bezierBase,
 	bspline as bsplineBase,
 	catmullRom as catmullRomBase,
@@ -40,6 +41,13 @@ import {
 	guidedSweepBase,
 } from './guided-sweep'
 import type { NamedCollection } from './named-collections'
+import {
+	type NurbsCurveOptions,
+	type NurbsSurfaceOptions,
+	type NurbsSurfaceResult,
+	nurbsCurveBase,
+	nurbsSurfaceBase,
+} from './nurbs'
 import { type PlanarFaceOptions, planarFaceBase } from './planar-face'
 import {
 	type ComputableTargetExtrusionOptions,
@@ -144,6 +152,118 @@ export const textContour = lift(textContourBase, { name: 'textContour', previewE
 export const bezier = lift(bezierBase, { name: 'bezier', previewEligible: true })
 export const catmullRom = lift(catmullRomBase, { name: 'catmullRom', previewEligible: true })
 export const bspline = lift(bsplineBase, { name: 'bspline', previewEligible: true })
+
+export interface ComputableNurbsCurveOptions {
+	degree?: Computable<number>
+	knots?: Computable<readonly number[]>
+	weights?: Computable<readonly number[]>
+	segments?: Computable<number>
+}
+
+export type ComputableNurbsCurveControls =
+	| readonly CurvePoint[]
+	| Computable<readonly CurvePoint[]>
+	| readonly (CurvePoint | Computable<CurvePoint>)[]
+
+/**
+ * Computed `nurbsCurve(controls, options?)`: the control list and option
+ * fields may be computed and resolve to the same 2D contour as `nurbsCurveBase`.
+ */
+export function nurbsCurve(
+	controls: ComputableNurbsCurveControls,
+	options: ComputableNurbsCurveOptions | Computable<NurbsCurveOptions> = {}
+): Computed<ContourBase> {
+	const deps: unknown[] = []
+	const seen = new Set<unknown>()
+	const add = (value: unknown) => {
+		if (seen.has(value)) return
+		seen.add(value)
+		deps.push(value)
+	}
+	add(controls)
+	add(options)
+	if (isComputableValue(options)) {
+		// The whole options object resolves as one dependency.
+	} else if (options && typeof options === 'object' && !Array.isArray(options)) {
+		for (const value of Object.values(options as Record<string, unknown>)) add(value)
+	} else {
+		add(options)
+	}
+	collectFeaturePatternComputables(controls, deps, seen)
+	collectFeaturePatternComputables(options, deps, seen)
+	return computedRegistry.wrap(
+		createDerivedComputation(
+			deps,
+			(resolved) => {
+				const resolvedByDep = new Map<unknown, unknown>()
+				for (let index = 0; index < deps.length; index++)
+					resolvedByDep.set(deps[index], resolved[index])
+				const resolvedControls = resolveFeaturePatternValues(
+					controls,
+					resolvedByDep
+				) as CurvePoint[]
+				const resolvedOptions = resolveFeaturePatternValues(
+					options,
+					resolvedByDep
+				) as NurbsCurveOptions
+				return nurbsCurveBase(resolvedControls, resolvedOptions)
+			},
+			{ previewEligible: true }
+		)
+	) as Computed<ContourBase>
+}
+
+export interface ComputableNurbsSurfaceOptions {
+	controls: NurbsSurfaceOptions['controls'] | Computable<NurbsSurfaceOptions['controls']>
+	degreeU?: Computable<number> | number
+	degreeV?: Computable<number> | number
+	degree?: Computable<NurbsSurfaceOptions['degree']> | NurbsSurfaceOptions['degree']
+	knotsU?: Computable<readonly number[]> | readonly number[]
+	knotsV?: Computable<readonly number[]> | readonly number[]
+	knots?: Computable<NurbsSurfaceOptions['knots']> | NurbsSurfaceOptions['knots']
+	weights?: Computable<NurbsSurfaceOptions['weights']> | NurbsSurfaceOptions['weights']
+	segments?:
+		| Computable<number | { u?: number; v?: number }>
+		| number
+		| { u?: Computable<number> | number; v?: Computable<number> | number }
+	segmentsU?: Computable<number> | number
+	segmentsV?: Computable<number> | number
+}
+
+/**
+ * Computed `nurbsSurface(options)`: the control net, degrees, knots,
+ * weights and segmentation may be computed and resolve to the same sampled
+ * mesh and report as `nurbsSurfaceBase`.
+ */
+export function nurbsSurface(
+	options: ComputableNurbsSurfaceOptions | Computable<NurbsSurfaceOptions>
+): Computed<NurbsSurfaceResult> {
+	const deps: unknown[] = [options]
+	const seen = new Set<unknown>([options])
+	if (!isComputableValue(options)) {
+		if (!options || typeof options !== 'object' || Array.isArray(options))
+			throw new Error('nurbsSurface: options must be an object')
+		for (const value of Object.values(options as unknown as Record<string, unknown>)) {
+			if (seen.has(value)) continue
+			seen.add(value)
+			deps.push(value)
+		}
+		collectFeaturePatternComputables(options, deps, seen)
+	}
+	return computedRegistry.wrap(
+		createDerivedComputation(
+			deps,
+			(resolved) => {
+				const resolvedByDep = new Map<unknown, unknown>()
+				for (let index = 0; index < deps.length; index++)
+					resolvedByDep.set(deps[index], resolved[index])
+				const built = resolveFeaturePatternValues(options, resolvedByDep) as NurbsSurfaceOptions
+				return nurbsSurfaceBase(built)
+			},
+			{ previewEligible: true }
+		)
+	) as Computed<NurbsSurfaceResult>
+}
 
 export const box = lift(boxBase, { name: 'box', previewEligible: true })
 export const sphere = lift(sphereBase, { name: 'sphere', previewEligible: true })

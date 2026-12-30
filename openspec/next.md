@@ -1,6 +1,3 @@
-
-add-nurbs-surfaces
-
 add-solid-deformation
 add-geometric-constraints
 add-assembly-checks

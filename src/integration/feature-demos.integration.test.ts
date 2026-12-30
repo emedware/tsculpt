@@ -214,6 +214,8 @@ const variants = [
 	['sweep', 'loop', { Radius: 7 }, { Radius: 10 }],
 	['patches', 'default', { Lift: 2, Sag: 0 }, { Lift: 8, Sag: 2 }],
 	['patches', 'ruled', { Lift: 2, Sag: 0 }, { Lift: 8, Sag: 2 }],
+	['nurbs', 'default', { 'Middle weight': 0.5, Height: 4 }, { 'Middle weight': 1, Height: 16 }],
+	['nurbs', 'arc', { 'Middle weight': 0.5, Height: 4 }, { 'Middle weight': 1, Height: 16 }],
 	['draft', 'default', { 'Draft (degrees)': 0 }, { 'Draft (degrees)': 15 }],
 	['draft', 'reversed', { 'Draft (degrees)': 0 }, { 'Draft (degrees)': 15 }],
 	[
@@ -273,7 +275,8 @@ it.concurrent.each(variants)(
 				name === 'openEnds' ||
 				(file === 'mesh-resolution' && name === 'openBox') ||
 				(file === 'stitching' && name === 'lid') ||
-				file === 'patches'
+				file === 'patches' ||
+				file === 'nurbs'
 			if (name === 'openEnds') expect(stats.boundaryEdges).toBe(8)
 			else if (open) expect(stats.boundaryEdges).toBeGreaterThan(0)
 			else expect(stats.boundaryEdges).toBe(0)
@@ -716,6 +719,43 @@ it.concurrent.each(variants)(
 				}
 				expect(standardResult.stderr).toContain('patches: ruled 5/3 samples')
 				expect(standardResult.stderr).toContain('0 corner gaps')
+			}
+		}
+		if (file === 'nurbs') {
+			const isArc = name === 'arc'
+			const expectedBoundary = isArc ? 2 * (12 + 1) : 2 * (12 + 8)
+			const expectedVertices = isArc ? 13 * 2 : 13 * 9
+			const expectedFaces = isArc ? 12 * 2 : 12 * 8 * 2
+			for (const [mesh, height] of [
+				[standard, 10],
+				[low, 4],
+				[high, 16],
+			] as const) {
+				const stats = mesh.analyze()
+				expect(stats.boundaryEdges).toBe(expectedBoundary)
+				expect(stats.nonManifoldEdges).toBe(0)
+				expect(stats.isConsistentOrientation).toBe(true)
+				expect(mesh.vectors).toHaveLength(expectedVertices)
+				expect(mesh.faces).toHaveLength(expectedFaces)
+				const b = bounds(mesh)
+				expect(b.minX).toBeCloseTo(0, 2)
+				expect(b.maxX).toBeCloseTo(1, 2)
+				expect(b.minY).toBeCloseTo(0, 2)
+				expect(b.maxY).toBeCloseTo(1, 2)
+				expect(b.minZ).toBeCloseTo(0, 2)
+				expect(b.maxZ).toBeCloseTo(isArc ? height / 2 : height, 2)
+			}
+			if (name === 'default') {
+				for (const vertex of standard.vectors)
+					expect(Math.hypot(vertex.x, vertex.y)).toBeCloseTo(1, 3)
+				expect(standardResult.stderr).toContain('nurbs: rational arc radius 1.000000..1.000000')
+				expect(standardResult.stderr).toContain('surface radius 1.000000..1.000000')
+				// 12 u intervals -> 13 shared boundary samples on the interior v knot.
+				expect(standardResult.stderr).toContain('13 boundary samples')
+			}
+			if (isArc) {
+				for (const vertex of standard.vectors)
+					expect(Math.hypot(vertex.x, vertex.y)).toBeCloseTo(1, 3)
 			}
 		}
 		if (file === 'draft') {

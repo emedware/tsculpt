@@ -98,6 +98,7 @@ function sidebar(zh: boolean) {
 				item('Guided sweeps', '引导扫掠', 'guided-sweep'),
 				item('Surface sewing', '曲面缝合', 'surface-sewing'),
 				item('Surface patches', '曲面面片', 'surface-patches'),
+				item('NURBS surfaces', 'NURBS 曲面', 'nurbs-surfaces'),
 				item('Shells', '壳体', 'solid-shell'),
 				item('Wall draft', '壁面拔模', 'wall-draft'),
 				item('Target extrusion', '目标拉伸', 'target-extrusion'),

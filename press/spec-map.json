@@ -482,5 +482,14 @@
     "demos": [
       "pattern"
     ]
+  },
+  "nurbs-surfaces": {
+    "title": "nurbs-surfaces",
+    "pages": [
+      "docs/nurbs-surfaces.md"
+    ],
+    "demos": [
+      "nurbs"
+    ]
   }
 }

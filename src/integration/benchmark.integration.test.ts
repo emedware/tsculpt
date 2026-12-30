@@ -26,6 +26,7 @@ import {
 	guidedSweep as publicGuidedSweep,
 	localMeshEdit as publicLocalMeshEdit,
 	loftSolid as publicLoftSolid,
+	nurbsSurface as publicNurbsSurface,
 	planarFace as publicPlanarFace,
 	rect as publicRect,
 	sewSurfaces as publicSewSurfaces,
@@ -1798,6 +1799,184 @@ async function runSurfacePatch(build: SurfacePatchBuilder, label: string): Promi
 	return { stagesMs: stages, totalMs: Object.values(stages).reduce((a, b) => a + b, 0), geometry }
 }
 
+// --- Fixtures: NURBS surface (direct vs public) ----------------------------
+// A rational quadratic quarter circle (controls (1,0), (1,1), (0,1), middle
+// weight sqrt(0.5)) swept vertically over a linear v span with height `lift`.
+// At equal sampling (8 u intervals, 4 v intervals) the final lift 6 has
+// bounds 1 x 1 x 6, 45 vertices, 64 triangles and 24 open-patch boundary
+// edges; every sampled vertex keeps unit radius in the xy plane.
+
+const NURBS_SEGMENTS_U = 8
+const NURBS_SEGMENTS_V = 4
+const NURBS_LIFT_STEPS = [2, 4, 6] as const
+const FINAL_NURBS_LIFT = NURBS_LIFT_STEPS[NURBS_LIFT_STEPS.length - 1]
+const NURBS_MID_WEIGHT = Math.sqrt(0.5)
+type NurbsLiftStep = (typeof NURBS_LIFT_STEPS)[number]
+type NurbsSurfaceBuilder = (lift: NurbsLiftStep) => Promise<AMesh> | AMesh
+
+function rationalQuarterPoint(u: number): [number, number] {
+	const b0 = (1 - u) * (1 - u)
+	const b1 = 2 * u * (1 - u)
+	const b2 = u * u
+	const w0 = 1
+	const w1 = NURBS_MID_WEIGHT
+	const w2 = 1
+	const weight = b0 * w0 + b1 * w1 + b2 * w2
+	const x = (b0 * 1 * w0 + b1 * 1 * w1 + b2 * 0 * w2) / weight
+	const y = (b0 * 0 * w0 + b1 * 1 * w1 + b2 * 1 * w2) / weight
+	return [x, y]
+}
+
+function directNurbsSurface(lift: NurbsLiftStep): AMesh {
+	const nu = NURBS_SEGMENTS_U
+	const nv = NURBS_SEGMENTS_V
+	const vectors: Vector3[] = []
+	for (let j = 0; j <= nv; j++) {
+		const v = j / nv
+		for (let i = 0; i <= nu; i++) {
+			const [x, y] = rationalQuarterPoint(i / nu)
+			vectors.push(new Vector3(x, y, lift * v))
+		}
+	}
+	const index = (i: number, j: number) => j * (nu + 1) + i
+	const faces: [number, number, number][] = []
+	for (let j = 0; j < nv; j++) {
+		for (let i = 0; i < nu; i++) {
+			const a = index(i, j)
+			const b = index(i + 1, j)
+			const c = index(i + 1, j + 1)
+			const d = index(i, j + 1)
+			faces.push([a, b, c], [a, c, d])
+		}
+	}
+	return Mesh.preservingTopology(faces, vectors)
+}
+
+async function publicNurbsSurfaceStep(lift: NurbsLiftStep): Promise<AMesh> {
+	const controls = [
+		[v3(1, 0, 0), v3(1, 0, lift)],
+		[v3(1, 1, 0), v3(1, 1, lift)],
+		[v3(0, 1, 0), v3(0, 1, lift)],
+	]
+	const weights = [
+		[1, 1],
+		[NURBS_MID_WEIGHT, NURBS_MID_WEIGHT],
+		[1, 1],
+	]
+	const result = await publicNurbsSurface({
+		controls,
+		degreeU: 2,
+		degreeV: 1,
+		knotsU: [0, 0, 0, 1, 1, 1],
+		knotsV: [0, 0, 1, 1],
+		weights,
+		segments: { u: NURBS_SEGMENTS_U, v: NURBS_SEGMENTS_V },
+	}).compute()
+	return result.mesh as AMesh
+}
+
+const nurbsSurfaceBuilderFor = (label: string): NurbsSurfaceBuilder =>
+	label.includes('public') ? publicNurbsSurfaceStep : directNurbsSurface
+const nurbsSurfaceComparatorCache = new Map<string, AMesh>()
+async function nurbsSurfaceComparator(label: string): Promise<AMesh> {
+	const counterpart = label.includes('public') ? 'nurbs-surface-direct' : 'nurbs-surface-public'
+	const key = `${counterpart}@${FINAL_NURBS_LIFT}`
+	let mesh = nurbsSurfaceComparatorCache.get(key)
+	if (!mesh) {
+		mesh = await nurbsSurfaceBuilderFor(counterpart)(FINAL_NURBS_LIFT)
+		nurbsSurfaceComparatorCache.set(key, mesh)
+	}
+	return mesh
+}
+
+async function runNurbsSurface(build: NurbsSurfaceBuilder, label: string): Promise<Sample> {
+	const stages: StageMap = {}
+	const booleanBefore = booleanCallsNow()
+	const mesh = await timed(stages, 'computeMs', async () => {
+		let last: AMesh | undefined
+		for (const lift of NURBS_LIFT_STEPS) last = await build(lift)
+		return last as AMesh
+	})
+	const measuredBooleanCalls = booleanCallsNow() - booleanBefore
+	await timed(stages, 'packMs', () => packStage(mesh))
+	const geometry = await timed(stages, 'analyzeMs', () => metrics(mesh))
+	geometry.booleanCalls = measuredBooleanCalls
+
+	const stats = analyzeGeometry(mesh)
+	const expectedBoundary = 2 * (NURBS_SEGMENTS_U + NURBS_SEGMENTS_V)
+	expect(geometry.backend, `${label} backend`).toBe('Mesh')
+	expect(measuredBooleanCalls, `${label} measured Boolean calls`).toBe(0)
+	expect(stats.nonManifoldEdges, `${label} non-manifold edges`).toBe(0)
+	expect(stats.isConsistentOrientation, `${label} consistent orientation`).toBe(true)
+	expect(stats.boundaryEdges, `${label} boundary edges`).toBe(expectedBoundary)
+	expect(stats.vertexCount, `${label} vertices`).toBe(
+		(NURBS_SEGMENTS_U + 1) * (NURBS_SEGMENTS_V + 1)
+	)
+	expect(stats.faceCount, `${label} triangles`).toBe(2 * NURBS_SEGMENTS_U * NURBS_SEGMENTS_V)
+	for (const vertex of mesh.vectors)
+		expect(Math.hypot(vertex.x, vertex.y), `${label} sampled radius`).toBeCloseTo(1, 9)
+	const b = meshBounds(mesh)
+	expect(b.minX, `${label} minX`).toBeCloseTo(0, 9)
+	expect(b.maxX, `${label} maxX`).toBeCloseTo(1, 9)
+	expect(b.minY, `${label} minY`).toBeCloseTo(0, 9)
+	expect(b.maxY, `${label} maxY`).toBeCloseTo(1, 9)
+	expect(b.minZ, `${label} minZ`).toBeCloseTo(0, 9)
+	expect(b.maxZ, `${label} maxZ`).toBeCloseTo(FINAL_NURBS_LIFT, 9)
+	for (const face of mesh.faces) {
+		const a = mesh.vectors[face[0]]
+		const bVertex = mesh.vectors[face[1]]
+		const c = mesh.vectors[face[2]]
+		const ux = bVertex.x - a.x
+		const uy = bVertex.y - a.y
+		const uz = bVertex.z - a.z
+		const vx = c.x - a.x
+		const vy = c.y - a.y
+		const vz = c.z - a.z
+		const nx = uy * vz - uz * vy
+		const ny = uz * vx - ux * vz
+		const nz = ux * vy - uy * vx
+		const length = Math.hypot(nx, ny, nz)
+		const cx = (a.x + bVertex.x + c.x) / 3
+		const cy = (a.y + bVertex.y + c.y) / 3
+		const radial = Math.hypot(cx, cy)
+		expect((nx * cx + ny * cy) / (length * radial), `${label} outward winding`).toBeGreaterThan(
+			0.99
+		)
+		expect(Math.abs(nz / length), `${label} vertical face normal`).toBeLessThan(1e-6)
+	}
+
+	const other = await nurbsSurfaceComparator(label)
+	const otherStats = analyzeGeometry(other)
+	expect(otherStats.surfaceArea, `${label} cross-compare area`).toBeCloseTo(stats.surfaceArea, 6)
+	expect(other.faces.length, `${label} cross-compare triangles`).toBe(mesh.faces.length)
+	expect(other.vectors.length, `${label} cross-compare vertices`).toBe(mesh.vectors.length)
+	const ob = meshBounds(other)
+	for (const key of ['minX', 'maxX', 'minY', 'maxY', 'minZ', 'maxZ'] as const)
+		expect(Math.abs(b[key] - ob[key]), `${label} cross-compare bounds ${key}`).toBeLessThan(1e-6)
+	const roundedBoundarySegments = (target: AMesh): string[] =>
+		boundarySegmentKeys(target)
+			.map((key) =>
+				key
+					.split('|')
+					.map((point) =>
+						point
+							.split(',')
+							.map((value) => Number(value).toFixed(6))
+							.join(',')
+					)
+					.sort()
+					.join('|')
+			)
+			.sort()
+	expect(roundedBoundarySegments(other), `${label} cross-compare boundary segments`).toEqual(
+		roundedBoundarySegments(mesh)
+	)
+	expect(otherStats.boundaryEdges, `${label} cross-compare boundary`).toBe(expectedBoundary)
+	expect(otherStats.nonManifoldEdges, `${label} cross-compare non-manifold`).toBe(0)
+	expect(otherStats.isConsistentOrientation, `${label} cross-compare winding`).toBe(true)
+	return { stagesMs: stages, totalMs: Object.values(stages).reduce((a, b) => a + b, 0), geometry }
+}
+
 // --- Fixtures: variable-radius fillet rib (direct vs public) ----------------
 
 const VARIABLE_FILLET_TIP_RADII = [2, 3, 4] as const
@@ -2976,6 +3155,22 @@ const ALL_FIXTURES: {
 		run: () => runSurfacePatch(publicSurfacePatchStep, 'surface-patch-public'),
 	},
 	{
+		id: 'nurbs-surface-direct',
+		description:
+			'Direct rational quadratic quarter-circle sweep: a hand-built 8x4 grid at equal sampling for the lift sequence [2,4,6], evaluating the homogeneous rational quadratic formula at u stations and z = lift*v (45 vertices, 64 triangles); the final step is measured and cross-compared untimed against the public nurbsSurface build. Dimensions 1 x 1 x 6, unit sampled radii, boundary incidence (24), outward winding and Boolean calls (expected 0) are gated first. Paired with nurbs-surface-public.',
+		parameters: { liftSteps: NURBS_LIFT_STEPS },
+		expectedBackend: 'Mesh',
+		run: () => runNurbsSurface(directNurbsSurface, 'nurbs-surface-direct'),
+	},
+	{
+		id: 'nurbs-surface-public',
+		description:
+			'Public rational quadratic NURBS surface: the same quarter-circle control net and weights, degree 2/1 knots, lift sequence [2,4,6] and equal 8x4 sampling through the computed nurbsSurface facade; the final step is measured and cross-compared untimed against the direct build. Dimensions 1 x 1 x 6, unit sampled radii, boundary incidence (24), outward winding and Boolean calls (expected 0) are gated first. Paired with nurbs-surface-direct.',
+		parameters: { liftSteps: NURBS_LIFT_STEPS },
+		expectedBackend: 'Mesh',
+		run: () => runNurbsSurface(publicNurbsSurfaceStep, 'nurbs-surface-public'),
+	},
+	{
 		id: 'wall-draft-direct',
 		description:
 			'Direct drafted box wall: a hand-built 20 x 20 x 20 box (z in [0,20], 8 vertices, 12 triangles) with the +x top edge moved inward by 20*tan(angle) for the angle sequence [3,5,7] degrees about the bottom neutral plane z = 0 along +z; the final 7-degree step is measured and cross-compared untimed against the public draftWalls build at equal sampling. Dimensions, volume, boundary incidence (0), winding, printability and Boolean calls (expected 0) are gated first. Paired with wall-draft-public.',
@@ -3088,14 +3283,22 @@ describe('geometry benchmarks', () => {
 				// Orientation/watertight/manifold gate at report level too:
 				// a fixture reporting a non-printable geometry fails here
 				// even if its builder assertions were somehow bypassed.
-				if (fixture.id.startsWith('planar-face-') || fixture.id.startsWith('surface-patch-')) {
-					// planarFace/surfacePatch return intentionally open patches: not
+				if (
+					fixture.id.startsWith('planar-face-') ||
+					fixture.id.startsWith('surface-patch-') ||
+					fixture.id.startsWith('nurbs-surface-')
+				) {
+					// planarFace/surfacePatch/nurbsSurface return intentionally open patches: not
 					// watertight, hence not "printable"; their exact boundary/area gates
-					// run inside runPerforatedPanel/runSurfacePatch.
+					// run inside runPerforatedPanel/runSurfacePatch/runNurbsSurface.
 					expect(group.geometry.printability, `${fixture.id} ${group.kind} printability`).not.toBe(
 						'printable'
 					)
-					const expectedBoundary = fixture.id.startsWith('planar-face-') ? 8 : 16
+					const expectedBoundary = fixture.id.startsWith('planar-face-')
+						? 8
+						: fixture.id.startsWith('nurbs-surface-')
+							? 2 * (NURBS_SEGMENTS_U + NURBS_SEGMENTS_V)
+							: 16
 					expect(group.geometry.boundaryEdges, `${fixture.id} ${group.kind} boundary`).toBe(
 						expectedBoundary
 					)

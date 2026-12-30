@@ -11,6 +11,7 @@ Use the controls on these guide pages to see how each modeling operation changes
 | [Branching lofts](./branching-lofts.md) | Change the outlet offset and bore size to split a hollow inlet into two outlets, or inspect the sealed passage export. |
 | [Guided sweep](./guided-sweep.md) | Change the taper and twist, or switch to the closed loop carrying a full turn of twist. |
 | [Surface patches](./surface-patches.md) | Change lift and sag to reshape the four-boundary transition and its tangent continuity. |
+| [NURBS surfaces](./nurbs-surfaces.md) | Change the middle weight to reshape the rational quarter circle and height to sweep the patch; inspect the reference radius and shared boundary samples. |
 | [Wall draft](./wall-draft.md) | Change the draft angle to taper selected enclosure walls about a fixed neutral section. |
 | [Target extrusion](./target-extrusion.md) | Move and tilt a small reference face, then change the signed setback to stop short of, meet or extend beyond its supporting plane. |
 | [Edge rounding](./solid-fillet-chamfer.md) | Change the edge size to compare the sharp and rounded shapes. |

@@ -57,12 +57,27 @@ export {
 	bezier,
 	catmullRom,
 	bspline,
+	nurbsCurve,
+	nurbsSurface,
 	textContour,
 	frame,
 	type ComputableFrameOptions,
 } from './public'
 export { textContourBase } from './text'
 export type { CurveOptions, CurvePoint } from './curves'
+export {
+	nurbsCurveBase,
+	nurbsSurfaceBase,
+	type NurbsCurveOptions,
+	type NurbsSurfaceOptions,
+	type NurbsSurfaceReport,
+	type NurbsSurfaceResult,
+} from './nurbs'
+export type {
+	ComputableNurbsCurveControls,
+	ComputableNurbsCurveOptions,
+	ComputableNurbsSurfaceOptions,
+} from './public'
 export {
 	linearExtrude,
 	rotateExtrude,
