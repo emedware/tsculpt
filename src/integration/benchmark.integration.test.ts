@@ -19,6 +19,7 @@ import { planarFaceBase } from '../core/planar-face'
 import {
 	box as publicBox,
 	cylinder as publicCylinder,
+	deformSolid as publicDeformSolid,
 	draftWalls as publicDraftWalls,
 	extrudeToTarget as publicExtrudeToTarget,
 	featurePattern as publicFeaturePattern,
@@ -2240,6 +2241,149 @@ async function runWallDraft(build: WallDraftBuilder, label: string): Promise<Sam
 	return { stagesMs: stages, totalMs: Object.values(stages).reduce((a, b) => a + b, 0), geometry }
 }
 
+// --- Fixtures: solid deformation (direct vs public) -------------------------
+// An 8 x 4 x 20 closed bar (x in [-4, 4], y in [-2, 2], z in [0, 20]) with a
+// custom point map tapering its width by `taper * (z / 20)`. Each sample runs
+// the taper sequence [0.25, 0.375, 0.5]; at the final 0.5 the top width is 4,
+// the top corners sit at x = +/-2, and the volume is (8 + 4)/2 * 4 * 20 = 480.
+
+const SOLID_DEFORMATION_TAPERS = [0.25, 0.375, 0.5] as const
+type SolidDeformationTaper = (typeof SOLID_DEFORMATION_TAPERS)[number]
+const FINAL_SOLID_DEFORMATION_TAPER = SOLID_DEFORMATION_TAPERS[SOLID_DEFORMATION_TAPERS.length - 1]
+const SOLID_DEFORMATION_HX = 4
+const SOLID_DEFORMATION_HY = 2
+const SOLID_DEFORMATION_HEIGHT = 20
+const SOLID_DEFORMATION_FACES: [number, number, number][] = [
+	[0, 2, 1],
+	[0, 3, 2],
+	[5, 6, 4],
+	[6, 7, 4],
+	[1, 2, 6],
+	[1, 6, 5],
+	[4, 7, 3],
+	[4, 3, 0],
+	[3, 7, 6],
+	[3, 6, 2],
+	[1, 5, 4],
+	[1, 4, 0],
+]
+
+type SolidDeformationBuilder = (taper: SolidDeformationTaper) => Promise<AMesh> | AMesh
+
+function directSolidDeformation(taper: SolidDeformationTaper): AMesh {
+	const hx = SOLID_DEFORMATION_HX
+	const hy = SOLID_DEFORMATION_HY
+	const height = SOLID_DEFORMATION_HEIGHT
+	const topX = hx * (1 - taper)
+	const vectors = [
+		new Vector3(-hx, -hy, 0),
+		new Vector3(hx, -hy, 0),
+		new Vector3(hx, hy, 0),
+		new Vector3(-hx, hy, 0),
+		new Vector3(-topX, -hy, height),
+		new Vector3(topX, -hy, height),
+		new Vector3(topX, hy, height),
+		new Vector3(-topX, hy, height),
+	]
+	return Mesh.preservingTopology(
+		SOLID_DEFORMATION_FACES.map((f) => [f[0], f[1], f[2]] as [number, number, number]),
+		vectors
+	)
+}
+
+async function publicSolidDeformationStep(taper: SolidDeformationTaper): Promise<AMesh> {
+	const base = publicBox({
+		radius: v3(SOLID_DEFORMATION_HX, SOLID_DEFORMATION_HY, SOLID_DEFORMATION_HEIGHT / 2),
+		center: v3(0, 0, SOLID_DEFORMATION_HEIGHT / 2),
+	})
+	const result = await publicDeformSolid(base, {
+		map: (point, context) => v3(point.x * (1 - taper * context.t), point.y, point.z),
+	}).compute()
+	if (!result.mesh || !result.report.ok)
+		throw new Error(`solid deformation benchmark failed: ${result.report.message}`)
+	return result.mesh as AMesh
+}
+
+const solidDeformationBuilderFor = (label: string): SolidDeformationBuilder =>
+	label.includes('public') ? publicSolidDeformationStep : directSolidDeformation
+const solidDeformationComparatorCache = new Map<string, AMesh>()
+async function solidDeformationComparator(label: string): Promise<AMesh> {
+	const counterpart = label.includes('public')
+		? 'solid-deformation-direct'
+		: 'solid-deformation-public'
+	const key = `${counterpart}@${FINAL_SOLID_DEFORMATION_TAPER}`
+	let mesh = solidDeformationComparatorCache.get(key)
+	if (!mesh) {
+		mesh = await solidDeformationBuilderFor(counterpart)(FINAL_SOLID_DEFORMATION_TAPER)
+		solidDeformationComparatorCache.set(key, mesh)
+	}
+	return mesh
+}
+
+async function runSolidDeformation(build: SolidDeformationBuilder, label: string): Promise<Sample> {
+	const stages: StageMap = {}
+	const booleanBefore = booleanCallsNow()
+	const mesh = await timed(stages, 'computeMs', async () => {
+		let last: AMesh | undefined
+		for (const taper of SOLID_DEFORMATION_TAPERS) last = await build(taper)
+		return last as AMesh
+	})
+	const measuredBooleanCalls = booleanCallsNow() - booleanBefore
+	await timed(stages, 'packMs', () => packStage(mesh))
+	const geometry = await timed(stages, 'analyzeMs', () => metrics(mesh))
+	geometry.booleanCalls = measuredBooleanCalls
+
+	const taper = FINAL_SOLID_DEFORMATION_TAPER
+	const hx = SOLID_DEFORMATION_HX
+	const hy = SOLID_DEFORMATION_HY
+	const height = SOLID_DEFORMATION_HEIGHT
+	const topX = hx * (1 - taper)
+	const expectedVolume = ((2 * hx + 2 * topX) / 2) * (2 * hy) * height
+	const stats = analyzeGeometry(mesh)
+	expect(geometry.backend, `${label} backend`).toBe('Mesh')
+	expect(measuredBooleanCalls, `${label} measured Boolean calls`).toBe(0)
+	expect(stats.printability, `${label} printability`).toBe('printable')
+	expect(stats.isWatertight, `${label} watertight`).toBe(true)
+	expect(stats.isManifold, `${label} manifold`).toBe(true)
+	expect(stats.isConsistentOrientation, `${label} consistent orientation`).toBe(true)
+	expect(stats.boundaryEdges, `${label} boundary edges`).toBe(0)
+	expect(stats.nonManifoldEdges, `${label} non-manifold edges`).toBe(0)
+	expect(stats.signedVolume, `${label} signed volume`).toBeGreaterThan(0)
+	expect(stats.volume, `${label} volume`).toBeCloseTo(expectedVolume, 6)
+	expect(stats.vertexCount, `${label} vertices`).toBe(8)
+	expect(stats.faceCount, `${label} triangles`).toBe(12)
+	const b = meshBounds(mesh)
+	expect(b.minX, `${label} minX`).toBeCloseTo(-hx, 9)
+	expect(b.maxX, `${label} maxX`).toBeCloseTo(hx, 9)
+	expect(b.minY, `${label} minY`).toBeCloseTo(-hy, 9)
+	expect(b.maxY, `${label} maxY`).toBeCloseTo(hy, 9)
+	expect(b.minZ, `${label} minZ`).toBeCloseTo(0, 9)
+	expect(b.maxZ, `${label} maxZ`).toBeCloseTo(height, 9)
+	const hasVertex = (x: number, y: number, z: number) =>
+		mesh.vectors.some(
+			(v) => Math.abs(v[0] - x) < 1e-7 && Math.abs(v[1] - y) < 1e-7 && Math.abs(v[2] - z) < 1e-7
+		)
+	expect(hasVertex(-hx, -hy, 0), `${label} fixed base corner`).toBe(true)
+	expect(hasVertex(-topX, -hy, height), `${label} tapered top corner`).toBe(true)
+	expect(hasVertex(topX, hy, height), `${label} tapered top corner +x`).toBe(true)
+
+	// Cross-compare untimed against the paired direct/public build at equal
+	// sampling (same 8 vertices and 12 triangles).
+	const other = await solidDeformationComparator(label)
+	const otherStats = analyzeGeometry(other)
+	expect(otherStats.volume, `${label} cross-compare volume`).toBeCloseTo(stats.volume, 6)
+	expect(otherStats.printability, `${label} cross-compare printability`).toBe('printable')
+	expect(otherStats.boundaryEdges, `${label} cross-compare boundary`).toBe(0)
+	expect(otherStats.nonManifoldEdges, `${label} cross-compare non-manifold`).toBe(0)
+	expect(otherStats.isConsistentOrientation, `${label} cross-compare winding`).toBe(true)
+	expect(other.faces.length, `${label} cross-compare triangles`).toBe(mesh.faces.length)
+	expect(other.vectors.length, `${label} cross-compare vertices`).toBe(mesh.vectors.length)
+	const ob = meshBounds(other)
+	for (const key of ['minX', 'maxX', 'minY', 'maxY', 'minZ', 'maxZ'] as const)
+		expect(Math.abs(b[key] - ob[key]), `${label} cross-compare bounds ${key}`).toBeLessThan(1e-6)
+	return { stagesMs: stages, totalMs: Object.values(stages).reduce((a, b) => a + b, 0), geometry }
+}
+
 // --- Fixtures: target extrusion (direct vs public) --------------------------
 // An 8 x 8 square profile at z = 0 extrudes along +z toward an inclined plate
 // on z = height + 0.25*x, stopping with a signed 2 mm setback (offset -2).
@@ -3185,6 +3329,22 @@ const ALL_FIXTURES: {
 		parameters: { anglesRadians: WALL_DRAFT_ANGLES },
 		expectedBackend: 'Mesh',
 		run: () => runWallDraft(publicWallDraftStep, 'wall-draft-public'),
+	},
+	{
+		id: 'solid-deformation-direct',
+		description:
+			'Direct solid deformation comparison: a hand-built 8 x 4 x 20 closed bar (x in [-4,4], y in [-2,2], z in [0,20], 8 vertices, 12 triangles) with a custom width taper `taper * z / 20` sampled at equal 8-vertex/12-triangle topology for the taper sequence [0.25, 0.375, 0.5]; the final 0.5 step is measured and cross-compared untimed against the public deformSolid build. Dimensions (8 x 4 x 20 bounds), analytic volume (480), boundary incidence (0), winding, printability and Boolean calls (expected 0) are gated first. Paired with solid-deformation-public.',
+		parameters: { tapers: SOLID_DEFORMATION_TAPERS },
+		expectedBackend: 'Mesh',
+		run: () => runSolidDeformation(directSolidDeformation, 'solid-deformation-direct'),
+	},
+	{
+		id: 'solid-deformation-public',
+		description:
+			'Public solid deformation: the same 8 x 4 x 20 box and custom width-taper map from the active axial parameter, evaluated over the taper sequence [0.25, 0.375, 0.5] through the computed deformSolid facade at equal sampling; the final 0.5 step is measured and cross-compared untimed against the direct build. Dimensions, analytic volume (480), boundary incidence (0), winding, printability, counts and Boolean calls (expected 0) are gated first. Paired with solid-deformation-direct.',
+		parameters: { tapers: SOLID_DEFORMATION_TAPERS },
+		expectedBackend: 'Mesh',
+		run: () => runSolidDeformation(publicSolidDeformationStep, 'solid-deformation-public'),
 	},
 	{
 		id: 'target-extrusion-direct',

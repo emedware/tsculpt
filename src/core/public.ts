@@ -90,6 +90,12 @@ import {
 	star as starBase,
 } from './shapes'
 import {
+	type SolidDeformationMap,
+	type SolidDeformationOptions,
+	type SolidDeformationResult,
+	deformSolidBase,
+} from './solid-deformation'
+import {
 	type LoftAnchor,
 	type LoftHoleInput,
 	type LoftHolePayload,
@@ -1238,6 +1244,98 @@ export function localMeshEdit(
 		)
 	) as Computed<LocalMeshEditResult>
 }
+
+/** Options for the computed `deformSolid` facade, whose fields may be computed. */
+export interface ComputableSolidDeformationOptions {
+	frame?: Computable<FrameOptions | LocalFrameBase> | FrameOptions | LocalFrameBase
+	from?: Computable<number>
+	to?: Computable<number>
+	interval?: Computable<readonly [number, number]>
+	bendRadius?: Computable<number>
+	bend?: Computable<number>
+	twistAngle?: Computable<number>
+	twist?: Computable<number>
+	map?: Computable<SolidDeformationMap> | SolidDeformationMap
+	maxEdgeLength?: Computable<number>
+	segments?: Computable<number>
+	tolerance?: Computable<number>
+	validate?: Computable<boolean>
+}
+
+/**
+ * Computed `deformSolid(mesh, options?)`: the mesh, the options object or any
+ * option field (including a computed frame, bend radius, twist angle or map)
+ * may be computed and resolves with the same semantics as `deformSolidBase`.
+ */
+export function deformSolid(
+	mesh: Computable<AMesh>,
+	options: ComputableSolidDeformationOptions | Computable<SolidDeformationOptions> = {}
+): Computed<SolidDeformationResult> {
+	if (isComputableValue(options)) {
+		return computedRegistry.wrap(
+			createDerivedComputation(
+				[mesh, options],
+				([resolvedMesh, resolvedOptions]) =>
+					deformSolidBase(resolvedMesh as AMesh, resolvedOptions as SolidDeformationOptions),
+				{ previewEligible: true }
+			)
+		) as Computed<SolidDeformationResult>
+	}
+	if (!options || typeof options !== 'object' || Array.isArray(options))
+		throw new Error('deformSolid: options must be an object')
+	// Track plain option fields through live getters so mutating the captured
+	// options object (scalars, arrays or nested frame objects) between
+	// evaluations changes the dependency fingerprint and forces recomputation.
+	// Computed fields are tracked separately below; returning undefined for them
+	// here keeps the opaque Computed value from defeating preview reuse.
+	const liveOptions: Record<string, unknown> = {}
+	for (const key of [
+		'frame',
+		'from',
+		'to',
+		'interval',
+		'bendRadius',
+		'bend',
+		'twistAngle',
+		'twist',
+		'map',
+		'maxEdgeLength',
+		'segments',
+		'tolerance',
+		'validate',
+	]) {
+		Object.defineProperty(liveOptions, key, {
+			enumerable: true,
+			configurable: true,
+			get: () => {
+				const value = (options as Record<string, unknown>)[key]
+				return isComputableValue(value) ? undefined : value
+			},
+		})
+	}
+	const deps: unknown[] = [mesh, liveOptions]
+	const seen = new Set<unknown>([mesh, liveOptions])
+	collectFeaturePatternComputables(options, deps, seen)
+	return computedRegistry.wrap(
+		createDerivedComputation(
+			deps,
+			(resolved) => {
+				const resolvedByDep = new Map<unknown, unknown>()
+				for (let index = 0; index < deps.length; index++)
+					resolvedByDep.set(deps[index], resolved[index])
+				const built = resolveFeaturePatternValues(
+					options as unknown as ComputableSolidDeformationOptions,
+					resolvedByDep
+				)
+				return deformSolidBase(resolved[0] as AMesh, built as SolidDeformationOptions)
+			},
+			{ previewEligible: true }
+		)
+	) as Computed<SolidDeformationResult>
+}
+
+/** Alias for {@link deformSolid}. */
+export const deform = deformSolid
 
 /** Alias for {@link draftWalls}. */
 export const draft = draftWalls

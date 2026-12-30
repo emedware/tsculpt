@@ -8,11 +8,19 @@ export interface ComputedDecoratorOptions {
 	 * options appear as a single object as well as a leading-argument form.
 	 */
 	optionFields?: readonly string[]
+	/**
+	 * Track plain fields of options-object arguments live, so mutating the
+	 * captured options object (scalars, arrays or nested plain objects) between
+	 * evaluations invalidates the cache and the rebuilt options observe the new
+	 * values. Computed fields are still resolved through dependencies.
+	 */
+	trackPlainOptions?: boolean
 }
 
 export interface ComputedMethodMetadata {
 	readonly returns: ComputedReturnMode
 	readonly optionFields?: readonly string[]
+	readonly trackPlainOptions?: boolean
 }
 
 const computedMethodMetadata = new WeakMap<object, Map<PropertyKey, ComputedMethodMetadata>>()
@@ -21,6 +29,7 @@ function normalizeComputedOptions(options: ComputedDecoratorOptions): ComputedMe
 	return {
 		returns: options.returns ?? 'registry',
 		...(options.optionFields?.length ? { optionFields: [...options.optionFields] } : {}),
+		...(options.trackPlainOptions ? { trackPlainOptions: true } : {}),
 	}
 }
 

@@ -1,4 +1,3 @@
-add-solid-deformation
 add-geometric-constraints
 add-assembly-checks
 add-print-joints

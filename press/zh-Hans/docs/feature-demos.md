@@ -21,6 +21,7 @@ title: 功能演示
 | [边倒圆](./solid-fillet-chamfer.md) | 修改边的尺寸，比较尖锐形状与圆角形状。 |
 | [阵列](./geometry-patterns.md) | 修改孔径或跳过的站点，让孔沿曲线或面坐标重复布置。 |
 | [局部网格编辑](./local-mesh-edits.md) | 修改分格板一个凹槽直径，并对比局部报告与整体重建导出。 |
+| [实体变形](./solid-deformation.md) | 修改弯曲半径或扭转角，围绕固定底部弯曲、扭转并收窄成品条；切换 `bend`、`twist`、`custom` 导出并检查接缝闭合。 |
 | [投影与加厚](./mesh-projection.md) | 倾斜投影平面来改变投影轮廓，然后独立调整平板厚度。 |
 
 [仓库示例](https://github.com/emedware/tsculpt/tree/main/example/features)还包含壳体厚度、文本、拓扑修复和网格分辨率等更多变体。仓库指南说明了如何在开发者查看器中打开这些示例，或按名称编译它们。

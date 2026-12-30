@@ -19,7 +19,6 @@ The [feature demo specification](specs/feature-demos/spec.md) records shipped fe
 
 | Demo artifact | OpenSpec change | What to demonstrate and verify |
 |---|---|---|
-| `features/deformation.sculpt.ts` | `add-solid-deformation` | Bend, twist and apply a custom deformation to a finished part. Check seam closure. |
 | `features/constraints.sculpt.ts` | `add-geometric-constraints` | Resize a shaft while maintaining concentricity and clearance. Report free and conflicting dimensions. |
 | `manufacturing/travel.sculpt.ts` | `add-assembly-checks` | Slide a pin past an obstruction that only collides midway. Report pose, gap and tolerance extremes. |
 | `manufacturing/joints.sculpt.ts` | `add-print-joints` | Compare keyed pins, dovetails, tongue-and-groove and snap fits. Show stops, lead-ins and insertion paths. |

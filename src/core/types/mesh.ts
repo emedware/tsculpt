@@ -46,6 +46,11 @@ import {
 import { copyMeshSelectionMetadata } from '../selection-metadata'
 import { shellMesh } from '../shell'
 import {
+	type SolidDeformationOptions,
+	type SolidDeformationResult,
+	deformSolidBase,
+} from '../solid-deformation'
+import {
 	type SolidChamferOptions,
 	type SolidFilletOptions,
 	type SolidFilletRadiusInput,
@@ -645,6 +650,18 @@ export abstract class AMesh {
 	}
 
 	/**
+	 * Parametrically deform this solid with bend, twist and/or a custom point
+	 * map in a chosen local frame over a bounded axial interval (see
+	 * `deformSolidBase`). Vertices are mapped once, long edges are refined
+	 * before nonlinear bend/twist, and points outside the interval carry the
+	 * endpoint frames. Collapses, collisions and orientation failures omit
+	 * `mesh` and report the affected faces while preserving the input.
+	 */
+	deform(options: SolidDeformationOptions = {}): SolidDeformationResult {
+		return deformSolidBase(this, options)
+	}
+
+	/**
 	 * Draft or taper selected planar walls about a neutral plane along a pull
 	 * direction (see `draftMesh`). Positive `angle` (radians) tapers toward
 	 * `+pull`, vertices on the neutral plane stay fixed, and incident neighbors
@@ -959,6 +976,24 @@ markComputedMethod(AMesh.prototype, 'featurePattern', {
 })
 markComputedMethod(AMesh.prototype, 'localEdit', {
 	optionFields: ['dependencies', 'tolerance', 'maxExpansion', 'edit', 'rebuild', 'validate'],
+})
+markComputedMethod(AMesh.prototype, 'deform', {
+	trackPlainOptions: true,
+	optionFields: [
+		'frame',
+		'from',
+		'to',
+		'interval',
+		'bendRadius',
+		'bend',
+		'twistAngle',
+		'twist',
+		'map',
+		'maxEdgeLength',
+		'segments',
+		'tolerance',
+		'validate',
+	],
 })
 
 export { Mesh as MeshBase }

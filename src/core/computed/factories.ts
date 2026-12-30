@@ -1,5 +1,9 @@
-import { ComputedObject, createDerivedComputation } from './base'
-import { type ComputedReturnMode, listComputedMethodMetadata } from './decorators'
+import { ComputedObject, createDerivedComputation, isComputation, isPromiseLike } from './base'
+import {
+	type ComputedMethodMetadata,
+	type ComputedReturnMode,
+	listComputedMethodMetadata,
+} from './decorators'
 import { computedRegistry, wrapComputedValue } from './registry'
 import {
 	type Computation,
@@ -94,38 +98,108 @@ const isPlainOptionsObject = (value: unknown): value is Record<string, unknown> 
 	)
 }
 
-type OptionEntryPlan = { readonly key: string; readonly arrayLength?: number }
+type OptionEntryPlan =
+	| { readonly kind: 'plain'; readonly key: string }
+	| { readonly kind: 'value'; readonly key: string }
+	| { readonly kind: 'array'; readonly key: string; readonly arrayLength: number }
+
+type ArgumentPlan =
+	| { readonly kind: 'argument' }
+	| {
+			readonly kind: 'options'
+			readonly source: Record<string, unknown>
+			readonly entries: readonly OptionEntryPlan[]
+			readonly trackPlainOptions: boolean
+	  }
+
+const isComputedInput = (value: unknown): boolean => isComputation(value) || isPromiseLike(value)
 
 function expandMethodArguments(
 	args: readonly unknown[],
-	optionFields: readonly string[] | undefined
+	metadata: ComputedMethodMetadata | undefined
 ): ExpandedMethodArguments {
+	const optionFields = metadata?.optionFields
 	if (!optionFields || optionFields.length === 0) {
 		return { deps: args, rebuild: (resolved) => resolved }
 	}
 	const fieldSet = new Set(optionFields)
+	const trackPlainOptions = metadata?.trackPlainOptions === true
 	const deps: unknown[] = []
-	const plans: (
-		| { readonly kind: 'argument' }
-		| { readonly kind: 'options'; readonly entries: readonly OptionEntryPlan[] }
-	)[] = []
+	const plans: ArgumentPlan[] = []
 	for (const arg of args) {
 		if (!isPlainOptionsObject(arg)) {
 			deps.push(arg)
 			plans.push({ kind: 'argument' })
 			continue
 		}
+		if (!trackPlainOptions) {
+			const entries: OptionEntryPlan[] = []
+			for (const [key, value] of Object.entries(arg)) {
+				if (fieldSet.has(key) && Array.isArray(value)) {
+					for (const entry of value) deps.push(entry)
+					entries.push({ kind: 'array', key, arrayLength: value.length })
+				} else {
+					deps.push(value)
+					entries.push({ kind: 'value', key })
+				}
+			}
+			plans.push({ kind: 'options', source: arg, entries, trackPlainOptions: false })
+			continue
+		}
+		// Live tracking: classify fields so computed inputs still resolve through
+		// dependencies while plain fields are fingerprinted from the captured
+		// options object on each evaluation (observing scalar/array/object
+		// mutations between calls).
+		const keys: string[] = []
+		const seenKeys = new Set<string>()
+		for (const key of Object.keys(arg)) {
+			if (seenKeys.has(key)) continue
+			seenKeys.add(key)
+			keys.push(key)
+		}
+		for (const key of optionFields) {
+			if (seenKeys.has(key)) continue
+			seenKeys.add(key)
+			keys.push(key)
+		}
 		const entries: OptionEntryPlan[] = []
-		for (const [key, value] of Object.entries(arg)) {
-			if (fieldSet.has(key) && Array.isArray(value)) {
-				for (const entry of value) deps.push(entry)
-				entries.push({ key, arrayLength: value.length })
-			} else {
+		const kinds = new Map<string, 'plain' | 'value' | 'array'>()
+		for (const key of keys) {
+			const value = (arg as Record<string, unknown>)[key]
+			if (isComputedInput(value)) {
 				deps.push(value)
-				entries.push({ key })
+				entries.push({ kind: 'value', key })
+				kinds.set(key, 'value')
+			} else if (
+				Array.isArray(value) &&
+				fieldSet.has(key) &&
+				value.some((entry) => isComputedInput(entry))
+			) {
+				for (const entry of value) deps.push(entry)
+				entries.push({ kind: 'array', key, arrayLength: value.length })
+				kinds.set(key, 'array')
+			} else {
+				entries.push({ kind: 'plain', key })
+				kinds.set(key, 'plain')
 			}
 		}
-		plans.push({ kind: 'options', entries })
+		const liveView: Record<string, unknown> = {}
+		for (const key of keys) {
+			const kind = kinds.get(key)
+			Object.defineProperty(liveView, key, {
+				enumerable: true,
+				configurable: true,
+				get: () => {
+					if (kind !== 'plain') return undefined
+					const current = (arg as Record<string, unknown>)[key]
+					return isComputedInput(current) ? undefined : current
+				},
+			})
+		}
+		// Consume computed/array entry deps first, then the live plain view; the
+		// rebuild skips the live view and reads plain fields from the source.
+		deps.push(liveView)
+		plans.push({ kind: 'options', source: arg, entries, trackPlainOptions: true })
 	}
 	return {
 		deps,
@@ -139,13 +213,19 @@ function expandMethodArguments(
 				}
 				const rebuilt: Record<string, unknown> = {}
 				for (const entry of plan.entries) {
-					if (entry.arrayLength !== undefined) {
+					if (entry.kind === 'plain') {
+						if (Object.prototype.hasOwnProperty.call(plan.source, entry.key))
+							rebuilt[entry.key] = plan.source[entry.key]
+						continue
+					}
+					if (entry.kind === 'array') {
 						rebuilt[entry.key] = resolved.slice(cursor, cursor + entry.arrayLength)
 						cursor += entry.arrayLength
 					} else {
 						rebuilt[entry.key] = resolved[cursor++]
 					}
 				}
+				if (plan.trackPlainOptions) cursor++ // skip the live view dependency
 				out.push(rebuilt)
 			}
 			return out
@@ -210,7 +290,7 @@ export function computedClass<Base extends Constructor>(
 					}
 
 					return (...methodArgs: readonly unknown[]) => {
-						const expanded = expandMethodArguments(methodArgs, metadata.optionFields)
+						const expanded = expandMethodArguments(methodArgs, metadata)
 						const resultComputation = createDerivedComputation(
 							[computation, ...expanded.deps],
 							(resolvedInputs) => {

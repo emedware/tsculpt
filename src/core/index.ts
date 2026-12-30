@@ -42,6 +42,8 @@ export {
 	extrudeToFace,
 	featurePattern,
 	localMeshEdit,
+	deformSolid,
+	deform,
 	rect,
 	square,
 	ellipse,
@@ -154,6 +156,16 @@ export {
 	type LocalMeshEditResult,
 } from './local-mesh-edits'
 export type { ComputableLocalMeshEditOptions } from './public'
+export {
+	deformSolidBase,
+	deformMesh,
+	type SolidDeformationMap,
+	type SolidDeformationOptions,
+	type SolidDeformationPointContext,
+	type SolidDeformationReport,
+	type SolidDeformationResult,
+} from './solid-deformation'
+export type { ComputableSolidDeformationOptions } from './public'
 export {
 	decimateMesh,
 	decimateMeshDetailed,

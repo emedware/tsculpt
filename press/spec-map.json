@@ -491,5 +491,14 @@
     "demos": [
       "nurbs"
     ]
+  },
+  "solid-deformation": {
+    "title": "solid-deformation",
+    "pages": [
+      "docs/solid-deformation.md"
+    ],
+    "demos": [
+      "deformation"
+    ]
   }
 }

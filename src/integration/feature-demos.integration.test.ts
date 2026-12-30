@@ -261,6 +261,15 @@ const variants = [
 		{ 'Pocket diameter': 3, 'Remote pockets': 1 },
 		{ 'Pocket diameter': 11, 'Remote pockets': 5 },
 	],
+	[
+		'deformation',
+		'default',
+		{ 'Bend radius': 20, 'Twist (degrees)': 0 },
+		{ 'Bend radius': 200, 'Twist (degrees)': 120 },
+	],
+	['deformation', 'bend', { 'Bend radius': 20 }, { 'Bend radius': 200 }],
+	['deformation', 'twist', { 'Twist (degrees)': 0 }, { 'Twist (degrees)': 180 }],
+	['deformation', 'custom', {}, {}],
 ] as const
 
 it.concurrent.each(variants)(
@@ -880,6 +889,57 @@ it.concurrent.each(variants)(
 				expect(standard.analyze().volume).toBeCloseTo(other.analyze().volume, 4)
 				expect(standard.vectors.length).toBe(other.vectors.length)
 				expect(standard.faces.length).toBe(other.faces.length)
+			}
+		}
+		if (file === 'deformation') {
+			const baseCorners = [
+				[-12, -6, 0],
+				[12, -6, 0],
+				[12, 6, 0],
+				[-12, 6, 0],
+			] as const
+			for (const mesh of [standard, low, high]) {
+				const stats = mesh.analyze()
+				expect(stats.isConsistentOrientation).toBe(true)
+				expect(stats.boundaryEdges).toBe(0)
+				expect(stats.nonManifoldEdges).toBe(0)
+				expect(stats.printability).toBe('printable')
+				expect(stats.volume).toBeGreaterThan(0)
+				const b = bounds(mesh)
+				expect(b.minZ).toBeCloseTo(0, 2)
+				expect(b.maxZ).toBeGreaterThanOrEqual(8 - 0.01)
+				expect(b.minX).toBeLessThanOrEqual(-12 + 0.01)
+				expect(b.maxX).toBeGreaterThanOrEqual(12 - 0.01)
+				expect(b.minY).toBeLessThanOrEqual(-6 + 0.01)
+				expect(b.maxY).toBeGreaterThanOrEqual(6 - 0.01)
+				for (const [x, y, z] of baseCorners)
+					expect(findVertex(mesh, v3(x, y, z), 0.02)).toBeGreaterThanOrEqual(0)
+			}
+			expect(standardResult.stderr).toContain('deformation:')
+			expect(standardResult.stderr).toContain('seams closed')
+			expect(standardResult.stderr).toContain('printability printable')
+			if (name === 'default') {
+				expect(standardResult.stderr).toContain('refined edges')
+			}
+			if (name === 'custom') {
+				for (const mesh of [standard, low, high]) {
+					const stats = mesh.analyze()
+					expect(stats.volume).toBeCloseTo(2016, 2)
+					expect(mesh.vectors).toHaveLength(8)
+					expect(mesh.faces).toHaveLength(12)
+					const b = bounds(mesh)
+					expect(b.minX).toBeCloseTo(-12, 2)
+					expect(b.maxX).toBeCloseTo(12, 2)
+					expect(b.minY).toBeCloseTo(-6, 2)
+					expect(b.maxY).toBeCloseTo(6, 2)
+					expect(b.minZ).toBeCloseTo(0, 2)
+					expect(b.maxZ).toBeCloseTo(8, 2)
+				}
+			}
+			if (name === 'twist') {
+				expect(low.vectors).toHaveLength(8)
+				expect(low.faces).toHaveLength(12)
+				expect(high.vectors.length).toBeGreaterThan(low.vectors.length)
 			}
 		}
 		if (file === 'branching-loft') {
