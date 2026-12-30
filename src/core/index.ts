@@ -40,6 +40,7 @@ export {
 	draft,
 	extrudeToTarget,
 	extrudeToFace,
+	featurePattern,
 	rect,
 	square,
 	ellipse,
@@ -101,6 +102,24 @@ export {
 	type HoleCountersinkSpec,
 	type HoleSpec,
 } from './holes'
+export {
+	featurePatternBase,
+	type CurvePatternSource,
+	type FacePatternSource,
+	type FeatureFrameInput,
+	type FeaturePatternFailedSite,
+	type FeaturePatternFeature,
+	type FeaturePatternFeatureResult,
+	type FeaturePatternMethodOptions,
+	type FeaturePatternOptions,
+	type FeaturePatternOrientation,
+	type FeaturePatternReport,
+	type FeaturePatternResult,
+	type FeaturePatternSite,
+	type FeaturePatternSiteInfo,
+	type FeaturePatternSites,
+} from './feature-patterns'
+export type { ComputableFeaturePatternOptions } from './public'
 export {
 	decimateMesh,
 	decimateMeshDetailed,

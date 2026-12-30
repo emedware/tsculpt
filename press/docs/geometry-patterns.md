@@ -52,6 +52,22 @@ When two copies of a one-triangle mesh that touch at a single vertex are merged,
 
 When two squares are linearly arrayed with a step larger than their size, the resulting contour contains both shapes and its triangulated area equals twice the square area.
 
+### Generic feature patterns
+
+`featurePattern(options)` (computed), `featurePatternBase(options)` (concrete, async) and `mesh.featurePattern(options)` repeat a feature at sites on a host mesh. A site source is either caller placements (an array of frames, frame options `{ origin, z, xHint }`, or `{ id, frame }`), a 3D polyline sampled by arc length (`{ points, count?, distances?, closed?, xHint? }`), or planar face coordinates on a selected coplanar face (`{ face, coordinates, frame?, xHint? }`, where `face` is a persistent face selection handle or face index and each coordinate is `[u, v]`).
+
+Curve sites sample evenly by arc length when `count` is given (defaults to `points.length`; open curves include both ends, closed curves omit the duplicate end), or at explicit `distances` along the polyline. `xHint` overrides the derived X axis (otherwise curve frames use the curve tangent; the face frame X axis applies to face coordinates). Face coordinates map through `frame` when supplied, otherwise through the selected face's area-weighted centroid, normal and least-aligned basis so resampling the same planar face keeps the placement stable.
+
+`ids` supplies stable site identities in input order (defaults to the 0-based index) and must be unique and match the generated site count. `exclude` lists site ids or indices; exclusions are applied before any active site is validated or any feature callback runs, excluded sites are skipped without touching them, and the report still records every site in input order with its id and `excluded` status.
+
+`orientation` defaults to `'frame'` for explicit frames (the supplied axes are kept) and `'inward'` for curve and face sources (frame Z points into the host along the local face normal). `'normal'`/`'outward'` align Z with the outward host normal, `'tangent'` is available for curve sites only (Z along the curve tangent), and `'frame'` is available for face sources with a supplied frame. Every active site is snapped to the nearest host surface point within `tolerance` (default `max(1e-6, bounding diagonal × 1e-7)`) and its frame origin, outward `normal` and frame are recorded in the report.
+
+`feature` is either a hole spec template (the pattern supplies the site frame when the spec has no frame/origin) or a callback receiving `{ index, id, frame, origin, normal, tangent? }` and returning a `HoleSpec` or a cutter mesh. Hole specs are batched through `holesMesh`: independent planar cuts rebuild shared faces once and overlapping cuts keep site order. Cutter meshes are subtracted sequentially in site order. Mixed hole specs and cutter meshes throw.
+
+Invalid configuration (bad counts, distances, ids, exclusions, orientation, tolerance, missing feature, or mixed hole/cutter result kinds) throws descriptive errors. A feature callback that throws or returns an invalid per-site result is reported on that site in `failedSites`; if any active site leaves the host surface or selected face, a face selection is unresolved, or a feature fails, the result is `{ report: { ok: false, status: 'unresolved', failedSites }, mesh: undefined }` with the failed site's `index`, `id` and message; no partial mesh is committed and no feature callback runs until every active site has resolved. `report` also carries `appliedSites`, `excludedSites`, per-site status/frame/normal and mesh counts/volume. Inputs are never mutated. Existing `linearArray`, `gridArray` and `circularArray` APIs are unchanged.
+
+A runnable example is [`example/features/patterns.sculpt.ts`](https://github.com/emedware/tsculpt/blob/main/example/features/patterns.sculpt.ts): six holes follow a curved polyline on a plate with site three skipped (local normals inspected in the console), plus an `acrossFaces` export using face coordinates.
+
 ### Computed pattern access
 
 Pattern methods are exposed on the computed mesh and contour facades and resolve to the same geometry as the base methods.

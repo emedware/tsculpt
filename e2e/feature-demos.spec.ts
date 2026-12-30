@@ -11,6 +11,7 @@ for (const [file, control, variant, variantControl] of [
 	['stitching', 'Box size', 'lid', 'Lid segments'],
 	['sweep', 'Taper', 'loop', 'Radius'],
 	['draft', 'Draft (degrees)', 'reversed', 'Draft (degrees)'],
+	['patterns', 'Hole diameter', 'acrossFaces', 'Face bore diameter'],
 ]) {
 	test(`features/${file} supports edits and export switching`, async ({ page }) => {
 		const external: string[] = []

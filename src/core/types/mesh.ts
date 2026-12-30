@@ -1,5 +1,12 @@
 import { markComputedMethod } from '../computed/decorators'
 import {
+	type ComputableFeaturePatternMethodOptions,
+	type FeaturePatternMethodOptions,
+	type FeaturePatternOptions,
+	type FeaturePatternResult,
+	featurePatternBase,
+} from '../feature-patterns'
+import {
 	type GeometryStats,
 	type MeshSmoothOptions,
 	type RepairOptions,
@@ -660,6 +667,18 @@ export abstract class AMesh {
 		return draftMesh(this, selectionOrOptions as WallDraftOptions)
 	}
 
+	/**
+	 * Apply a generic feature pattern to this mesh: sites may be explicit
+	 * frames, curve arc-length samples or face coordinates, with orientations
+	 * and stable exclusions applied before each feature runs. See
+	 * `featurePatternBase` for details.
+	 */
+	featurePattern(
+		options: FeaturePatternMethodOptions | ComputableFeaturePatternMethodOptions
+	): MaybePromise<FeaturePatternResult> {
+		return featurePatternBase({ ...options, host: this } as FeaturePatternOptions)
+	}
+
 	/** Cut a batch of dimensioned holes; see {@link AMesh.hole}. */
 	holes(specs: readonly HoleSpec[]): MaybePromise<Mesh> {
 		return holesMesh(this, specs) as MaybePromise<Mesh>
@@ -920,5 +939,8 @@ markComputedMethod(AMesh.prototype, 'draft', {
 })
 markComputedMethod(AMesh.prototype, 'hole')
 markComputedMethod(AMesh.prototype, 'holes')
+markComputedMethod(AMesh.prototype, 'featurePattern', {
+	optionFields: ['sites', 'ids', 'exclude', 'orientation', 'tolerance', 'feature'],
+})
 
 export { Mesh as MeshBase }

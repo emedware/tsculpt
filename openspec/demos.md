@@ -19,7 +19,6 @@ The [feature demo specification](specs/feature-demos/spec.md) records shipped fe
 
 | Demo artifact | OpenSpec change | What to demonstrate and verify |
 |---|---|---|
-| `features/patterns.sculpt.ts` | `add-feature-patterns` | Repeat holes along a curve and across faces. Skip one site and inspect local orientation. |
 | `features/local-edits.sculpt.ts` | `add-local-mesh-edits` | Edit one pocket among repeated features. Compare touched faces and geometry with a full rebuild. |
 | `features/nurbs.sculpt.ts` | `add-nurbs-surfaces` | Vary weights on a rational arc and surface patch. Check the reference radius and shared samples. |
 | `features/deformation.sculpt.ts` | `add-solid-deformation` | Bend, twist and apply a custom deformation to a finished part. Check seam closure. |

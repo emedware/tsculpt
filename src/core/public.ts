@@ -8,7 +8,7 @@ import {
 import type { Computable, Computed } from './computed/types'
 import {
 	type FrameOptions,
-	type LocalFrameBase,
+	LocalFrameBase,
 	type Vec3Input,
 	frameBase,
 } from './local-coordinate-frames'
@@ -53,6 +53,12 @@ export type {
 	ComputableTargetExtrusionOptions,
 	ComputableTargetExtrusionSharedOptions,
 } from './target-extrusion'
+import {
+	type ComputableFeaturePatternMethodOptions,
+	type FeaturePatternOptions,
+	type FeaturePatternResult,
+	featurePatternBase,
+} from './feature-patterns'
 import {
 	annulus as annulusBase,
 	capsule as capsuleBase,
@@ -926,6 +932,115 @@ export function extrudeToTarget(
 
 /** Alias for {@link extrudeToTarget}. */
 export const extrudeToFace = extrudeToTarget
+
+/** Computed `featurePattern` options whose fields (or nested site values) may be computed. */
+export interface ComputableFeaturePatternOptions extends ComputableFeaturePatternMethodOptions {
+	host: Computable<AMesh>
+}
+
+function isOpaqueComputedObject(value: unknown): boolean {
+	if (!value || typeof value !== 'object') return false
+	if (isComputableValue(value)) return true
+	if (value instanceof LocalFrameBase) return true
+	if (
+		'kind' in (value as object) &&
+		'snapshot' in (value as object) &&
+		'lineage' in (value as object)
+	)
+		return true
+	const proto = Object.getPrototypeOf(value)
+	return proto !== Object.prototype && proto !== null
+}
+
+function collectFeaturePatternComputables(
+	value: unknown,
+	deps: unknown[],
+	seen: Set<unknown>
+): void {
+	if (isComputableValue(value)) {
+		if (!seen.has(value)) {
+			seen.add(value)
+			deps.push(value)
+		}
+		return
+	}
+	if (Array.isArray(value)) {
+		for (const entry of value) collectFeaturePatternComputables(entry, deps, seen)
+		return
+	}
+	if (isOpaqueComputedObject(value)) return
+	if (value && typeof value === 'object') {
+		for (const entry of Object.values(value as Record<string, unknown>))
+			collectFeaturePatternComputables(entry, deps, seen)
+	}
+}
+
+function resolveFeaturePatternValues<T>(value: T, resolvedByDep: ReadonlyMap<unknown, unknown>): T {
+	if (isComputableValue(value)) return resolvedByDep.get(value) as T
+	if (Array.isArray(value))
+		return value.map((entry) => resolveFeaturePatternValues(entry, resolvedByDep)) as unknown as T
+	if (isOpaqueComputedObject(value)) return value
+	if (value && typeof value === 'object') {
+		const out: Record<string, unknown> = {}
+		for (const [key, entry] of Object.entries(value as Record<string, unknown>))
+			out[key] = resolveFeaturePatternValues(entry, resolvedByDep)
+		return out as T
+	}
+	return value
+}
+
+/**
+ * Computed `featurePattern(options)`: the host mesh, options fields, site
+ * sources (frames, curve points/distances or face coordinates) and feature
+ * callback/spec may be computed and resolve with the same semantics as
+ * concrete `featurePatternBase` inputs. Plain option fields are dependencies,
+ * so mutating `sites` or `exclude` between evaluations is observed; reusing
+ * one computed value at several sites resolves it once and substitutes it
+ * everywhere. The result resolves to `{ mesh?, report }`; unresolved site
+ * failures omit `mesh` and name the site.
+ */
+export function featurePattern(
+	options: ComputableFeaturePatternOptions | Computable<FeaturePatternOptions>
+): Computed<FeaturePatternResult> {
+	if (isComputableValue(options)) {
+		return computedRegistry.wrap(
+			createDerivedComputation(
+				[options],
+				([resolved]) => featurePatternBase(resolved as FeaturePatternOptions),
+				{ previewEligible: true }
+			)
+		) as Computed<FeaturePatternResult>
+	}
+	if (!options || typeof options !== 'object' || Array.isArray(options))
+		throw new Error('featurePattern: options must be an object { host, sites, feature }')
+	const opts = options as unknown as Record<string, unknown>
+	const deps: unknown[] = []
+	const seen = new Set<unknown>()
+	for (const key of ['host', 'sites', 'ids', 'exclude', 'orientation', 'tolerance', 'feature']) {
+		const value = opts[key]
+		if (!seen.has(value)) {
+			seen.add(value)
+			deps.push(value)
+		}
+	}
+	collectFeaturePatternComputables(options, deps, seen)
+	return computedRegistry.wrap(
+		createDerivedComputation(
+			deps,
+			(resolved) => {
+				const resolvedByDep = new Map<unknown, unknown>()
+				for (let index = 0; index < deps.length; index++)
+					resolvedByDep.set(deps[index], resolved[index])
+				const built = resolveFeaturePatternValues(
+					options as unknown as ComputableFeaturePatternOptions,
+					resolvedByDep
+				)
+				return featurePatternBase(built as unknown as FeaturePatternOptions)
+			},
+			{ previewEligible: true }
+		)
+	) as Computed<FeaturePatternResult>
+}
 
 /** Alias for {@link draftWalls}. */
 export const draft = draftWalls

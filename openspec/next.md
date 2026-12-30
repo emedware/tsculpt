@@ -1,4 +1,3 @@
-add-feature-patterns
 add-local-mesh-edits
 add-nurbs-surfaces
 add-solid-deformation

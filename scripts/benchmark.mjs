@@ -88,6 +88,8 @@ const FIXTURE_IDS = [
 	'wall-draft-public',
 	'target-extrusion-direct',
 	'target-extrusion-public',
+	'feature-pattern-direct',
+	'feature-pattern-public',
 	'standard-brick',
 ]
 // Per-fixture backend labels: the reference hub (original ID) and the
@@ -123,6 +125,8 @@ const EXPECTED_BACKENDS = {
 	'wall-draft-public': 'Mesh',
 	'target-extrusion-direct': 'Mesh',
 	'target-extrusion-public': 'Mesh',
+	'feature-pattern-direct': 'Mesh',
+	'feature-pattern-public': 'Mesh',
 	'standard-brick': 'ts-csg-wasm',
 }
 const isWindows = process.platform === 'win32'

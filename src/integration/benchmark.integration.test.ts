@@ -8,6 +8,7 @@ import { summarize, summarizeStages } from '../benchmarks/stats'
 import { box, cylinder } from '../core/geometries'
 import { analyzeGeometry } from '../core/geometry-utils'
 import { holesMesh } from '../core/holes'
+import { frameBase } from '../core/local-coordinate-frames'
 import {
 	type SelectionResult,
 	nameSelectionBase,
@@ -20,6 +21,7 @@ import {
 	cylinder as publicCylinder,
 	draftWalls as publicDraftWalls,
 	extrudeToTarget as publicExtrudeToTarget,
+	featurePattern as publicFeaturePattern,
 	frame as publicFrame,
 	guidedSweep as publicGuidedSweep,
 	loftSolid as publicLoftSolid,
@@ -2214,6 +2216,149 @@ async function runTargetExtrusion(build: TargetExtrusionBuilder, label: string):
 	return { stagesMs: stages, totalMs: Object.values(stages).reduce((a, b) => a + b, 0), geometry }
 }
 
+// --- Fixtures: generic feature pattern (direct vs public) ------------------
+// Six hole sites along a curve on the top face of a 40 x 20 x 4 plate; site
+// three is excluded, leaving five through holes at diameters [2, 2.5, 3].
+// Direct builds frames and calls holesMesh; public uses the computed
+// featurePattern facade with curve sampling and stable id exclusion.
+
+const FEATURE_PATTERN_DIAMETERS = [2, 2.5, 3] as const
+type FeaturePatternDiameter = (typeof FEATURE_PATTERN_DIAMETERS)[number]
+const FINAL_FEATURE_PATTERN_DIAMETER =
+	FEATURE_PATTERN_DIAMETERS[FEATURE_PATTERN_DIAMETERS.length - 1]
+const FEATURE_PATTERN_SITE_IDS = [
+	'site-1',
+	'site-2',
+	'site-3',
+	'site-4',
+	'site-5',
+	'site-6',
+] as const
+const FEATURE_PATTERN_CURVE_POINTS = [
+	[-15, 0, 2],
+	[-9, 0, 2],
+	[-3, 0, 2],
+	[3, 0, 2],
+	[9, 0, 2],
+	[15, 0, 2],
+] as const
+const FEATURE_PATTERN_SEGMENTS = 24
+
+function featurePatternPlate(): AMesh {
+	return box({ radius: v3(20, 10, 2) })
+}
+
+async function directFeaturePattern(diameter: FeaturePatternDiameter): Promise<AMesh> {
+	const host = featurePatternPlate()
+	const specs = FEATURE_PATTERN_CURVE_POINTS.map((point, index) => ({
+		id: FEATURE_PATTERN_SITE_IDS[index],
+		frame: frameBase({
+			origin: v3(point[0], point[1], point[2]),
+			z: v3(0, 0, -1),
+			xHint: v3(1, 0, 0),
+		}),
+	})).filter((site) => site.id !== 'site-3')
+	const result = await holesMesh(
+		host,
+		specs.map((site) => ({
+			frame: site.frame,
+			diameter,
+			through: true,
+			segments: FEATURE_PATTERN_SEGMENTS,
+		}))
+	)
+	return result as AMesh
+}
+
+async function publicFeaturePatternStep(diameter: FeaturePatternDiameter): Promise<AMesh> {
+	const result = await publicFeaturePattern({
+		host: publicBox({ radius: v3(20, 10, 2) }),
+		sites: { points: FEATURE_PATTERN_CURVE_POINTS, count: FEATURE_PATTERN_CURVE_POINTS.length },
+		ids: [...FEATURE_PATTERN_SITE_IDS],
+		exclude: ['site-3'],
+		feature: { diameter, through: true, segments: FEATURE_PATTERN_SEGMENTS },
+	}).compute()
+	if (!result.mesh || !result.report.ok)
+		throw new Error(`feature pattern benchmark failed: ${result.report.message}`)
+	if (result.report.appliedSites.join(',') !== 'site-1,site-2,site-4,site-5,site-6')
+		throw new Error(
+			`feature pattern benchmark site ids changed: ${result.report.appliedSites.join(',')}`
+		)
+	return result.mesh as AMesh
+}
+
+const featurePatternBuilderFor = (label: string) =>
+	label.includes('public') ? publicFeaturePatternStep : directFeaturePattern
+const featurePatternComparatorCache = new Map<string, AMesh>()
+async function featurePatternComparator(label: string): Promise<AMesh> {
+	const counterpart = label.includes('public') ? 'feature-pattern-direct' : 'feature-pattern-public'
+	const key = `${counterpart}@${FINAL_FEATURE_PATTERN_DIAMETER}`
+	let mesh = featurePatternComparatorCache.get(key)
+	if (!mesh) {
+		mesh = await featurePatternBuilderFor(counterpart)(FINAL_FEATURE_PATTERN_DIAMETER)
+		featurePatternComparatorCache.set(key, mesh)
+	}
+	return mesh
+}
+
+function regularPolygonArea(diameter: number, segments: number): number {
+	const radius = diameter / 2
+	return 0.5 * segments * radius * radius * Math.sin((2 * Math.PI) / segments)
+}
+
+async function runFeaturePattern(
+	build: (diameter: FeaturePatternDiameter) => Promise<AMesh>,
+	label: string
+): Promise<Sample> {
+	const stages: StageMap = {}
+	const booleanBefore = booleanCallsNow()
+	const mesh = await timed(stages, 'computeMs', async () => {
+		let last: AMesh | undefined
+		for (const diameter of FEATURE_PATTERN_DIAMETERS) last = await build(diameter)
+		return last as AMesh
+	})
+	const measuredBooleanCalls = booleanCallsNow() - booleanBefore
+	await timed(stages, 'packMs', () => packStage(mesh))
+	const geometry = await timed(stages, 'analyzeMs', () => metrics(mesh))
+	geometry.booleanCalls = measuredBooleanCalls
+
+	const stats = analyzeGeometry(mesh)
+	const expectedVolume =
+		40 * 20 * 4 -
+		5 * regularPolygonArea(FINAL_FEATURE_PATTERN_DIAMETER, FEATURE_PATTERN_SEGMENTS) * 4
+	expect(geometry.backend, `${label} backend`).toBe('Mesh')
+	expect(measuredBooleanCalls, `${label} measured Boolean calls`).toBe(0)
+	expect(stats.printability, `${label} printability`).toBe('printable')
+	expect(stats.isWatertight, `${label} watertight`).toBe(true)
+	expect(stats.isManifold, `${label} manifold`).toBe(true)
+	expect(stats.isConsistentOrientation, `${label} consistent orientation`).toBe(true)
+	expect(stats.boundaryEdges, `${label} boundary edges`).toBe(0)
+	expect(stats.nonManifoldEdges, `${label} non-manifold edges`).toBe(0)
+	expect(stats.signedVolume, `${label} signed volume`).toBeGreaterThan(0)
+	expect(stats.volume, `${label} volume`).toBeCloseTo(expectedVolume, 6)
+	const b = meshBounds(mesh)
+	expect(b.minX, `${label} minX`).toBeCloseTo(-20, 9)
+	expect(b.maxX, `${label} maxX`).toBeCloseTo(20, 9)
+	expect(b.minY, `${label} minY`).toBeCloseTo(-10, 9)
+	expect(b.maxY, `${label} maxY`).toBeCloseTo(10, 9)
+	expect(b.minZ, `${label} minZ`).toBeCloseTo(-2, 9)
+	expect(b.maxZ, `${label} maxZ`).toBeCloseTo(2, 9)
+
+	const other = await featurePatternComparator(label)
+	const otherStats = analyzeGeometry(other)
+	expect(otherStats.volume, `${label} cross-compare volume`).toBeCloseTo(stats.volume, 6)
+	expect(otherStats.printability, `${label} cross-compare printability`).toBe('printable')
+	expect(otherStats.boundaryEdges, `${label} cross-compare boundary`).toBe(0)
+	expect(otherStats.nonManifoldEdges, `${label} cross-compare non-manifold`).toBe(0)
+	expect(otherStats.isConsistentOrientation, `${label} cross-compare winding`).toBe(true)
+	expect(other.faces.length, `${label} cross-compare triangles`).toBe(mesh.faces.length)
+	expect(other.vectors.length, `${label} cross-compare vertices`).toBe(mesh.vectors.length)
+	const ob = meshBounds(other)
+	for (const key of ['minX', 'maxX', 'minY', 'maxY', 'minZ', 'maxZ'] as const)
+		expect(Math.abs(b[key] - ob[key]), `${label} cross-compare bounds ${key}`).toBeLessThan(1e-6)
+	return { stagesMs: stages, totalMs: Object.values(stages).reduce((a, b) => a + b, 0), geometry }
+}
+
 const ALL_FIXTURES: {
 	id: string
 	description: string
@@ -2474,6 +2619,22 @@ const ALL_FIXTURES: {
 		parameters: { heights: TARGET_EXTRUSION_HEIGHTS },
 		expectedBackend: 'Mesh',
 		run: () => runTargetExtrusion(publicTargetExtrusionStep, 'target-extrusion-public'),
+	},
+	{
+		id: 'feature-pattern-direct',
+		description:
+			'Direct generic feature pattern: a concrete 40 x 20 x 4 plate with five explicit inward frames on the top-face curve (site three excluded) passed to holesMesh (24 segments each); each sample runs the diameter sequence [2, 2.5, 3] and the final step is measured and cross-compared untimed against the public featurePattern build at equal sampling. Dimensions, analytic volume, boundary incidence (0), winding, printability, counts and Boolean calls (expected 0, direct planar path) are gated first. Paired with feature-pattern-public.',
+		parameters: { diameterSteps: FEATURE_PATTERN_DIAMETERS, excluded: 'site-3' },
+		expectedBackend: 'Mesh',
+		run: () => runFeaturePattern(directFeaturePattern, 'feature-pattern-direct'),
+	},
+	{
+		id: 'feature-pattern-public',
+		description:
+			'Public generic feature pattern: the same 40 x 20 x 4 plate and six curve sites through the computed featurePattern facade with stable ids, site three excluded before validation, and the diameter sequence [2, 2.5, 3]; the final step is measured and cross-compared untimed against the direct build at equal sampling. Dimensions, analytic volume, boundary incidence (0), winding, printability, counts and Boolean calls (expected 0) are gated first. Paired with feature-pattern-direct.',
+		parameters: { diameterSteps: FEATURE_PATTERN_DIAMETERS, excluded: 'site-3' },
+		expectedBackend: 'Mesh',
+		run: () => runFeaturePattern(publicFeaturePatternStep, 'feature-pattern-public'),
 	},
 	{
 		id: 'standard-brick',

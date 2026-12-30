@@ -466,5 +466,14 @@
       "docs/text-contours.md"
     ],
     "demos": []
+  },
+  "feature-patterns": {
+    "title": "feature-patterns",
+    "pages": [
+      "docs/geometry-patterns.md"
+    ],
+    "demos": [
+      "pattern"
+    ]
   }
 }

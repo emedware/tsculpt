@@ -18,7 +18,7 @@ title: 功能演示
 | [壁面拔模](./wall-draft.md) | 修改拔模角，围绕固定中性截面收窄选定外壳壁面。 |
 | [目标拉伸](./target-extrusion.md) | 移动并倾斜小参考面，然后修改带符号退让量，使端面停在支撑平面之前、恰好到达或越过平面。 |
 | [边倒圆](./solid-fillet-chamfer.md) | 修改边的尺寸，比较尖锐形状与圆角形状。 |
-| [阵列](./geometry-patterns.md) | 修改数量或间距，查看副本的放置方式。 |
+| [阵列](./geometry-patterns.md) | 修改孔径或跳过的站点，让孔沿曲线或面坐标重复布置。 |
 | [投影与加厚](./mesh-projection.md) | 倾斜投影平面来改变投影轮廓，然后独立调整平板厚度。 |
 
 [仓库示例](https://github.com/emedware/tsculpt/tree/main/example/features)还包含壳体厚度、文本、拓扑修复和网格分辨率等更多变体。仓库指南说明了如何在开发者查看器中打开这些示例，或按名称编译它们。

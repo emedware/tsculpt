@@ -235,6 +235,18 @@ const variants = [
 		{ 'Outlet offset': 6.5, 'Bore size': 3 },
 	],
 	['branching-loft', 'sealedPassage', { 'Cavity diameter': 2 }, { 'Cavity diameter': 6 }],
+	[
+		'patterns',
+		'default',
+		{ 'Hole diameter': 2, 'Skipped site': 1 },
+		{ 'Hole diameter': 6, 'Skipped site': 6 },
+	],
+	[
+		'patterns',
+		'acrossFaces',
+		{ 'Face bore diameter': 4, 'Skipped site': 1 },
+		{ 'Face bore diameter': 12, 'Skipped site': 6 },
+	],
 ] as const
 
 it.concurrent.each(variants)(
@@ -726,6 +738,62 @@ it.concurrent.each(variants)(
 			expect(reversedMesh.analyze().volume).toBeGreaterThan(defaultMesh.analyze().volume)
 			expect(standardResult.stderr).toContain('draft: 4 walls')
 			expect(standardResult.stderr).toContain('5 deg')
+		}
+		if (file === 'patterns') {
+			if (name === 'default') {
+				for (const [mesh, diameter, skipped] of [
+					[standard, 4, 3],
+					[low, 2, 1],
+					[high, 6, 6],
+				] as const) {
+					const stats = mesh.analyze()
+					expect(stats.printability).toBe('printable')
+					expect(stats.boundaryEdges).toBe(0)
+					expect(stats.nonManifoldEdges).toBe(0)
+					const b = bounds(mesh)
+					expect(b.minX).toBeCloseTo(-50, 2)
+					expect(b.maxX).toBeCloseTo(50, 2)
+					expect(b.minY).toBeCloseTo(-30, 2)
+					expect(b.maxY).toBeCloseTo(30, 2)
+					expect(b.minZ).toBeCloseTo(-2, 2)
+					expect(b.maxZ).toBeCloseTo(2, 2)
+					const removed = 100 * 60 * 4 - stats.volume
+					const circleVolume = 5 * Math.PI * (diameter / 2) ** 2 * 4
+					expect(removed).toBeGreaterThan(circleVolume * 0.9)
+					expect(removed).toBeLessThan(circleVolume * 1.05)
+					if (mesh === standard)
+						expect(standardResult.stderr).toContain(
+							`pattern: 5 curve holes, site-${skipped} skipped, local normals aligned`
+						)
+				}
+			}
+			if (name === 'acrossFaces') {
+				for (const [mesh, diameter, skipped] of [
+					[standard, 8, 3],
+					[low, 4, 1],
+					[high, 12, 6],
+				] as const) {
+					const stats = mesh.analyze()
+					expect(stats.printability).toBe('printable')
+					expect(stats.boundaryEdges).toBe(0)
+					expect(stats.nonManifoldEdges).toBe(0)
+					const b = bounds(mesh)
+					expect(b.minX).toBeCloseTo(-40, 2)
+					expect(b.maxX).toBeCloseTo(40, 2)
+					expect(b.minY).toBeCloseTo(-30, 2)
+					expect(b.maxY).toBeCloseTo(30, 2)
+					expect(b.minZ).toBeCloseTo(-3, 2)
+					expect(b.maxZ).toBeCloseTo(3, 2)
+					expect(stats.volume).toBeLessThan(80 * 60 * 6)
+					expect(stats.volume).toBeGreaterThan(
+						80 * 60 * 6 - 5 * Math.PI * (diameter / 2 + 1) ** 2 * 6
+					)
+					if (mesh === standard)
+						expect(standardResult.stderr).toContain(
+							`pattern: 5 face holes across 6 sites, site-${skipped} skipped`
+						)
+				}
+			}
 		}
 		if (file === 'branching-loft') {
 			if (name === 'default') {
