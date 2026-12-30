@@ -145,6 +145,7 @@ function sidebar(zh: boolean) {
 				item('Printable threads', '可打印螺纹', 'printable-threads'),
 				item('Captive mechanisms', '自锁机构', 'captive-mechanisms'),
 				item('Print feature analysis', '打印特征分析', 'print-feature-analysis'),
+				item('Build orientation & supports', '构建朝向与支撑', 'build-orientation'),
 				item('Configuration', '配置', 'configuration-loading'),
 				item('Preview', '预览', 'mesh-preview'),
 				item('Export formats & orientation', '导出格式与朝向', 'mesh-export'),

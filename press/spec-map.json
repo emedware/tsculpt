@@ -564,6 +564,15 @@
       "print-feature-gauge"
     ]
   },
+  "build-orientation": {
+    "title": "build-orientation",
+    "pages": [
+      "docs/build-orientation.md"
+    ],
+    "demos": [
+      "orientation"
+    ]
+  },
   "model-diagnostics": {
     "title": "model-diagnostics",
     "pages": [

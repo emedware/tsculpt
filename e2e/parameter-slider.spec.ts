@@ -56,6 +56,7 @@ test.describe('parameter slider commits', () => {
 	test('track click commits and re-renders the mesh', async ({ page }) => {
 		const before = await readDimensions(page)
 		const slider = socketDepthControl(page).locator('.p-slider')
+		await slider.scrollIntoViewIfNeeded()
 		const box = await slider.boundingBox()
 		expect(box).not.toBeNull()
 		// Click the track away from the handle (which starts at 50% for 25 of 20–30).
@@ -66,10 +67,14 @@ test.describe('parameter slider commits', () => {
 	test('drag still commits on release', async ({ page }) => {
 		const before = await readDimensions(page)
 		const slider = socketDepthControl(page).locator('.p-slider')
+		const handle = slider.getByRole('slider')
+		await handle.scrollIntoViewIfNeeded()
 		const box = await slider.boundingBox()
+		const handleBox = await handle.boundingBox()
+		expect(handleBox).not.toBeNull()
 		expect(box).not.toBeNull()
 		const y = box!.y + box!.height / 2
-		await page.mouse.move(box!.x + box!.width * 0.5, y)
+		await page.mouse.move(handleBox!.x + handleBox!.width / 2, handleBox!.y + handleBox!.height / 2)
 		await page.mouse.down()
 		await page.mouse.move(box!.x + box!.width * 0.7, y, { steps: 5 })
 		await page.mouse.up()

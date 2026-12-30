@@ -21,4 +21,4 @@ None.
 
 ## Impact
 
-Affects the optional manufacturing library and viewer diagnostics. Builds on add-print-feature-analysis. See [modeling and workflow backlog](../../../openspec/missing.md) for examples.
+Affects the optional manufacturing library and viewer diagnostics. Builds on add-print-feature-analysis. See [modeling and workflow backlog](../../../../openspec/missing.md) for examples.

@@ -19,7 +19,7 @@ The [feature demo specification](specs/feature-demos/spec.md) records shipped fe
 
 | Demo artifact | OpenSpec change | What to demonstrate and verify |
 |---|---|---|
-| `manufacturing/orientation.sculpt.ts` | `add-build-orientation` | Rotate a bracket and compare bed contact, bridges, islands, overhangs, self-supporting holes and removable supports. |
+
 | `manufacturing/split.sculpt.ts` | `add-build-volume-splitting` | Fit an oversized beam onto a small bed with registration keys, clearance and glue relief. Reassemble the exported pieces. |
 | `manufacturing/drainage.sculpt.ts` | `add-cavity-drainage` | Rotate a two-chamber shell. Verify low drains, high vents and remaining wall thickness for each chamber. |
 | `manufacturing/multipart.sculpt.ts` | `add-multipart-export` | Export a repeated part and a second body to 3MF and separate files. Read back names, units, instances and print and assembly transforms. |
