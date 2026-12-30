@@ -21,7 +21,6 @@ const cross = (a: V3, b: V3): V3 => [
 const len = (a: V3): number => Math.hypot(a[0], a[1], a[2])
 const dist = (a: V3, b: V3): number => len(sub(a, b))
 
-
 export const DEFAULT_LOCAL_EDIT_TOLERANCE = 1e-6
 
 /** Face dependencies that seed a local edit region. */
@@ -179,16 +178,8 @@ const isMeshLike = (value: unknown): value is AMesh =>
 function diagonal(mesh: AMesh): number {
 	const vectors = mesh.vectors
 	if (vectors.length === 0) return 0
-	const min: V3 = [
-		Number.POSITIVE_INFINITY,
-		Number.POSITIVE_INFINITY,
-		Number.POSITIVE_INFINITY,
-	]
-	const max: V3 = [
-		Number.NEGATIVE_INFINITY,
-		Number.NEGATIVE_INFINITY,
-		Number.NEGATIVE_INFINITY,
-	]
+	const min: V3 = [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY]
+	const max: V3 = [Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY]
 	for (const v of vectors)
 		for (let i = 0; i < 3; i++) {
 			min[i] = Math.min(min[i], v[i])
@@ -228,8 +219,7 @@ function faceInfo(
 	const points: [V3, V3, V3] = [a, b, c]
 	const rawNormal = cross(sub(b, a), sub(c, a))
 	const doubleArea = len(rawNormal)
-	const normal =
-		doubleArea > 0 ? scale(rawNormal, 1 / doubleArea) : ([0, 0, 0] as V3)
+	const normal = doubleArea > 0 ? scale(rawNormal, 1 / doubleArea) : ([0, 0, 0] as V3)
 	return {
 		index,
 		indices: [face[0], face[1], face[2]],
@@ -309,7 +299,11 @@ function resolveDependencies(
 		}
 		if (spec.faces !== undefined) {
 			if (!Array.isArray(spec.faces))
-				return { ok: false, faces: [], reason: 'dependencies.faces must be an array of face indices' }
+				return {
+					ok: false,
+					faces: [],
+					reason: 'dependencies.faces must be an array of face indices',
+				}
 			for (const [index, face] of spec.faces.entries()) {
 				const error = addFace(face, `dependencies.faces[${index}]`)
 				if (error) return { ok: false, faces: [], reason: error }
@@ -348,11 +342,14 @@ function resolveDependencies(
 			}
 		}
 	} else {
-		return { ok: false, faces: [], reason: 'dependencies must name face indices or a selection handle' }
+		return {
+			ok: false,
+			faces: [],
+			reason: 'dependencies must name face indices or a selection handle',
+		}
 	}
 
-	if (faces.size === 0)
-		return { ok: false, faces: [], reason: 'dependencies resolved to no faces' }
+	if (faces.size === 0) return { ok: false, faces: [], reason: 'dependencies resolved to no faces' }
 	return { ok: true, faces: [...faces].sort((a, b) => a - b) }
 }
 
@@ -535,8 +532,7 @@ function boundaryMatches(
 }
 
 function validateOutputBasic(output: AMesh, label: string): string | null {
-	if (!isMeshLike(output))
-		return `${label} must return a mesh with vectors and faces (or { mesh })`
+	if (!isMeshLike(output)) return `${label} must return a mesh with vectors and faces (or { mesh })`
 	const vectorCount = output.vectors.length
 	for (let index = 0; index < vectorCount; index++) {
 		const v = output.vectors[index]
@@ -545,7 +541,11 @@ function validateOutputBasic(output: AMesh, label: string): string | null {
 	}
 	for (let index = 0; index < output.faces.length; index++) {
 		const face = output.faces[index]
-		if (!face || face.length !== 3 || !face.every((i) => Number.isInteger(i) && i >= 0 && i < vectorCount))
+		if (
+			!face ||
+			face.length !== 3 ||
+			!face.every((i) => Number.isInteger(i) && i >= 0 && i < vectorCount)
+		)
 			return `${label} output face ${index} has an invalid vertex index`
 	}
 	return null
@@ -578,8 +578,7 @@ function componentSummaries(mesh: AMesh): ComponentSummary[] {
 		}
 	}
 	const boundaryFaces = new Set<number>()
-	for (const list of edgeFaces.values())
-		if (list.length === 1) boundaryFaces.add(list[0])
+	for (const list of edgeFaces.values()) if (list.length === 1) boundaryFaces.add(list[0])
 	const visited = new Uint8Array(faces.length)
 	const summaries: ComponentSummary[] = []
 	for (let seed = 0; seed < faces.length; seed++) {
@@ -639,7 +638,11 @@ const hostSummaryCache = new WeakMap<object, HostSummary>()
 
 function getHostSummary(host: AMesh): HostSummary {
 	const cached = hostSummaryCache.get(host)
-	if (cached && cached.faceCount === host.faces.length && cached.vertexCount === host.vectors.length)
+	if (
+		cached &&
+		cached.faceCount === host.faces.length &&
+		cached.vertexCount === host.vectors.length
+	)
 		return cached
 	const stats = analyzeGeometry(host)
 	const closedConsistent =
@@ -667,8 +670,10 @@ function getHostSummary(host: AMesh): HostSummary {
 function validateFullResult(hostSummary: HostSummary, result: AMesh): string | null {
 	const stats = analyzeGeometry(result)
 	const hostStats = hostSummary.stats
-	if (stats.invalidIndices > 0) return `result has ${stats.invalidIndices} face(s) with invalid indices`
-	if (stats.nonFiniteVertices > 0) return `result has ${stats.nonFiniteVertices} non-finite vertex(es)`
+	if (stats.invalidIndices > 0)
+		return `result has ${stats.invalidIndices} face(s) with invalid indices`
+	if (stats.nonFiniteVertices > 0)
+		return `result has ${stats.nonFiniteVertices} non-finite vertex(es)`
 	if (hostStats.degenerateFaces === 0 && stats.degenerateFaces > 0)
 		return `result has ${stats.degenerateFaces} degenerate face(s)`
 	if (hostStats.isWatertight && !stats.isWatertight)
@@ -712,14 +717,14 @@ function validateLocalResult(output: AMesh): string | null {
 	// so local manifold/orientation and detached-component volume checks cover
 	// the merged result without rescanning distant geometry.
 	const stats = analyzeGeometry(output)
-	if (stats.invalidIndices > 0) return `result has ${stats.invalidIndices} face(s) with invalid indices`
-	if (stats.nonFiniteVertices > 0) return `result has ${stats.nonFiniteVertices} non-finite vertex(es)`
-	if (stats.degenerateFaces > 0)
-		return `result has ${stats.degenerateFaces} degenerate face(s)`
+	if (stats.invalidIndices > 0)
+		return `result has ${stats.invalidIndices} face(s) with invalid indices`
+	if (stats.nonFiniteVertices > 0)
+		return `result has ${stats.nonFiniteVertices} non-finite vertex(es)`
+	if (stats.degenerateFaces > 0) return `result has ${stats.degenerateFaces} degenerate face(s)`
 	if (!stats.isManifold)
 		return `result is not manifold (${stats.nonManifoldEdges} non-manifold edge(s))`
-	if (!stats.isConsistentOrientation)
-		return 'result has inconsistent face orientation'
+	if (!stats.isConsistentOrientation) return 'result has inconsistent face orientation'
 	for (const component of componentSummaries(output)) {
 		if (component.touchesBoundary) continue
 		if (!(component.signedVolume > 0))
@@ -794,11 +799,7 @@ function mergeOutput(
 		return next
 	}
 	for (const face of output.faces)
-		resultFaces.push([
-			mapOutputVertex(face[0]),
-			mapOutputVertex(face[1]),
-			mapOutputVertex(face[2]),
-		])
+		resultFaces.push([mapOutputVertex(face[0]), mapOutputVertex(face[1]), mapOutputVertex(face[2])])
 	return {
 		mesh: MeshBase.preservingTopology(resultFaces, resultVectors),
 		preservedFaces: keptFaces.length,
@@ -825,8 +826,10 @@ function createLocalEditedMesh(
 	tolerance: number
 ): LocalEditedMeshHandle {
 	let merged: MergeResult | undefined
-	const materialize = (): MergeResult =>
-		(merged ??= mergeOutput(host, region, info, output, tolerance))
+	const materialize = (): MergeResult => {
+		if (merged === undefined) merged = mergeOutput(host, region, info, output, tolerance)
+		return merged
+	}
 	const mesh = Object.create(MeshBase.prototype) as MeshBase
 	Object.defineProperty(mesh, 'faces', {
 		enumerable: true,
@@ -856,7 +859,10 @@ function baseReport(
 	boundaryVertices: number,
 	selections: number,
 	metrics?: { readonly preservedFaces: number; readonly preservedVertices: number }
-): Omit<LocalMeshEditReport, 'ok' | 'status' | 'scope' | 'fallback' | 'expansions' | 'expanded' | 'message'> {
+): Omit<
+	LocalMeshEditReport,
+	'ok' | 'status' | 'scope' | 'fallback' | 'expansions' | 'expanded' | 'message'
+> {
 	const dirty = [...region].sort((a, b) => a - b)
 	let preservedFaces = host.faces.length - dirty.length
 	let preservedVertices = 0
@@ -945,9 +951,15 @@ export async function localMeshEditBase(
 	const validate = inputOptions.validate ?? true
 	const selections = selectionCount(host)
 	let lazyAdjacency: Adjacency | undefined
-	const getAdjacency = (): Adjacency => (lazyAdjacency ??= buildAdjacency(host))
+	const getAdjacency = (): Adjacency => {
+		if (lazyAdjacency === undefined) lazyAdjacency = buildAdjacency(host)
+		return lazyAdjacency
+	}
 	let hostSummary: HostSummary | undefined
-	const getSummary = (): HostSummary => (hostSummary ??= getHostSummary(host))
+	const getSummary = (): HostSummary => {
+		if (hostSummary === undefined) hostSummary = getHostSummary(host)
+		return hostSummary
+	}
 
 	const attemptFull = async (
 		reason: string,
@@ -1199,8 +1211,7 @@ export async function localMeshEditBase(
 			)
 		if (!boundaryMatches(info.boundaryEdges, output, tolerance)) {
 			const canExpand =
-				expansions < maxExpansion &&
-				(region.size < host.faces.length || host.faces.length === 0)
+				expansions < maxExpansion && (region.size < host.faces.length || host.faces.length === 0)
 			if (canExpand) {
 				const next = expandRegion(region, getAdjacency())
 				if (next.size > region.size) {
@@ -1227,14 +1238,10 @@ export async function localMeshEditBase(
 			}
 			const lazy = createLocalEditedMesh(host, region, info, output, tolerance)
 			copySelections(host, lazy.mesh, { scope, expansions })
-			const base = baseReport(
-				host,
-				info.faces,
-				tolerance,
-				info.boundary.length,
-				selections,
-				{ preservedFaces: host.faces.length - region.size, preservedVertices: 0 }
-			)
+			const base = baseReport(host, info.faces, tolerance, info.boundary.length, selections, {
+				preservedFaces: host.faces.length - region.size,
+				preservedVertices: 0,
+			})
 			const report = {
 				ok: true,
 				status: 'applied',

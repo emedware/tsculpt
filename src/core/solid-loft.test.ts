@@ -7,6 +7,7 @@ import {
 	isComputed,
 } from './computed/base'
 import { computedRegistry } from './computed/registry'
+import { analyzeGeometry } from './geometry-utils'
 import { generation, withGlobals } from './globals'
 import { loftSolid } from './public'
 import { rect as rectBase, square as squareBase } from './shapes'
@@ -200,14 +201,16 @@ describe('loftSolid', () => {
 		).rejects.toThrow(/intersecting strips|failed validation.*printability=|failed validation/)
 	})
 
-	it('rejects a near-degenerate tiny-volume loft', async () => {
-		// side 3e-4 (area 9e-8) x height 1e-5 => volume 9e-13 < 1e-12 cutoff
-		await expect(
-			loftSolidBase([
-				section(squareContour(3e-4), v3(0, 0, 0)),
-				section(squareContour(3e-4), v3(0, 0, 1e-5)),
-			])
-		).rejects.toThrow(/failed validation.*degenerate|failed validation/)
+	it('accepts a valid tiny-volume loft (scale-relative volume check)', async () => {
+		// side 3e-4 (area 9e-8) x height 1e-5 => volume 9e-13: tiny in absolute
+		// terms but full-scale relative to its own bounding box, so it is valid.
+		const mesh = await loftSolidBase([
+			section(squareContour(3e-4), v3(0, 0, 0)),
+			section(squareContour(3e-4), v3(0, 0, 1e-5)),
+		])
+		const stats = analyzeGeometry(mesh)
+		expect(stats.printability).toBe('printable')
+		expect(stats.volume).toBeCloseTo(9e-13, 18)
 	})
 
 	it('caps:false still rejects an inside-out strip (reversed progression)', async () => {

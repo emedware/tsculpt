@@ -826,8 +826,7 @@ it.concurrent.each(variants)(
 				expect(b.minZ).toBeCloseTo(-2.5, 2)
 				expect(b.maxZ).toBeCloseTo(2.5, 2)
 				const area = (d: number) => 0.5 * 12 * (d / 2) ** 2 * Math.sin((2 * Math.PI) / 12)
-				const expected =
-					tileCount * 14 * 14 * 5 - (area(diameter) + remote * area(5)) * 5
+				const expected = tileCount * 14 * 14 * 5 - (area(diameter) + remote * area(5)) * 5
 				expect(stats.volume).toBeCloseTo(expected, 3)
 			}
 			if (name === 'default') {

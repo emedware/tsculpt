@@ -60,6 +60,14 @@ import {
 	featurePatternBase,
 } from './feature-patterns'
 import {
+	type LocalMeshEditCallback,
+	type LocalMeshEditDependencies,
+	type LocalMeshEditOptions,
+	type LocalMeshEditRebuildCallback,
+	type LocalMeshEditResult,
+	localMeshEditBase,
+} from './local-mesh-edits'
+import {
 	annulus as annulusBase,
 	capsule as capsuleBase,
 	circle as circleBase,
@@ -89,14 +97,6 @@ import {
 	type LoftTopologySection,
 	loftSolidBase,
 } from './solid-loft'
-import {
-	type LocalMeshEditCallback,
-	type LocalMeshEditDependencies,
-	type LocalMeshEditOptions,
-	type LocalMeshEditRebuildCallback,
-	type LocalMeshEditResult,
-	localMeshEditBase,
-} from './local-mesh-edits'
 import {
 	type SurfacePatchBoundaries,
 	type SurfacePatchCurve,

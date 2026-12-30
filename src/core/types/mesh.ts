@@ -690,9 +690,7 @@ export abstract class AMesh {
 	 * preserves every locked boundary edge. Untouched faces, vertices and
 	 * persistent selections survive. See `localMeshEditBase` for details.
 	 */
-	localEdit(
-		options: Omit<LocalMeshEditOptions, 'host'>
-	): MaybePromise<LocalMeshEditResult> {
+	localEdit(options: Omit<LocalMeshEditOptions, 'host'>): MaybePromise<LocalMeshEditResult> {
 		return localMeshEditBase({ ...options, host: this })
 	}
 

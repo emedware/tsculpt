@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { analyzeGeometry } from './geometry-utils'
 import { box as boxBase } from './geometries'
+import { analyzeGeometry } from './geometry-utils'
 import { localMeshEditBase } from './local-mesh-edits'
 import { nameSelectionBase, resolveSelectionBase } from './persistent-selection'
 import { planarFaceBase } from './planar-face'

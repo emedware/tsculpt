@@ -122,6 +122,27 @@ describe('mesh validation (fix-mesh-validation)', () => {
 		expect(stats.signedVolume / 1.25e-10).toBeCloseTo(1, 9)
 	})
 
+	it('classifies a tiny closed cube as printable (scale-relative volume)', () => {
+		// Side 1e-7: volume 1e-21, far below the former absolute 1e-12 cutoff,
+		// but large relative to the cube's own scale cubed, so it is printable.
+		const vectors = cubeVectors.map((v) => v3(v.x * 5e-8, v.y * 5e-8, v.z * 5e-8))
+		const stats = analyzeGeometry(meshWith(cubeFaces, vectors))
+
+		expect(stats.degenerateFaces).toBe(0)
+		expect(stats.boundaryEdges).toBe(0)
+		expect(stats.issues).toEqual([])
+		expect(stats.printability).toBe('printable')
+	})
+
+	it('reports a closed solid with negligible volume relative to its scale', () => {
+		// Flattened cube: volume 8e-15 is below extent³ × 1e-12 = 8e-12.
+		const vectors = cubeVectors.map((v) => v3(v.x, v.y * 1e-15, v.z))
+		const stats = analyzeGeometry(meshWith(cubeFaces, vectors))
+
+		expect(stats.printability).toBe('degenerate')
+		expect(stats.issues.join('\n')).toMatch(/zero or near-zero volume/)
+	})
+
 	it('preserves narrow triangles with nonzero area', () => {
 		const vectors = cubeVectors.map((v) => v3(v.x, v.y * 1e-8, v.z))
 		const stats = analyzeGeometry(meshWith(cubeFaces, vectors))

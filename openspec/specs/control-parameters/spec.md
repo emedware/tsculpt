@@ -27,7 +27,7 @@ Expose global generation controls beyond grain, starting with a maximum edge len
 
 ### Requirement: Adaptive extrusion sampling cap
 
-When extrusion sampling is adaptive, `extrude()` SHALL resolve the segment length from an explicit `sampling.maxSegmentLength`, then positive `generation.maxEdgeLength`, then `generation.grain`. When `maxEdgeLength` is the active control, the uniform sample count SHALL be chosen and refined so consecutive sampled path origins are no farther apart than `maxEdgeLength`, including for curved, unevenly parameterized and closed paths. When `maxSegmentLength` or `grain` is the active control, the legacy sample count SHALL be preserved.
+When extrusion sampling is adaptive, `extrude()` SHALL resolve the segment length in order: explicit `sampling.maxSegmentLength`, positive `generation.maxEdgeLength`, then `generation.grain`. With `maxEdgeLength` active, the sample count SHALL be chosen and refined so consecutive sampled path origins are no farther apart than `maxEdgeLength`, including curved, unevenly parameterized and closed paths. Otherwise the legacy sample count SHALL be preserved.
 
 #### Scenario: Global cap drives sample count
 

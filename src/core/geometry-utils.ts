@@ -19,7 +19,9 @@ import { Contour, Polygon, Shape } from './types/contour'
  * - 'degenerate': zero or negative volume, empty, or a face with an invalid
  *   index, a non-finite vertex coordinate, or zero area — flat or inside-out.
  *   Zero-area is judged scale-independently (collinearity of the face edges),
- *   so valid small triangles are not discarded by an absolute-area cutoff.
+ *   so valid small triangles are not discarded by an absolute-area cutoff, and
+ *   near-zero volume is judged relative to the mesh's bounding-box scale, so
+ *   valid tiny closed solids are not discarded by an absolute-volume cutoff.
  *
  * Individual invalid/non-finite/zero-area faces are skipped for the
  * area/volume/edge totals and counted in {@link GeometryStats.issues}
@@ -223,6 +225,12 @@ export function analyzeGeometry(mesh: AMesh): GeometryStats {
 		signedVolume = relativeVolume
 	}
 	const absVolume = Math.abs(signedVolume)
+	// Near-zero volume is scale-relative: a solid's volume scales with its
+	// extent cubed, so a tiny-but-valid closed solid (volume ≈ side³) must not
+	// be rejected by an absolute cutoff (e.g. a 1e-7 cube has volume 1e-21).
+	const extent = Math.max(size.x, size.y, size.z)
+	const volumeTolerance = (extent > 0 ? extent ** 3 : 1) * 1e-12
+	const nearZeroVolume = absVolume < volumeTolerance
 	const hasInvalidData = invalidIndices > 0 || nonFiniteVertices > 0 || degenerateFaces > 0
 	const issues: string[] = []
 	if (invalidIndices > 0)
@@ -236,7 +244,7 @@ export function analyzeGeometry(mesh: AMesh): GeometryStats {
 	const invalidTotals = !Number.isFinite(signedVolume) || !Number.isFinite(surfaceArea)
 	if (invalidTotals) issues.push('surface area or signed volume exceeds numeric range')
 	if (!validFaces.length) issues.push('mesh contains no valid faces')
-	else if (!hasWindingConflict && absVolume < 1e-12) issues.push('zero or near-zero volume')
+	else if (!hasWindingConflict && nearZeroVolume) issues.push('zero or near-zero volume')
 	if (!hasInvalidData && isWatertight && isConsistentOrientation && signedVolume < 0)
 		issues.push('negative signed volume (mesh appears inside-out)')
 	else if (!hasWindingConflict && signedVolume < 0) issues.push('negative signed volume')
@@ -259,7 +267,7 @@ export function analyzeGeometry(mesh: AMesh): GeometryStats {
 		printability = 'degenerate'
 	} else if (hasWindingConflict) {
 		printability = 'inconsistent-orientation'
-	} else if (signedVolume < 0 || absVolume < 1e-12) {
+	} else if (signedVolume < 0 || nearZeroVolume) {
 		printability = 'degenerate'
 	} else if (!isManifold) {
 		printability = 'non-manifold'

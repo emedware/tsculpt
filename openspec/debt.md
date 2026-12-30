@@ -1,3 +1,0 @@
-- src/core/geometry-utils.ts | low | analyzeGeometry still classifies valid tiny closed solids as printability 'degenerate' via a fixed `absVolume < 1e-12` cutoff (e.g. an extruded 1e-7 square has volume 8e-14 and zero boundary/degenerate faces); printability needs a scale-relative near-zero volume test.
-- openspec/specs/control-parameters/spec.md | low | `openspec validate --specs --strict` fails on pre-existing requirement[1] text >500 characters (non-strict validation passes); split/shorten only in a dedicated change.
-- openspec/changes/archive/2026-12-28-deploy-press-site | low | `openspec validate --archived` fails on pre-existing archived change with 5 incomplete tasks (0/5); unrelated to add-local-mesh-edits archive.

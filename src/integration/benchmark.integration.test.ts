@@ -2470,10 +2470,7 @@ function addLocalEditTile(
 	for (let i = 0; i < 4; i++) {
 		const j = (i + 1) % 4
 		builder.quad([outerTop[i], outerTop[j], innerTop[j], innerTop[i]], [0, 0, 1])
-		builder.quad(
-			[outerBottom[i], outerBottom[j], innerBottom[j], innerBottom[i]],
-			[0, 0, -1]
-		)
+		builder.quad([outerBottom[i], outerBottom[j], innerBottom[j], innerBottom[i]], [0, 0, -1])
 		const midX = (innerTop[i][0] + innerTop[j][0]) / 2
 		const midY = (innerTop[i][1] + innerTop[j][1]) / 2
 		builder.quad(
@@ -2509,10 +2506,7 @@ function buildLocalEditTilePatch(cx: number, size: number): AMesh {
 	return builder.mesh()
 }
 
-function buildLocalEditPlate(
-	editedSize: number,
-	tileCount = LOCAL_EDIT_TILES
-): AMesh {
+function buildLocalEditPlate(editedSize: number, tileCount = LOCAL_EDIT_TILES): AMesh {
 	const builder = new LocalEditMeshBuilder()
 	for (let i = 0; i < tileCount; i++) {
 		const size = i === 0 ? editedSize : LOCAL_EDIT_REMOTE_SIZE
@@ -2653,10 +2647,7 @@ async function measureLocalEditWork(tileCount: number): Promise<LocalEditWorkPro
 			editCalls++
 			patchFaces = context.patch.faces.length
 			dependencyFaces = context.dependencyFaces.length
-			return buildLocalEditTilePatch(
-				localEditTileCenter(0, tileCount),
-				FINAL_LOCAL_EDIT_SIZE
-			)
+			return buildLocalEditTilePatch(localEditTileCenter(0, tileCount), FINAL_LOCAL_EDIT_SIZE)
 		},
 	}).compute()
 	if (!result.mesh || !result.report.ok)
@@ -2690,9 +2681,7 @@ const localMeshEditBuilderFor = (label: string) =>
 	label.includes('public') ? publicLocalMeshEditStep : directLocalMeshEdit
 const localMeshEditComparatorCache = new Map<string, AMesh>()
 async function localMeshEditComparator(label: string): Promise<AMesh> {
-	const counterpart = label.includes('public')
-		? 'local-mesh-edit-direct'
-		: 'local-mesh-edit-public'
+	const counterpart = label.includes('public') ? 'local-mesh-edit-direct' : 'local-mesh-edit-public'
 	const key = `${counterpart}@${FINAL_LOCAL_EDIT_SIZE}`
 	let mesh = localMeshEditComparatorCache.get(key)
 	if (!mesh) {
@@ -2718,8 +2707,7 @@ async function runLocalMeshEdit(
 	await timed(stages, 'packMs', () => packStage(mesh))
 	const expectedVolume =
 		LOCAL_EDIT_TILES * LOCAL_EDIT_CELL_WIDTH * LOCAL_EDIT_CELL_DEPTH * LOCAL_EDIT_THICKNESS -
-		(FINAL_LOCAL_EDIT_SIZE ** 2 +
-			(LOCAL_EDIT_TILES - 1) * LOCAL_EDIT_REMOTE_SIZE ** 2) *
+		(FINAL_LOCAL_EDIT_SIZE ** 2 + (LOCAL_EDIT_TILES - 1) * LOCAL_EDIT_REMOTE_SIZE ** 2) *
 			LOCAL_EDIT_THICKNESS
 	const geometry = await timed(stages, 'analyzeMs', () => metrics(mesh, expectedVolume))
 	geometry.booleanCalls = measuredBooleanCalls
