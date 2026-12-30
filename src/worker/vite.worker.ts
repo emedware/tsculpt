@@ -25,6 +25,7 @@ import {
 	currentNotes,
 	mergeNotes,
 	withDiagnostics,
+	withModuleInitialization,
 } from '@tsculpt/diagnostics'
 import { trackGenerationReads } from '@tsculpt/globals'
 import { registerRuntimeAlgorithms } from '@tsculpt/ts/algorithmOrder'
@@ -100,6 +101,8 @@ const moduleCache = new Map<() => Promise<Module>, Promise<Module>>()
 const moduleInitDiagnostics = new Map<string, ModelDiagnostic[]>()
 /** File-wide notes captured during module initialization, kept until reload. */
 const moduleInitNotes = new Map<string, string[]>()
+/** No-owner metadata init notes attached once to the next applicable render. */
+const pendingModuleInitNotes = new Map<string, string[]>()
 type RenderableEntry =
 	| ((parameters: GenerationParameters) => MaybeComputable<AMesh>)
 	| MaybeComputable<AMesh>
@@ -136,7 +139,8 @@ async function readModule(path: string, owner?: DiagnosticScope): Promise<Module
 	// passes its owner; metadata loading without an owner runs independently
 	// and preserves initialization findings once for the first render.
 	const parameterized = (async () => {
-		const initialize = async () => parameterizedExports(await evaluate())
+		const initialize = async () =>
+			parameterizedExports(await withModuleInitialization(() => evaluate()))
 		if (owner) {
 			// The render callback already entered its generation entry; module
 			// initialization runs directly in that entry, so ordinary model
@@ -152,10 +156,20 @@ async function readModule(path: string, owner?: DiagnosticScope): Promise<Module
 			scope.withGlobals(async () => initialize(), {})
 		)
 		if (outcome.diagnostics.length > 0) moduleInitDiagnostics.set(path, outcome.diagnostics)
-		if (outcome.notes.length > 0) moduleInitNotes.set(path, mergeNotes(outcome.notes))
+		if (outcome.notes.length > 0) {
+			const notes = mergeNotes(outcome.notes)
+			moduleInitNotes.set(path, notes)
+			pendingModuleInitNotes.set(path, notes)
+		}
 		return outcome.value
 	})()
 	moduleCache.set(evaluate, parameterized)
+	// A rejected initialization must not be reused by a later independent
+	// request: drop the cache entry so it re-evaluates instead of returning
+	// the failed partial initialization again.
+	void parameterized.then(undefined, () => {
+		if (moduleCache.get(evaluate) === parameterized) moduleCache.delete(evaluate)
+	})
 	import.meta.hot?.accept(() => {
 		self.postMessage({
 			type: 'module-changed',
@@ -164,6 +178,7 @@ async function readModule(path: string, owner?: DiagnosticScope): Promise<Module
 		moduleCache.delete(evaluate)
 		moduleInitDiagnostics.delete(path)
 		moduleInitNotes.delete(path)
+		pendingModuleInitNotes.delete(path)
 		// Reloaded source must not restore snapshots from the previous module.
 		invalidatePreviewCache()
 	})
@@ -211,6 +226,8 @@ expose<SourceFiles>({
 		const modulePath = actualPath(path)
 		const pendingInit = moduleInitDiagnostics.get(modulePath)
 		if (pendingInit) moduleInitDiagnostics.delete(modulePath)
+		const pendingNotes = pendingModuleInitNotes.get(modulePath)
+		if (pendingNotes) pendingModuleInitNotes.delete(modulePath)
 		let globalNotes: string[] = moduleInitNotes.get(modulePath) ?? []
 		let outcome: DiagnosticsResult<{ pack: MeshPack; transfer: Transferable[] }>
 		try {
@@ -281,7 +298,7 @@ expose<SourceFiles>({
 		}
 		const { pack, transfer } = outcome.value
 		pack.diagnostics = [...(pendingInit ?? []), ...outcome.diagnostics]
-		pack.notes = mergeNotes(outcome.notes)
+		pack.notes = mergeNotes(pendingNotes, outcome.notes)
 		return transferResult(pack, transfer) as unknown as MeshPack
 	},
 	async analyzePack(pack: MeshPack): Promise<GeometryStats> {

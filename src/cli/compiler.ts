@@ -19,7 +19,12 @@ import {
 	parameterPresetMap,
 	parseParameterPresetDocumentText,
 } from '../core/configuration-presets'
-import { errorDiagnostics, formatDiagnostics, withDiagnostics } from '../core/diagnostics'
+import {
+	errorDiagnostics,
+	formatDiagnostics,
+	withDiagnostics,
+	withModuleInitialization,
+} from '../core/diagnostics'
 import {
 	decodeParameterDocument,
 	encodeParameterDocument,
@@ -406,8 +411,16 @@ export async function importSculptModule(
 	try {
 		// `pathToFileURL` percent-encodes characters such as spaces and `#`
 		// that would otherwise corrupt the URL.
-		const module = await import(pathToFileURL(tempModulePath).href)
-		return module as Record<string, unknown>
+		const outcome = await withDiagnostics(async (scope) =>
+			scope.withGlobals(
+				async () =>
+					await withModuleInitialization(
+						async () => await import(pathToFileURL(tempModulePath).href)
+					),
+				{}
+			)
+		)
+		return outcome.value as Record<string, unknown>
 	} finally {
 		await unlink(tempModulePath).catch(() => {})
 	}
@@ -550,7 +563,11 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 		let evaluationDiagnostics: Awaited<ReturnType<typeof withDiagnostics>>['diagnostics']
 		try {
 			const outcome = await withDiagnostics(async (scope) => {
-				const module = await scope.withGlobals(async () => await import(moduleUrl), {})
+				const module = await scope.withGlobals(
+					async () =>
+						await withModuleInitialization(async () => await import(moduleUrl)),
+					{}
+				)
 
 				// Semantic validation of the resolved snapshot including library
 				// buckets. Document model/generation and statically resolved library

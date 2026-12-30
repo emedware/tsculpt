@@ -17,7 +17,7 @@ export default function part({ Width = 20 } = {}) {
 ```
 
 - The tag interpolates values like a template literal.
-- Notes emitted during module initialization are file-wide and appear for every export.
+- Notes emitted during module initialization, including tracked initialization scopes that settle before the module is used, are file-wide and appear for every export.
 - Notes emitted while an export runs belong to that model and its current parameter values.
 - Place expected-behavior notes before checks that can fail so the guidance stays visible beside an error.
 - A note outside a managed evaluation is harmless and simply returns its normalized Markdown.
@@ -33,4 +33,4 @@ export default function part({ Width = 20 } = {}) {
 
 ## Scripts and advanced scopes
 
-`withDiagnostics` results include a `notes` array alongside `diagnostics`. Failures carry attached notes through the worker boundary so hosts can display them with the error. The viewer stores file-wide notes in workspace metadata and refreshes them with module invalidation, while model notes travel with the rendered pack.
+`withDiagnostics` results include a `notes` array alongside `diagnostics`. Failures carry attached notes through the worker boundary so hosts can display them with the error. The viewer stores file-wide notes in workspace metadata and refreshes them with module invalidation, while model notes travel with the rendered pack. Tracked module-initialization notes—including suspended scopes that settle before export use—are file-wide, available to every export and on the first render, ordered before model notes, and deduplicated by normalized Markdown.

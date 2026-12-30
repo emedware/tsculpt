@@ -17,11 +17,18 @@ test.describe('model notes in the viewer', () => {
 		await expect(notes).toContainText('Repeat helper: B')
 		await expect(notes).toContainText('indented detail for Width 10')
 		await expect(notes.getByText('Repeat helper: A')).toHaveCount(1)
+		await expect(notes.getByText('Tracked initialization note appears for every export.')).toHaveCount(1)
+		const text = await notes.innerText()
+		expect(text.indexOf('Tracked initialization note appears')).toBeGreaterThan(-1)
+		expect(text.indexOf('Tracked initialization note appears')).toBeLessThan(
+			text.indexOf('Shared helper')
+		)
 
 		await page.goto('/module/model-notes-fixture#plain')
 		await expect(page.locator('canvas')).toBeVisible({ timeout: 30_000 })
 		await expect(notes).toBeVisible()
 		await expect(notes).toContainText('This file-wide note appears for every export')
+		await expect(notes).toContainText('Tracked initialization note appears for every export')
 		await expect(notes).not.toContainText('Repeat helper')
 		await expect(notes).not.toContainText('Default export')
 	})

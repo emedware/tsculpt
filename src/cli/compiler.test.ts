@@ -6,7 +6,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { lastUsedParameterStorageKey } from '../core/configuration-presets'
 import { decodeParameterDocument, parseParameterDocumentText } from '../core/parameter-files'
 import { runBatch } from './batch'
-import { compileMesh, resolveCompileParameters, rewriteTsculptImports } from './compiler'
+import {
+	compileMesh,
+	importSculptModule,
+	resolveCompileParameters,
+	rewriteTsculptImports,
+} from './compiler'
 
 const ts = createRequire(import.meta.url)('typescript')
 const SELF = '/pkg/dist/cli/index.bundle.cjs'
@@ -479,6 +484,116 @@ describe('compileMesh temporary module handling', () => {
 		await writeFile(file, `export default () => { throw new Error('boom') }\n`)
 
 		await expect(compileToBuffer(file)).rejects.toThrow('boom')
+		expect((await readdir(dir)).filter((name) => name.endsWith('.mjs'))).toEqual([])
+	})
+
+	it('awaits suspended module-init findings before export selection and cleans up', async () => {
+		const dir = await scratch()
+		const file = join(dir, 'suspended-init.sculpt.ts')
+		await writeFile(
+			file,
+			"import { box, info, note, warn, withGlobals } from 'tsculpt'\n" +
+				"withGlobals(async () => {\n" +
+				'  await Promise.resolve()\n' +
+				"  warn(false, 'cli suspended init warning')\n" +
+				"  info('cli suspended init info')\n" +
+				"  note`cli suspended init note`\n" +
+				'}, { maxEdgeLength: 0.5 })\n' +
+				'export default () => box({ radius: 1 })\n'
+		)
+		const output = join(dir, 'suspended.stl')
+		const messages: string[] = []
+		const spy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+			messages.push(args.map(String).join(' '))
+		})
+		try {
+			await compileMesh(file, { format: 'stl', output })
+		} finally {
+			spy.mockRestore()
+		}
+		const stderr = messages.join('\n')
+		expect(stderr.match(/cli suspended init warning/g)).toHaveLength(1)
+		expect(stderr.match(/cli suspended init info/g)).toHaveLength(1)
+		expect(stderr).not.toContain('cli suspended init note')
+		expect(await readdir(dir)).toContain('suspended.stl')
+		expect((await readdir(dir)).filter((name) => name.endsWith('.mjs'))).toEqual([])
+	})
+
+	it('fails on rejected tracked module-init work, leaves output untouched and removes its temp file', async () => {
+		const dir = await scratch()
+		const file = join(dir, 'reject-init.sculpt.ts')
+		await writeFile(
+			file,
+			"import { assert, box, withGlobals } from 'tsculpt'\n" +
+				"withGlobals(async () => {\n" +
+				'  await Promise.resolve()\n' +
+				"  assert(false, 'cli rejected init finding')\n" +
+				"  throw new Error('cli init reject boom')\n" +
+				'}, { maxEdgeLength: 0.5 })\n' +
+				'export default () => box({ radius: 1 })\n'
+		)
+		const output = join(dir, 'rejected.stl')
+		await writeFile(output, 'preexisting output')
+		const messages: string[] = []
+		const spy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+			messages.push(args.map(String).join(' '))
+		})
+		let failure: unknown
+		try {
+			await compileMesh(file, { format: 'stl', output })
+		} catch (error) {
+			failure = error
+		} finally {
+			spy.mockRestore()
+		}
+		expect(failure).toBeInstanceOf(Error)
+		expect((failure as Error).message).toContain('cli init reject boom')
+		expect(messages.join('\n')).toContain('cli rejected init finding')
+		expect(await readFile(output, 'utf-8')).toBe('preexisting output')
+		expect((await readdir(dir)).filter((name) => name.endsWith('.mjs'))).toEqual([])
+	})
+
+	it('awaits tracked module-init work during importSculptModule preflight without duplicating compilation findings', async () => {
+		const dir = await scratch()
+		const file = join(dir, 'preflight-init.sculpt.ts')
+		await writeFile(
+			file,
+			"import { box, warn, withGlobals } from 'tsculpt'\n" +
+				'let ready = false\n' +
+				"withGlobals(async () => {\n" +
+				'  await new Promise((resolve) => setTimeout(resolve, 10))\n' +
+				'  ready = true\n' +
+				"  warn(false, 'cli preflight init finding')\n" +
+				'}, { maxEdgeLength: 0.5 })\n' +
+				'export function isReady() { return ready }\n' +
+				'export default () => box({ radius: 1 })\n'
+		)
+		const preflightMessages: string[] = []
+		let preflightSpy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+			preflightMessages.push(args.map(String).join(' '))
+		})
+		let module: Record<string, unknown>
+		try {
+			module = await importSculptModule(file)
+		} finally {
+			preflightSpy.mockRestore()
+		}
+		expect((module.isReady as () => boolean)()).toBe(true)
+		expect(preflightMessages.join('\n')).not.toContain('cli preflight init finding')
+		expect((await readdir(dir)).filter((name) => name.endsWith('.mjs'))).toEqual([])
+
+		const output = join(dir, 'preflight.stl')
+		const compileMessages: string[] = []
+		preflightSpy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+			compileMessages.push(args.map(String).join(' '))
+		})
+		try {
+			await compileMesh(file, { format: 'stl', output })
+		} finally {
+			preflightSpy.mockRestore()
+		}
+		expect(compileMessages.join('\n').match(/cli preflight init finding/g)).toHaveLength(1)
+		expect(await readdir(dir)).toContain('preflight.stl')
 		expect((await readdir(dir)).filter((name) => name.endsWith('.mjs'))).toEqual([])
 	})
 })

@@ -39,6 +39,10 @@ async function freshIsolated(label: string, expected: string) {
 }
 
 describe('model diagnostics browser fallback', () => {
+	it('tracks scoped work started during module initialization until quiescent', async () => {
+		const { checkModuleInitializationCases } = await import('./diagnostics-module-init.cases')
+		await bounded(checkModuleInitializationCases())
+	})
 	it('isolates overlapping async notes on later direct and snapshot reuse', async () => {
 		const { note, withDiagnostics } = await import('./diagnostics')
 		const { createComputation, runtimeComputationOf } = await import('./computed/base')

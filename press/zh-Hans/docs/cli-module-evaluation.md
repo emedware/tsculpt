@@ -1,5 +1,6 @@
 ---
 title: CLI 模块求值
+translationPending: true
 ---
 
 # CLI 模块求值

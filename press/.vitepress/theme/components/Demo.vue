@@ -175,8 +175,8 @@ async function run() {
 			}) => {
 				return scope.withGlobalsRoot(
 					async () => {
-						const demoModule = await import(
-							/* @vite-ignore */ `${manifest.assetDir}/${demo!.entry}`
+						const demoModule = await boot.withModuleInitialization(() =>
+							import(/* @vite-ignore */ `${manifest.assetDir}/${demo!.entry}`)
 						)
 						const exports = boot.parameterizedExports(demoModule)
 						const fn = exports.default

@@ -4,17 +4,16 @@ import { assert, type Integer, box, info, union, v3, withGlobals } from 'tsculpt
 // module, once, without requiring a fresh diagnostic root.
 assert(false, 'worker gate module init finding')
 
-// Ordinary public override during module initialization after an await: must
-// inherit the render owner without deadlocking on its parent globals lock.
-const initOverride = await withGlobals(
+// Ordinary public override during module initialization after a suspension:
+// tracked and awaited before exports are used, without top-level await, and
+// inherits the render owner without deadlocking on its parent globals lock.
+withGlobals(
 	async () => {
 		await Promise.resolve()
 		assert(false, 'worker gate module init override finding')
-		return 'module-init-ok'
 	},
 	{ maxEdgeLength: 0.5 }
 )
-void initOverride
 
 const CHANNEL = 'tsculpt-worker-gate'
 

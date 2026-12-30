@@ -72,12 +72,17 @@ import { readFileSync } from 'node:fs'
 import { algorithmModules } from ${JSON.stringify(join(rootDir, 'src/algorithms/registry.ts'))}
 import { registerRuntimeAlgorithms } from ${JSON.stringify(join(rootDir, 'src/core/ts/algorithmOrder.ts'))}
 import { defaultGlobals, withGlobals } from ${JSON.stringify(join(rootDir, 'src/core/globals.ts'))}
+import { withDiagnostics, withModuleInitialization } from ${JSON.stringify(join(rootDir, 'src/core/diagnostics.ts'))}
 import { resolveComputable } from ${JSON.stringify(join(rootDir, 'src/core/ts/async.ts'))}
 import { parameterizedExports } from ${JSON.stringify(join(rootDir, 'src/meta.ts'))}
 import { reconstructParameterArguments } from ${JSON.stringify(join(rootDir, 'src/core/types/parameters.ts'))}
-import * as demoRaw from './${name}.sculpt.mjs'
 registerRuntimeAlgorithms(algorithmModules)
-const demo = parameterizedExports(demoRaw)
+const demo = await withDiagnostics(async (scope) =>
+	scope.withGlobals(async () => {
+		const demoRaw = await withModuleInitialization(() => import('./${name}.sculpt.mjs'))
+		return parameterizedExports(demoRaw)
+	}, { ...defaultGlobals })
+).then((outcome) => outcome.value)
 const fn = demo.default
 if (typeof fn !== 'function') throw new Error('demo has no default export function')
 const cases = JSON.parse(readFileSync(new URL('./cases.json', import.meta.url), 'utf8'))

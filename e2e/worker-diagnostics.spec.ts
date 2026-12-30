@@ -139,4 +139,32 @@ test.describe('worker evaluation ownership', () => {
 			'pending framework branch width=12 maxEdge=0.3 grain=0.1',
 		])
 	})
+
+	test('fails a rejected tracked module initialization and retries independently on a later request', async ({
+		page,
+	}) => {
+		await page.goto('/')
+		const result = await page.evaluate(async () => {
+			const source: any = await import(/* @vite-ignore */ '/src/client/lib/source.ts' as string)
+			let firstError: { message: string; diagnostics: string[] } | null = null
+			try {
+				await source.render('worker-init-failure-fixture', 'default', {})
+			} catch (error: any) {
+				firstError = {
+					message: error?.message ?? String(error),
+					diagnostics: error?.diagnostics?.map((entry: any) => entry.message) ?? [],
+				}
+			}
+			const retried = await source.render('worker-init-failure-fixture', 'default', {})
+			return {
+				firstError,
+				vertices: retried.vertices?.length ?? 0,
+				diagnostics: retried.diagnostics?.map((entry: any) => entry.message) ?? [],
+			}
+		})
+		expect(result.firstError?.message).toContain('worker init failure')
+		expect(result.firstError?.diagnostics).toEqual(['worker init failure finding'])
+		expect(result.vertices).toBeGreaterThan(0)
+		expect(result.diagnostics).toEqual([])
+	})
 })

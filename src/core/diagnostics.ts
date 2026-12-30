@@ -122,11 +122,20 @@ export class DiagnosticScopeExpiredError extends Error {
 	}
 }
 
+interface ModuleInitSession {
+	collector: Collector | undefined
+	pending: Set<Promise<void>>
+	failure?: { error: unknown }
+	closed: boolean
+}
+
 interface DiagnosticStore {
 	collector: Collector
 	scope: DiagnosticScopeImpl
 	/** Active computation note capture frames (async-local per capture). */
 	noteFrames?: readonly NoteCaptureFrame[]
+	/** Ambient module-initialization session while a sculpt module is imported. */
+	moduleInit?: ModuleInitSession
 }
 
 interface DiagnosticContext {
@@ -210,6 +219,12 @@ let fallbackQueueTail: Promise<void> = Promise.resolve()
 let fallbackActiveCollector: Collector | null = null
 const pendingNoteFrames = new Set<NoteCaptureFrame>()
 let fallbackChain: readonly NoteCaptureFrame[] | undefined
+
+// Browser fallback has no async-local context, so active module-init sessions
+// are keyed by the current diagnostic owner/collector and serialized per key.
+const fallbackModuleInitSessions = new Map<object, ModuleInitSession>()
+const fallbackModuleInitQueues = new WeakMap<object, Promise<void>>()
+const fallbackAnonymousModuleInitKey = {}
 
 // Carry the synchronous owner chain across framework-controlled awaits only.
 // Never leave it installed while a promise is suspended: siblings can overlap.
@@ -453,6 +468,148 @@ async function drainCollector(collector: Collector): Promise<void> {
 	}
 }
 
+function currentFallbackModuleInitKey(): object | undefined {
+	const sink = currentDiagnosticSink()
+	if (sink instanceof Collector) return sink
+	return workOwnerProvider?.()
+}
+
+function currentModuleInitSession(): ModuleInitSession | undefined {
+	if (activeContext) {
+		const session = activeContext.getStore()?.moduleInit
+		return session && !session.closed ? session : undefined
+	}
+	const key = currentFallbackModuleInitKey()
+	const session = key ? fallbackModuleInitSessions.get(key) : undefined
+	return session && !session.closed ? session : undefined
+}
+
+export function isModuleInitializationActive(): boolean {
+	return currentModuleInitSession() !== undefined
+}
+
+/**
+ * Register a managed scope entry started while a sculpt module initializes.
+ * Hosts drain the active module-init session after the import settles, so the
+ * promise is observed here to avoid unhandled rejections before that drain.
+ */
+export function trackModuleInitWork(promise: PromiseLike<unknown>): void {
+	const session = currentModuleInitSession()
+	if (!session) return
+	const observed = Promise.resolve(promise).then(
+		() => undefined,
+		(error) => {
+			if (!session.failure) session.failure = { error }
+		}
+	)
+	session.pending.add(observed)
+	void observed.then(() => {
+		session.pending.delete(observed)
+	})
+}
+
+function createModuleInitSession(collector: Collector | undefined): ModuleInitSession {
+	return { collector, pending: new Set(), closed: false }
+}
+
+async function drainModuleInitSession(session: ModuleInitSession) {
+	while (true) {
+		while (session.pending.size > 0) {
+			const batch = Array.from(session.pending)
+			await Promise.all(batch)
+			await Promise.resolve()
+		}
+		// A scope callback may have scheduled work in its last microtask.
+		await Promise.resolve()
+		if (session.pending.size === 0) break
+	}
+	return session.failure
+}
+
+function attachModuleInitFailure(error: unknown, session: ModuleInitSession): unknown {
+	const collector = session.collector
+	if (!collector) return error
+	const reported =
+		collector.notes.length > 0 ? attachErrorNotes(error, collector.notes.slice()) : error
+	return collector.diagnostics.length > 0
+		? attachErrorDiagnostics(reported, collector.diagnostics.slice())
+		: reported
+}
+
+async function acquireFallbackModuleInitTurn(key: object): Promise<() => void> {
+	let release!: () => void
+	const turn = new Promise<void>((resolve) => {
+		release = resolve
+	})
+	const previous = fallbackModuleInitQueues.get(key) ?? Promise.resolve()
+	const tail = previous.then(() => turn)
+	fallbackModuleInitQueues.set(key, tail)
+	await previous
+	return release
+}
+
+/**
+ * Evaluate a sculpt module import while tracking managed scopes started
+ * during module initialization, then drain that work until quiescent before
+ * returning the imported module. Work started after the session closes keeps
+ * the ordinary detached-callback behavior.
+ */
+export async function withModuleInitialization<T>(run: () => Promise<T> | T): Promise<T> {
+	if (!activeContext && !contextFailed && !isBrowserLike()) await getDiagnosticContext()
+	if (activeContext) {
+		const current = activeContext.getStore()
+		const session = createModuleInitSession(current?.collector)
+		const store = current ? { ...current, moduleInit: session } : undefined
+		let value!: T
+		let runFailure: { error: unknown } | undefined
+		try {
+			value = await (store ? activeContext.run(store, () => run()) : run())
+		} catch (error) {
+			runFailure = { error }
+		}
+		let drainFailure: { error: unknown } | undefined
+		try {
+			drainFailure = await drainModuleInitSession(session)
+		} finally {
+			session.closed = true
+		}
+		if (runFailure) throw runFailure.error
+		if (drainFailure) throw attachModuleInitFailure(drainFailure.error, session)
+		return value
+	}
+
+	const sink = currentDiagnosticSink()
+	const key =
+		(sink instanceof Collector ? sink : undefined) ??
+		workOwnerProvider?.() ??
+		fallbackAnonymousModuleInitKey
+	const release = await acquireFallbackModuleInitTurn(key)
+	const session = createModuleInitSession(sink instanceof Collector ? sink : undefined)
+	fallbackModuleInitSessions.set(key, session)
+	try {
+		let value!: T
+		let runFailure: { error: unknown } | undefined
+		try {
+			value = await (noteContext ? noteContext.run([], () => run()) : inNoteChain([], () => run()))
+		} catch (error) {
+			runFailure = { error }
+		}
+		let drainFailure: { error: unknown } | undefined
+		try {
+			drainFailure = await drainModuleInitSession(session)
+		} finally {
+			session.closed = true
+			if (fallbackModuleInitSessions.get(key) === session) fallbackModuleInitSessions.delete(key)
+		}
+		if (runFailure) throw runFailure.error
+		if (drainFailure) throw attachModuleInitFailure(drainFailure.error, session)
+		return value
+	} finally {
+		if (fallbackModuleInitSessions.get(key) === session) fallbackModuleInitSessions.delete(key)
+		release()
+	}
+}
+
 export function normalizeDiagnosticMode(mode: unknown): DiagnosticMode {
 	if (mode === undefined) return 'auto'
 	if (mode === 'auto' || mode === 'warn' || mode === 'silent') return mode
@@ -579,6 +736,7 @@ function runInScopeImpl<T>(scope: DiagnosticScopeImpl, fn: () => MaybePromise<T>
 			collector: scope.collector,
 			scope,
 			...(current?.noteFrames ? { noteFrames: current.noteFrames } : {}),
+			...(current?.moduleInit ? { moduleInit: current.moduleInit } : {}),
 		}
 		return activeContext.run(store, fn)
 	}
@@ -637,6 +795,7 @@ export function runInDiagnosticScope<T>(
 			collector: impl.collector,
 			scope: impl,
 			...(current?.noteFrames ? { noteFrames: current.noteFrames } : {}),
+			...(current?.moduleInit ? { moduleInit: current.moduleInit } : {}),
 		}
 		return activeContext.run(store, fn)
 	}
@@ -685,6 +844,7 @@ class DiagnosticScopeImpl implements DiagnosticScope {
 		if (this.isExpired()) return Promise.reject(new DiagnosticScopeExpiredError())
 		const promise = this.#withDiagnosticsInternal(fn)
 		trackDiagnosticWork(promise, { parent: this.token })
+		trackModuleInitWork(promise)
 		return promise
 	}
 
@@ -713,6 +873,7 @@ class DiagnosticScopeImpl implements DiagnosticScope {
 		if (this.isExpired()) return Promise.reject(new DiagnosticScopeExpiredError())
 		const promise = this.#withGlobalsInternal(fn, overrides, false)
 		trackDiagnosticWork(promise, { parent: this.token })
+		trackModuleInitWork(promise)
 		return promise
 	}
 
@@ -723,6 +884,7 @@ class DiagnosticScopeImpl implements DiagnosticScope {
 		if (this.isExpired()) return Promise.reject(new DiagnosticScopeExpiredError())
 		const promise = this.#withGlobalsInternal(fn, overrides, true)
 		trackDiagnosticWork(promise, { parent: this.token })
+		trackModuleInitWork(promise)
 		return promise
 	}
 
@@ -813,10 +975,12 @@ export async function runDiagnosticRoot<T>(
  * Start a fresh independent root and supply its scope to the callback.
  * Zero-argument callbacks remain valid and ignore the scope argument.
  */
-export async function withDiagnostics<T>(
+export function withDiagnostics<T>(
 	fn: (scope: DiagnosticScope) => MaybePromise<T>
 ): Promise<DiagnosticsResult<T>> {
-	return runDiagnosticRoot(fn)
+	const promise = runDiagnosticRoot(fn)
+	trackModuleInitWork(promise)
+	return promise
 }
 
 /**

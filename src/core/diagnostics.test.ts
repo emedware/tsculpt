@@ -63,6 +63,10 @@ function conflictSystem() {
 }
 
 describe('model diagnostics evaluation scope', () => {
+	it('tracks scoped work started during module initialization until quiescent', async () => {
+		const { checkModuleInitializationCases } = await import('./diagnostics-module-init.cases')
+		await bounded(checkModuleInitializationCases())
+	})
 	it('collects assert, warn and info in order and stays quiet when conditions are true', async () => {
 		const outcome = await withDiagnostics(async () => {
 			await Promise.resolve()

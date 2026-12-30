@@ -5,10 +5,12 @@ import {
 	createCallbackScope,
 	diagnosticScopeToken,
 	drainDiagnosticWorkForNode,
+	isModuleInitializationActive,
 	registerDiagnosticWorkOwnerProvider,
 	runDiagnosticRoot,
 	runInDiagnosticScope,
 	trackDiagnosticWork,
+	trackModuleInitWork,
 } from './diagnostics'
 import { MaybePromise } from './ts/async'
 import { Semaphore } from './ts/semaphore'
@@ -391,11 +393,17 @@ async function runScopedEntry<T>(
 ): Promise<T> {
 	// Unbound withGlobalsRoot always enters as an independent root entry;
 	// only ordinary public withGlobals participates in implicit nesting.
-	const syncParentAtEntry = root ? undefined : fallbackSyncScopes[fallbackSyncScopes.length - 1]
-	const stableEntryAtEntry = root ? undefined : fallbackCurrentEntry
+	// During sculpt module initialization a root override belongs to the
+	// module's tracked owner so its diagnostics/notes remain file-wide rather
+	// than being discarded with a fresh collector.
+	const independentRoot = root && !isModuleInitializationActive()
+	const syncParentAtEntry = independentRoot
+		? undefined
+		: fallbackSyncScopes[fallbackSyncScopes.length - 1]
+	const stableEntryAtEntry = independentRoot ? undefined : fallbackCurrentEntry
 	const context = await getScopeContext()
 	if (context) {
-		const parent = root ? undefined : nearestActiveScope(context.getStore())
+		const parent = independentRoot ? undefined : nearestActiveScope(context.getStore())
 		if (parent) {
 			return parent.children.execute(async () => {
 				assertParentAvailable(parent, parent.handle)
@@ -475,7 +483,9 @@ export function withGlobals<T>(
 	fn: (scope: DiagnosticScope) => MaybePromise<T>,
 	usedGlobals: Partial<GenerationParameters>
 ): Promise<T> {
-	return runScopedEntry(fn, usedGlobals, false)
+	const promise = runScopedEntry(fn, usedGlobals, false)
+	trackModuleInitWork(promise)
+	return promise
 }
 
 /**
@@ -487,7 +497,9 @@ export function withGlobalsRoot<T>(
 	fn: (scope: DiagnosticScope) => MaybePromise<T>,
 	usedGlobals: Partial<GenerationParameters>
 ): Promise<T> {
-	return runScopedEntry(fn, usedGlobals, true)
+	const promise = runScopedEntry(fn, usedGlobals, true)
+	trackModuleInitWork(promise)
+	return promise
 }
 
 registerDiagnosticWorkOwnerProvider(currentDiagnosticOwnerNode)
