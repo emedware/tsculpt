@@ -44,6 +44,7 @@ export {
 	localMeshEdit,
 	deformSolid,
 	deform,
+	solveConstraints,
 	rect,
 	square,
 	ellipse,
@@ -166,6 +167,28 @@ export {
 	type SolidDeformationResult,
 } from './solid-deformation'
 export type { ComputableSolidDeformationOptions } from './public'
+export {
+	ConstraintSystemBase,
+	createConstraintSystem,
+	solveConstraintsBase,
+	DEFAULT_CONSTRAINT_TOLERANCE,
+	DEFAULT_CONSTRAINT_ANGLE_TOLERANCE,
+	DEFAULT_CONSTRAINT_MAX_ITERATIONS,
+	DEFAULT_CONSTRAINT_STEP_TOLERANCE,
+	DEFAULT_CONSTRAINT_RANK_TOLERANCE,
+	type ConstraintAxis,
+	type ConstraintCircleRef,
+	type ConstraintGroupResult,
+	type ConstraintResidualDetail,
+	type ConstraintResidualUnit,
+	type ConstraintSolveResult,
+	type ConstraintSolveStatus,
+	type ConstraintSystemOptions,
+	type ConstraintVariableValue,
+	type ConstraintVariableValues,
+	type GeometricConstraint,
+} from './geometric-constraints'
+export type { ComputableGeometricConstraintOptions } from './public'
 export {
 	decimateMesh,
 	decimateMeshDetailed,

@@ -500,5 +500,14 @@
     "demos": [
       "deformation"
     ]
+  },
+  "geometric-constraints": {
+    "title": "geometric-constraints",
+    "pages": [
+      "docs/geometric-constraints.md"
+    ],
+    "demos": [
+      "constraints"
+    ]
   }
 }

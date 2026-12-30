@@ -19,6 +19,7 @@ Use the controls on these guide pages to see how each modeling operation changes
 | [Patterns](./geometry-patterns.md) | Change the hole diameter or skipped site to repeat holes along a curve or across face coordinates. |
 | [Local mesh edits](./local-mesh-edits.md) | Change one pocket diameter on a tiled plate and compare the local report with the full rebuild export. |
 | [Solid deformation](./solid-deformation.md) | Change the bend radius or twist angle to bend, twist and taper a finished bar about its fixed base; switch to the `bend`, `twist` and `custom` exports and check seam closure. |
+| [Geometric constraints](./geometric-constraints.md) | Resize the shaft inside a concentric sleeve while the center, radial gap and wall stay fixed; check the solved, underconstrained and conflicting reports. |
 | [Projection and thickening](./mesh-projection.md) | Tilt the projection plane to change the footprint, then adjust plate thickness independently. |
 
 The [repository examples](https://github.com/emedware/tsculpt/tree/main/example/features) include additional variants for shell thickness, text, topology repair and mesh resolution. The repository guide explains how to open them in the dev viewer or compile them by name.

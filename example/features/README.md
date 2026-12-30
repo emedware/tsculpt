@@ -19,6 +19,7 @@ Run `npm run dev` from the repository root and open **features** in the viewer. 
 - [Feature patterns](patterns.sculpt.ts) — Repeat hole features along a curved polyline on a plate or across coordinates on a selected face. Skip one site and inspect the local normal alignment in the console; change the hole diameter or skipped site.
 - [Local mesh edits](local-edits.sculpt.ts) — Edit one pocket of a tiled plate while remote pockets stay untouched. Change the edited pocket diameter and remote pocket count; compare the local report with the `fullRebuild` export in the console or CLI stderr.
 - [Solid deformation](deformation.sculpt.ts) — Bend, twist and taper a finished bar about its fixed base. Change the bend radius or twist angle; the `bend`, `twist` and `custom` exports isolate each deformation field and the console or CLI stderr reports seam closure and printability.
+- [Geometric constraints](constraints.sculpt.ts) — Resize a shaft inside a concentric sleeve while a constraint system maintains the center, radial gap and wall. Change the shaft diameter, gap or wall; the `free` export reports one remaining degree of freedom and the `conflict` export reports both conflicting dimensions while keeping the last valid 10 mm shaft.
 
 ## CLI examples
 
@@ -59,6 +60,9 @@ node bin/tsculpt.cjs compile example/features/local-edits.sculpt.ts --params '{"
 node bin/tsculpt.cjs compile example/features/local-edits.sculpt.ts --export fullRebuild --params '{"Pocket diameter":8,"Remote pockets":2}' -o full-rebuild.stl
 node bin/tsculpt.cjs compile example/features/deformation.sculpt.ts --params '{"Bend radius":60,"Twist (degrees)":30}' -o deformation.stl
 node bin/tsculpt.cjs compile example/features/deformation.sculpt.ts --export twist --params '{"Twist (degrees)":90}' -o twisted.stl
+node bin/tsculpt.cjs compile example/features/constraints.sculpt.ts --params '{"Shaft diameter":12,"Radial gap":2,"Sleeve wall":3}' -o constrained.stl
+node bin/tsculpt.cjs compile example/features/constraints.sculpt.ts --export free -o free.stl
+node bin/tsculpt.cjs compile example/features/constraints.sculpt.ts --export conflict -o conflict.stl
 ```
 
 The open loft intentionally has two boundary loops. The [text example](./text.sculpt.ts) uses a [licensed local font](./OFL-LiberationSansNarrow-subset.txt). Its 2D contours and extruded meshes preserve all three openings as two disconnected closed solids: B has two counters and O has one.

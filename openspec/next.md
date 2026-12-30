@@ -1,4 +1,3 @@
-add-geometric-constraints
 add-assembly-checks
 add-print-joints
 add-fastener-seats

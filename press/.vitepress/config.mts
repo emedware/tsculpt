@@ -100,6 +100,7 @@ function sidebar(zh: boolean) {
 				item('Surface patches', '曲面面片', 'surface-patches'),
 				item('NURBS surfaces', 'NURBS 曲面', 'nurbs-surfaces'),
 				item('Solid deformation', '实体变形', 'solid-deformation'),
+				item('Geometric constraints', '几何约束', 'geometric-constraints'),
 				item('Shells', '壳体', 'solid-shell'),
 				item('Wall draft', '壁面拔模', 'wall-draft'),
 				item('Target extrusion', '目标拉伸', 'target-extrusion'),

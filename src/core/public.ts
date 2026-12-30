@@ -7,6 +7,12 @@ import {
 } from './computed'
 import type { Computable, Computed } from './computed/types'
 import {
+	type ConstraintSolveResult,
+	type ConstraintSystemOptions,
+	type GeometricConstraint,
+	solveConstraintsBase,
+} from './geometric-constraints'
+import {
 	type FrameOptions,
 	LocalFrameBase,
 	type Vec3Input,
@@ -1336,6 +1342,83 @@ export function deformSolid(
 
 /** Alias for {@link deformSolid}. */
 export const deform = deformSolid
+
+/** Options for the computed `solveConstraints` facade, whose fields may be computed. */
+export interface ComputableGeometricConstraintOptions {
+	variables:
+		| Computable<Readonly<Record<string, number | readonly number[]>>>
+		| Readonly<Record<string, Computable<number | readonly number[]> | number | readonly number[]>>
+	constraints:
+		| Computable<readonly GeometricConstraint[]>
+		| readonly (GeometricConstraint | Computable<GeometricConstraint>)[]
+	tolerance?: Computable<number>
+	angleTolerance?: Computable<number>
+	maxIterations?: Computable<number>
+	stepTolerance?: Computable<number>
+	rankTolerance?: Computable<number>
+}
+
+/**
+ * Computed `solveConstraints(options)`: variables, constraints or option fields
+ * may be computed and resolve to the same deterministic solve result as
+ * `ConstraintSystemBase`. Plain option mutations are observed between
+ * evaluations. This pure facade starts from the supplied variable values;
+ * use `createConstraintSystem` when the last valid solution must survive
+ * conflicting edits across calls.
+ */
+export function solveConstraints(
+	options: ComputableGeometricConstraintOptions | Computable<ConstraintSystemOptions>
+): Computed<ConstraintSolveResult> {
+	if (isComputableValue(options)) {
+		return computedRegistry.wrap(
+			createDerivedComputation(
+				[options],
+				([resolved]) => solveConstraintsBase(resolved as ConstraintSystemOptions),
+				{ previewEligible: true }
+			)
+		) as Computed<ConstraintSolveResult>
+	}
+	if (!options || typeof options !== 'object' || Array.isArray(options))
+		throw new Error('solveConstraints: options must be an object')
+	const liveOptions: Record<string, unknown> = {}
+	for (const key of [
+		'variables',
+		'constraints',
+		'tolerance',
+		'angleTolerance',
+		'maxIterations',
+		'stepTolerance',
+		'rankTolerance',
+	]) {
+		Object.defineProperty(liveOptions, key, {
+			enumerable: true,
+			configurable: true,
+			get: () => {
+				const value = (options as unknown as Record<string, unknown>)[key]
+				return isComputableValue(value) ? undefined : value
+			},
+		})
+	}
+	const deps: unknown[] = [liveOptions]
+	const seen = new Set<unknown>([liveOptions])
+	collectFeaturePatternComputables(options, deps, seen)
+	return computedRegistry.wrap(
+		createDerivedComputation(
+			deps,
+			(resolved) => {
+				const resolvedByDep = new Map<unknown, unknown>()
+				for (let index = 0; index < deps.length; index++)
+					resolvedByDep.set(deps[index], resolved[index])
+				const built = resolveFeaturePatternValues(
+					options as unknown as ComputableGeometricConstraintOptions,
+					resolvedByDep
+				)
+				return solveConstraintsBase(built as unknown as ConstraintSystemOptions)
+			},
+			{ previewEligible: true }
+		)
+	) as Computed<ConstraintSolveResult>
+}
 
 /** Alias for {@link draftWalls}. */
 export const draft = draftWalls

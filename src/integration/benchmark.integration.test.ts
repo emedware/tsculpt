@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import hangerHub from '../../example/coat-rack.sculpt'
 import tsCsg, { planarSubtractStats } from '../algorithms/ts-csg'
 import { summarize, summarizeStages } from '../benchmarks/stats'
-import { box, cylinder } from '../core/geometries'
+import { box, cylinder, tube } from '../core/geometries'
 import { analyzeGeometry } from '../core/geometry-utils'
 import { holesMesh } from '../core/holes'
 import { frameBase } from '../core/local-coordinate-frames'
@@ -31,8 +31,10 @@ import {
 	planarFace as publicPlanarFace,
 	rect as publicRect,
 	sewSurfaces as publicSewSurfaces,
+	solveConstraints as publicSolveConstraints,
 	square as publicSquare,
 	surfacePatch as publicSurfacePatch,
+	tube as publicTube,
 } from '../core/public'
 import { type RadiusStation, filletMesh, selectSolidEdges } from '../core/solid-fillet-chamfer'
 import type { AMesh } from '../core/types'
@@ -2384,6 +2386,214 @@ async function runSolidDeformation(build: SolidDeformationBuilder, label: string
 	return { stagesMs: stages, totalMs: Object.values(stages).reduce((a, b) => a + b, 0), geometry }
 }
 
+// --- Fixtures: geometric constraints (direct vs public) ---------------------
+// A shaft inside a concentric sleeve: sleeve tube (inner = shaftR + gap,
+// outer = inner + wall, height 12) and shaft cylinder (height 20) at 32
+// segments. Each sample runs the shaft diameter sequence [8, 10, 14] with
+// radial gap 2 and wall 3; the final diameter 14 gives shaft radius 7, bore 9
+// and outer radius 12, bounds x/y in [-12, 12], z in [-10, 10], 194 vertices
+// and 384 triangles.
+
+const CONSTRAINT_BENCH_SHAFT_DIAMETERS = [8, 10, 14] as const
+const FINAL_CONSTRAINT_BENCH_DIAMETER =
+	CONSTRAINT_BENCH_SHAFT_DIAMETERS[CONSTRAINT_BENCH_SHAFT_DIAMETERS.length - 1]
+const CONSTRAINT_BENCH_RADIAL_GAP = 2
+const CONSTRAINT_BENCH_SLEEVE_WALL = 3
+const CONSTRAINT_BENCH_SEGMENTS = 32
+const CONSTRAINT_BENCH_SLEEVE_HEIGHT = 12
+const CONSTRAINT_BENCH_SHAFT_HEIGHT = 20
+
+type ConstraintBenchBuilder = (diameter: number) => Promise<AMesh> | AMesh
+
+function mergeDisjointMeshes(meshes: readonly AMesh[]): AMesh {
+	const vectors: Vector3[] = []
+	const faces: [number, number, number][] = []
+	for (const mesh of meshes) {
+		const offset = vectors.length
+		for (const vertex of mesh.vectors) vectors.push(new Vector3(vertex[0], vertex[1], vertex[2]))
+		for (const face of mesh.faces)
+			faces.push([face[0] + offset, face[1] + offset, face[2] + offset])
+	}
+	return Mesh.preservingTopology(faces, vectors)
+}
+
+function directGeometricConstraints(diameter: number): AMesh {
+	const shaftRadius = diameter / 2
+	const boreRadius = shaftRadius + CONSTRAINT_BENCH_RADIAL_GAP
+	const outerRadius = boreRadius + CONSTRAINT_BENCH_SLEEVE_WALL
+	return mergeDisjointMeshes([
+		tube({
+			inner: boreRadius,
+			outer: outerRadius,
+			height: CONSTRAINT_BENCH_SLEEVE_HEIGHT,
+			center: v3(0, 0, 0),
+			segments: CONSTRAINT_BENCH_SEGMENTS,
+		}),
+		cylinder({
+			radius: shaftRadius,
+			height: CONSTRAINT_BENCH_SHAFT_HEIGHT,
+			center: v3(0, 0, 0),
+			segments: CONSTRAINT_BENCH_SEGMENTS,
+		}),
+	])
+}
+
+async function publicGeometricConstraintsStep(diameter: number): Promise<AMesh> {
+	const result = await publicSolveConstraints({
+		variables: {
+			sleeveCenter: [0.6, -0.4],
+			shaftCenter: [-0.9, 0.7],
+			shaftRadius: 5,
+			boreRadius: 7,
+			outerRadius: 10,
+		},
+		constraints: [
+			{ name: 'sleeve center x', kind: 'align', a: 'sleeveCenter', axis: 'x', value: 0 },
+			{ name: 'sleeve center y', kind: 'align', a: 'sleeveCenter', axis: 'y', value: 0 },
+			{
+				name: 'concentric centers',
+				kind: 'concentric',
+				a: 'shaftCenter',
+				b: 'sleeveCenter',
+			},
+			{ name: 'shaft diameter', kind: 'linear', terms: { shaftRadius: 2 }, value: diameter },
+			{
+				name: 'radial gap',
+				kind: 'linear',
+				terms: { boreRadius: 1, shaftRadius: -1 },
+				value: CONSTRAINT_BENCH_RADIAL_GAP,
+			},
+			{
+				name: 'sleeve wall',
+				kind: 'linear',
+				terms: { outerRadius: 1, boreRadius: -1 },
+				value: CONSTRAINT_BENCH_SLEEVE_WALL,
+			},
+		],
+	}).compute()
+	if (result.status !== 'solved' || result.degreesOfFreedom !== 0)
+		throw new Error(`geometric constraints benchmark failed: ${result.message}`)
+	const sleeveCenter = result.values.sleeveCenter as readonly number[]
+	const shaftCenter = result.values.shaftCenter as readonly number[]
+	const shaftRadius = result.values.shaftRadius as number
+	const boreRadius = result.values.boreRadius as number
+	const outerRadius = result.values.outerRadius as number
+	const [sleeve, shaft] = await Promise.all([
+		publicTube({
+			inner: boreRadius,
+			outer: outerRadius,
+			height: CONSTRAINT_BENCH_SLEEVE_HEIGHT,
+			center: v3(sleeveCenter[0], sleeveCenter[1], 0),
+			segments: CONSTRAINT_BENCH_SEGMENTS,
+		}).compute(),
+		publicCylinder({
+			radius: shaftRadius,
+			height: CONSTRAINT_BENCH_SHAFT_HEIGHT,
+			center: v3(shaftCenter[0], shaftCenter[1], 0),
+			segments: CONSTRAINT_BENCH_SEGMENTS,
+		}).compute(),
+	])
+	return mergeDisjointMeshes([sleeve, shaft])
+}
+
+const constraintBenchBuilderFor = (label: string): ConstraintBenchBuilder =>
+	label.includes('public') ? publicGeometricConstraintsStep : directGeometricConstraints
+const constraintBenchComparatorCache = new Map<string, AMesh>()
+async function constraintBenchComparator(label: string): Promise<AMesh> {
+	const counterpart = label.includes('public')
+		? 'geometric-constraints-direct'
+		: 'geometric-constraints-public'
+	const key = `${counterpart}@${FINAL_CONSTRAINT_BENCH_DIAMETER}`
+	let mesh = constraintBenchComparatorCache.get(key)
+	if (!mesh) {
+		mesh = await constraintBenchBuilderFor(counterpart)(FINAL_CONSTRAINT_BENCH_DIAMETER)
+		constraintBenchComparatorCache.set(key, mesh)
+	}
+	return mesh
+}
+
+async function runGeometricConstraints(
+	build: ConstraintBenchBuilder,
+	label: string
+): Promise<Sample> {
+	const stages: StageMap = {}
+	const booleanBefore = booleanCallsNow()
+	const mesh = await timed(stages, 'computeMs', async () => {
+		let last: AMesh | undefined
+		for (const diameter of CONSTRAINT_BENCH_SHAFT_DIAMETERS) last = await build(diameter)
+		return last as AMesh
+	})
+	const measuredBooleanCalls = booleanCallsNow() - booleanBefore
+	await timed(stages, 'packMs', () => packStage(mesh))
+	const geometry = await timed(stages, 'analyzeMs', () => metrics(mesh))
+	geometry.booleanCalls = measuredBooleanCalls
+
+	const diameter = FINAL_CONSTRAINT_BENCH_DIAMETER
+	const shaftRadius = diameter / 2
+	const boreRadius = shaftRadius + CONSTRAINT_BENCH_RADIAL_GAP
+	const outerRadius = boreRadius + CONSTRAINT_BENCH_SLEEVE_WALL
+	const polygonFactor =
+		(CONSTRAINT_BENCH_SEGMENTS / 2) * Math.sin((2 * Math.PI) / CONSTRAINT_BENCH_SEGMENTS)
+	const expectedVolume =
+		polygonFactor *
+			(outerRadius * outerRadius - boreRadius * boreRadius) *
+			CONSTRAINT_BENCH_SLEEVE_HEIGHT +
+		polygonFactor * shaftRadius * shaftRadius * CONSTRAINT_BENCH_SHAFT_HEIGHT
+	const stats = analyzeGeometry(mesh)
+	expect(geometry.backend, `${label} backend`).toBe('Mesh')
+	expect(measuredBooleanCalls, `${label} measured Boolean calls`).toBe(0)
+	expect(stats.printability, `${label} printability`).toBe('printable')
+	expect(stats.isWatertight, `${label} watertight`).toBe(true)
+	expect(stats.isManifold, `${label} manifold`).toBe(true)
+	expect(stats.isConsistentOrientation, `${label} consistent orientation`).toBe(true)
+	expect(stats.boundaryEdges, `${label} boundary edges`).toBe(0)
+	expect(stats.nonManifoldEdges, `${label} non-manifold edges`).toBe(0)
+	expect(stats.signedVolume, `${label} signed volume`).toBeGreaterThan(0)
+	expect(
+		Math.abs(stats.volume - expectedVolume) / expectedVolume,
+		`${label} relative volume error`
+	).toBeLessThan(1e-6)
+	expect(stats.vertexCount, `${label} vertices`).toBe(194)
+	expect(stats.faceCount, `${label} triangles`).toBe(384)
+	const b = meshBounds(mesh)
+	expect(b.minX, `${label} minX`).toBeCloseTo(-outerRadius, 9)
+	expect(b.maxX, `${label} maxX`).toBeCloseTo(outerRadius, 9)
+	expect(b.minY, `${label} minY`).toBeCloseTo(-outerRadius, 9)
+	expect(b.maxY, `${label} maxY`).toBeCloseTo(outerRadius, 9)
+	expect(b.minZ, `${label} minZ`).toBeCloseTo(-CONSTRAINT_BENCH_SHAFT_HEIGHT / 2, 9)
+	expect(b.maxZ, `${label} maxZ`).toBeCloseTo(CONSTRAINT_BENCH_SHAFT_HEIGHT / 2, 9)
+	const hasVertex = (x: number, y: number, z: number) =>
+		mesh.vectors.some(
+			(v) => Math.abs(v.x - x) < 1e-7 && Math.abs(v.y - y) < 1e-7 && Math.abs(v.z - z) < 1e-7
+		)
+	expect(
+		hasVertex(outerRadius, 0, -CONSTRAINT_BENCH_SLEEVE_HEIGHT / 2),
+		`${label} sleeve outer vertex`
+	).toBe(true)
+	expect(
+		hasVertex(boreRadius, 0, -CONSTRAINT_BENCH_SLEEVE_HEIGHT / 2),
+		`${label} sleeve bore vertex`
+	).toBe(true)
+	expect(
+		hasVertex(shaftRadius, 0, -CONSTRAINT_BENCH_SHAFT_HEIGHT / 2),
+		`${label} shaft vertex`
+	).toBe(true)
+
+	const other = await constraintBenchComparator(label)
+	const otherStats = analyzeGeometry(other)
+	expect(otherStats.volume, `${label} cross-compare volume`).toBeCloseTo(stats.volume, 6)
+	expect(otherStats.printability, `${label} cross-compare printability`).toBe('printable')
+	expect(otherStats.boundaryEdges, `${label} cross-compare boundary`).toBe(0)
+	expect(otherStats.nonManifoldEdges, `${label} cross-compare non-manifold`).toBe(0)
+	expect(otherStats.isConsistentOrientation, `${label} cross-compare winding`).toBe(true)
+	expect(other.faces.length, `${label} cross-compare triangles`).toBe(mesh.faces.length)
+	expect(other.vectors.length, `${label} cross-compare vertices`).toBe(mesh.vectors.length)
+	const ob = meshBounds(other)
+	for (const key of ['minX', 'maxX', 'minY', 'maxY', 'minZ', 'maxZ'] as const)
+		expect(Math.abs(b[key] - ob[key]), `${label} cross-compare bounds ${key}`).toBeLessThan(1e-6)
+	return { stagesMs: stages, totalMs: Object.values(stages).reduce((a, b) => a + b, 0), geometry }
+}
+
 // --- Fixtures: target extrusion (direct vs public) --------------------------
 // An 8 x 8 square profile at z = 0 extrudes along +z toward an inclined plate
 // on z = height + 0.25*x, stopping with a signed 2 mm setback (offset -2).
@@ -3345,6 +3555,33 @@ const ALL_FIXTURES: {
 		parameters: { tapers: SOLID_DEFORMATION_TAPERS },
 		expectedBackend: 'Mesh',
 		run: () => runSolidDeformation(publicSolidDeformationStep, 'solid-deformation-public'),
+	},
+	{
+		id: 'geometric-constraints-direct',
+		description:
+			'Direct geometric-constraints comparison: a concrete 32-segment shaft (height 20) inside a concentric sleeve tube (height 12, inner radius shaftR + gap 2, outer radius inner + wall 3) built at equal sampling for the shaft diameter sequence [8, 10, 14]; the final 14 mm step is measured and cross-compared untimed against the public solveConstraints build. Final dimensions (shaft radius 7, bore 9, outer 12, bounds x/y in [-12,12], z in [-10,10]), analytic volume, boundary incidence (0), non-manifold (0), winding, printability, counts (194 vertices/384 triangles) and Boolean calls (expected 0) are gated first. Paired with geometric-constraints-public.',
+		parameters: {
+			shaftDiameters: CONSTRAINT_BENCH_SHAFT_DIAMETERS,
+			radialGap: CONSTRAINT_BENCH_RADIAL_GAP,
+			sleeveWall: CONSTRAINT_BENCH_SLEEVE_WALL,
+			segments: CONSTRAINT_BENCH_SEGMENTS,
+		},
+		expectedBackend: 'Mesh',
+		run: () => runGeometricConstraints(directGeometricConstraints, 'geometric-constraints-direct'),
+	},
+	{
+		id: 'geometric-constraints-public',
+		description:
+			'Public geometric constraints: the same concentric shaft-and-sleeve dimensions evaluated over the shaft diameter sequence [8, 10, 14] (radial gap 2, wall 3) through the computed solveConstraints facade plus computed tube/cylinder facades at equal 32-segment sampling; the final 14 mm step is measured and cross-compared untimed against the direct build. Dimensions (shaft radius 7, bore 9, outer 12, bounds x/y in [-12,12], z in [-10,10]), analytic volume, boundary incidence (0), non-manifold (0), winding, printability, counts (194 vertices/384 triangles) and Boolean calls (expected 0) are gated first. Paired with geometric-constraints-direct.',
+		parameters: {
+			shaftDiameters: CONSTRAINT_BENCH_SHAFT_DIAMETERS,
+			radialGap: CONSTRAINT_BENCH_RADIAL_GAP,
+			sleeveWall: CONSTRAINT_BENCH_SLEEVE_WALL,
+			segments: CONSTRAINT_BENCH_SEGMENTS,
+		},
+		expectedBackend: 'Mesh',
+		run: () =>
+			runGeometricConstraints(publicGeometricConstraintsStep, 'geometric-constraints-public'),
 	},
 	{
 		id: 'target-extrusion-direct',

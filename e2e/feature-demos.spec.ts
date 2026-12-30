@@ -109,6 +109,7 @@ for (const [file, control] of [
 	['patches', 'Lift'],
 	['nurbs', 'Height'],
 	['deformation', 'Twist (degrees)'],
+	['constraints', 'Shaft diameter'],
 	['branching-loft', 'Outlet offset'],
 ] as const) {
 	test(`features/${file} updates when ${control} changes`, async ({ page }) => {

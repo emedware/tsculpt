@@ -270,6 +270,14 @@ const variants = [
 	['deformation', 'bend', { 'Bend radius': 20 }, { 'Bend radius': 200 }],
 	['deformation', 'twist', { 'Twist (degrees)': 0 }, { 'Twist (degrees)': 180 }],
 	['deformation', 'custom', {}, {}],
+	[
+		'constraints',
+		'default',
+		{ 'Shaft diameter': 4, 'Radial gap': 0.5, 'Sleeve wall': 1 },
+		{ 'Shaft diameter': 16, 'Radial gap': 4, 'Sleeve wall': 6 },
+	],
+	['constraints', 'free', {}, {}],
+	['constraints', 'conflict', {}, {}],
 ] as const
 
 it.concurrent.each(variants)(
@@ -940,6 +948,59 @@ it.concurrent.each(variants)(
 				expect(low.vectors).toHaveLength(8)
 				expect(low.faces).toHaveLength(12)
 				expect(high.vectors.length).toBeGreaterThan(low.vectors.length)
+			}
+		}
+		if (file === 'constraints') {
+			if (name === 'default') {
+				for (const [mesh, shaftDiameter, radialGap, sleeveWall] of [
+					[standard, 10, 2, 3],
+					[low, 4, 0.5, 1],
+					[high, 16, 4, 6],
+				] as const) {
+					const outerRadius = shaftDiameter / 2 + radialGap + sleeveWall
+					const stats = mesh.analyze()
+					expect(stats.isConsistentOrientation).toBe(true)
+					expect(stats.boundaryEdges).toBe(0)
+					expect(stats.nonManifoldEdges).toBe(0)
+					expect(stats.printability).toBe('printable')
+					expect(mesh.vectors).toHaveLength(194)
+					expect(mesh.faces).toHaveLength(384)
+					const b = bounds(mesh)
+					expect(b.minX).toBeCloseTo(-outerRadius, 2)
+					expect(b.maxX).toBeCloseTo(outerRadius, 2)
+					expect(b.minY).toBeCloseTo(-outerRadius, 2)
+					expect(b.maxY).toBeCloseTo(outerRadius, 2)
+					expect(b.minZ).toBeCloseTo(-10, 2)
+					expect(b.maxZ).toBeCloseTo(10, 2)
+					expect(
+						mesh.vectors.some((v) => Math.abs(Math.hypot(v.x, v.y) - outerRadius) < 0.01)
+					).toBe(true)
+					expect(
+						mesh.vectors.some((v) => Math.abs(Math.hypot(v.x, v.y) - shaftDiameter / 2) < 0.01)
+					).toBe(true)
+				}
+				expect(standardResult.stderr).toContain('constraints: solved, 0 degrees of freedom')
+				expect(standardResult.stderr).toContain('center error 0.000000')
+				expect(standardResult.stderr).toContain('gap error 0.000000')
+				expect(standardResult.stderr).toContain('diameter error 0.000000')
+			}
+			if (name === 'free') {
+				const b = bounds(standard)
+				expect(b.maxX - b.minX).toBeCloseTo(20, 2)
+				expect(standard.faces).toHaveLength(384)
+				expect(standardResult.stderr).toContain(
+					'constraints: underconstrained, 1 degree of freedom'
+				)
+				expect(standardResult.stderr).toContain('gap error 0.000000')
+			}
+			if (name === 'conflict') {
+				const b = bounds(standard)
+				expect(b.maxX - b.minX).toBeCloseTo(20, 2)
+				expect(standard.faces).toHaveLength(384)
+				expect(standardResult.stderr).toContain(
+					'constraints: conflict (shaft diameter, shaft radius); kept last valid solution'
+				)
+				expect(standardResult.stderr).toContain('diameter error 0.000000')
 			}
 		}
 		if (file === 'branching-loft') {
