@@ -171,27 +171,27 @@ async function run() {
 		const boot = await loadBoot()
 		const outcome = await boot.withDiagnostics(
 			async (scope: {
-				withGlobalsRoot<T>(
-					fn: () => Promise<T>,
-					overrides: Record<string, unknown>
-				): Promise<T>
+				withGlobalsRoot<T>(fn: () => Promise<T>, overrides: Record<string, unknown>): Promise<T>
 			}) => {
-				return scope.withGlobalsRoot(async () => {
-					const demoModule = await import(
-						/* @vite-ignore */ `${manifest.assetDir}/${demo!.entry}`
-					)
-					const exports = boot.parameterizedExports(demoModule)
-					const fn = exports.default
-					if (typeof fn !== 'function')
-						throw new Error(`Demo "${props.name}" has no default export`)
-					return boot.resolveComputable(
-						await fn(
-							fn.paramBindings?.length
-								? boot.reconstructParameterArguments(fn.paramBindings, params)
-								: { ...params }
+				return scope.withGlobalsRoot(
+					async () => {
+						const demoModule = await import(
+							/* @vite-ignore */ `${manifest.assetDir}/${demo!.entry}`
 						)
-					)
-				}, { ...boot.defaultGlobals })
+						const exports = boot.parameterizedExports(demoModule)
+						const fn = exports.default
+						if (typeof fn !== 'function')
+							throw new Error(`Demo "${props.name}" has no default export`)
+						return boot.resolveComputable(
+							await fn(
+								fn.paramBindings?.length
+									? boot.reconstructParameterArguments(fn.paramBindings, params)
+									: { ...params }
+							)
+						)
+					},
+					{ ...boot.defaultGlobals }
+				)
 			}
 		)
 		if (seq !== runSeq) return // a newer run superseded this one
@@ -213,9 +213,7 @@ async function run() {
 		const attached = (error as { diagnostics?: DemoDiagnostic[] })?.diagnostics
 		// Preserve model findings captured before a later render failure;
 		// only replace them when the failure itself carries diagnostics.
-		diagnostics.value = Array.isArray(attached)
-			? attached
-			: (evaluatedDiagnostics ?? [])
+		diagnostics.value = Array.isArray(attached) ? attached : (evaluatedDiagnostics ?? [])
 	}
 }
 

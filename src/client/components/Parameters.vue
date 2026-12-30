@@ -193,6 +193,19 @@
 				<h2>No Parameters Available</h2>
 			</AccordionContent>
 		</AccordionPanel>
+		<AccordionPanel value="notes" v-if="noteList.length">
+			<AccordionHeader>Notes</AccordionHeader>
+			<AccordionContent>
+				<div class="model-notes" data-testid="model-notes">
+					<div
+						v-for="(noteText, index) in noteList"
+						:key="index"
+						class="model-note"
+						v-html="renderMarkdown(noteText)"
+					/>
+				</div>
+			</AccordionContent>
+		</AccordionPanel>
 		<AccordionPanel value="statistics">
 			<AccordionHeader>
 				<span class="status-header">
@@ -295,6 +308,7 @@ import {
 	saveLastUsedParameters,
 	savePresetLocks,
 } from '@client/lib/configuration-presets'
+import { renderMarkdown } from '@client/lib/markdown'
 import { canonicalStatusCounts } from '@client/lib/pack'
 import {
 	type ParameterBucket,
@@ -309,6 +323,7 @@ import { localStored } from '@client/lib/stores'
 import { deepEqual } from '@client/lib/utils'
 import {
 	hasUnresolvedMetadata,
+	mergeNotes,
 	normalizeParameterFieldId,
 	normalizeParameterSnapshot,
 } from '@tsculpt'
@@ -389,6 +404,7 @@ const props = defineProps<{
 	isRepaired?: boolean
 	repairReport?: RepairReport | null
 	diagnostics?: ModelDiagnostic[]
+	notes?: string[]
 }>()
 
 const emit = defineEmits<{
@@ -492,6 +508,14 @@ const meshRepairable = computed(() => {
 })
 
 const diagnosticList = computed<ModelDiagnostic[]>(() => props.diagnostics ?? [])
+const noteList = computed(() => mergeNotes(props.notes ?? []))
+watch(
+	noteList,
+	(notes) => {
+		if (notes.length && !shown.value.includes('notes')) shown.value = [...shown.value, 'notes']
+	},
+	{ immediate: true }
+)
 const diagnosticCounts = computed(() => {
 	const counts = { error: 0, warning: 0, info: 0 }
 	for (const entry of diagnosticList.value) counts[entry.severity]++
@@ -527,9 +551,7 @@ defineExpose({ openStatus })
 watch(
 	diagnosticList,
 	(entries) => {
-		const errorKeys = new Set(
-			entries.filter((entry) => entry.severity === 'error').map(errorKey)
-		)
+		const errorKeys = new Set(entries.filter((entry) => entry.severity === 'error').map(errorKey))
 		const previous = previousErrorKeys.value
 		const hasNewError = [...errorKeys].some((key) => !previous?.has(key))
 		previousErrorKeys.value = errorKeys
@@ -1169,6 +1191,43 @@ function hasChanges(config: ParametersConfig) {
 
 .status-content
 	min-width: 0
+
+.model-notes
+	min-width: 0
+	padding: 0 0.75rem
+
+.model-note
+	font-size: 0.82rem
+	line-height: 1.4
+	overflow-wrap: anywhere
+
+	:deep(h1), :deep(h2), :deep(h3), :deep(h4), :deep(h5), :deep(h6)
+		margin: 0.4rem 0 0.25rem
+		font-size: 0.95rem
+		font-weight: 700
+
+	:deep(h1)
+		font-size: 1.05rem
+
+	:deep(p)
+		margin: 0.35rem 0
+
+	:deep(ul), :deep(ol)
+		margin: 0.35rem 0
+		padding-left: 1.25rem
+
+	:deep(code)
+		font-family: var(--font-family-mono, monospace)
+		font-size: 0.78rem
+
+	:deep(pre)
+		overflow-x: auto
+		padding: 0.4rem
+		border-radius: 4px
+		background: var(--surface-ground, #f8f9fa)
+
+	:deep(a)
+		color: var(--primary-color, #3b82f6)
 
 .model-diagnostics
 	margin: 0.5rem 0.5rem 0.75rem

@@ -1,7 +1,7 @@
 import {
+	assert,
 	type AMesh,
 	type Decimal,
-	assert,
 	box,
 	createConstraintSystem,
 	generation,
@@ -23,17 +23,12 @@ conflict.solve()
 // Returns a lazy Computed chain without explicit resolution; implicit
 // resolution reports helper, automatic and info findings after suspending and
 // still returns geometry. Width 4 is a clean evaluation.
-export default function deferredDiagnosticsDemo({
-	Width = 10 as Decimal<4, 20>,
-} = {}) {
+export default function deferredDiagnosticsDemo({ Width = 10 as Decimal<4, 20> } = {}) {
 	const seed = box({ radius: v3(Width / 2, 6, 3) })
 	const stage = lift(async (mesh: AMesh) => {
 		await Promise.resolve()
 		if (Width >= 8) {
-			assert(
-				false,
-				`press deferred helper width=${Width} maxEdge=${generation.maxEdgeLength}`
-			)
+			assert(false, `press deferred helper width=${Width} maxEdge=${generation.maxEdgeLength}`)
 			conflict.setConstraintValue('shaft diameter', 16)
 			conflict.solve()
 			info(`press deferred info width=${Width} maxEdge=${generation.maxEdgeLength}`)

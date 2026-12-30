@@ -1,4 +1,4 @@
-import { type AMesh, type Decimal, box, info, union, v3 } from 'tsculpt'
+import { type AMesh, type Decimal, box, info, note, union, v3 } from 'tsculpt'
 import { checkAssemblyPath } from 'tsculpt/manufacturing'
 
 // Assembly-checks demo (add-assembly-checks). A pin slides past a rib that
@@ -14,6 +14,11 @@ export default async function assemblyTravel({
 	Tolerance: tolerance = 0.1 as Decimal<0, 0.3>,
 	'Near contact': nearContact = 0.25 as Decimal<0, 0.5>,
 } = {}) {
+	note`
+		## Expected behaviour
+
+		Expect a collision warning in **Status**. The pin deliberately hits the rib midway along its travel, even though both endpoints are clear.
+	`
 	const pin = await box({ radius: v3(2, 2, 2) }).compute()
 	const rib = await box({ radius: v3(1, 1, 1) }).compute()
 	const report = checkAssemblyPath({

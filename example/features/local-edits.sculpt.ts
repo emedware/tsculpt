@@ -183,6 +183,8 @@ export async function fullRebuild({
 		i === 0 ? diameter / 2 : BASE_DIAMETER / 2
 	)
 	const mesh = await plateMesh(radii)
-	console.warn(`local-edits: full rebuild volume ${analyzeGeometry(mesh, { diagnostics: 'silent' }).volume.toFixed(2)}`)
+	console.warn(
+		`local-edits: full rebuild volume ${analyzeGeometry(mesh, { diagnostics: 'silent' }).volume.toFixed(2)}`
+	)
 	return mesh
 }

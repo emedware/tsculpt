@@ -72,8 +72,8 @@ describe('print joints on real backends', () => {
 			diagnostics: 'silent',
 		})
 		expect(rotated.report.measurements).toEqual(
-			printJoint({ kind: 'keyed', engagement: 10, stopAllowance: 0.4, diagnostics: 'silent' }).report
-				.measurements
+			printJoint({ kind: 'keyed', engagement: 10, stopAllowance: 0.4, diagnostics: 'silent' })
+				.report.measurements
 		)
 	})
 

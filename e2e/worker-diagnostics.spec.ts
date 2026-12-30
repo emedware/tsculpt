@@ -6,9 +6,7 @@ test.describe('worker evaluation ownership', () => {
 	}) => {
 		await page.goto('/')
 		const result = await page.evaluate(async () => {
-			const source: any = await import(
-				/* @vite-ignore */ ('/src/client/lib/source.ts' as string)
-			)
+			const source: any = await import(/* @vite-ignore */ '/src/client/lib/source.ts' as string)
 			const channel = new BroadcastChannel('tsculpt-worker-gate')
 			const messages: any[] = []
 			channel.addEventListener('message', (event) => messages.push(event.data))
@@ -38,14 +36,8 @@ test.describe('worker evaluation ownership', () => {
 				)
 				// Separate metadata and analysis workers must progress while the
 				// render worker evaluation is held open.
-				const entries = await withDeadline(
-					source.entries('worker-gate-fixture'),
-					'metadata'
-				)
-				const stats = await withDeadline(
-					source.analyzePackRemote(prepack),
-					'analysis'
-				)
+				const entries = await withDeadline(source.entries('worker-gate-fixture'), 'metadata')
+				const stats = await withDeadline(source.analyzePackRemote(prepack), 'analysis')
 				// Parallel model branches using ordinary withGlobals overrides must
 				// enter without reacquiring the evaluation turn or globals lock.
 				await waitFor(
@@ -97,9 +89,7 @@ test.describe('worker evaluation ownership', () => {
 	}) => {
 		await page.goto('/')
 		const result = await page.evaluate(async () => {
-			const source: any = await import(
-				/* @vite-ignore */ ('/src/client/lib/source.ts' as string)
-			)
+			const source: any = await import(/* @vite-ignore */ '/src/client/lib/source.ts' as string)
 			const defaults = {
 				grain: 0.5,
 				maxEdgeLength: 0,

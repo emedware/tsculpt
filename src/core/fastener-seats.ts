@@ -14,11 +14,7 @@ import {
 import { box, cylinder } from './geometries'
 import { analyzeGeometry } from './geometry-utils'
 import { holesMesh } from './holes'
-import {
-	type FrameOptions,
-	LocalFrameBase,
-	frameBase,
-} from './local-coordinate-frames'
+import { type FrameOptions, LocalFrameBase, frameBase } from './local-coordinate-frames'
 import { type MatingPairOptions, resolveMatingAllowance } from './manufacturing'
 import { Vector3, v3 } from './types'
 import type { AMesh } from './types/mesh'
@@ -312,8 +308,8 @@ function boundsInFrame(
 	toFrame: LocalFrameBase
 ): { min: V3; max: V3 } {
 	const inverse = toFrame.inverse()
-	const min: V3 = [Infinity, Infinity, Infinity]
-	const max: V3 = [-Infinity, -Infinity, -Infinity]
+	const min: V3 = [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY]
+	const max: V3 = [Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY]
 	for (const vector of mesh.vectors) {
 		const world = fromFrame.point(vector)
 		const point = inverse.point(world)
@@ -449,8 +445,7 @@ function buildPocketBlockLocal(dims: PocketBlockDims): Mesh {
 			{ x: -canonicalOuterHalfX, y: canonicalOuterHalfY },
 		]
 	}
-	const transform = (points: readonly Pt[]) =>
-		ensureCCW(points.map((p) => transformSide(p, side)))
+	const transform = (points: readonly Pt[]) => ensureCCW(points.map((p) => transformSide(p, side)))
 	const outer = transform(outerCanonical)
 	const region = transform(regionCanonical)
 	const notch = transform(notchCanonical)
@@ -557,8 +552,7 @@ function buildPocketBlockLocal(dims: PocketBlockDims): Mesh {
 		)
 		points.sort(
 			(p, q) =>
-				(alongX ? p.x - q.x : p.y - q.y) *
-				Math.sign(alongX ? b.x - a.x || 1 : b.y - a.y || 1)
+				(alongX ? p.x - q.x : p.y - q.y) * Math.sign(alongX ? b.x - a.x || 1 : b.y - a.y || 1)
 		)
 		for (let i = 0; i + 1 < points.length; i++) {
 			const p = points[i]!
@@ -676,7 +670,8 @@ export function fastenerSeat(options: FastenerSeatOptions = {}): FastenerSeatRes
 				`fastener seat (${kind}): pocketDepth (${pocketDepth}mm) must be smaller than height (${height}mm)`
 			)
 		const slotEnabled = options.slot !== false
-		const slotObj = typeof options.slot === 'object' && options.slot !== null ? options.slot : undefined
+		const slotObj =
+			typeof options.slot === 'object' && options.slot !== null ? options.slot : undefined
 		const entrySide = normalizeEntrySide(slotObj?.side ?? options.entrySide, 'entrySide')
 		const sideX = entrySide === '+x' || entrySide === '-x'
 		const pocketPerpEntry = sideX ? pocketLength : pocketWidth
@@ -795,11 +790,7 @@ export function fastenerSeat(options: FastenerSeatOptions = {}): FastenerSeatRes
 			const negate = (value: number) => (value === 0 ? 0 : -value)
 			toolPath = {
 				kind: 'lateral',
-				direction: [
-					negate(entryDirWorld[0]),
-					negate(entryDirWorld[1]),
-					negate(entryDirWorld[2]),
-				],
+				direction: [negate(entryDirWorld[0]), negate(entryDirWorld[1]), negate(entryDirWorld[2])],
 				from,
 				to: [0, 0, 0],
 				toolLengthMm: lateralToolLength,
@@ -847,8 +838,7 @@ export function fastenerSeat(options: FastenerSeatOptions = {}): FastenerSeatRes
 		const pilotThrough = options.pilotThrough ?? false
 		if (typeof pilotThrough !== 'boolean')
 			throw new Error('fastener seat: pilotThrough must be a boolean')
-		const defaultInsertDepth =
-			kind === 'heat-set-insert' ? 6 : kind === 'screw-boss' ? 5 : 0
+		const defaultInsertDepth = kind === 'heat-set-insert' ? 6 : kind === 'screw-boss' ? 5 : 0
 		const insertDepth = options.insertDepth ?? defaultInsertDepth
 		assertNonNegative('insertDepth', insertDepth)
 		const insertDiameter =
@@ -972,7 +962,11 @@ export function fastenerSeat(options: FastenerSeatOptions = {}): FastenerSeatRes
 		toolLocal = new Mesh(toolPrimitive.faces, toolPrimitive.vectors) as unknown as Mesh
 		toolWorld = insertionFrame.place(toolLocal) as Mesh
 		const inward = insertionFrame.direction(v3(0, 0, 1))
-		const from: V3 = [-inward[0] * approachDistance, -inward[1] * approachDistance, -inward[2] * approachDistance]
+		const from: V3 = [
+			-inward[0] * approachDistance,
+			-inward[1] * approachDistance,
+			-inward[2] * approachDistance,
+		]
 		toolPath = {
 			kind: 'axial',
 			direction: [inward[0], inward[1], inward[2]],
@@ -1148,7 +1142,12 @@ function buildPlainPocketBlockLocal(dims: ResolvedPocket): Mesh {
 	const tri = (a: number, b: number, c: number) => {
 		if (a !== b && b !== c && a !== c) faces.push([a, b, c])
 	}
-	const orientCap = (poly: readonly Pt[], z: number, normalZ: 1 | -1, holes: readonly Pt[][] = []) => {
+	const orientCap = (
+		poly: readonly Pt[],
+		z: number,
+		normalZ: 1 | -1,
+		holes: readonly Pt[][] = []
+	) => {
 		const flat: number[] = []
 		for (const p of poly) flat.push(p.x, p.y)
 		const holeIndices: number[] = []
@@ -1158,7 +1157,8 @@ function buildPlainPocketBlockLocal(dims: ResolvedPocket): Mesh {
 			for (const p of cw) flat.push(p.x, p.y)
 		}
 		const tris = earcut(flat, holeIndices.length ? holeIndices : undefined)
-		if (!tris || tris.length < 3) throw new Error('fastener seat: plain pocket cap triangulation failed')
+		if (!tris || tris.length < 3)
+			throw new Error('fastener seat: plain pocket cap triangulation failed')
 		const allPoints = [...poly, ...holes.flatMap((h) => (signedArea(h) > 0 ? [...h].reverse() : h))]
 		for (let t = 0; t + 2 < tris.length; t += 3) {
 			const i0 = tris[t]!

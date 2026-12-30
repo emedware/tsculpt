@@ -256,9 +256,7 @@ describe('compileMesh temporary module handling', () => {
 		expect(rejectError).toBeInstanceOf(Error)
 		expect((rejectError as Error).message).toContain('deferred diagnostics failure')
 		expect(rejectStderr).toContain('deferred failure width=12')
-		expect(rejectStderr).toContain(
-			'pending framework branch width=12 maxEdge=0.4 grain=0.1'
-		)
+		expect(rejectStderr).toContain('pending framework branch width=12 maxEdge=0.4 grain=0.1')
 		expect(rejectStderr.indexOf('deferred failure width=12')).toBeLessThan(
 			rejectStderr.indexOf('pending framework branch width=12')
 		)
@@ -300,7 +298,7 @@ describe('compileMesh temporary module handling', () => {
 				'export default () => {\n' +
 				"  assert(false, 'first model error')\n" +
 				"  assert(false, 'second model error')\n" +
-				"  return box({ radius: 1 })\n" +
+				'  return box({ radius: 1 })\n' +
 				'}\n'
 		)
 		const failingOut = join(dir, 'failing.stl')
@@ -330,7 +328,7 @@ describe('compileMesh temporary module handling', () => {
 				'export default () => {\n' +
 				"  warn(false, 'advisory note')\n" +
 				"  info('measurement note')\n" +
-				"  return box({ radius: 1 })\n" +
+				'  return box({ radius: 1 })\n' +
 				'}\n'
 		)
 		const advisoryOut = join(dir, 'advisory.stl')

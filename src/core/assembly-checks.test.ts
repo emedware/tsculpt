@@ -5,10 +5,7 @@ import { frameBase } from './local-coordinate-frames'
 import { v3 } from './types/builders'
 import { Mesh } from './types/mesh'
 
-function block(
-	half: [number, number, number],
-	center: [number, number, number] = [0, 0, 0]
-) {
+function block(half: [number, number, number], center: [number, number, number] = [0, 0, 0]) {
 	return box({
 		radius: v3(half[0], half[1], half[2]),
 		center: v3(center[0], center[1], center[2]),
@@ -20,7 +17,8 @@ function combineMeshes(a: ReturnType<typeof block>, b: ReturnType<typeof block>)
 	const faces = [
 		...a.faces,
 		...b.faces.map(
-			(face) => [face[0]! + offset, face[1]! + offset, face[2]! + offset] as [number, number, number]
+			(face) =>
+				[face[0]! + offset, face[1]! + offset, face[2]! + offset] as [number, number, number]
 		),
 	]
 	return new Mesh(faces, [...a.vectors, ...b.vectors])
@@ -159,7 +157,10 @@ describe('assembly checks along paths', () => {
 		for (const x of [-3.45, -3.3]) {
 			const left = block([0.5, 3, 0.5], [x, 0, 0])
 			const posts = combineMeshes(right, left)
-			for (const [moving, fixed] of [[bar, posts], [posts, bar]] as const) {
+			for (const [moving, fixed] of [
+				[bar, posts],
+				[posts, bar],
+			] as const) {
 				const report = checkAssemblyPath({
 					moving: { mesh: moving },
 					obstacles: [{ mesh: fixed }],
@@ -296,9 +297,7 @@ describe('assembly checks along paths', () => {
 		expect(report.collisions).toEqual([])
 		expect(report.unresolvedIntervals.length).toBeGreaterThan(0)
 		expect(report.unresolvedIntervals.some((u) => u.obstacleIds.includes('sliver'))).toBe(true)
-		expect(
-			report.unresolvedIntervals.every((u) => u.reason === 'sampling-resolution')
-		).toBe(true)
+		expect(report.unresolvedIntervals.every((u) => u.reason === 'sampling-resolution')).toBe(true)
 		expect(report.minimumGapMm).toBeGreaterThan(0)
 		expect(report.message).toContain('unresolved')
 		expect(report.message).toContain('sampling resolution')
@@ -345,9 +344,7 @@ describe('assembly checks along paths', () => {
 		expect(report.status).toBe('unresolved')
 		expect(report.collisions).toEqual([])
 		expect(report.unresolvedIntervals.some((u) => u.obstacleIds.includes('post'))).toBe(true)
-		expect(
-			report.unresolvedIntervals.every((u) => u.reason === 'sampling-resolution')
-		).toBe(true)
+		expect(report.unresolvedIntervals.every((u) => u.reason === 'sampling-resolution')).toBe(true)
 	})
 
 	it('detects an arc collision between rotation samples', () => {
@@ -470,9 +467,9 @@ describe('assembly checks along paths', () => {
 	it('rejects malformed options before building geometry', () => {
 		const pin = block([1, 1, 1])
 		const path = { kind: 'slide' as const, from: [0, 0, 0] as const, to: [1, 0, 0] as const }
-		expect(() =>
-			checkAssemblyPath({ moving: { mesh: pin }, obstacles: [], path })
-		).toThrow(/obstacles/)
+		expect(() => checkAssemblyPath({ moving: { mesh: pin }, obstacles: [], path })).toThrow(
+			/obstacles/
+		)
 		expect(() =>
 			checkAssemblyPath({ moving: { mesh: pin }, obstacles: [{ mesh: pin }], path, samples: 0 })
 		).toThrow(/samples/)
@@ -486,7 +483,10 @@ describe('assembly checks along paths', () => {
 		expect(() =>
 			checkAssemblyPath({
 				moving: { mesh: pin },
-				obstacles: [{ id: 'a', mesh: pin }, { id: 'a', mesh: pin }],
+				obstacles: [
+					{ id: 'a', mesh: pin },
+					{ id: 'a', mesh: pin },
+				],
 				path,
 			})
 		).toThrow(/duplicate obstacle id/)
@@ -509,9 +509,7 @@ describe('assembly checks along paths', () => {
 		expect(() =>
 			checkAssemblyPath({
 				moving: { mesh: pin },
-				obstacles: [
-					{ mesh: pin, pressZones: [{ min: [1, 0, 0], max: [0, 1, 1] }] },
-				],
+				obstacles: [{ mesh: pin, pressZones: [{ min: [1, 0, 0], max: [0, 1, 1] }] }],
 				path,
 			})
 		).toThrow(/min must not exceed max/)

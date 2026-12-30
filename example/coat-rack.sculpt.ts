@@ -1,4 +1,4 @@
-import { type Decimal, Mesh, type Vector3, v3 } from 'tsculpt'
+import { type Decimal, Mesh, type Vector3, note, v3 } from 'tsculpt'
 
 // All lengths in mm. Z is vertical. Radii below locate the centres of the blind ends.
 // 'Rod diameter' is shared by every export in this file: one value drives the
@@ -9,6 +9,12 @@ export default function hangerHub({
 	'Foot angle from vertical': footDegrees = 32 as Decimal<25, 35>,
 	'Show rods': showRods = false as boolean,
 } = {}) {
+	note`
+		## Hanger hub
+
+		The hub prints flat on its triangular sole. Rod sockets use the shared
+		**Rod diameter** (${rodDiameter} mm) and size **Socket depth** (${depth} mm).
+	`
 	const { rodRadius, boreRadius, rimRadius } = rodRadii(rodDiameter)
 	const length = 580
 	const footRoot = 13

@@ -604,6 +604,17 @@ describe('PreviewSession cancel', () => {
 		expect(cancelled).toBe(0)
 	})
 
+	it('replaces notes when the same entry is rendered after source invalidation', async () => {
+		const { session, renderGates } = makeSession()
+		for (const text of ['old source', 'updated source']) {
+			const pending = session.submit('A')
+			renderGates.get('A')!.resolve({ id: 'A', notes: [text] })
+			await pending
+			expect(session.displayedPack?.notes).toEqual([text])
+			if (text === 'old source') session.invalidate('source changed')
+		}
+	})
+
 	it('keeps diagnostics on cancel, ignores stale replies and replaces them on clean reruns', async () => {
 		const { session, renderGates, flush } = makeSession()
 		const diag = (message: string) => ({
@@ -617,28 +628,37 @@ describe('PreviewSession cancel', () => {
 			printability: 'printable',
 			issues: [],
 		})
-		const packA: TestPack = { id: 'A', stats: stats('A'), diagnostics: [diag('finding A')] }
+		const packA: TestPack = {
+			id: 'A',
+			stats: stats('A'),
+			diagnostics: [diag('finding A')],
+			notes: ['note A'],
+		}
 		session.submit('A')
 		renderGates.get('A')!.resolve(packA)
 		await flush()
 		expect(session.displayedPack?.diagnostics?.map((d) => d.message)).toEqual(['finding A'])
+		expect(session.displayedPack?.notes).toEqual(['note A'])
 
-		// Cancel while B is running and C is pending restores A's findings.
+		// Cancel while B is running and C is pending restores A's findings and notes.
 		const pB = session.submit('B')
 		const bSettled = expect(pB).rejects.toThrowError(/cancelled/i)
 		session.submit('C')
 		session.cancelPending()
 		await bSettled
 		expect(session.displayedPack?.diagnostics?.map((d) => d.message)).toEqual(['finding A'])
-		// A late superseded B reply must not alter the displayed findings.
+		expect(session.displayedPack?.notes).toEqual(['note A'])
+		// A late superseded B reply must not alter the displayed findings or notes.
 		renderGates.get('B')!.resolve({
 			id: 'B',
 			stats: stats('B'),
 			diagnostics: [diag('stale B')],
+			notes: ['stale note B'],
 		})
 		await flush()
 		expect(session.displayedPack?.id).toBe('A')
 		expect(session.displayedPack?.diagnostics?.map((d) => d.message)).toEqual(['finding A'])
+		expect(session.displayedPack?.notes).toEqual(['note A'])
 
 		// Navigation invalidation keeps the preserved pack until a new render.
 		session.invalidate('navigated')
@@ -829,6 +849,7 @@ interface TestPack {
 		source: string
 		message: string
 	}>
+	notes?: string[]
 }
 interface TestStats {
 	for: string

@@ -1,7 +1,7 @@
 import {
+	assert,
 	type AMesh,
 	type Decimal,
-	assert,
 	box,
 	createConstraintSystem,
 	generation,

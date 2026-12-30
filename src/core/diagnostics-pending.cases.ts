@@ -16,9 +16,11 @@ export async function checkPendingLifetime(kind: 'root throw' | 'child throw' | 
 			seen.push(generation.maxEdgeLength)
 			const read = () => generation.maxEdgeLength
 			const overrides = { grain: 0.1 }
-			seen.push(await (kind === 'root throw'
-				? withGlobals(read, overrides)
-				: scope.withGlobals(read, overrides)))
+			seen.push(
+				await (kind === 'root throw'
+					? withGlobals(read, overrides)
+					: scope.withGlobals(read, overrides))
+			)
 			assert(false, 'pending')
 			return mesh
 		})(box({ radius: v3(1, 1, 1) })).compute()
@@ -30,17 +32,20 @@ export async function checkPendingLifetime(kind: 'root throw' | 'child throw' | 
 	const settings = { maxEdgeLength: 0.25 }
 	const result = withDiagnostics((root) => {
 		if (kind === 'root throw') return root.withGlobalsRoot(fail, settings)
-		return root.withGlobalsRoot(async (entry) => {
-			try {
-				if (kind === 'child throw') return await entry.withGlobals(fail, settings)
-				await entry.withGlobals(async (child) => {
-					await Promise.resolve()
-					start(child)
-				}, settings)
-			} finally {
-				seen.push(generation.maxEdgeLength)
-			}
-		}, { maxEdgeLength: 2 })
+		return root.withGlobalsRoot(
+			async (entry) => {
+				try {
+					if (kind === 'child throw') return await entry.withGlobals(fail, settings)
+					await entry.withGlobals(async (child) => {
+						await Promise.resolve()
+						start(child)
+					}, settings)
+				} finally {
+					seen.push(generation.maxEdgeLength)
+				}
+			},
+			{ maxEdgeLength: 2 }
+		)
 	})
 	const diagnostics = await result.then(
 		(outcome) => {

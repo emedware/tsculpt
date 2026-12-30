@@ -546,5 +546,12 @@
       "diagnostics",
       "deferred-diagnostics"
     ]
+  },
+  "model-notes": {
+    "title": "model-notes",
+    "pages": [
+      "docs/model-notes.md"
+    ],
+    "demos": []
   }
 }

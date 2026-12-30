@@ -1128,8 +1128,7 @@ export class ConstraintSystemBase {
 	}
 
 	solve(options: ConstraintSolveOptions = {}): ConstraintSolveResult {
-		if (!isPlainObject(options))
-			throw new Error('constraints: solve options must be an object')
+		if (!isPlainObject(options)) throw new Error('constraints: solve options must be an object')
 		const diagnosticsMode = normalizeDiagnosticMode(options.diagnostics ?? this.diagnostics)
 		const compiled = compileConstraints(this.constraintInputs, this.defsByName)
 		const settings: SolverSettings = {

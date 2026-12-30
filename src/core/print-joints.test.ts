@@ -6,8 +6,8 @@ import { analyzeGeometry } from './geometry-utils'
 import { frameBase } from './local-coordinate-frames'
 import { createCalibrationRecord } from './manufacturing'
 import { PRINT_JOINT_KINDS, printJoint } from './print-joints'
-import { Contour, Polygon } from './types/contour'
 import { v2, v3 } from './types/builders'
+import { Contour, Polygon } from './types/contour'
 
 function block(half: [number, number, number], center: [number, number, number] = [0, 0, 0]) {
 	return box({
@@ -82,16 +82,14 @@ describe('print joints', () => {
 		expect(long.report.measurements.male.max[2]).toBeCloseTo(16, 6)
 		expect(short.report.measurements.socket.max[2]).toBeCloseTo(10.5, 6)
 		expect(long.report.measurements.socket.max[2]).toBeCloseTo(16.5, 6)
-		const maleGrowth =
-			long.report.measurements.male.max[2] - short.report.measurements.male.max[2]
+		const maleGrowth = long.report.measurements.male.max[2] - short.report.measurements.male.max[2]
 		const socketGrowth =
 			long.report.measurements.socket.max[2] - short.report.measurements.socket.max[2]
 		expect(maleGrowth).toBeCloseTo(6, 6)
 		expect(socketGrowth).toBeCloseTo(maleGrowth, 6)
-		expect(long.report.measurements.socket.max[2] - long.report.measurements.male.max[2]).toBeCloseTo(
-			0.5,
-			6
-		)
+		expect(
+			long.report.measurements.socket.max[2] - long.report.measurements.male.max[2]
+		).toBeCloseTo(0.5, 6)
 		for (const mesh of [short.male, short.female, long.male, long.female]) {
 			const stats = analyzeGeometry(mesh, { diagnostics: 'silent' })
 			expect(stats.isWatertight).toBe(true)
@@ -452,14 +450,12 @@ describe('print joints', () => {
 		expect(Math.abs(deepVolume - shallowVolume)).toBeGreaterThan(0.05)
 		expect(
 			deep.male.vectors.some(
-				(v) =>
-					Math.abs(v[2] - (1.5 + 0.6)) < 1e-6 && Math.abs(v[1] - (-1 + 0.6)) < 1e-6
+				(v) => Math.abs(v[2] - (1.5 + 0.6)) < 1e-6 && Math.abs(v[1] - (-1 + 0.6)) < 1e-6
 			)
 		).toBe(true)
 		expect(
 			shallow.male.vectors.some(
-				(v) =>
-					Math.abs(v[2] - (1.5 + 0.6)) < 1e-6 && Math.abs(v[1] - (-1 + 0.6)) < 1e-6
+				(v) => Math.abs(v[2] - (1.5 + 0.6)) < 1e-6 && Math.abs(v[1] - (-1 + 0.6)) < 1e-6
 			)
 		).toBe(false)
 	})

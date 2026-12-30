@@ -24,7 +24,7 @@ import {
 	wirePreviewDispatch,
 } from '@client/lib/preview-controller'
 import { localStored } from '@client/lib/stores'
-import { repairReportText, splitParameterConfigs } from '@tsculpt'
+import { errorNotes, mergeNotes, repairReportText, splitParameterConfigs } from '@tsculpt'
 import type {
 	AMesh,
 	GenerationParameters,
@@ -52,6 +52,8 @@ const props = defineProps<{
 	libraryConfig?: ParametersConfig
 	/** Independent preview/final quality profiles; preview is applied to dispatched previews. */
 	qualityProfiles?: QualityProfiles
+	/** File-wide notes emitted during module initialization. */
+	notes?: string[]
 	reachability?: Record<
 		string,
 		{
@@ -145,6 +147,9 @@ function clearRenderReads() {
 }
 const renderError = ref<Error | null>(null)
 const diagnostics = ref<ModelDiagnostic[]>([])
+/** Notes emitted by the last accepted preview outcome (success or failure). */
+const modelNotes = ref<string[]>([])
+const displayedNotes = computed(() => mergeNotes(props.notes ?? [], modelNotes.value))
 const diagnosticCounts = computed(() => {
 	const counts = { error: 0, warning: 0, info: 0 }
 	for (const entry of diagnostics.value) counts[entry.severity]++
@@ -270,6 +275,7 @@ const session = new PreviewSession<RenderSnapshot, MeshPack, GeometryStats, AMes
 			displayedPack.value = repairedMesh.value ? null : pack
 			displayedStats.value = pack.stats ?? null
 			diagnostics.value = pack.diagnostics ?? []
+			modelNotes.value = mergeNotes(pack.notes)
 			// Key reads by the snapshot that produced them, not the current props:
 			// a late geometry reply from an older entry can never leak into the
 			// newly selected entry's discovery classification.
@@ -308,6 +314,7 @@ const session = new PreviewSession<RenderSnapshot, MeshPack, GeometryStats, AMes
 		onError: (error) => {
 			renderError.value = asError(error)
 			diagnostics.value = errorDiagnostics(error)
+			modelNotes.value = mergeNotes(errorNotes(error))
 		},
 	}
 )
@@ -321,6 +328,7 @@ function cancelPreview() {
 	const previousPack = session.displayedPack
 	const previousStats = session.displayedStats
 	const previousDiagnostics = diagnostics.value
+	const previousNotes = modelNotes.value
 	session.cancelPending(() => {
 		cancelRender()
 		cancelAnalyze()
@@ -332,16 +340,19 @@ function cancelPreview() {
 		displayedMesh.value = session.displayedSource ?? session.displayedPack
 		displayedStats.value = session.displayedStats
 		diagnostics.value = session.displayedPack.diagnostics ?? []
+		modelNotes.value = mergeNotes(session.displayedPack.notes)
 	} else if (previousPack) {
 		displayedPack.value = previousPack
 		displayedMesh.value = previousMesh
 		displayedStats.value = previousStats
 		diagnostics.value = previousDiagnostics
+		modelNotes.value = previousNotes
 	} else if (previousMesh && !previousPack) {
 		// Previous mesh still visible (e.g. first render cancelled after a
 		// prior mesh was shown); keep it mounted.
 		displayedMesh.value = previousMesh
 		diagnostics.value = previousDiagnostics
+		modelNotes.value = previousNotes
 	}
 	renderError.value = null
 	cog.end()
@@ -366,6 +377,7 @@ function submitPreview() {
 	exportWarning.value = ''
 	renderError.value = null
 	diagnostics.value = []
+	modelNotes.value = []
 	// Reads describe the previous evaluation; clear before dispatching so the
 	// panel never classifies the pending render with stale read keys.
 	clearRenderReads()
@@ -749,6 +761,7 @@ if (extraMenuItems) {
 				<Parameters
 					ref="parametersRef"
 					:diagnostics="diagnostics"
+					:notes="displayedNotes"
 					v-model:presetDocument="presetDocument"
 					:viewed="repairedMesh ?? undefined"
 					:stats="repairedMesh ? null : (displayedStats ?? displayedPack?.stats ?? null)"

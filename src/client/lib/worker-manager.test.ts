@@ -100,7 +100,9 @@ describe('WorkerManager factory / timeout / restart', () => {
 	it('attaches diagnostics from a rejected worker response to the rejected error', async () => {
 		const { manager, workers } = setup({ requestTimeout: 60_000 })
 		const p = manager.call.render('m', 'e', {}, {})
-		const diagnostics = [{ severity: 'error', code: 'model-assert', source: 'assert', message: 'bad' }]
+		const diagnostics = [
+			{ severity: 'error', code: 'model-assert', source: 'assert', message: 'bad' },
+		]
 		const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {})
 		workers[0]!.replyError(workers[0]!.posted[0].requestId, 'render failed', diagnostics)
 		await expect(p).rejects.toMatchObject({
@@ -111,7 +113,8 @@ describe('WorkerManager factory / timeout / restart', () => {
 		expect(workers).toHaveLength(1)
 	})
 
-	it('worker-level __worker_error rejects pending, replaces worker, next request succeeds on new worker', async () => {		const { manager, workers } = setup({ requestTimeout: 60_000 })
+	it('worker-level __worker_error rejects pending, replaces worker, next request succeeds on new worker', async () => {
+		const { manager, workers } = setup({ requestTimeout: 60_000 })
 		const p = manager.call.render('m', 'e', {}, {})
 		const assertion = expect(p).rejects.toThrowError(/Worker crashed.*Mode 4/)
 		const w0 = workers[0]!

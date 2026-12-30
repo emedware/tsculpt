@@ -1,10 +1,15 @@
-import { type AMesh, type Decimal, assert, box, info, lift, v3, warn } from 'tsculpt'
+import { assert, type AMesh, type Decimal, box, info, lift, note, v3, warn } from 'tsculpt'
 
 // Model diagnostics demo: returns a lazy Computed chain; implicit resolution
 // emits the warning, info and maximum-width failure after suspending.
-export default function diagnosticsDemo({
-	Width = 6 as Decimal<4, 20>,
-} = {}) {
+export default function diagnosticsDemo({ Width = 6 as Decimal<4, 20> } = {}) {
+	note`
+		## Expected behaviour
+
+		At widths below 8 mm, expect a recommendation warning in **Status**. The default width is 6 mm.
+
+		At 20 mm, expect the render to fail and **Status** to report the hard maximum.
+	`
 	const seed = box({ radius: v3(Width / 2, 6, 3) })
 	const stage = lift(async (mesh: AMesh) => {
 		await Promise.resolve()

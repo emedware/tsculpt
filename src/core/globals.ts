@@ -1,5 +1,6 @@
 import {
 	type DiagnosticScope,
+	DiagnosticScopeExpiredError,
 	assertDiagnosticScopeActive,
 	createCallbackScope,
 	diagnosticScopeToken,
@@ -8,7 +9,6 @@ import {
 	runDiagnosticRoot,
 	runInDiagnosticScope,
 	trackDiagnosticWork,
-	DiagnosticScopeExpiredError,
 } from './diagnostics'
 import { MaybePromise } from './ts/async'
 import { Semaphore } from './ts/semaphore'
@@ -391,9 +391,7 @@ async function runScopedEntry<T>(
 ): Promise<T> {
 	// Unbound withGlobalsRoot always enters as an independent root entry;
 	// only ordinary public withGlobals participates in implicit nesting.
-	const syncParentAtEntry = root
-		? undefined
-		: fallbackSyncScopes[fallbackSyncScopes.length - 1]
+	const syncParentAtEntry = root ? undefined : fallbackSyncScopes[fallbackSyncScopes.length - 1]
 	const stableEntryAtEntry = root ? undefined : fallbackCurrentEntry
 	const context = await getScopeContext()
 	if (context) {

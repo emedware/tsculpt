@@ -39,6 +39,133 @@ async function freshIsolated(label: string, expected: string) {
 }
 
 describe('model diagnostics browser fallback', () => {
+	it('isolates overlapping async notes on later direct and snapshot reuse', async () => {
+		const { note, withDiagnostics } = await import('./diagnostics')
+		const { createComputation, runtimeComputationOf } = await import('./computed/base')
+		const gate = deferred()
+		let calls = 0
+		const a = createComputation(async () => {
+			await gate.promise
+			note`A note`
+		})
+		const b = createComputation(
+			async () => {
+				calls++
+				gate.resolve()
+				await gate.promise
+				note`B note`
+				return 2
+			},
+			[],
+			{ previewEligible: true }
+		)
+		const both = await bounded(withDiagnostics(() => Promise.all([a.compute(), b.compute()])))
+		expect(both.notes).toEqual(['A note', 'B note'])
+		const onlyB = () => withDiagnostics(() => b.compute())
+		expect((await onlyB()).notes).toEqual(['B note'])
+		const settledCalls = calls
+		expect((await onlyB()).notes).toEqual(['B note'])
+		expect(calls).toBe(settledCalls)
+		runtimeComputationOf(b)!.invalidateForParameters()
+		expect((await onlyB()).notes).toEqual(['B note'])
+		expect(calls).toBe(settledCalls)
+	})
+
+	it('reuses independent lifted branches without caching sibling notes', async () => {
+		const { note, withDiagnostics } = await import('./diagnostics')
+		const { lift } = await import('./computed/factories')
+		let calls = 0
+		const branch = lift(
+			(name: string) => {
+				calls++
+				note`${name}`
+				return name
+			},
+			{ previewEligible: true }
+		)
+		const a = branch('A')
+		const b = branch('B')
+		await withDiagnostics(() => Promise.all([a.compute(), b.compute()]))
+		expect((await withDiagnostics(() => b.compute())).notes).toEqual(['B'])
+		expect((await withDiagnostics(() => a.compute())).notes).toEqual(['A'])
+		expect(calls).toBe(2)
+	})
+
+	it('captures both earlier and later notes when joining a pending dependency', async () => {
+		const { note, withDiagnostics } = await import('./diagnostics')
+		const { createComputation } = await import('./computed/base')
+		const gate = deferred()
+		const started = deferred()
+		let calls = 0
+		const shared = createComputation(async () => {
+			calls++
+			note`Before join`
+			started.resolve()
+			await gate.promise
+			note`After join`
+			return 10
+		})
+		const b = createComputation(
+			async () => {
+				const pending = shared.compute()
+				note`B joined`
+				gate.resolve()
+				return pending
+			},
+			[shared],
+			{ previewEligible: true }
+		)
+		await bounded(
+			withDiagnostics(async () => {
+				const first = shared.compute()
+				await started.promise
+				return Promise.all([first, b.compute()])
+			})
+		)
+		expect((await withDiagnostics(() => b.compute())).notes).toEqual([
+			'Before join',
+			'B joined',
+			'After join',
+		])
+		expect(calls).toBe(1)
+	})
+
+	it('does not attribute evaluation notes to a sole pending async computation', async () => {
+		const { note, withDiagnostics } = await import('./diagnostics')
+		const { createComputation } = await import('./computed/base')
+		const gate = deferred()
+		let callsB = 0
+		const b = createComputation(
+			async () => {
+				callsB++
+				await gate.promise
+				note`B own note`
+				return 2
+			},
+			[],
+			{ previewEligible: true }
+		)
+		const first = await bounded(
+			withDiagnostics(async () => {
+				const pending = b.compute()
+				await Promise.resolve()
+				note`Root note while B pending`
+				gate.resolve()
+				await pending
+			})
+		)
+		expect(first.notes).toEqual(['Root note while B pending', 'B own note'])
+
+		const second = await bounded(
+			withDiagnostics(async () => {
+				note`Second root`
+				await b.compute()
+			})
+		)
+		expect(second.notes).toEqual(['Second root', 'B own note'])
+		expect(second.notes).not.toContain('Root note while B pending')
+		expect(callsB).toBe(1)
+	})
 	for (const kind of ['root throw', 'child throw', 'late child'] as const) {
 		it(`drains computations under their original settings: ${kind}`, async () => {
 			const { checkPendingLifetime } = await import('./diagnostics-pending.cases')
@@ -97,36 +224,39 @@ describe('model diagnostics browser fallback', () => {
 				withDiagnostics(async (scope) => {
 					assert(false, 'root before')
 					await Promise.resolve()
-					const value = await scope[method](async (owned) => {
-						expect(typeof owned.withDiagnostics).toBe('function')
-						expect(generation.maxEdgeLength).toBe(0.25)
-						assert(false, `${method} finding`)
-						await Promise.resolve()
-						const inner = await owned.withDiagnostics(async (nested) => {
-							expect(nested).not.toBe(owned)
-							expect(typeof nested.withGlobals).toBe('function')
+					const value = await scope[method](
+						async (owned) => {
+							expect(typeof owned.withDiagnostics).toBe('function')
+							expect(generation.maxEdgeLength).toBe(0.25)
+							assert(false, `${method} finding`)
 							await Promise.resolve()
-							assert(false, 'inner')
-							return 7
-						})
-						expect(inner.value).toBe(7)
-						expect(inner.diagnostics.map((entry) => entry.message)).toEqual([
-							'root before',
-							`${method} finding`,
-							'inner',
-						])
-						const ordinary = await withGlobals(
-							async () => {
+							const inner = await owned.withDiagnostics(async (nested) => {
+								expect(nested).not.toBe(owned)
+								expect(typeof nested.withGlobals).toBe('function')
 								await Promise.resolve()
-								assert(false, 'ordinary override')
-								return generation.maxEdgeLength
-							},
-							{ maxEdgeLength: 0.5 }
-						)
-						expect(ordinary).toBe(0.5)
-						expect(generation.maxEdgeLength).toBe(0.25)
-						return inner.value
-					}, { maxEdgeLength: 0.25 })
+								assert(false, 'inner')
+								return 7
+							})
+							expect(inner.value).toBe(7)
+							expect(inner.diagnostics.map((entry) => entry.message)).toEqual([
+								'root before',
+								`${method} finding`,
+								'inner',
+							])
+							const ordinary = await withGlobals(
+								async () => {
+									await Promise.resolve()
+									assert(false, 'ordinary override')
+									return generation.maxEdgeLength
+								},
+								{ maxEdgeLength: 0.5 }
+							)
+							expect(ordinary).toBe(0.5)
+							expect(generation.maxEdgeLength).toBe(0.25)
+							return inner.value
+						},
+						{ maxEdgeLength: 0.25 }
+					)
 					expect(value).toBe(7)
 					expect(generation.maxEdgeLength).toBe(previous.maxEdgeLength)
 					assert(false, 'root after')
@@ -232,10 +362,7 @@ describe('model diagnostics browser fallback', () => {
 				const outcome = await bounded(
 					withDiagnostics(async (root) => {
 						assert(false, 'root owned finding')
-						return root.withGlobalsRoot(
-							async (parent) => exercise(parent),
-							{ maxEdgeLength: 0.5 }
-						)
+						return root.withGlobalsRoot(async (parent) => exercise(parent), { maxEdgeLength: 0.5 })
 					})
 				)
 				value = outcome.value.value
@@ -258,54 +385,60 @@ describe('model diagnostics browser fallback', () => {
 		const events: string[] = []
 		let completedChild: import('./diagnostics').DiagnosticScope | undefined
 		const result = await bounded(
-			withGlobals(async (parent) => {
-				assert(false, 'root sibling finding')
-				const first = parent.withGlobals(
-					async (child) => {
-						completedChild = child
-						events.push('first-start')
-						assert(false, 'first sibling finding')
-						started.resolve()
-						await release.promise
-						events.push('first-end')
-						assert(false, 'first sibling end finding')
-						return generation.maxEdgeLength
-					},
-					{ maxEdgeLength: 0.2 }
-				)
-				await bounded(started.promise)
-				const second = parent.withGlobals(
-					async () => {
-						events.push('second-start')
-						assert(false, 'second sibling finding')
-						return generation.maxEdgeLength
-					},
-					{ maxEdgeLength: 0.3 }
-				)
-				for (let i = 0; i < 4; i++) await Promise.resolve()
-				expect(events).toEqual(['first-start'])
-				expect(generation.maxEdgeLength).toBe(0.2)
-				release.resolve()
-				const values = await bounded(Promise.all([first, second]))
-				expect(values).toEqual([0.2, 0.3])
-				expect(generation.maxEdgeLength).toBe(0.5)
-				let ran = false
-				await expect(
-					completedChild!.withGlobals(async () => {
-						ran = true
-					}, { maxEdgeLength: 0.4 })
-				).rejects.toBeInstanceOf(DiagnosticScopeExpiredError)
-				await expect(
-					completedChild!.withDiagnostics(async () => {
-						ran = true
-						return 'late'
-					})
-				).rejects.toBeInstanceOf(DiagnosticScopeExpiredError)
-				expect(ran).toBe(false)
-				expect(generation.maxEdgeLength).toBe(0.5)
-				const snapshot = await parent.withDiagnostics(async () => 'done')
-				return snapshot.diagnostics.map((entry) => entry.message)
-			}, { maxEdgeLength: 0.5 })
+			withGlobals(
+				async (parent) => {
+					assert(false, 'root sibling finding')
+					const first = parent.withGlobals(
+						async (child) => {
+							completedChild = child
+							events.push('first-start')
+							assert(false, 'first sibling finding')
+							started.resolve()
+							await release.promise
+							events.push('first-end')
+							assert(false, 'first sibling end finding')
+							return generation.maxEdgeLength
+						},
+						{ maxEdgeLength: 0.2 }
+					)
+					await bounded(started.promise)
+					const second = parent.withGlobals(
+						async () => {
+							events.push('second-start')
+							assert(false, 'second sibling finding')
+							return generation.maxEdgeLength
+						},
+						{ maxEdgeLength: 0.3 }
+					)
+					for (let i = 0; i < 4; i++) await Promise.resolve()
+					expect(events).toEqual(['first-start'])
+					expect(generation.maxEdgeLength).toBe(0.2)
+					release.resolve()
+					const values = await bounded(Promise.all([first, second]))
+					expect(values).toEqual([0.2, 0.3])
+					expect(generation.maxEdgeLength).toBe(0.5)
+					let ran = false
+					await expect(
+						completedChild!.withGlobals(
+							async () => {
+								ran = true
+							},
+							{ maxEdgeLength: 0.4 }
+						)
+					).rejects.toBeInstanceOf(DiagnosticScopeExpiredError)
+					await expect(
+						completedChild!.withDiagnostics(async () => {
+							ran = true
+							return 'late'
+						})
+					).rejects.toBeInstanceOf(DiagnosticScopeExpiredError)
+					expect(ran).toBe(false)
+					expect(generation.maxEdgeLength).toBe(0.5)
+					const snapshot = await parent.withDiagnostics(async () => 'done')
+					return snapshot.diagnostics.map((entry) => entry.message)
+				},
+				{ maxEdgeLength: 0.5 }
+			)
 		)
 		expect(result).toEqual([
 			'root sibling finding',
@@ -319,9 +452,7 @@ describe('model diagnostics browser fallback', () => {
 	})
 
 	it('rejects expired child handles while parent and later roots are active', async () => {
-		const { DiagnosticScopeExpiredError, assert, withDiagnostics } = await import(
-			'./diagnostics'
-		)
+		const { DiagnosticScopeExpiredError, assert, withDiagnostics } = await import('./diagnostics')
 		const { generation } = await import('./globals')
 		const previous = { ...generation }
 		let globalsHandle: import('./diagnostics').DiagnosticScope | undefined
@@ -330,33 +461,42 @@ describe('model diagnostics browser fallback', () => {
 		const outcome = await bounded(
 			withDiagnostics(async (scope) => {
 				assert(false, 'root finding')
-				await scope.withGlobalsRoot(async (child) => {
-					globalsHandle = child
-					assert(false, 'globals child finding')
-					const nested = await child.withDiagnostics(async (diagnosticChild) => {
-						diagnosticsHandle = diagnosticChild
-						assert(false, 'diagnostics child finding')
-						return 4
-					})
-					expect(nested.value).toBe(4)
-					await expect(
-						diagnosticsHandle!.withDiagnostics(async () => {
-							ran = true
-							return 'late'
+				await scope.withGlobalsRoot(
+					async (child) => {
+						globalsHandle = child
+						assert(false, 'globals child finding')
+						const nested = await child.withDiagnostics(async (diagnosticChild) => {
+							diagnosticsHandle = diagnosticChild
+							assert(false, 'diagnostics child finding')
+							return 4
 						})
-					).rejects.toBeInstanceOf(DiagnosticScopeExpiredError)
-					await expect(
-						diagnosticsHandle!.withGlobals(async () => {
-							ran = true
-						}, { maxEdgeLength: 0.5 })
-					).rejects.toBeInstanceOf(DiagnosticScopeExpiredError)
-					expect(generation.maxEdgeLength).toBe(0.25)
-					expect(ran).toBe(false)
-				}, { maxEdgeLength: 0.25 })
+						expect(nested.value).toBe(4)
+						await expect(
+							diagnosticsHandle!.withDiagnostics(async () => {
+								ran = true
+								return 'late'
+							})
+						).rejects.toBeInstanceOf(DiagnosticScopeExpiredError)
+						await expect(
+							diagnosticsHandle!.withGlobals(
+								async () => {
+									ran = true
+								},
+								{ maxEdgeLength: 0.5 }
+							)
+						).rejects.toBeInstanceOf(DiagnosticScopeExpiredError)
+						expect(generation.maxEdgeLength).toBe(0.25)
+						expect(ran).toBe(false)
+					},
+					{ maxEdgeLength: 0.25 }
+				)
 				await expect(
-					globalsHandle!.withGlobals(async () => {
-						ran = true
-					}, { maxEdgeLength: 0.5 })
+					globalsHandle!.withGlobals(
+						async () => {
+							ran = true
+						},
+						{ maxEdgeLength: 0.5 }
+					)
 				).rejects.toBeInstanceOf(DiagnosticScopeExpiredError)
 				expect(generation.maxEdgeLength).toBe(previous.maxEdgeLength)
 				expect(ran).toBe(false)
@@ -406,11 +546,14 @@ describe('model diagnostics browser fallback', () => {
 					assert(false, 'before timer')
 					const value = await new Promise<number>((resolve, reject) => {
 						setTimeout(() => {
-							scope[method](async () => {
-								await Promise.resolve()
-								assert(false, `${method} timer child`)
-								return generation.maxEdgeLength
-							}, { maxEdgeLength: 0.25 }).then((result) => {
+							scope[method](
+								async () => {
+									await Promise.resolve()
+									assert(false, `${method} timer child`)
+									return generation.maxEdgeLength
+								},
+								{ maxEdgeLength: 0.25 }
+							).then((result) => {
 								expect(generation.maxEdgeLength).toBe(previous.maxEdgeLength)
 								resolve(result)
 							}, reject)
@@ -472,7 +615,9 @@ describe('model diagnostics browser fallback', () => {
 		await freshIsolated('after fallback deferred', 'after fallback deferred finding')
 
 		let releasePending: () => void = () => {}
-		const pendingGate = new Promise<void>((resolve) => (releasePending = resolve))
+		const pendingGate = new Promise<void>((resolve) => {
+			releasePending = resolve
+		})
 		let pendingFinished = false
 		setTimeout(() => releasePending(), 20)
 		let thrown: unknown
@@ -529,10 +674,7 @@ describe('model diagnostics browser fallback', () => {
 								const pending = lift(async (mesh: AMesh) => {
 									await new Promise((resolve) => setTimeout(resolve, 15))
 									seen.push(['read', generation.maxEdgeLength])
-									const grain = await withGlobals(
-										async () => generation.grain,
-										{ grain: 0.1 }
-									)
+									const grain = await withGlobals(async () => generation.grain, { grain: 0.1 })
 									seen.push(['override', grain, generation.maxEdgeLength])
 									assert(false, `fallback pending ${reject ? 'reject' : 'success'} finding`)
 									return mesh
@@ -556,9 +698,7 @@ describe('model diagnostics browser fallback', () => {
 				['read', 0.25],
 				['override', 0.1, 0.25],
 			])
-			expect(diagnostics).toEqual([
-				`fallback pending ${reject ? 'reject' : 'success'} finding`,
-			])
+			expect(diagnostics).toEqual([`fallback pending ${reject ? 'reject' : 'success'} finding`])
 			expect(generation).toEqual(previous)
 		}
 		await freshIsolated('after fallback pending lifetime', 'after fallback pending lifetime')
@@ -592,13 +732,19 @@ describe('model diagnostics browser fallback', () => {
 		])
 
 		let expiredScope: import('./diagnostics').DiagnosticScope | undefined
-		await bounded(withDiagnostics(async (scope) => void (expiredScope = scope)))
+		await bounded(
+			withDiagnostics(async (scope) => {
+				expiredScope = scope
+			})
+		)
 		const expired = await new Promise<unknown>((resolve) => {
 			setTimeout(() => {
-				expiredScope!.withDiagnostics(async () => 'late').then(
-					() => resolve('resolved'),
-					(error) => resolve(error)
-				)
+				expiredScope!
+					.withDiagnostics(async () => 'late')
+					.then(
+						() => resolve('resolved'),
+						(error) => resolve(error)
+					)
 			}, 0)
 		})
 		expect(expired).toBeInstanceOf(DiagnosticScopeExpiredError)
@@ -727,109 +873,104 @@ describe('model diagnostics browser fallback', () => {
 		['withGlobalsRoot', 'withDiagnostics'],
 		['withDiagnostics', 'withGlobals'],
 		['withDiagnostics', 'withGlobalsRoot'],
-	] as const)(
-		'isolates standalone overlap: %s first, then %s',
-		async (firstKind, secondKind) => {
-			const { assert, withDiagnostics } = await import('./diagnostics')
-			const { generation, withGlobals, withGlobalsRoot } = await import('./globals')
-			const previous = { ...generation }
-			const started = deferred()
-			const release = deferred()
-			const events: string[] = []
+	] as const)('isolates standalone overlap: %s first, then %s', async (firstKind, secondKind) => {
+		const { assert, withDiagnostics } = await import('./diagnostics')
+		const { generation, withGlobals, withGlobalsRoot } = await import('./globals')
+		const previous = { ...generation }
+		const started = deferred()
+		const release = deferred()
+		const events: string[] = []
 
-			const firstPromise =
-				firstKind === 'withDiagnostics'
-					? withDiagnostics(async () => {
+		const firstPromise =
+			firstKind === 'withDiagnostics'
+				? withDiagnostics(async () => {
+						events.push('first-start')
+						assert(false, 'first-before')
+						started.resolve()
+						await release.promise
+						events.push('first-end')
+						assert(false, 'first-after')
+						return { messages: undefined as string[] | undefined }
+					})
+				: (firstKind === 'withGlobals' ? withGlobals : withGlobalsRoot)(
+						async (scope) => {
 							events.push('first-start')
 							assert(false, 'first-before')
 							started.resolve()
 							await release.promise
 							events.push('first-end')
-							assert(false, 'first-after')
-							return { messages: undefined as string[] | undefined }
-						})
-					: (firstKind === 'withGlobals' ? withGlobals : withGlobalsRoot)(
-							async (scope) => {
-								events.push('first-start')
-								assert(false, 'first-before')
-								started.resolve()
-								await release.promise
-								events.push('first-end')
-								const child = await scope.withDiagnostics(async () => {
-									await Promise.resolve()
-									return 'child-value'
-								})
-								expect(child.value).toBe('child-value')
-								expect(child.diagnostics.map((entry) => entry.message)).toEqual([
-									'first-before',
-								])
-								assert(false, 'first-after')
-								return {
-									messages: child.diagnostics.map((entry) => entry.message),
-									maxEdgeLength: generation.maxEdgeLength,
-								}
-							},
-							{ maxEdgeLength: 0.25 }
-						)
-
-			await bounded(started.promise)
-			const secondPromise =
-				secondKind === 'withDiagnostics'
-					? withDiagnostics(async () => {
-							events.push('second-start')
-							await Promise.resolve()
-							assert(false, 'second-finding')
-							return 'second-done'
-						})
-					: (secondKind === 'withGlobals' ? withGlobals : withGlobalsRoot)(
-							async (scope) => {
-								events.push('second-start')
-								assert(false, 'second-before')
+							const child = await scope.withDiagnostics(async () => {
 								await Promise.resolve()
-								const child = await scope.withDiagnostics(async () => {
-									assert(false, 'second-inner')
-									return 'second-inner-value'
-								})
-								return {
-									messages: child.diagnostics.map((entry) => entry.message),
-									value: child.value,
-								}
-							},
-							{ maxEdgeLength: 0.5 }
-						)
+								return 'child-value'
+							})
+							expect(child.value).toBe('child-value')
+							expect(child.diagnostics.map((entry) => entry.message)).toEqual(['first-before'])
+							assert(false, 'first-after')
+							return {
+								messages: child.diagnostics.map((entry) => entry.message),
+								maxEdgeLength: generation.maxEdgeLength,
+							}
+						},
+						{ maxEdgeLength: 0.25 }
+					)
 
-			for (let i = 0; i < 4; i++) await Promise.resolve()
-			expect(events).toEqual(['first-start'])
-			expect(generation.maxEdgeLength).toBe(
-				firstKind === 'withDiagnostics' ? previous.maxEdgeLength : 0.25
-			)
+		await bounded(started.promise)
+		const secondPromise =
+			secondKind === 'withDiagnostics'
+				? withDiagnostics(async () => {
+						events.push('second-start')
+						await Promise.resolve()
+						assert(false, 'second-finding')
+						return 'second-done'
+					})
+				: (secondKind === 'withGlobals' ? withGlobals : withGlobalsRoot)(
+						async (scope) => {
+							events.push('second-start')
+							assert(false, 'second-before')
+							await Promise.resolve()
+							const child = await scope.withDiagnostics(async () => {
+								assert(false, 'second-inner')
+								return 'second-inner-value'
+							})
+							return {
+								messages: child.diagnostics.map((entry) => entry.message),
+								value: child.value,
+							}
+						},
+						{ maxEdgeLength: 0.5 }
+					)
 
-			release.resolve()
-			if (firstKind === 'withDiagnostics') {
-				const firstResult = await bounded(firstPromise as Promise<any>)
-				expect(firstResult.diagnostics.map((entry: any) => entry.message)).toEqual([
-					'first-before',
-					'first-after',
-				])
-			} else {
-				const firstResult = await bounded(firstPromise as Promise<any>)
-				expect(firstResult.messages).toEqual(['first-before'])
-				expect(firstResult.maxEdgeLength).toBe(0.25)
-			}
+		for (let i = 0; i < 4; i++) await Promise.resolve()
+		expect(events).toEqual(['first-start'])
+		expect(generation.maxEdgeLength).toBe(
+			firstKind === 'withDiagnostics' ? previous.maxEdgeLength : 0.25
+		)
 
-			if (secondKind === 'withDiagnostics') {
-				const secondResult = await bounded(secondPromise as Promise<any>)
-				expect(secondResult.diagnostics.map((entry: any) => entry.message)).toEqual([
-					'second-finding',
-				])
-			} else {
-				const secondResult = await bounded(secondPromise as Promise<any>)
-				expect(secondResult.messages).toEqual(['second-before', 'second-inner'])
-				expect(secondResult.value).toBe('second-inner-value')
-			}
-			expect(events).toEqual(['first-start', 'first-end', 'second-start'])
-			expect(generation).toEqual(previous)
-			await freshIsolated('after overlap', 'after overlap finding')
+		release.resolve()
+		if (firstKind === 'withDiagnostics') {
+			const firstResult = await bounded(firstPromise as Promise<any>)
+			expect(firstResult.diagnostics.map((entry: any) => entry.message)).toEqual([
+				'first-before',
+				'first-after',
+			])
+		} else {
+			const firstResult = await bounded(firstPromise as Promise<any>)
+			expect(firstResult.messages).toEqual(['first-before'])
+			expect(firstResult.maxEdgeLength).toBe(0.25)
 		}
-	)
+
+		if (secondKind === 'withDiagnostics') {
+			const secondResult = await bounded(secondPromise as Promise<any>)
+			expect(secondResult.diagnostics.map((entry: any) => entry.message)).toEqual([
+				'second-finding',
+			])
+		} else {
+			const secondResult = await bounded(secondPromise as Promise<any>)
+			expect(secondResult.messages).toEqual(['second-before', 'second-inner'])
+			expect(secondResult.value).toBe('second-inner-value')
+		}
+		expect(events).toEqual(['first-start', 'first-end', 'second-start'])
+		expect(generation).toEqual(previous)
+		await freshIsolated('after overlap', 'after overlap finding')
+	})
 })

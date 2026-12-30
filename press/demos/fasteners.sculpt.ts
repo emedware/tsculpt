@@ -1,4 +1,4 @@
-import { type Decimal, box, info, union, v3 } from 'tsculpt'
+import { type Decimal, box, info, note, union, v3 } from 'tsculpt'
 import { fastenerSeat } from 'tsculpt/manufacturing'
 
 // Fastener-seat demo (add-fastener-seats). Left to right: a screw boss with a
@@ -18,6 +18,11 @@ export default async function fasteners({
 	'Nut thickness': nutThickness = 3 as Decimal<2, 4>,
 	'Minimum wall': minWall = 1.2 as Decimal<0.8, 2>,
 } = {}) {
+	note`
+		## Expected behaviour
+
+		Expect a tool access warning in **Status**. The neighboring wall deliberately blocks the driver from reaching the screw boss.
+	`
 	const obstacles = [
 		{
 			id: 'neighboring-wall',
@@ -102,9 +107,7 @@ export default async function fasteners({
 				? `pocket ${m.pocketWidthMm.toFixed(2)} x ${m.pocketLengthMm!.toFixed(2)} x ${m.pocketDepthMm!.toFixed(2)} mm`
 				: `seat Ø${m.seatDiameterMm.toFixed(2)} x ${m.seatDepthMm.toFixed(2)} mm, pilot Ø${m.pilotDiameterMm.toFixed(2)} x ${m.pilotDepthMm.toFixed(2)} mm`
 		info(
-			`fastener ${r.id}: ${r.accessibility}, ${detail}, floor ${m.floorThicknessMm.toFixed(2)} mm, ` +
-				`minimum wall ${r.wall.minimumWallMm.toFixed(2)} mm` +
-				(r.wall.ok ? '' : ' (below minimum)')
+			`fastener ${r.id}: ${r.accessibility}, ${detail}, floor ${m.floorThicknessMm.toFixed(2)} mm, minimum wall ${r.wall.minimumWallMm.toFixed(2)} mm${r.wall.ok ? '' : ' (below minimum)'}`
 		)
 	}
 	const blocked = screwBoss.report.obstructions[0]

@@ -1,4 +1,11 @@
-import { type AMesh, type GeometryStats, type ModelDiagnostic, MeshBase, Vector3, v3 } from '@tsculpt'
+import {
+	type AMesh,
+	type GeometryStats,
+	MeshBase,
+	type ModelDiagnostic,
+	Vector3,
+	v3,
+} from '@tsculpt'
 
 export interface MeshPack {
 	vertices: Float32Array
@@ -9,6 +16,8 @@ export interface MeshPack {
 	reads?: string[]
 	/** Model diagnostics reported during this render. */
 	diagnostics?: ModelDiagnostic[]
+	/** Model notes emitted during this evaluation (global notes live in workspace metadata). */
+	notes?: string[]
 }
 
 export function isMeshPack(value: unknown): value is MeshPack {

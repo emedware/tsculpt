@@ -19,11 +19,7 @@ import {
 	parameterPresetMap,
 	parseParameterPresetDocumentText,
 } from '../core/configuration-presets'
-import {
-	errorDiagnostics,
-	formatDiagnostics,
-	withDiagnostics,
-} from '../core/diagnostics'
+import { errorDiagnostics, formatDiagnostics, withDiagnostics } from '../core/diagnostics'
 import {
 	decodeParameterDocument,
 	encodeParameterDocument,
@@ -554,107 +550,113 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 		let evaluationDiagnostics: Awaited<ReturnType<typeof withDiagnostics>>['diagnostics']
 		try {
 			const outcome = await withDiagnostics(async (scope) => {
-		const module = await scope.withGlobals(async () => await import(moduleUrl), {})
+				const module = await scope.withGlobals(async () => await import(moduleUrl), {})
 
-		// Semantic validation of the resolved snapshot including library
-		// buckets. Document model/generation and statically resolved library
-		// buckets were already validated before import; this pass covers the
-		// descriptors that could not be resolved statically (opaque exports,
-		// imported configs) using the module's declared descriptors (exported
-		// `libraryParameters` convention, same discovery as the viewer).
-		// With no declared descriptors an explicit empty config rejects any
-		// library package, so a typo or wrong type/bound cannot slip through
-		// unvalidated. Validation and `--save-params` encoding complete before
-		// the export is evaluated and before any output write. Errors name
-		// the presets file first (it is the layer whose library values are
-		// being rejected under the documented contract), then the params
-		// file / save path.
-		if (parameterDocument !== null || presetSnapshots?.length || options.saveParams !== undefined) {
-			const libraryConfig = options.libraryConfig ?? libraryDescriptorsFromModule(module).config
-			const validated = normalizeParameterSnapshot(
-				{
-					model: resolved.model,
-					generation: resolved.generation,
-					libraries: resolved.libraries,
-				},
-				unionConfig,
-				{
-					path: options.presetsFile ?? options.paramsFile ?? options.saveParams ?? '<params>',
-					libraryConfig,
+				// Semantic validation of the resolved snapshot including library
+				// buckets. Document model/generation and statically resolved library
+				// buckets were already validated before import; this pass covers the
+				// descriptors that could not be resolved statically (opaque exports,
+				// imported configs) using the module's declared descriptors (exported
+				// `libraryParameters` convention, same discovery as the viewer).
+				// With no declared descriptors an explicit empty config rejects any
+				// library package, so a typo or wrong type/bound cannot slip through
+				// unvalidated. Validation and `--save-params` encoding complete before
+				// the export is evaluated and before any output write. Errors name
+				// the presets file first (it is the layer whose library values are
+				// being rejected under the documented contract), then the params
+				// file / save path.
+				if (
+					parameterDocument !== null ||
+					presetSnapshots?.length ||
+					options.saveParams !== undefined
+				) {
+					const libraryConfig = options.libraryConfig ?? libraryDescriptorsFromModule(module).config
+					const validated = normalizeParameterSnapshot(
+						{
+							model: resolved.model,
+							generation: resolved.generation,
+							libraries: resolved.libraries,
+						},
+						unionConfig,
+						{
+							path: options.presetsFile ?? options.paramsFile ?? options.saveParams ?? '<params>',
+							libraryConfig,
+						}
+					)
+					// Evaluate with the validated snapshot (unit-qualified values are
+					// unwrapped to bare numbers by normalization).
+					resolved.model = validated.model
+					resolved.generation = validated.generation
+					resolved.libraries = validated.libraries
+					resolved.snapshot = validated
+					resolved.params = { ...validated.model }
+					for (const [pkg, bucket] of Object.entries(validated.libraries))
+						for (const [label, value] of Object.entries(bucket))
+							resolved.params[`lib:${pkg}:${label}`] = value
+					if (options.saveParams) {
+						saveParamsText = encodeParameterDocument(
+							{
+								model: validated.model,
+								generation: validated.generation,
+								libraries: validated.libraries,
+							},
+							options.saveParams.toLowerCase().endsWith('.json') ? 'json' : 'yaml'
+						)
+					}
 				}
-			)
-			// Evaluate with the validated snapshot (unit-qualified values are
-			// unwrapped to bare numbers by normalization).
-			resolved.model = validated.model
-			resolved.generation = validated.generation
-			resolved.libraries = validated.libraries
-			resolved.snapshot = validated
-			resolved.params = { ...validated.model }
-			for (const [pkg, bucket] of Object.entries(validated.libraries))
-				for (const [label, value] of Object.entries(bucket))
-					resolved.params[`lib:${pkg}:${label}`] = value
-			if (options.saveParams) {
-				saveParamsText = encodeParameterDocument(
-					{
-						model: validated.model,
-						generation: validated.generation,
-						libraries: validated.libraries,
-					},
-					options.saveParams.toLowerCase().endsWith('.json') ? 'json' : 'yaml'
-				)
-			}
-		}
 
-		// Get the specified export or default export
-		let sceneFn: unknown
-		if (options.exportName) {
-			sceneFn = module[options.exportName]
-			if (!sceneFn) {
-				throw new Error(`Export "${options.exportName}" not found in sculpt file`)
-			}
-		} else {
-			sceneFn =
-				module.default || Object.values(module).find((fn: unknown) => typeof fn === 'function')
-			if (!sceneFn) {
-				throw new Error('No default export or function export found in sculpt file')
-			}
-		}
+				// Get the specified export or default export
+				let sceneFn: unknown
+				if (options.exportName) {
+					sceneFn = module[options.exportName]
+					if (!sceneFn) {
+						throw new Error(`Export "${options.exportName}" not found in sculpt file`)
+					}
+				} else {
+					sceneFn =
+						module.default || Object.values(module).find((fn: unknown) => typeof fn === 'function')
+					if (!sceneFn) {
+						throw new Error('No default export or function export found in sculpt file')
+					}
+				}
 
-		// Ensure sceneFn is callable
-		if (typeof sceneFn !== 'function') {
-			throw new Error(`Export "${options.exportName || 'default'}" is not a function`)
-		}
+				// Ensure sceneFn is callable
+				if (typeof sceneFn !== 'function') {
+					throw new Error(`Export "${options.exportName || 'default'}" is not a function`)
+				}
 
-		// The selected export receives only its own declared arguments,
-		// reconstructed from the flat label map (conflicts already reported
-		// above, before this module was imported).
-		const exportKey =
-			options.exportName ??
-			(typeof module.default === 'function'
-				? 'default'
-				: Object.keys(module).find((key) => module[key] === sceneFn))
-		const bindings = exportKey ? extracted.bindings[exportKey] : undefined
+				// The selected export receives only its own declared arguments,
+				// reconstructed from the flat label map (conflicts already reported
+				// above, before this module was imported).
+				const exportKey =
+					options.exportName ??
+					(typeof module.default === 'function'
+						? 'default'
+						: Object.keys(module).find((key) => module[key] === sceneFn))
+				const bindings = exportKey ? extracted.bindings[exportKey] : undefined
 
-		// Call the scene function with the normalized flat label map. The
-		// document's `generation` bucket scopes tessellation for this
-		// evaluation (explicit per-constructor `segments` still win inside).
-		// Evaluation ALWAYS goes through `withGlobals` — even with `{}` when
-		// this compile has no generation overrides — so top-level scopes
-		// serialize on the shared globals semaphore. A compile that skipped
-		// the scope while a concurrent compile was awaiting inside
-		// `withGlobals(..., { grain: 0.25 })` would read the other compile's
-		// overrides from the shared `generationTarget` and produce wrong
-		// geometry; the scoped (even empty) evaluation queues instead and
-		// reads the defaults.
-		const params = resolved.params
-		const generationOverrides = resolved.generation
-		const evaluateScene = async () => {
-			const raw = await (sceneFn as (params: Record<string, unknown>) => unknown)(
-				bindings && bindings.length > 0 ? reconstructParameterArguments(bindings, params) : params
-			)
-			return resolveComputable(raw)
-		}
-		const evaluatedMesh = await scope.withGlobals(evaluateScene, generationOverrides as never)
+				// Call the scene function with the normalized flat label map. The
+				// document's `generation` bucket scopes tessellation for this
+				// evaluation (explicit per-constructor `segments` still win inside).
+				// Evaluation ALWAYS goes through `withGlobals` — even with `{}` when
+				// this compile has no generation overrides — so top-level scopes
+				// serialize on the shared globals semaphore. A compile that skipped
+				// the scope while a concurrent compile was awaiting inside
+				// `withGlobals(..., { grain: 0.25 })` would read the other compile's
+				// overrides from the shared `generationTarget` and produce wrong
+				// geometry; the scoped (even empty) evaluation queues instead and
+				// reads the defaults.
+				const params = resolved.params
+				const generationOverrides = resolved.generation
+				const evaluateScene = async () => {
+					const raw = await (sceneFn as (params: Record<string, unknown>) => unknown)(
+						bindings && bindings.length > 0
+							? reconstructParameterArguments(bindings, params)
+							: params
+					)
+					return resolveComputable(raw)
+				}
+				const evaluatedMesh = await scope.withGlobals(evaluateScene, generationOverrides as never)
 				return evaluatedMesh
 			})
 			mesh = outcome.value
@@ -664,13 +666,10 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 			if (diagnostics.length > 0) console.error(formatDiagnostics(diagnostics))
 			throw error
 		}
-		if (evaluationDiagnostics.length > 0)
-			console.error(formatDiagnostics(evaluationDiagnostics))
+		if (evaluationDiagnostics.length > 0) console.error(formatDiagnostics(evaluationDiagnostics))
 		const errorCount = evaluationDiagnostics.filter((entry) => entry.severity === 'error').length
 		if (errorCount > 0)
-			throw new Error(
-				`Model reported ${errorCount} error diagnostic(s); output was not written`
-			)
+			throw new Error(`Model reported ${errorCount} error diagnostic(s); output was not written`)
 
 		if (!isMeshLike(mesh)) {
 			throw new Error('Scene function must return a Mesh')

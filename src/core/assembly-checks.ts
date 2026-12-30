@@ -102,8 +102,8 @@ function rotationSweptBounds(
 	const u = normalize(cross(axis, helper), 'rotation basis')
 	const v = cross(axis, u)
 	const fullCircle = hi - lo >= Math.PI * 2 - 1e-12
-	const min: V3 = [Infinity, Infinity, Infinity]
-	const max: V3 = [-Infinity, -Infinity, -Infinity]
+	const min: V3 = [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY]
+	const max: V3 = [Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY]
 	const evaluate = (constTerm: number, A: number, B: number, axisIndex: number) => {
 		const consider = (theta: number) => {
 			const value = constTerm + A * Math.cos(theta) + B * Math.sin(theta)
@@ -140,7 +140,6 @@ function rotationSweptBounds(
 	}
 	return { min, max }
 }
-
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -375,8 +374,13 @@ function normalizeZone(
 	}
 }
 
-function normalizePart(part: AssemblyPart, fallbackTolerance: number, defaultId: string): NormalizedPart {
-	if (!part || typeof part !== 'object') throw new Error(`assembly check: ${defaultId} must be a part object`)
+function normalizePart(
+	part: AssemblyPart,
+	fallbackTolerance: number,
+	defaultId: string
+): NormalizedPart {
+	if (!part || typeof part !== 'object')
+		throw new Error(`assembly check: ${defaultId} must be a part object`)
 	const id = part.id ?? defaultId
 	if (typeof id !== 'string' || id === '')
 		throw new Error(`assembly check: ${defaultId} id must be a non-empty string`)
@@ -402,7 +406,11 @@ function verticesWithOffset(mesh: AMesh, delta: number): V3[] {
 	if (delta === 0) return raw
 	const normals: V3[] = raw.map(() => [0, 0, 0])
 	for (const face of mesh.faces) {
-		if (!face || face.length !== 3 || face.some((i) => !Number.isInteger(i) || i < 0 || i >= raw.length))
+		if (
+			!face ||
+			face.length !== 3 ||
+			face.some((i) => !Number.isInteger(i) || i < 0 || i >= raw.length)
+		)
 			throw new Error('assembly check: mesh has an invalid face index')
 		const a = raw[face[0]!]!
 		const b = raw[face[1]!]!
@@ -432,7 +440,8 @@ function makeTriangles(
 	const tris: Tri[] = []
 	for (let faceIndex = 0; faceIndex < faces.length; faceIndex++) {
 		const face = faces[faceIndex]
-		if (!face || face.length !== 3) throw new Error('assembly check: mesh face must have three indices')
+		if (!face || face.length !== 3)
+			throw new Error('assembly check: mesh face must have three indices')
 		const a = vertices[face[0]!]
 		const b = vertices[face[1]!]
 		const c = vertices[face[2]!]
@@ -465,8 +474,8 @@ function buildBvh(tris: Tri[]): Bvh {
 	const ordered = [...tris]
 	const nodes: BvhNode[] = []
 	const build = (start: number, end: number): number => {
-		const min: V3 = [Infinity, Infinity, Infinity]
-		const max: V3 = [-Infinity, -Infinity, -Infinity]
+		const min: V3 = [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY]
+		const max: V3 = [Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY]
 		for (let i = start; i < end; i++) {
 			const t = ordered[i]!
 			for (let k = 0; k < 3; k++) {
@@ -478,7 +487,8 @@ function buildBvh(tris: Tri[]): Bvh {
 		nodes.push({ min, max, left: -1, right: -1, start, end })
 		if (end - start <= 4) return index
 		const extent: V3 = [max[0] - min[0], max[1] - min[1], max[2] - min[2]]
-		const axis = extent[0] >= extent[1] && extent[0] >= extent[2] ? 0 : extent[1] >= extent[2] ? 1 : 2
+		const axis =
+			extent[0] >= extent[1] && extent[0] >= extent[2] ? 0 : extent[1] >= extent[2] ? 1 : 2
 		const slice = ordered.slice(start, end).sort((a, b) => a.centroid[axis] - b.centroid[axis])
 		for (let i = 0; i < slice.length; i++) ordered[start + i] = slice[i]!
 		const mid = start + Math.floor((end - start) / 2)
@@ -487,7 +497,8 @@ function buildBvh(tris: Tri[]): Bvh {
 		node.right = build(mid, end)
 		return index
 	}
-	if (ordered.length === 0) throw new Error('assembly check: cannot build a hierarchy for an empty mesh')
+	if (ordered.length === 0)
+		throw new Error('assembly check: cannot build a hierarchy for an empty mesh')
 	const root = build(0, ordered.length)
 	return { orderedTris: ordered, nodes, root }
 }
@@ -621,12 +632,7 @@ function closestPointOnTriangle(p: V3, a: V3, b: V3, c: V3): { point: V3; distSq
 	return { point, distSq: dot(sub(p, point), sub(p, point)) }
 }
 
-function closestPointsSegments(
-	p1: V3,
-	q1: V3,
-	p2: V3,
-	q2: V3
-): { p1: V3; p2: V3; distSq: number } {
+function closestPointsSegments(p1: V3, q1: V3, p2: V3, q2: V3): { p1: V3; p2: V3; distSq: number } {
 	const d1 = sub(q1, p1)
 	const d2 = sub(q2, p2)
 	const r = sub(p1, p2)
@@ -681,7 +687,11 @@ function segmentTriangleHit(p0: V3, p1: V3, t0: V3, t1: V3, t2: V3): V3 | null {
 	return add(p0, scale(dir, t))
 }
 
-function trianglesIntersect(A: readonly [V3, V3, V3], B: readonly [V3, V3, V3], tol: number): boolean {
+function trianglesIntersect(
+	A: readonly [V3, V3, V3],
+	B: readonly [V3, V3, V3],
+	tol: number
+): boolean {
 	const vectors = [A[0], A[1], A[2], B[0], B[1], B[2]] as unknown as Parameters<
 		typeof trianglesCollide
 	>[2]
@@ -722,10 +732,7 @@ function trianglePenetrationDepth(A: readonly [V3, V3, V3], B: readonly [V3, V3,
 	return Number.isFinite(minOverlap) ? minOverlap : 0
 }
 
-function collisionWitness(
-	A: readonly [V3, V3, V3],
-	B: readonly [V3, V3, V3]
-): { a: V3; b: V3 } {
+function collisionWitness(A: readonly [V3, V3, V3], B: readonly [V3, V3, V3]): { a: V3; b: V3 } {
 	const edgeHits = (from: readonly [V3, V3, V3], to: readonly [V3, V3, V3]): V3 | null => {
 		for (let i = 0; i < 3; i++) {
 			const hit = segmentTriangleHit(from[i]!, from[(i + 1) % 3]!, to[0], to[1], to[2])
@@ -755,8 +762,8 @@ function solidProjectionDepth(
 ): number {
 	let minOverlap = Number.POSITIVE_INFINITY
 	const project = (vertices: readonly V3[], axis: V3): [number, number] => {
-		let lo = Infinity
-		let hi = -Infinity
+		let lo = Number.POSITIVE_INFINITY
+		let hi = Number.NEGATIVE_INFINITY
 		for (const p of vertices) {
 			const value = dot(p, axis)
 			if (value < lo) lo = value
@@ -898,7 +905,12 @@ function meshSeparation(moving: PreparedShape, obstacle: PreparedShape, tol: num
 
 	const movingNode = moving.bvh.nodes[moving.bvh.root]!
 	const obstacleNode = obstacle.bvh.nodes[obstacle.bvh.root]!
-	const boundsOverlap = !aabbSeparated(movingNode.min, movingNode.max, obstacleNode.min, obstacleNode.max)
+	const boundsOverlap = !aabbSeparated(
+		movingNode.min,
+		movingNode.max,
+		obstacleNode.min,
+		obstacleNode.max
+	)
 
 	if (boundsOverlap) {
 		// Containment: a solid can sit inside another without crossing surfaces.
@@ -1035,7 +1047,11 @@ function meshSeparation(moving: PreparedShape, obstacle: PreparedShape, tol: num
 	if (bestMoving && bestFixed)
 		return { signedDistance: Math.sqrt(bestDistSq), movingPoint: bestMoving, fixedPoint: bestFixed }
 	const fallback = moving.vertices[0]!
-	return { signedDistance: Infinity, movingPoint: fallback, fixedPoint: obstacle.vertices[0]! }
+	return {
+		signedDistance: Number.POSITIVE_INFINITY,
+		movingPoint: fallback,
+		fixedPoint: obstacle.vertices[0]!,
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -1084,8 +1100,16 @@ function resolvePath(path: AssemblyPath): ResolvedPath {
 			}),
 			applyAt,
 			sweptBounds: (vertices, a, b) => {
-				const min: V3 = [Infinity, Infinity, Infinity]
-				const max: V3 = [-Infinity, -Infinity, -Infinity]
+				const min: V3 = [
+					Number.POSITIVE_INFINITY,
+					Number.POSITIVE_INFINITY,
+					Number.POSITIVE_INFINITY,
+				]
+				const max: V3 = [
+					Number.NEGATIVE_INFINITY,
+					Number.NEGATIVE_INFINITY,
+					Number.NEGATIVE_INFINITY,
+				]
 				for (const p of vertices) {
 					const pa = applyAt(a, p)
 					const pb = applyAt(b, p)
@@ -1101,7 +1125,8 @@ function resolvePath(path: AssemblyPath): ResolvedPath {
 	}
 	if (path.kind === 'rotate' || path.kind === 'rotation') {
 		const axis = normalize(parseV3(path.axis, 'path.axis'), 'path.axis')
-		const origin = path.origin === undefined ? ([0, 0, 0] as V3) : parseV3(path.origin, 'path.origin')
+		const origin =
+			path.origin === undefined ? ([0, 0, 0] as V3) : parseV3(path.origin, 'path.origin')
 		if (typeof path.fromAngle !== 'number' || !Number.isFinite(path.fromAngle))
 			throw new Error('assembly check: path.fromAngle must be a finite number (radians)')
 		if (typeof path.toAngle !== 'number' || !Number.isFinite(path.toAngle))
@@ -1160,8 +1185,7 @@ function normalizeOptions(options: AssemblyCheckOptions): NormalizedOptions {
 	)
 	const ids = new Set<string>()
 	for (const part of obstacles) {
-		if (ids.has(part.id))
-			throw new Error(`assembly check: duplicate obstacle id "${part.id}"`)
+		if (ids.has(part.id)) throw new Error(`assembly check: duplicate obstacle id "${part.id}"`)
 		ids.add(part.id)
 	}
 	const samples = options.samples ?? 16
@@ -1174,12 +1198,10 @@ function normalizeOptions(options: AssemblyCheckOptions): NormalizedOptions {
 		)
 	const minPoseSpacing = options.minPoseSpacing ?? 0.01
 	if (!(minPoseSpacing > 0 && minPoseSpacing <= 1) || !Number.isFinite(minPoseSpacing))
-		throw new Error(
-			`assembly check: minPoseSpacing must be in (0, 1] (got ${minPoseSpacing})`
-		)
+		throw new Error(`assembly check: minPoseSpacing must be in (0, 1] (got ${minPoseSpacing})`)
 	const nearContact = options.nearContact ?? 0.25
 	if (typeof nearContact !== 'number' || !Number.isFinite(nearContact) || nearContact < 0)
-		throw new Error(`assembly check: nearContact must be a non-negative finite number`)
+		throw new Error('assembly check: nearContact must be a non-negative finite number')
 	const maxRefinementDepth = options.maxRefinementDepth ?? 12
 	if (!Number.isInteger(maxRefinementDepth) || maxRefinementDepth < 0)
 		throw new Error(
@@ -1277,10 +1299,7 @@ interface ExtremeRuntime {
  */
 export function checkAssemblyPath(options: AssemblyCheckOptions): AssemblyCheckReport {
 	const opts = normalizeOptions(options)
-	const extremes = extremeList([
-		opts.moving.tolerance,
-		...opts.obstacles.map((o) => o.tolerance),
-	])
+	const extremes = extremeList([opts.moving.tolerance, ...opts.obstacles.map((o) => o.tolerance)])
 	const initialPoses = Array.from({ length: opts.samples + 1 }, (_, i) => i / opts.samples)
 	const initialEvaluations = initialPoses.length * extremes.length
 	if (opts.samplingBudget < initialEvaluations)
@@ -1361,8 +1380,7 @@ export function checkAssemblyPath(options: AssemblyCheckOptions): AssemblyCheckR
 	}
 
 	// Initial coarse sampling across every tolerance extreme.
-	for (const runtime of runtimeByExtreme)
-		for (const t of initialPoses) evaluatePose(runtime, t)
+	for (const runtime of runtimeByExtreme) for (const t of initialPoses) evaluatePose(runtime, t)
 
 	const unresolved: AssemblyUnresolvedInterval[] = []
 	const unresolvedKeys = new Set<string>()
@@ -1384,24 +1402,12 @@ export function checkAssemblyPath(options: AssemblyCheckOptions): AssemblyCheckR
 		b: number,
 		margin: number
 	): string[] => {
-		const { min: sweptMin, max: sweptMax } = opts.path.sweptBounds(
-			runtime.moving.vertices,
-			a,
-			b
-		)
+		const { min: sweptMin, max: sweptMax } = opts.path.sweptBounds(runtime.moving.vertices, a, b)
 		const ids: string[] = []
 		for (const obstacle of runtime.obstacles) {
 			const root = obstacle.shape.bvh.nodes[obstacle.shape.bvh.root]!
-			const expandedMin: V3 = [
-				root.min[0] - margin,
-				root.min[1] - margin,
-				root.min[2] - margin,
-			]
-			const expandedMax: V3 = [
-				root.max[0] + margin,
-				root.max[1] + margin,
-				root.max[2] + margin,
-			]
+			const expandedMin: V3 = [root.min[0] - margin, root.min[1] - margin, root.min[2] - margin]
+			const expandedMax: V3 = [root.max[0] + margin, root.max[1] + margin, root.max[2] + margin]
 			if (!aabbSeparated(sweptMin, sweptMax, expandedMin, expandedMax)) ids.push(obstacle.part.id)
 		}
 		return ids
@@ -1413,9 +1419,8 @@ export function checkAssemblyPath(options: AssemblyCheckOptions): AssemblyCheckR
 		for (const [id, a] of mapA) {
 			const b = mapB.get(id)
 			if (!b) continue
-			if (a.signedDistance <= opts.nearContact || b.signedDistance <= opts.nearContact)
-				return true
-			if ((a.signedDistance <= 0) !== (b.signedDistance <= 0)) return true
+			if (a.signedDistance <= opts.nearContact || b.signedDistance <= opts.nearContact) return true
+			if (a.signedDistance <= 0 !== b.signedDistance <= 0) return true
 		}
 		return false
 	}
@@ -1434,7 +1439,8 @@ export function checkAssemblyPath(options: AssemblyCheckOptions): AssemblyCheckR
 		for (const [id, oa] of mapA) {
 			const ob = mapB.get(id)
 			if (!ob) continue
-			if (oa.signedDistance <= opts.nearContact || ob.signedDistance <= opts.nearContact) ids.add(id)
+			if (oa.signedDistance <= opts.nearContact || ob.signedDistance <= opts.nearContact)
+				ids.add(id)
 		}
 		return [...ids].sort()
 	}
@@ -1460,12 +1466,7 @@ export function checkAssemblyPath(options: AssemblyCheckOptions): AssemblyCheckR
 		}
 	}
 
-	const refineInterval = (
-		runtime: ExtremeRuntime,
-		a: number,
-		b: number,
-		depth: number
-	) => {
+	const refineInterval = (runtime: ExtremeRuntime, a: number, b: number, depth: number) => {
 		if (opts.path.motionBetween(a, b) <= 1e-12) return
 		if (b - a <= opts.minPoseSpacing || depth > opts.maxRefinementDepth) {
 			// A conservative swept overlap that remains at the resolution limit
@@ -1618,11 +1619,7 @@ export function checkAssemblyPath(options: AssemblyCheckOptions): AssemblyCheckR
 	})
 
 	const status: AssemblyCheckReport['status'] =
-		collisions.length > 0
-			? 'collision'
-			: unresolved.length > 0
-				? 'unresolved'
-				: 'clear'
+		collisions.length > 0 ? 'collision' : unresolved.length > 0 ? 'unresolved' : 'clear'
 	const ok = status === 'clear'
 	const sampling: AssemblySamplingReport = {
 		initialSamples: opts.samples,
@@ -1636,9 +1633,7 @@ export function checkAssemblyPath(options: AssemblyCheckOptions): AssemblyCheckR
 		minimumGap === null
 			? 'no measured gap'
 			: `${minimumGap.measuredGapMm.toFixed(3)} mm at pose t=${minimumGap.poseT.toFixed(3)} against "${minimumGap.obstacleId}" (${minimumGap.toleranceExtreme})`
-	const budgetUnresolvedCount = unresolved.filter(
-		(u) => u.reason === 'sampling-budget'
-	).length
+	const budgetUnresolvedCount = unresolved.filter((u) => u.reason === 'sampling-budget').length
 	const resolutionUnresolvedCount = unresolved.filter(
 		(u) => u.reason === 'sampling-resolution'
 	).length

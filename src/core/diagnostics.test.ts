@@ -6,18 +6,15 @@ import {
 	errorDiagnostics,
 	withDiagnostics,
 } from './diagnostics'
+import { createConstraintSystem } from './geometric-constraints'
 import { box } from './geometries'
 import { analyzeGeometry } from './geometry-utils'
-import { createConstraintSystem } from './geometric-constraints'
-import { applyManufacturingCompensation } from './manufacturing'
 import { repairMesh } from './geometry-utils'
+import { applyManufacturingCompensation } from './manufacturing'
 import { v3 } from './types/builders'
 import type { AMesh } from './types/mesh'
 
-function block(
-	half: [number, number, number],
-	center: [number, number, number] = [0, 0, 0]
-) {
+function block(half: [number, number, number], center: [number, number, number] = [0, 0, 0]) {
 	return box({
 		radius: v3(half[0], half[1], half[2]),
 		center: v3(center[0], center[1], center[2]),
@@ -98,8 +95,12 @@ describe('model diagnostics evaluation scope', () => {
 		const { assert, warn } = await import('./diagnostics')
 		let releaseA!: () => void
 		let releaseB!: () => void
-		const gateA = new Promise<void>((resolve) => (releaseA = resolve))
-		const gateB = new Promise<void>((resolve) => (releaseB = resolve))
+		const gateA = new Promise<void>((resolve) => {
+			releaseA = resolve
+		})
+		const gateB = new Promise<void>((resolve) => {
+			releaseB = resolve
+		})
 		const a = withDiagnostics(async () => {
 			assert(false, 'A early')
 			await gateA
@@ -264,11 +265,14 @@ describe('model diagnostics evaluation scope', () => {
 				const value = await new Promise<string>((resolve, reject) => {
 					setTimeout(() => {
 						scope
-							.withGlobalsRoot(async () => {
-								await Promise.resolve()
-								assert(false, 'timer globals')
-								return generation.maxEdgeLength
-							}, { maxEdgeLength: 0.25 })
+							.withGlobalsRoot(
+								async () => {
+									await Promise.resolve()
+									assert(false, 'timer globals')
+									return generation.maxEdgeLength
+								},
+								{ maxEdgeLength: 0.25 }
+							)
 							.then(() => resolve('timer-done'), reject)
 					}, 0)
 				})
@@ -343,8 +347,12 @@ describe('model diagnostics evaluation scope', () => {
 			const previous = { ...generation }
 			let releaseFirst: () => void = () => {}
 			let markStarted: () => void = () => {}
-			const gate = new Promise<void>((resolve) => (releaseFirst = resolve))
-			const started = new Promise<void>((resolve) => (markStarted = resolve))
+			const gate = new Promise<void>((resolve) => {
+				releaseFirst = resolve
+			})
+			const started = new Promise<void>((resolve) => {
+				markStarted = resolve
+			})
 
 			const runKind = async (kind: string, label: string, waitForStart: boolean) => {
 				if (kind === 'withDiagnostics') {
@@ -450,7 +458,10 @@ describe('automatic producer diagnostics', () => {
 			code: 'constraint-underconstrained',
 		})
 		expect(freeOutcome.diagnostics[0]?.message).toContain('1 degree of freedom')
-		expect(freeOutcome.diagnostics[0]?.details).toEqual({ status: 'underconstrained', degreesOfFreedom: 1 })
+		expect(freeOutcome.diagnostics[0]?.details).toEqual({
+			status: 'underconstrained',
+			degreesOfFreedom: 1,
+		})
 
 		const solved = createConstraintSystem({
 			variables: { radius: 5 },
@@ -599,9 +610,7 @@ describe('automatic producer diagnostics', () => {
 		)
 		expect(silent.diagnostics).toEqual([])
 
-		const clean = await withDiagnostics(() =>
-			analyzeGeometry(box({ radius: v3(1, 1, 1) }))
-		)
+		const clean = await withDiagnostics(() => analyzeGeometry(box({ radius: v3(1, 1, 1) })))
 		expect(clean.value.printability).toBe('printable')
 		expect(clean.diagnostics).toEqual([])
 

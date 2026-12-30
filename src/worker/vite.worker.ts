@@ -21,6 +21,9 @@ import {
 	type DiagnosticsResult,
 	assertDiagnosticScopeActive,
 	attachErrorDiagnostics,
+	attachErrorNotes,
+	currentNotes,
+	mergeNotes,
 	withDiagnostics,
 } from '@tsculpt/diagnostics'
 import { trackGenerationReads } from '@tsculpt/globals'
@@ -95,6 +98,8 @@ const moduleCache = new Map<() => Promise<Module>, Promise<Module>>()
  * next render so top-level findings are not lost and do not repeat.
  */
 const moduleInitDiagnostics = new Map<string, ModelDiagnostic[]>()
+/** File-wide notes captured during module initialization, kept until reload. */
+const moduleInitNotes = new Map<string, string[]>()
 type RenderableEntry =
 	| ((parameters: GenerationParameters) => MaybeComputable<AMesh>)
 	| MaybeComputable<AMesh>
@@ -137,12 +142,17 @@ async function readModule(path: string, owner?: DiagnosticScope): Promise<Module
 			// initialization runs directly in that entry, so ordinary model
 			// overrides inherit the stable entry without nesting another scope.
 			assertDiagnosticScopeActive(owner)
-			return initialize()
+			const before = currentNotes().length
+			const module = await initialize()
+			const initNotes = mergeNotes(currentNotes().slice(before))
+			if (initNotes.length > 0) moduleInitNotes.set(path, initNotes)
+			return module
 		}
 		const outcome = await withDiagnostics(async (scope) =>
 			scope.withGlobals(async () => initialize(), {})
 		)
 		if (outcome.diagnostics.length > 0) moduleInitDiagnostics.set(path, outcome.diagnostics)
+		if (outcome.notes.length > 0) moduleInitNotes.set(path, mergeNotes(outcome.notes))
 		return outcome.value
 	})()
 	moduleCache.set(evaluate, parameterized)
@@ -153,6 +163,7 @@ async function readModule(path: string, owner?: DiagnosticScope): Promise<Module
 		})
 		moduleCache.delete(evaluate)
 		moduleInitDiagnostics.delete(path)
+		moduleInitNotes.delete(path)
 		// Reloaded source must not restore snapshots from the previous module.
 		invalidatePreviewCache()
 	})
@@ -179,6 +190,7 @@ expose<SourceFiles>({
 		reachability: ReturnType<typeof moduleReachability>
 		libraryConfig: ParametersConfig
 		libraryPackages: string[]
+		notes: string[]
 	}> {
 		const module = await readModule(path)
 		const { descriptors, config: libraryConfig } = libraryDescriptorsFromModule(module)
@@ -187,6 +199,7 @@ expose<SourceFiles>({
 			reachability: moduleReachability(module),
 			libraryConfig,
 			libraryPackages: descriptors.map((d) => d.package),
+			notes: moduleInitNotes.get(actualPath(path)) ?? [],
 		}
 	},
 	async render(
@@ -198,11 +211,13 @@ expose<SourceFiles>({
 		const modulePath = actualPath(path)
 		const pendingInit = moduleInitDiagnostics.get(modulePath)
 		if (pendingInit) moduleInitDiagnostics.delete(modulePath)
+		let globalNotes: string[] = moduleInitNotes.get(modulePath) ?? []
 		let outcome: DiagnosticsResult<{ pack: MeshPack; transfer: Transferable[] }>
 		try {
 			outcome = await withDiagnostics(async (scope) => {
 				return scope.withGlobalsRoot(async (ownedScope) => {
 					const module = await readModule(path, ownedScope)
+					globalNotes = moduleInitNotes.get(modulePath) ?? globalNotes
 					entry ??= 'default'
 					if (!module[entry]) throw new Error(`Entry ${entry} not found in module ${path}`)
 					const generate = module[entry] as RenderableEntry
@@ -226,8 +241,7 @@ expose<SourceFiles>({
 					// (ineligible/opaque branches are re-evaluated conservatively).
 					if (lastRenderParameters.get(renderKey) !== parametersKey) {
 						lastRenderParameters.set(renderKey, parametersKey)
-						if (isComputation(generate))
-							invalidateComputationsForParameters(generate, parameters)
+						if (isComputation(generate)) invalidateComputationsForParameters(generate, parameters)
 					}
 					const bindings = (
 						generate as unknown as { paramBindings?: import('@tsculpt').ParameterBinding[] }
@@ -240,10 +254,7 @@ expose<SourceFiles>({
 							typeof generate === 'function'
 								? bindings && bindings.length > 0
 									? generate(
-											reconstructParameterArguments(
-												bindings,
-												modelValues
-											) as GenerationParameters
+											reconstructParameterArguments(bindings, modelValues) as GenerationParameters
 										)
 									: generate({ ...parameters, ...model })
 								: generate
@@ -265,10 +276,12 @@ expose<SourceFiles>({
 			})
 		} catch (error) {
 			if (pendingInit?.length) attachErrorDiagnostics(error, pendingInit)
+			if (globalNotes.length > 0) attachErrorNotes(error, globalNotes)
 			throw error
 		}
 		const { pack, transfer } = outcome.value
 		pack.diagnostics = [...(pendingInit ?? []), ...outcome.diagnostics]
+		pack.notes = mergeNotes(outcome.notes)
 		return transferResult(pack, transfer) as unknown as MeshPack
 	},
 	async analyzePack(pack: MeshPack): Promise<GeometryStats> {

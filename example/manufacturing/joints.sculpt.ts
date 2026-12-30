@@ -1,4 +1,4 @@
-import { type Decimal, box, info, union, v3 } from 'tsculpt'
+import { type Decimal, box, info, note, union, v3 } from 'tsculpt'
 import { printJoint } from 'tsculpt/manufacturing'
 
 // Print-joints demo (add-print-joints). Left to right: keyed pin, keyed
@@ -20,6 +20,11 @@ export default async function printJoints({
 	'Entry chamfer': entryChamfer = 1 as Decimal<0.2, 2>,
 	'Root radius': rootRadius = 1 as Decimal<0.2, 2>,
 } = {}) {
+	note`
+		## Expected behaviour
+
+		Expect a dovetail access warning in **Status**. The surrounding bracket deliberately blocks the insertion path.
+	`
 	const clearance = 0.12
 	const common = {
 		engagement,
@@ -75,21 +80,21 @@ export default async function printJoints({
 	for (const result of [pin, keyed, dovetail, tongue, snap]) {
 		const m = result.report.measurements
 		info(
-			`${result.report.kind} joint: ${result.report.accessibility}, stop gap ${m.stopGapMm.toFixed(3)} mm, ` +
-				`socket depth ${m.socketDepthMm.toFixed(3)} mm, lead-in ${m.leadInMm.toFixed(3)} mm, ` +
-				`root relief ${m.rootReliefMm.toFixed(3)} mm` +
-				(result.report.kind === 'snap'
+			`${result.report.kind} joint: ${result.report.accessibility}, stop gap ${m.stopGapMm.toFixed(3)} mm, socket depth ${m.socketDepthMm.toFixed(3)} mm, lead-in ${m.leadInMm.toFixed(3)} mm, root relief ${m.rootReliefMm.toFixed(3)} mm${
+				result.report.kind === 'snap'
 					? `, entry chamfer ${m.entryChamferMm?.toFixed(3)} mm, root radius ${m.rootRadiusMm?.toFixed(3)} mm`
-					: '')
+					: ''
+			}`
 		)
 	}
 	const blockerObstruction = dovetail.report.obstructions[0]
 	info(
-		`dovetail approach: ${dovetail.report.accessibility}` +
-			(blockerObstruction
+		`dovetail approach: ${dovetail.report.accessibility}${
+			blockerObstruction
 				? ` against ${blockerObstruction.obstacleId} at t=${blockerObstruction.poseT.toFixed(3)} ` +
 					`(${blockerObstruction.measuredGapMm.toFixed(3)} mm)`
-				: '')
+				: ''
+		}`
 	)
 	return union(
 		pin.male,

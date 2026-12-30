@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest'
 import { withDiagnostics } from '../core/diagnostics'
 import { box } from '../core/geometries'
 import { analyzeGeometry } from '../core/geometry-utils'
-import { checkAssemblyPath } from '../manufacturing'
-import { parameterizedExports } from '../meta'
 import { resolveComputable } from '../core/ts/async'
 import { v3 } from '../core/types/builders'
+import { checkAssemblyPath } from '../manufacturing'
+import { parameterizedExports } from '../meta'
 
 /**
  * Assembly checks on the real backends (task 3.2). Exercises the public
@@ -13,10 +13,7 @@ import { v3 } from '../core/types/builders'
  * geometry, and verifies the viewer diagnostics emitted by the travel demo.
  */
 
-function block(
-	half: [number, number, number],
-	center: [number, number, number] = [0, 0, 0]
-) {
+function block(half: [number, number, number], center: [number, number, number] = [0, 0, 0]) {
 	return box({
 		radius: v3(half[0], half[1], half[2]),
 		center: v3(center[0], center[1], center[2]),
@@ -52,10 +49,9 @@ describe('assembly checks on real backends', () => {
 		const tx = pose.translation?.[0] ?? 0
 		const moving = report.minimumGap!.witness.movingBuildFrame
 		const fixed = report.minimumGap!.witness.fixedBuildFrame
-		expect(Math.max(Math.abs(moving[0] - tx), Math.abs(moving[1]), Math.abs(moving[2]))).toBeCloseTo(
-			2,
-			5
-		)
+		expect(
+			Math.max(Math.abs(moving[0] - tx), Math.abs(moving[1]), Math.abs(moving[2]))
+		).toBeCloseTo(2, 5)
 		expect(Math.max(Math.abs(fixed[0]), Math.abs(fixed[1]), Math.abs(fixed[2]))).toBe(1)
 		expect(report.message).toContain('collision')
 		expect(report.sampling.evaluations).toBeLessThanOrEqual(report.sampling.budget)

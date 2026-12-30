@@ -1,4 +1,4 @@
-import { type Integer, assert, box, info, union, v3, withGlobals } from 'tsculpt'
+import { assert, type Integer, box, info, union, v3, withGlobals } from 'tsculpt'
 
 // Module initialization finding: captured by the evaluation that loads the
 // module, once, without requiring a fresh diagnostic root.

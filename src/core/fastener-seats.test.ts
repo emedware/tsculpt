@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { withDiagnostics } from './diagnostics'
-import { fastenerSeat, FASTENER_SEAT_KINDS } from './fastener-seats'
+import { FASTENER_SEAT_KINDS, fastenerSeat } from './fastener-seats'
 import { box } from './geometries'
 import { analyzeGeometry } from './geometry-utils'
 import { frameBase } from './local-coordinate-frames'
@@ -215,10 +215,7 @@ describe('fastener seats', () => {
 			// On the entry face the inner pocket boundary spans local X ±1
 			// (pocketWidth/2) and local Y ±5 (pocketLength/2).
 			const innerAtEntry = result.part.vectors.filter(
-				(v) =>
-					Math.abs(v.z) < 1e-9 &&
-					Math.abs(v.x) < 10 - 1e-9 &&
-					Math.abs(v.y) < 20 - 1e-9
+				(v) => Math.abs(v.z) < 1e-9 && Math.abs(v.x) < 10 - 1e-9 && Math.abs(v.y) < 20 - 1e-9
 			)
 			expect(innerAtEntry.length).toBeGreaterThan(0)
 			expect(Math.max(...innerAtEntry.map((v) => Math.abs(v.x)))).toBeCloseTo(1, 9)
@@ -262,8 +259,7 @@ describe('fastener seats', () => {
 		expectValidPart(result.part)
 		expect(result.report.measurements.slotWidthMm).toBeCloseTo(10, 9)
 		const innerAtEntry = result.part.vectors.filter(
-			(v) =>
-				Math.abs(v.z) < 1e-9 && Math.abs(v.x) < 10 - 1e-9 && Math.abs(v.y) < 6 - 1e-9
+			(v) => Math.abs(v.z) < 1e-9 && Math.abs(v.x) < 10 - 1e-9 && Math.abs(v.y) < 6 - 1e-9
 		)
 		expect(Math.max(...innerAtEntry.map((v) => Math.abs(v.x)))).toBeCloseTo(5, 9)
 		expect(Math.max(...innerAtEntry.map((v) => Math.abs(v.y)))).toBeCloseTo(2, 9)
@@ -313,8 +309,7 @@ describe('fastener seats', () => {
 		expect(clear.report.assembly?.status).toBe('clear')
 		expect(clear.report.wall.minimumWallMm).toBeCloseTo(6, 9)
 		const innerAtEntry = clear.part.vectors.filter(
-			(v) =>
-				Math.abs(v.z) < 1e-9 && Math.abs(v.x) < 10 - 1e-9 && Math.abs(v.y) < 10 - 1e-9
+			(v) => Math.abs(v.z) < 1e-9 && Math.abs(v.x) < 10 - 1e-9 && Math.abs(v.y) < 10 - 1e-9
 		)
 		expect(Math.max(...innerAtEntry.map((v) => Math.abs(v.x)))).toBeCloseTo(3, 9)
 		expect(Math.max(...innerAtEntry.map((v) => Math.abs(v.y)))).toBeCloseTo(4, 9)
@@ -565,6 +560,8 @@ describe('fastener seats', () => {
 		)
 		expect(() => fastenerSeat({ kind: 'nut-trap', entrySide: 'top' as never })).toThrow(/entrySide/)
 		expect(() => fastenerSeat({ kind: 'pilot', segments: 2 })).toThrow(/segments/)
-		expect(() => fastenerSeat({ kind: 'pilot', clearance: -20 })).toThrow(/pilot clearance eliminates/)
+		expect(() => fastenerSeat({ kind: 'pilot', clearance: -20 })).toThrow(
+			/pilot clearance eliminates/
+		)
 	})
 })

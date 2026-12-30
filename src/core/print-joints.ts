@@ -18,11 +18,7 @@ import {
 	type Vec3Input,
 	frameBase,
 } from './local-coordinate-frames'
-import {
-	type MatingPairOptions,
-	type MatingReport,
-	matingPair,
-} from './manufacturing'
+import { type MatingPairOptions, type MatingReport, matingPair } from './manufacturing'
 import { Vector3, v2, v3 } from './types'
 import type { AContour, Contour } from './types/contour'
 import { Contour as ContourBase, Polygon } from './types/contour'
@@ -52,17 +48,14 @@ import { Mesh } from './types/mesh'
 type Pt = { x: number; y: number }
 type V3 = [number, number, number]
 
-export const PRINT_JOINT_KINDS = [
-	'pin',
-	'keyed',
-	'dovetail',
-	'tongue-and-groove',
-	'snap',
-] as const
+export const PRINT_JOINT_KINDS = ['pin', 'keyed', 'dovetail', 'tongue-and-groove', 'snap'] as const
 export type PrintJointKind = (typeof PRINT_JOINT_KINDS)[number]
 
 export interface PrintJointOptions
-	extends Omit<MatingPairOptions, 'length' | 'seatingDepth' | 'axialClearance' | 'profileTop' | 'seatingPlane'> {
+	extends Omit<
+		MatingPairOptions,
+		'length' | 'seatingDepth' | 'axialClearance' | 'profileTop' | 'seatingPlane'
+	> {
 	/** Joint family. Default `'pin'`. */
 	kind?: PrintJointKind
 	/** Keyed cross-section for all prism kinds. Built from kind/width/height when omitted. */
@@ -279,8 +272,7 @@ function contourRing(contour: AContour, label: string): Pt[] {
 			`print joint: ${label} must be a single ring (got ${contour.length} shapes); supply one cross-section contour`
 		)
 	const shape = contour[0]!
-	if (!shape?.polygon)
-		throw new Error(`print joint: ${label} must be a single ring with a polygon`)
+	if (!shape?.polygon) throw new Error(`print joint: ${label} must be a single ring with a polygon`)
 	if (shape.holes && shape.holes.length > 0)
 		throw new Error(
 			`print joint: ${label} must not have holes (got ${shape.holes.length}); supply the outer ring only`
@@ -365,7 +357,9 @@ function prismMeshSections(sections: readonly PrismSection[], flip: boolean, lab
 			tris = undefined
 		}
 		if (!tris || tris.length < 3 || tris.length % 3 !== 0)
-			throw new Error(`print joint: ${label} cap triangulation failed for a ${ring.length}-vertex ring`)
+			throw new Error(
+				`print joint: ${label} cap triangulation failed for a ${ring.length}-vertex ring`
+			)
 		for (let t = 0; t + 2 < tris.length; t += 3) {
 			const a = baseIdx + tris[t]!
 			const b = baseIdx + tris[t + 1]!
@@ -390,7 +384,8 @@ function socketMeshLocal(
 	boreSections: readonly PrismSection[],
 	label: string
 ): Mesh {
-	if (boreSections.length < 2) throw new Error(`print joint: ${label} bore needs at least two sections`)
+	if (boreSections.length < 2)
+		throw new Error(`print joint: ${label} bore needs at least two sections`)
 	const firstSection = boreSections[0]!
 	const lastSection = boreSections[boreSections.length - 1]!
 	if (firstSection.z !== 0 || lastSection.z !== depth)
@@ -463,7 +458,8 @@ function socketMeshLocal(
 		} catch {
 			tris = undefined
 		}
-		if (!tris || tris.length < 3) throw new Error(`print joint: ${label} annulus triangulation failed`)
+		if (!tris || tris.length < 3)
+			throw new Error(`print joint: ${label} annulus triangulation failed`)
 		const holeMeshIdx = hole.map((p) => {
 			const k = boreRing.findIndex((q) => q.x === p.x && q.y === p.y)
 			return boreBaseIdx + (k < 0 ? 0 : k)
@@ -574,7 +570,11 @@ function buildMaleLocal(
 // Default cross-sections
 // ---------------------------------------------------------------------------
 
-function defaultProfilePoints(kind: Exclude<PrintJointKind, 'snap'>, width: number, height: number): Pt[] {
+function defaultProfilePoints(
+	kind: Exclude<PrintJointKind, 'snap'>,
+	width: number,
+	height: number
+): Pt[] {
 	if (kind === 'pin') {
 		const radius = width / 2
 		const points: Pt[] = []
@@ -763,8 +763,8 @@ function boundsInFrame(
 	toFrame: LocalFrameBase
 ): { min: V3; max: V3 } {
 	const inverse = toFrame.inverse()
-	const min: V3 = [Infinity, Infinity, Infinity]
-	const max: V3 = [-Infinity, -Infinity, -Infinity]
+	const min: V3 = [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY]
+	const max: V3 = [Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY]
 	for (const vector of mesh.vectors) {
 		const world = fromFrame.point(vector)
 		const point = inverse.point(world)
@@ -784,7 +784,11 @@ function resolveFrame(
 	return value instanceof LocalFrameBase ? value : frameBase(value)
 }
 
-function matingOptionsFrom(options: PrintJointOptions, engagement: number, stopAllowance: number): MatingPairOptions {
+function matingOptionsFrom(
+	options: PrintJointOptions,
+	engagement: number,
+	stopAllowance: number
+): MatingPairOptions {
 	return {
 		length: engagement,
 		seatingDepth: engagement,
@@ -799,7 +803,9 @@ function matingOptionsFrom(options: PrintJointOptions, engagement: number, stopA
 		...(options.process !== undefined ? { process: options.process } : {}),
 		...(options.orientation !== undefined ? { orientation: options.orientation } : {}),
 		...(options.featureClass !== undefined ? { featureClass: options.featureClass } : {}),
-		...(options.defaultClearance !== undefined ? { defaultClearance: options.defaultClearance } : {}),
+		...(options.defaultClearance !== undefined
+			? { defaultClearance: options.defaultClearance }
+			: {}),
 		...(options.femaleShare !== undefined ? { femaleShare: options.femaleShare } : {}),
 		...(options.wall !== undefined ? { wall: options.wall } : {}),
 		...(options.features !== undefined ? { features: options.features } : {}),
@@ -887,14 +893,7 @@ export function printJoint(options: PrintJointOptions = {}): PrintJointResult {
 		const socketDepth = mating.socketDepthMm
 		femaleLocal = buildSocketLocal(boreRing, nominalRing, socketDepth, leadIn, wall, 'snap')
 		const baseArmProfile = toCCW(
-			snapArmProfile(
-				engagement,
-				armThickness,
-				rootRadius,
-				entryChamfer,
-				hookDepth,
-				rootRelief
-			)
+			snapArmProfile(engagement, armThickness, rootRadius, entryChamfer, hookDepth, rootRelief)
 		)
 		const maleOffset = mating.maleOffsetMm
 		let armProfile = baseArmProfile
@@ -919,9 +918,7 @@ export function printJoint(options: PrintJointOptions = {}): PrintJointResult {
 			throw new Error(
 				`print joint: leadIn (${leadIn}mm) + rootRelief (${rootRelief}mm) must be smaller than engagement (${engagement}mm)`
 			)
-		const profile =
-			options.profile ??
-			contourFromPoints(defaultProfilePoints(kind, width, height))
+		const profile = options.profile ?? contourFromPoints(defaultProfilePoints(kind, width, height))
 		const pair = matingPair(profile, matingOptionsFrom(options, engagement, stopAllowance))
 		mating = pair.report
 		const nominalRing = contourRing(profile, 'joint profile')
@@ -956,13 +953,9 @@ export function printJoint(options: PrintJointOptions = {}): PrintJointResult {
 			partFrame,
 			diagnostics: 'silent',
 			...(options.samples !== undefined ? { samples: options.samples } : {}),
-			...(options.samplingBudget !== undefined
-				? { samplingBudget: options.samplingBudget }
-				: {}),
+			...(options.samplingBudget !== undefined ? { samplingBudget: options.samplingBudget } : {}),
 			...(options.nearContact !== undefined ? { nearContact: options.nearContact } : {}),
-			...(options.minPoseSpacing !== undefined
-				? { minPoseSpacing: options.minPoseSpacing }
-				: {}),
+			...(options.minPoseSpacing !== undefined ? { minPoseSpacing: options.minPoseSpacing } : {}),
 			...(options.maxRefinementDepth !== undefined
 				? { maxRefinementDepth: options.maxRefinementDepth }
 				: {}),
@@ -999,9 +992,7 @@ export function printJoint(options: PrintJointOptions = {}): PrintJointResult {
 		socketDepthMm: socketDepth,
 		leadInMm: leadIn,
 		rootReliefMm: rootRelief,
-		...(kind === 'snap'
-			? { entryChamferMm: entryChamfer, rootRadiusMm: rootRadius }
-			: {}),
+		...(kind === 'snap' ? { entryChamferMm: entryChamfer, rootRadiusMm: rootRadius } : {}),
 		male: boundsInFrame(maleLocal, frame, partFrame),
 		socket: boundsInFrame(femaleLocal, frame, partFrame),
 	}
@@ -1035,7 +1026,7 @@ export function printJoint(options: PrintJointOptions = {}): PrintJointResult {
 				obstructions: obstructions.map((entry) => ({ ...entry })),
 				engagementMm: engagement,
 				stopGapMm: stopGap,
-			}
+			},
 		})
 	} else if (accessibility === 'unresolved' && assembly) {
 		recordAutomaticDiagnostic(diagnostics, {
@@ -1048,7 +1039,7 @@ export function printJoint(options: PrintJointOptions = {}): PrintJointResult {
 				unresolvedIntervals: assembly.unresolvedIntervals.map((interval) => ({ ...interval })),
 				poseSpacing: assembly.poseSpacing,
 				uncertaintyMm: assembly.uncertaintyMm,
-			}
+			},
 		})
 	}
 

@@ -808,10 +808,7 @@ function reportOrigin(report: CompensationReport): CompensationReport {
 	return reportOrigins.get(report) ?? report
 }
 
-function reportCompensationWarnings(
-	report: CompensationReport,
-	mode: DiagnosticMode
-): void {
+function reportCompensationWarnings(report: CompensationReport, mode: DiagnosticMode): void {
 	const sink = currentDiagnosticSink()
 	if (!sink) return
 	if (mode === 'silent') return
@@ -1028,8 +1025,7 @@ export function compensateMesh(
 	return computedRegistry.wrap(
 		createDerivedComputation(
 			[mesh],
-			([resolved]) =>
-				applyManufacturingCompensation(resolved as AMesh, compensation, options).mesh,
+			([resolved]) => applyManufacturingCompensation(resolved as AMesh, compensation, options).mesh,
 			{ previewEligible: true }
 		)
 	) as Computed<AMesh>

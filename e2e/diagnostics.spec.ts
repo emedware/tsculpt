@@ -3,7 +3,9 @@ import { type Page, expect, test } from '@playwright/test'
 const statusHeader = (page: Page) => page.locator('.status-header')
 
 test.describe('model diagnostics in the viewer', () => {
-	test('recoverable findings keep geometry and update across clean navigation', async ({ page }) => {
+	test('recoverable findings keep geometry and update across clean navigation', async ({
+		page,
+	}) => {
 		await page.goto('/module/diagnostics-fixture')
 		await expect(page.locator('canvas')).toBeVisible({ timeout: 30_000 })
 		const sidebar = page.locator('.parameters-panel')
@@ -29,7 +31,9 @@ test.describe('model diagnostics in the viewer', () => {
 		await expect(statusHeader(page).locator('.status-badge-error')).toHaveCount(0)
 	})
 
-	test('hidden sidebar shows a viewport indicator that opens Status diagnostics', async ({ page }) => {
+	test('hidden sidebar shows a viewport indicator that opens Status diagnostics', async ({
+		page,
+	}) => {
 		await page.addInitScript(() => {
 			try {
 				localStorage.setItem(

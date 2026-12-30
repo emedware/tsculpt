@@ -1,13 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { lift } from './computed/factories'
-import {
-	assert,
-	errorDiagnostics,
-	withDiagnostics,
-} from './diagnostics'
-import { generation, withGlobals } from './globals'
-import { box } from './geometries'
+import { assert, errorDiagnostics, withDiagnostics } from './diagnostics'
 import { createConstraintSystem } from './geometric-constraints'
+import { box } from './geometries'
+import { generation, withGlobals } from './globals'
 import { resolveComputable } from './ts/async'
 import { v3 } from './types/builders'
 import type { AMesh } from './types/mesh'
@@ -74,10 +70,7 @@ describe('deferred evaluation diagnostics', () => {
 							const pending = lift(async (mesh: AMesh) => {
 								await new Promise((resolve) => setTimeout(resolve, 15))
 								seen.push(['read', generation.maxEdgeLength])
-								const grain = await withGlobals(
-									async () => generation.grain,
-									{ grain: 0.1 }
-								)
+								const grain = await withGlobals(async () => generation.grain, { grain: 0.1 })
 								seen.push(['override', grain, generation.maxEdgeLength])
 								assert(false, `pending ${reject ? 'reject' : 'success'} finding`)
 								return mesh
@@ -100,9 +93,7 @@ describe('deferred evaluation diagnostics', () => {
 				['read', 0.25],
 				['override', 0.1, 0.25],
 			])
-			expect(diagnostics).toEqual([
-				`pending ${reject ? 'reject' : 'success'} finding`,
-			])
+			expect(diagnostics).toEqual([`pending ${reject ? 'reject' : 'success'} finding`])
 			expect(generation).toEqual(previous)
 		}
 		const clean = await withDiagnostics(async () => {
@@ -117,7 +108,9 @@ describe('deferred evaluation diagnostics', () => {
 	it('drains pending framework branches before releasing ownership on rejection', async () => {
 		const previous = { ...generation }
 		let releasePending: () => void = () => {}
-		const pendingGate = new Promise<void>((resolve) => (releasePending = resolve))
+		const pendingGate = new Promise<void>((resolve) => {
+			releasePending = resolve
+		})
 		let pendingFinished = false
 		setTimeout(() => releasePending(), 20)
 		let thrown: unknown

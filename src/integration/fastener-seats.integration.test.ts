@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { withDiagnostics } from '../core/diagnostics'
 import { box } from '../core/geometries'
 import { analyzeGeometry } from '../core/geometry-utils'
-import { withDiagnostics } from '../core/diagnostics'
 import { resolveComputable } from '../core/ts/async'
 import { v3 } from '../core/types/builders'
 import { fastenerSeat } from '../manufacturing'
@@ -76,7 +76,10 @@ describe('fastener seats on real backends', () => {
 		})
 		expect(rectangular.report.measurements.pocketWidthMm).toBe(4)
 		expect(rectangular.report.measurements.pocketLengthMm).toBe(14)
-		expect(rectangular.report.wall.sides?.find((s) => s.side === '+x')?.thicknessMm).toBeCloseTo(8, 9)
+		expect(rectangular.report.wall.sides?.find((s) => s.side === '+x')?.thicknessMm).toBeCloseTo(
+			8,
+			9
+		)
 		expect(rectangular.report.wall.minimumWallMm).toBeCloseTo(8, 9)
 		expect(rectangular.report.toolPath.direction).toEqual([0, 1, 0])
 		const rectangularStats = analyzeGeometry(rectangular.part)
@@ -92,7 +95,9 @@ describe('fastener seats on real backends', () => {
 			pocketLength: 8,
 			pocketDepth: 3,
 			slot: false,
-			obstacles: [{ id: 'entry-blocker', mesh: box({ radius: v3(1, 1, 1), center: v3(0, 0, -2) }) }],
+			obstacles: [
+				{ id: 'entry-blocker', mesh: box({ radius: v3(1, 1, 1), center: v3(0, 0, -2) }) },
+			],
 			samples: 8,
 			nearContact: 0.5,
 			minPoseSpacing: 0.05,

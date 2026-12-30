@@ -1,12 +1,13 @@
 import {
+	assert,
 	type AMesh,
 	type Decimal,
 	MeshBase,
 	type Vector3,
-	assert,
 	createConstraintSystem,
 	cylinder,
 	info,
+	note,
 	tube,
 	v3,
 } from 'tsculpt'
@@ -162,6 +163,11 @@ export default async function constraintsDemo({
 // Underconstrained report: one planar point stays free along a line, so one
 // degree of freedom remains in the connected system.
 export async function free() {
+	note`
+		## Expected behaviour
+
+		Expect an underconstrained warning in **Status**. The example deliberately leaves a point free to move along one axis.
+	`
 	const system = createConstraintSystem({
 		variables: {
 			sleeveCenter: [0.6, -0.4],
@@ -208,6 +214,11 @@ export async function free() {
 // Conflicting report: editing the diameter to 14 while a radius dimension
 // stays at 5 reports both constraints and keeps the last valid 10 mm shaft.
 export async function conflict() {
+	note`
+		## Expected behaviour
+
+		Expect a constraint conflict warning in **Status**. A 14 mm diameter conflicts with the fixed 5 mm radius, so the preview keeps the last valid 10 mm shaft.
+	`
 	conflictSystem.setConstraintValue('shaft diameter', 10)
 	const valid = conflictSystem.solve()
 	assert(valid.ok, `constraints demo: ${valid.message}`)
