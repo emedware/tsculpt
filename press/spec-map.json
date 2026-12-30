@@ -509,5 +509,14 @@
     "demos": [
       "constraints"
     ]
+  },
+  "assembly-checks": {
+    "title": "assembly-checks",
+    "pages": [
+      "docs/assembly-checks.md"
+    ],
+    "demos": [
+      "travel"
+    ]
   }
 }

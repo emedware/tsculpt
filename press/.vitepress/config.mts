@@ -138,6 +138,7 @@ function sidebar(zh: boolean) {
 				item('Parameter files', '参数文件', 'parameter-files'),
 				item('Manufacturing profiles', '制造配置', 'manufacturing-profiles'),
 				item('Mating fits', '配合公差', 'mating-fits'),
+				item('Assembly checks', '装配检查', 'assembly-checks'),
 				item('Configuration', '配置', 'configuration-loading'),
 				item('Preview', '预览', 'mesh-preview'),
 				item('Export formats & orientation', '导出格式与朝向', 'mesh-export'),

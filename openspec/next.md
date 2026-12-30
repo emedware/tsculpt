@@ -1,4 +1,4 @@
-add-assembly-checks
+add-model-diagnostics
 add-print-joints
 add-fastener-seats
 add-printable-threads

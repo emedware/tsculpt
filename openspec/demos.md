@@ -19,7 +19,6 @@ The [feature demo specification](specs/feature-demos/spec.md) records shipped fe
 
 | Demo artifact | OpenSpec change | What to demonstrate and verify |
 |---|---|---|
-| `manufacturing/travel.sculpt.ts` | `add-assembly-checks` | Slide a pin past an obstruction that only collides midway. Report pose, gap and tolerance extremes. |
 | `manufacturing/joints.sculpt.ts` | `add-print-joints` | Compare keyed pins, dovetails, tongue-and-groove and snap fits. Show stops, lead-ins and insertion paths. |
 | `manufacturing/fasteners.sculpt.ts` | `add-fastener-seats` | Section a screw boss, pilot, insert seat and captive nut trap. Check tool access and remaining walls. |
 | `manufacturing/threads.sculpt.ts` | `add-printable-threads` | Match internal and external threads. Vary pitch, starts, handedness, lead-in and flank clearance. |

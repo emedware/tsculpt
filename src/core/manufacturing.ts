@@ -16,6 +16,7 @@ import { AContour, Contour, Polygon } from './types/contour'
 import { AMesh, Mesh } from './types/mesh'
 import type { ParametersConfig } from './types/parameters'
 export type { NamedCollection, NamedOrAnonymousCollection } from './named-collections'
+export * from './assembly-checks'
 
 /**
  * Optional manufacturing profiles (`tsculpt/manufacturing`): printer and
