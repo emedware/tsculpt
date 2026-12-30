@@ -38,6 +38,8 @@ export {
 	boundaryPatch,
 	draftWalls,
 	draft,
+	extrudeToTarget,
+	extrudeToFace,
 	rect,
 	square,
 	ellipse,
@@ -148,6 +150,20 @@ export type {
 } from './public'
 export type { ComputableGuidedSweepOptions } from './public'
 export type { ComputableWallDraftOptions } from './public'
+export {
+	extrudeToFaceBase,
+	extrudeToTargetBase,
+	type ComputableTargetExtrusionFaceOptions,
+	type ComputableTargetExtrusionHeightOptions,
+	type ComputableTargetExtrusionOptions,
+	type ComputableTargetExtrusionSharedOptions,
+	type TargetExtrusionFaceOptions,
+	type TargetExtrusionHeightOptions,
+	type TargetExtrusionOptions,
+	type TargetExtrusionReport,
+	type TargetExtrusionResult,
+	type TargetExtrusionSharedOptions,
+} from './target-extrusion'
 export {
 	draftMesh,
 	draftWallsBase,

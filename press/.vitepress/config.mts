@@ -100,6 +100,7 @@ function sidebar(zh: boolean) {
 				item('Surface patches', '曲面面片', 'surface-patches'),
 				item('Shells', '壳体', 'solid-shell'),
 				item('Wall draft', '壁面拔模', 'wall-draft'),
+				item('Target extrusion', '目标拉伸', 'target-extrusion'),
 				item('Solid edge treatments', '实体边缘处理', 'solid-fillet-chamfer'),
 				item('Variable-radius fillets', '变半径圆角', 'variable-fillets'),
 			],

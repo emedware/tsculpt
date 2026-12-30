@@ -75,6 +75,33 @@ for (const [file, control, variant, variantControl] of [
 	})
 }
 
+test('features/extrude-to-face moves the inclined reference with signed clearance', async ({
+	page,
+}) => {
+	await page.goto('/module/features/extrude-to-face')
+	await expect(page.locator('canvas')).toBeVisible()
+	const table = page.locator('.statistics-table')
+	if (!(await table.isVisible())) await page.getByText('Status', { exact: true }).click()
+	const stat = (name: string) => table.getByText(name, { exact: true }).locator('xpath=../td')
+	const volume = stat('volume')
+	const dimensions = stat('dimensions')
+	await expect(volume).toHaveText(/\d/)
+	const beforeVolume = await volume.innerText()
+	const beforeDimensions = await dimensions.innerText()
+	const parameter = (name: string) =>
+		page.locator('.parameter').filter({
+			has: page.getByText(name, { exact: true }),
+		})
+	await parameter('Tilt (degrees)').getByRole('slider').press('End')
+	await expect(dimensions).not.toHaveText(beforeDimensions)
+	await parameter('Setback').getByRole('slider').press('End')
+	await expect(volume).not.toHaveText(beforeVolume)
+	await page.goto('/module/features/extrude-to-face#horizontal')
+	await expect(page.locator('canvas')).toBeVisible()
+	await expect(parameter('Reference height').getByRole('slider')).toBeVisible()
+	await expect(stat('watertight')).toContainText('Yes')
+})
+
 for (const [file, control] of [
 	['frames', 'Tilt (degrees)'],
 	['perforated-panel', 'Tilt (degrees)'],

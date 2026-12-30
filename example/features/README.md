@@ -13,7 +13,7 @@ Run `npm run dev` from the repository root and open **features** in the viewer. 
 - [Guided sweep](sweep.sculpt.ts) — Sweep a tapered rectangular profile through an inflection with a guide rail and twist control. The `loop` export closes a circular rail with a full turn of twist and shares its seam instead of duplicating the end station.
 - [Surface patches](patches.sculpt.ts) — Compare a ruled strip with unequal 5/3 sample chains against a smooth four-boundary patch with a smooth planar neighbor on the bottom edge. Change lift and sag to reshape both patches; check the boundary error, tangent error and zero corner gaps in the console or CLI stderr.
 - [Wall draft](draft.sculpt.ts) — Select the four vertical enclosure walls and tilt them about the fixed bottom neutral plane. Change the draft angle to taper the housing; the `reversed` export reverses the pull axis and wall slope while keeping the neutral section fixed.
-- [Target extrusion](extrude-to-face.sculpt.ts) — Extrude a square profile toward two inclined stops. Change the stop tilt, setback and shift to see every cap sample keep the signed axial setback; the `selected` export explicitly reaches the farther stop instead of stopping at the nearest hit.
+- [Target extrusion](extrude-to-face.sculpt.ts) — Extrude a square profile to the infinite supporting plane of a small inclined planar face, or to a horizontal world-Z height in the `horizontal` export. Change the reference height, tilt and signed setback to stop short of, meet or extend beyond the plane.
 - [Branching lofts](branching-loft.sculpt.ts) — Split a hollow square inlet into two hollow outlets by loop ids and split events. Change the outlet offset and bore size to move the branches and resize the bores; the `sealedPassage` export starts and stops two separate blind cavities between section stations.
 
 ## CLI examples
@@ -45,8 +45,8 @@ node bin/tsculpt.cjs compile example/features/patches.sculpt.ts --params '{"Lift
 node bin/tsculpt.cjs compile example/features/patches.sculpt.ts --export ruled --params '{"Lift":4,"Sag":1}' -o ruled.stl
 node bin/tsculpt.cjs compile example/features/draft.sculpt.ts --params '{"Draft (degrees)":5}' -o draft.stl
 node bin/tsculpt.cjs compile example/features/draft.sculpt.ts --export reversed --params '{"Draft (degrees)":5}' -o reversed.stl
-node bin/tsculpt.cjs compile example/features/extrude-to-face.sculpt.ts --params '{"Stop tilt (degrees)":8,"Setback":2}' -o extrude.stl
-node bin/tsculpt.cjs compile example/features/extrude-to-face.sculpt.ts --export selected --params '{"Stop tilt (degrees)":8,"Setback":2}' -o selected.stl
+node bin/tsculpt.cjs compile example/features/extrude-to-face.sculpt.ts --params '{"Reference height":12,"Tilt (degrees)":8,"Setback":2}' -o inclined.stl
+node bin/tsculpt.cjs compile example/features/extrude-to-face.sculpt.ts --export horizontal --params '{"Reference height":14,"Setback":1}' -o horizontal.stl
 node bin/tsculpt.cjs compile example/features/branching-loft.sculpt.ts --params '{"Outlet offset":5.5,"Bore size":2}' -o branch.stl
 node bin/tsculpt.cjs compile example/features/branching-loft.sculpt.ts --export sealedPassage --params '{"Cavity diameter":4}' -o sealed.stl
 ```

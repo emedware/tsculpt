@@ -217,6 +217,18 @@ const variants = [
 	['draft', 'default', { 'Draft (degrees)': 0 }, { 'Draft (degrees)': 15 }],
 	['draft', 'reversed', { 'Draft (degrees)': 0 }, { 'Draft (degrees)': 15 }],
 	[
+		'extrude-to-face',
+		'default',
+		{ 'Reference height': 6, 'Tilt (degrees)': 0, Setback: -4 },
+		{ 'Reference height': 20, 'Tilt (degrees)': 20, Setback: 4 },
+	],
+	[
+		'extrude-to-face',
+		'horizontal',
+		{ 'Reference height': 6, Setback: -4 },
+		{ 'Reference height': 20, Setback: 4 },
+	],
+	[
 		'branching-loft',
 		'default',
 		{ 'Outlet offset': 4.5, 'Bore size': 1 },

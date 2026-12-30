@@ -19,12 +19,14 @@ import {
 	box as publicBox,
 	cylinder as publicCylinder,
 	draftWalls as publicDraftWalls,
+	extrudeToTarget as publicExtrudeToTarget,
 	frame as publicFrame,
 	guidedSweep as publicGuidedSweep,
 	loftSolid as publicLoftSolid,
 	planarFace as publicPlanarFace,
 	rect as publicRect,
 	sewSurfaces as publicSewSurfaces,
+	square as publicSquare,
 	surfacePatch as publicSurfacePatch,
 } from '../core/public'
 import { type RadiusStation, filletMesh, selectSolidEdges } from '../core/solid-fillet-chamfer'
@@ -2056,6 +2058,162 @@ async function runWallDraft(build: WallDraftBuilder, label: string): Promise<Sam
 	return { stagesMs: stages, totalMs: Object.values(stages).reduce((a, b) => a + b, 0), geometry }
 }
 
+// --- Fixtures: target extrusion (direct vs public) --------------------------
+// An 8 x 8 square profile at z = 0 extrudes along +z toward an inclined plate
+// on z = height + 0.25*x, stopping with a signed 2 mm setback (offset -2).
+// Each sample runs the height sequence [10, 12, 14]; at the final height 14
+// the cap corners are at z = 11 (x = -4) and z = 13 (x = +4), volume 768.
+
+const TARGET_EXTRUSION_HEIGHTS = [10, 12, 14] as const
+type TargetExtrusionHeight = (typeof TARGET_EXTRUSION_HEIGHTS)[number]
+const FINAL_TARGET_EXTRUSION_HEIGHT = TARGET_EXTRUSION_HEIGHTS[TARGET_EXTRUSION_HEIGHTS.length - 1]
+const TARGET_EXTRUSION_HALF = 4
+const TARGET_EXTRUSION_TARGET_HALF = 2.5
+const TARGET_EXTRUSION_SLOPE = 0.25
+const TARGET_EXTRUSION_OFFSET = -2
+
+type TargetExtrusionBuilder = (height: TargetExtrusionHeight) => Promise<AMesh> | AMesh
+
+function directTargetExtrusion(height: TargetExtrusionHeight): AMesh {
+	const h = TARGET_EXTRUSION_HALF
+	const topZ = (x: number) => height + TARGET_EXTRUSION_SLOPE * x + TARGET_EXTRUSION_OFFSET
+	const vectors = [
+		new Vector3(-h, -h, 0),
+		new Vector3(h, -h, 0),
+		new Vector3(h, h, 0),
+		new Vector3(-h, h, 0),
+		new Vector3(-h, -h, topZ(-h)),
+		new Vector3(h, -h, topZ(h)),
+		new Vector3(h, h, topZ(h)),
+		new Vector3(-h, h, topZ(-h)),
+	]
+	const faces: [number, number, number][] = [
+		[0, 2, 1],
+		[0, 3, 2],
+		[5, 6, 4],
+		[6, 7, 4],
+		[1, 2, 6],
+		[1, 6, 5],
+		[4, 7, 3],
+		[4, 3, 0],
+		[3, 7, 6],
+		[3, 6, 2],
+		[1, 5, 4],
+		[1, 4, 0],
+	]
+	return Mesh.preservingTopology(faces, vectors)
+}
+
+async function publicTargetExtrusionStep(height: TargetExtrusionHeight): Promise<AMesh> {
+	const half = TARGET_EXTRUSION_TARGET_HALF
+	const planeZ = (x: number) => height + TARGET_EXTRUSION_SLOPE * x
+	const target = publicPlanarFace({
+		outer: [
+			v3(-half, -half, planeZ(-half)),
+			v3(half, -half, planeZ(half)),
+			v3(half, half, planeZ(half)),
+			v3(-half, half, planeZ(-half)),
+		],
+		normal: v3(-TARGET_EXTRUSION_SLOPE, 0, 1),
+	})
+	const selection = target.select('inclined reference', {
+		kind: 'face',
+		predicate: (face) => face.normal[2] > 0.5,
+	})
+	const result = await publicExtrudeToTarget(publicSquare({ size: TARGET_EXTRUSION_HALF * 2 }), {
+		owner: target,
+		selection,
+		offset: TARGET_EXTRUSION_OFFSET,
+	}).compute()
+	if (!result.mesh || !result.report.ok)
+		throw new Error(`target extrusion benchmark failed: ${result.report.message}`)
+	return result.mesh as AMesh
+}
+
+const targetExtrusionBuilderFor = (label: string): TargetExtrusionBuilder =>
+	label.includes('public') ? publicTargetExtrusionStep : directTargetExtrusion
+const targetExtrusionComparatorCache = new Map<string, AMesh>()
+async function targetExtrusionComparator(label: string): Promise<AMesh> {
+	const counterpart = label.includes('public')
+		? 'target-extrusion-direct'
+		: 'target-extrusion-public'
+	const key = `${counterpart}@${FINAL_TARGET_EXTRUSION_HEIGHT}`
+	let mesh = targetExtrusionComparatorCache.get(key)
+	if (!mesh) {
+		mesh = await targetExtrusionBuilderFor(counterpart)(FINAL_TARGET_EXTRUSION_HEIGHT)
+		targetExtrusionComparatorCache.set(key, mesh)
+	}
+	return mesh
+}
+
+async function runTargetExtrusion(build: TargetExtrusionBuilder, label: string): Promise<Sample> {
+	const stages: StageMap = {}
+	const booleanBefore = booleanCallsNow()
+	const mesh = await timed(stages, 'computeMs', async () => {
+		let last: AMesh | undefined
+		for (const height of TARGET_EXTRUSION_HEIGHTS) last = await build(height)
+		return last as AMesh
+	})
+	const measuredBooleanCalls = booleanCallsNow() - booleanBefore
+	await timed(stages, 'packMs', () => packStage(mesh))
+	const geometry = await timed(stages, 'analyzeMs', () => metrics(mesh))
+	geometry.booleanCalls = measuredBooleanCalls
+
+	const h = TARGET_EXTRUSION_HALF
+	const expectedVolume = 2 * h * (2 * h) * (FINAL_TARGET_EXTRUSION_HEIGHT + TARGET_EXTRUSION_OFFSET)
+	const stats = analyzeGeometry(mesh)
+	expect(geometry.backend, `${label} backend`).toBe('Mesh')
+	expect(measuredBooleanCalls, `${label} measured Boolean calls`).toBe(0)
+	expect(stats.printability, `${label} printability`).toBe('printable')
+	expect(stats.isWatertight, `${label} watertight`).toBe(true)
+	expect(stats.isManifold, `${label} manifold`).toBe(true)
+	expect(stats.isConsistentOrientation, `${label} consistent orientation`).toBe(true)
+	expect(stats.boundaryEdges, `${label} boundary edges`).toBe(0)
+	expect(stats.nonManifoldEdges, `${label} non-manifold edges`).toBe(0)
+	expect(stats.signedVolume, `${label} signed volume`).toBeGreaterThan(0)
+	expect(stats.volume, `${label} volume`).toBeCloseTo(expectedVolume, 6)
+	expect(stats.vertexCount, `${label} vertices`).toBe(8)
+	expect(stats.faceCount, `${label} triangles`).toBe(12)
+	const b = meshBounds(mesh)
+	expect(b.minX, `${label} minX`).toBeCloseTo(-h, 9)
+	expect(b.maxX, `${label} maxX`).toBeCloseTo(h, 9)
+	expect(b.minY, `${label} minY`).toBeCloseTo(-h, 9)
+	expect(b.maxY, `${label} maxY`).toBeCloseTo(h, 9)
+	expect(b.minZ, `${label} minZ`).toBeCloseTo(0, 9)
+	expect(b.maxZ, `${label} maxZ`).toBeCloseTo(
+		FINAL_TARGET_EXTRUSION_HEIGHT + TARGET_EXTRUSION_SLOPE * h + TARGET_EXTRUSION_OFFSET,
+		9
+	)
+	// Cap corners follow the inclined supporting plane with the signed setback.
+	const hasVertex = (x: number, y: number, z: number) =>
+		mesh.vectors.some(
+			(v) => Math.abs(v[0] - x) < 1e-7 && Math.abs(v[1] - y) < 1e-7 && Math.abs(v[2] - z) < 1e-7
+		)
+	for (const x of [-h, h])
+		expect(
+			hasVertex(
+				x,
+				-h,
+				FINAL_TARGET_EXTRUSION_HEIGHT + TARGET_EXTRUSION_SLOPE * x + TARGET_EXTRUSION_OFFSET
+			),
+			`${label} cap corner`
+		).toBe(true)
+
+	const other = await targetExtrusionComparator(label)
+	const otherStats = analyzeGeometry(other)
+	expect(otherStats.volume, `${label} cross-compare volume`).toBeCloseTo(stats.volume, 6)
+	expect(otherStats.printability, `${label} cross-compare printability`).toBe('printable')
+	expect(otherStats.boundaryEdges, `${label} cross-compare boundary`).toBe(0)
+	expect(otherStats.nonManifoldEdges, `${label} cross-compare non-manifold`).toBe(0)
+	expect(otherStats.isConsistentOrientation, `${label} cross-compare winding`).toBe(true)
+	expect(other.faces.length, `${label} cross-compare triangles`).toBe(mesh.faces.length)
+	expect(other.vectors.length, `${label} cross-compare vertices`).toBe(mesh.vectors.length)
+	const ob = meshBounds(other)
+	for (const key of ['minX', 'maxX', 'minY', 'maxY', 'minZ', 'maxZ'] as const)
+		expect(Math.abs(b[key] - ob[key]), `${label} cross-compare bounds ${key}`).toBeLessThan(1e-6)
+	return { stagesMs: stages, totalMs: Object.values(stages).reduce((a, b) => a + b, 0), geometry }
+}
+
 const ALL_FIXTURES: {
 	id: string
 	description: string
@@ -2300,6 +2458,22 @@ const ALL_FIXTURES: {
 		parameters: { anglesRadians: WALL_DRAFT_ANGLES },
 		expectedBackend: 'Mesh',
 		run: () => runWallDraft(publicWallDraftStep, 'wall-draft-public'),
+	},
+	{
+		id: 'target-extrusion-direct',
+		description:
+			'Direct extrusion to an inclined planar reference: a hand-built 8 x 8 square prism at z = 0 whose cap stops 2 mm short of z = height + 0.25*x for the height sequence [10,12,14] (8 vertices, 12 triangles, final corners z = 11 and 13, volume 768); the final step is measured and cross-compared untimed against the public extrudeToTarget build at equal sampling. Dimensions, volume, boundary incidence (0), winding, printability, counts and Boolean calls (expected 0) are gated first. Paired with target-extrusion-public.',
+		parameters: { heights: TARGET_EXTRUSION_HEIGHTS },
+		expectedBackend: 'Mesh',
+		run: () => runTargetExtrusion(directTargetExtrusion, 'target-extrusion-direct'),
+	},
+	{
+		id: 'target-extrusion-public',
+		description:
+			'Public extrusion to the infinite supporting plane of one selected inclined planar face: a small computed planarFace owner (z = height + 0.25*x), its computed face selection, and the height sequence [10,12,14] through the computed extrudeToTarget facade with offset -2; the final step is measured and cross-compared untimed against the direct build at equal sampling. Dimensions, volume, boundary incidence (0), winding, printability, counts and Boolean calls (expected 0) are gated first. Paired with target-extrusion-direct.',
+		parameters: { heights: TARGET_EXTRUSION_HEIGHTS },
+		expectedBackend: 'Mesh',
+		run: () => runTargetExtrusion(publicTargetExtrusionStep, 'target-extrusion-public'),
 	},
 	{
 		id: 'standard-brick',

@@ -42,6 +42,18 @@ import {
 import type { NamedCollection } from './named-collections'
 import { type PlanarFaceOptions, planarFaceBase } from './planar-face'
 import {
+	type ComputableTargetExtrusionOptions,
+	type TargetExtrusionOptions,
+	type TargetExtrusionResult,
+	extrudeToTargetBase,
+} from './target-extrusion'
+export type {
+	ComputableTargetExtrusionFaceOptions,
+	ComputableTargetExtrusionHeightOptions,
+	ComputableTargetExtrusionOptions,
+	ComputableTargetExtrusionSharedOptions,
+} from './target-extrusion'
+import {
 	annulus as annulusBase,
 	capsule as capsuleBase,
 	circle as circleBase,
@@ -848,6 +860,72 @@ export function draftWalls(
 		)
 	) as Computed<WallDraftResult>
 }
+
+/**
+ * Computed `extrudeToTarget(profile, options)`: the profile, the whole options
+ * object or any option field may be computed and resolves with the same
+ * semantics as `extrudeToTargetBase`. The reference is either a world-Z
+ * `height` or one selected planar face with its current `owner`. Negative
+ * `offset` stops short of the reference plane, positive extends beyond it.
+ */
+export function extrudeToTarget(
+	profile: Computable<ContourBase>,
+	options: ComputableTargetExtrusionOptions | Computable<TargetExtrusionOptions>
+): Computed<TargetExtrusionResult> {
+	if (isComputableValue(options)) {
+		return computedRegistry.wrap(
+			createDerivedComputation(
+				[profile, options],
+				([resolvedProfile, resolvedOptions]) =>
+					extrudeToTargetBase(
+						resolvedProfile as ContourBase,
+						resolvedOptions as TargetExtrusionOptions
+					),
+				{ previewEligible: true }
+			)
+		) as Computed<TargetExtrusionResult>
+	}
+	if (!options || typeof options !== 'object' || Array.isArray(options))
+		throw new Error('extrudeToTarget: options must be an object')
+	const opts = options as ComputableTargetExtrusionOptions
+	const keys = [
+		'height',
+		'selection',
+		'owner',
+		'direction',
+		'origin',
+		'xAxis',
+		'yAxis',
+		'offset',
+		'tolerance',
+	] as const
+	// Start from the caller's own properties so legacy/unknown reference keys
+	// (for example `targets`) reach the same validation as the concrete API.
+	const template = options as unknown as Record<string, unknown>
+	const deps: unknown[] = [profile]
+	for (const key of keys) deps.push(opts[key])
+	return computedRegistry.wrap(
+		createDerivedComputation<TargetExtrusionResult>(
+			deps,
+			(resolved) => {
+				const built: Record<string, unknown> = { ...template }
+				for (let index = 0; index < keys.length; index++) {
+					const value = resolved[index + 1]
+					if (value !== undefined) built[keys[index]] = value
+					else delete built[keys[index]]
+				}
+				return extrudeToTargetBase(
+					resolved[0] as ContourBase,
+					built as unknown as TargetExtrusionOptions
+				)
+			},
+			{ previewEligible: true }
+		)
+	) as Computed<TargetExtrusionResult>
+}
+
+/** Alias for {@link extrudeToTarget}. */
+export const extrudeToFace = extrudeToTarget
 
 /** Alias for {@link draftWalls}. */
 export const draft = draftWalls

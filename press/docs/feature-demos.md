@@ -12,7 +12,7 @@ Use the controls on these guide pages to see how each modeling operation changes
 | [Guided sweep](./guided-sweep.md) | Change the taper and twist, or switch to the closed loop carrying a full turn of twist. |
 | [Surface patches](./surface-patches.md) | Change lift and sag to reshape the four-boundary transition and its tangent continuity. |
 | [Wall draft](./wall-draft.md) | Change the draft angle to taper selected enclosure walls about a fixed neutral section. |
-| [Target extrusion](./target-extrusion.md) | Move two inclined stops and compare nearest-hit extrusion with an explicitly selected target and signed setback. |
+| [Target extrusion](./target-extrusion.md) | Move and tilt a small reference face, then change the signed setback to stop short of, meet or extend beyond its supporting plane. |
 | [Edge rounding](./solid-fillet-chamfer.md) | Change the edge size to compare the sharp and rounded shapes. |
 | [Variable-radius fillets](./variable-fillets.md) | Vary the base and tip radii along a rib and inspect the junction export. |
 | [Patterns](./geometry-patterns.md) | Change the count or spacing to see how copies are placed. |

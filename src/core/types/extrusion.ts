@@ -1,3 +1,8 @@
+import {
+	profileShapeRings,
+	pushRingWallFaces,
+	triangulateProfileShape,
+} from '../extrusion-topology'
 import { generation } from '../globals'
 import { lerp } from '../math'
 import { VectorMap } from '../optimizations'
@@ -202,27 +207,7 @@ export async function extrude(spec: ExtrusionSpec): Promise<MeshBase> {
 					nextPoly.length,
 					'lastPoly and nextPoly must have the same number of vertices'
 				)
-				const verticesPerPoly = lastPoly.length
-
-				/*
-				faces (4 edges) =
-					L (Last rotation) & R (current Rotation) x
-					P (current Polygon) & N (Next polygon)
-				*/
-				let vPL = lastPoly[verticesPerPoly - 1]
-				let vNL = nextPoly[verticesPerPoly - 1]
-				// Create faces for each edge of the polygon
-				for (let j = 0; j < verticesPerPoly; j++) {
-					const vPR = lastPoly[j]
-					const vNR = nextPoly[j]
-
-					// Triangulate the quad
-					faces.push([vNL, vPR, vNR])
-					faces.push([vPL, vPR, vNL])
-
-					vPL = vPR
-					vNL = vNR
-				}
+				pushRingWallFaces(faces, lastPoly, nextPoly)
 			}
 
 			lastContoured = nextContoured
@@ -230,22 +215,36 @@ export async function extrude(spec: ExtrusionSpec): Promise<MeshBase> {
 
 		// Add caps for the first and last contours
 		if (caps) {
-			// Start cap (first contour) - use shape triangulation with CCW winding
-			for (const shape of firstContour) {
-				const surface = await shape.triangulate('cw')
+			const firstShapes = profileShapeRings(firstContour, 'extrude')
+			for (let shapeIndex = 0; shapeIndex < firstShapes.length; shapeIndex++) {
+				const surface = await triangulateProfileShape(
+					firstShapes[shapeIndex],
+					`start cap shape ${shapeIndex}`,
+					'extrude',
+					'cw'
+				)
 				for (const triangle of surface) {
-					const indices = triangle.map((vertex) => vertexToIndex(vertex, firstFrame))
+					const indices = triangle.map((vertex) =>
+						vertexToIndex(new Vector2(vertex.x, vertex.y), firstFrame)
+					)
 					faces.push(indices as [number, number, number])
 				}
 			}
 
-			// End cap (last contour) - use shape triangulation with CW winding
 			const lastContour = getContour(range.end)
 			const lastFrame = path(range.end)
-			for (const shape of lastContour) {
-				const surface = await shape.triangulate('ccw')
+			const lastShapes = profileShapeRings(lastContour, 'extrude')
+			for (let shapeIndex = 0; shapeIndex < lastShapes.length; shapeIndex++) {
+				const surface = await triangulateProfileShape(
+					lastShapes[shapeIndex],
+					`end cap shape ${shapeIndex}`,
+					'extrude',
+					'ccw'
+				)
 				for (const triangle of surface) {
-					const indices = triangle.map((vertex) => vertexToIndex(vertex, lastFrame))
+					const indices = triangle.map((vertex) =>
+						vertexToIndex(new Vector2(vertex.x, vertex.y), lastFrame)
+					)
 					faces.push(indices as [number, number, number])
 				}
 			}
