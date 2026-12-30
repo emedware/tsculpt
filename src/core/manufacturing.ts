@@ -25,6 +25,7 @@ import type { ParametersConfig } from './types/parameters'
 export type { NamedCollection, NamedOrAnonymousCollection } from './named-collections'
 export * from './assembly-checks'
 export * from './print-joints'
+export * from './fastener-seats'
 
 /**
  * Optional manufacturing profiles (`tsculpt/manufacturing`): printer and

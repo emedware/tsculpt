@@ -141,6 +141,7 @@ function sidebar(zh: boolean) {
 				item('Mating fits', '配合公差', 'mating-fits'),
 				item('Assembly checks', '装配检查', 'assembly-checks'),
 				item('Print joints', '打印连接', 'print-joints'),
+				item('Fastener seats', '紧固件座', 'fastener-seats'),
 				item('Configuration', '配置', 'configuration-loading'),
 				item('Preview', '预览', 'mesh-preview'),
 				item('Export formats & orientation', '导出格式与朝向', 'mesh-export'),

@@ -31,6 +31,8 @@ Generate matched assembly joints with `printJoint(options)` from `tsculpt/manufa
 
 Here a 6 mm pin has 0.2 mm radial clearance in a 6.4 mm bore. Compile the pin separately with `-e pin`. Both parts share the origin for fit checks.
 
+Generate fastener seats with `fastenerSeat(options)` from `tsculpt/manufacturing`: `kind` is `'screw-boss'`, `'pilot'`, `'nut-trap'`, `'captive-pocket'` or `'heat-set-insert'`, built in an insertion `frame` whose origin sits on the entry face and +Z points inward. Set `height`, `outerDiameter` or `width`/`depth`, `pilotDiameter`/`pilotDepth`/`pilotThrough`, `insertDiameter`/`insertDepth`, and nut/pocket or lateral slot dimensions (`nutWidth`, `nutLength`, `nutThickness`, `pocketWidth`/`pocketLength`/`pocketDepth`, `slot`, `entrySide`). Clearance options forward to `resolveMatingAllowance` per call; pilot and insert seat recesses use `holesMesh`. The report gives part-frame `measurements` (seat/pilot depths, floor thickness, bounds), `wall` samples and `ok` against `minWall`, `allowance`, and a `toolPath` (`axial` driver or `lateral` nut entry) checked against `obstacles` with `checkAssemblyPath`. Blocked access identifies the seat and obstacle through `accessibility`, `obstructions` and `fastener-tool-blocked` diagnostics; thin walls warn with `fastener-wall-thin`. Measurements remain in `partFrame` under a rotated build frame.
+
 ## Working example
 
 Save as `src/part.sculpt.ts` in the project and run `npx tsculpt compile src/part.sculpt.ts -f stl -o part.stl`. Use a fresh filename when needed.

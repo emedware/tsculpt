@@ -528,6 +528,15 @@
       "joints"
     ]
   },
+  "fastener-seats": {
+    "title": "fastener-seats",
+    "pages": [
+      "docs/fastener-seats.md"
+    ],
+    "demos": [
+      "fasteners"
+    ]
+  },
   "model-diagnostics": {
     "title": "model-diagnostics",
     "pages": [
