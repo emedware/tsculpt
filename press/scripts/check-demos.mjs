@@ -23,6 +23,11 @@ const workDir = join(pressDir, '.cache-check')
 mkdirSync(workDir, { recursive: true })
 
 const failures = []
+// This demo deliberately rejects its hard maximum to demonstrate Status errors.
+// Match the exact case and error; an unexpected success must also fail the check.
+const expectedErrors = {
+	diagnostics: { 'Width=max': 'diagnostics demo: Width reached the hard maximum' },
+}
 const only = process.argv[2]
 for (const file of readdirSync(demosDir)
 	.filter((f) => f.endsWith('.sculpt.ts') && (!only || f.replace(/\.sculpt\.ts$/, '') === only))
@@ -85,6 +90,7 @@ const demo = await withDiagnostics(async (scope) =>
 ).then((outcome) => outcome.value)
 const fn = demo.default
 if (typeof fn !== 'function') throw new Error('demo has no default export function')
+const expectedErrors = ${JSON.stringify(expectedErrors[name] ?? {})}
 const cases = JSON.parse(readFileSync(new URL('./cases.json', import.meta.url), 'utf8'))
 for (const c of cases) {
 	try {
@@ -95,8 +101,13 @@ for (const c of cases) {
 		if (isWatertight && signedVolume < 0) {
 			throw new Error('closed mesh has inward-facing winding')
 		}
+		if (expectedErrors[c.label]) throw new Error('Expected demo error was not raised: ' + expectedErrors[c.label])
 		console.log('CASE-OK ' + c.label + ' faces=' + faces)
 	} catch (error) {
+		if (expectedErrors[c.label] && error instanceof Error && error.message === expectedErrors[c.label]) {
+			console.log('CASE-OK ' + c.label + ' expected error: ' + error.message)
+			continue
+		}
 		console.error('CASE-FAIL ' + c.label + ': ' + (error instanceof Error ? error.message : String(error)))
 		process.exitCode = 1
 	}

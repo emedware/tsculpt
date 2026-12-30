@@ -144,6 +144,7 @@ function sidebar(zh: boolean) {
 				item('Fastener seats', '紧固件座', 'fastener-seats'),
 				item('Printable threads', '可打印螺纹', 'printable-threads'),
 				item('Captive mechanisms', '自锁机构', 'captive-mechanisms'),
+				item('Print feature analysis', '打印特征分析', 'print-feature-analysis'),
 				item('Configuration', '配置', 'configuration-loading'),
 				item('Preview', '预览', 'mesh-preview'),
 				item('Export formats & orientation', '导出格式与朝向', 'mesh-export'),

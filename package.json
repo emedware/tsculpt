@@ -71,12 +71,13 @@
 	},
 	"scripts": {
 		"dev": "vite --port 5473",
+		"example:typecheck": "npm run example:install && npm --prefix example run typecheck",
+		"biome": "biome check --fix && biome check --config-path=press/biome.json press",
 		"build": "vite build",
 		"build:lib": "rm -rf dist tsconfig.tsbuildinfo && tsc -p tsconfig.json && tsc-alias --resolve-full-paths && node build-cli.js && node scripts/generate-api-reference.mjs",
 		"build:wasm": "cd crates/ts-extrude && wasm-pack build --target web --out-dir ../../public/ts-extrude-wasm && rm -f ../../public/ts-extrude-wasm/.gitignore ../../public/ts-extrude-wasm/package.json",
 		"build:wasm:math": "cd crates/ts-math && wasm-pack build --target web --out-dir ../../public/ts-math-wasm && rm -f ../../public/ts-math-wasm/.gitignore ../../public/ts-math-wasm/package.json",
 		"build:wasm:csg": "cd crates/ts-csg && wasm-pack build --target web --out-dir ../../public/ts-csg-wasm && rm -f ../../public/ts-csg-wasm/.gitignore ../../public/ts-csg-wasm/package.json",
-		"biome": "biome check --fix && biome check --config-path=press/biome.json press",
 		"check:type": "vue-tsc -p tsconfig.json --noEmit --composite false --incremental false && vue-tsc -p tsconfig.test.json --incremental false && tsc -p e2e/tsconfig.json --incremental false && tsc -p tsconfig.example.json --incremental false",
 		"prepack": "node scripts/prepack.mjs",
 		"preview": "vite preview",
@@ -103,7 +104,6 @@
 		"test:e2e:smoke": "playwright test --config=e2e/playwright.config.ts e2e/hull.spec.ts e2e/computed-exports.spec.ts",
 		"example:pack": "rm -rf example/.tsculpt-packs && mkdir -p example/.tsculpt-packs && npm pack --pack-destination example/.tsculpt-packs && mv example/.tsculpt-packs/tsculpt-*.tgz example/.tsculpt-packs/tsculpt.tgz",
 		"example:install": "npm run example:pack && rm -rf example/node_modules/tsculpt example/package-lock.json && npm install --prefix example --force",
-		"example:typecheck": "npm run example:install && npm --prefix example run typecheck",
 		"example:dev": "npm run example:install && npm --prefix example run dev"
 	},
 	"dependencies": {

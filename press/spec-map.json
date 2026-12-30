@@ -555,6 +555,15 @@
       "print-in-place"
     ]
   },
+  "print-feature-analysis": {
+    "title": "print-feature-analysis",
+    "pages": [
+      "docs/print-feature-analysis.md"
+    ],
+    "demos": [
+      "print-feature-gauge"
+    ]
+  },
   "model-diagnostics": {
     "title": "model-diagnostics",
     "pages": [

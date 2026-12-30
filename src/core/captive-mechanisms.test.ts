@@ -193,7 +193,7 @@ describe('captive mechanisms', () => {
 		expect(diagnostic?.details?.removalPath).toEqual(trapped.removalPath)
 	})
 
-	it('reports the same part-frame measurements in a rotated build frame and scopes calibration per call', () => {
+	it('reports the same part-frame measurements in a rotated build frame', () => {
 		const rotated = frameBase({ origin: [5, -2, 3], z: [0, 1, 0], xHint: [1, 0, 0] })
 		const base = captiveMechanism({
 			kind: 'hinge',
@@ -245,7 +245,9 @@ describe('captive mechanisms', () => {
 				6
 			)
 		}
+	})
 
+	it('scopes calibration per call', () => {
 		const record = createCalibrationRecord({
 			printerId: 'bambu-a1',
 			materialId: 'pla',
