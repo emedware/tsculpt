@@ -16,6 +16,7 @@ Use the controls on these guide pages to see how each modeling operation changes
 | [Edge rounding](./solid-fillet-chamfer.md) | Change the edge size to compare the sharp and rounded shapes. |
 | [Variable-radius fillets](./variable-fillets.md) | Vary the base and tip radii along a rib and inspect the junction export. |
 | [Patterns](./geometry-patterns.md) | Change the hole diameter or skipped site to repeat holes along a curve or across face coordinates. |
+| [Local mesh edits](./local-mesh-edits.md) | Change one pocket diameter on a tiled plate and compare the local report with the full rebuild export. |
 | [Projection and thickening](./mesh-projection.md) | Tilt the projection plane to change the footprint, then adjust plate thickness independently. |
 
 The [repository examples](https://github.com/emedware/tsculpt/tree/main/example/features) include additional variants for shell thickness, text, topology repair and mesh resolution. The repository guide explains how to open them in the dev viewer or compile them by name.

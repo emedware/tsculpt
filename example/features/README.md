@@ -16,6 +16,7 @@ Run `npm run dev` from the repository root and open **features** in the viewer. 
 - [Target extrusion](extrude-to-face.sculpt.ts) — Extrude a square profile to the infinite supporting plane of a small inclined planar face, or to a horizontal world-Z height in the `horizontal` export. Change the reference height, tilt and signed setback to stop short of, meet or extend beyond the plane.
 - [Branching lofts](branching-loft.sculpt.ts) — Split a hollow square inlet into two hollow outlets by loop ids and split events. Change the outlet offset and bore size to move the branches and resize the bores; the `sealedPassage` export starts and stops two separate blind cavities between section stations.
 - [Feature patterns](patterns.sculpt.ts) — Repeat hole features along a curved polyline on a plate or across coordinates on a selected face. Skip one site and inspect the local normal alignment in the console; change the hole diameter or skipped site.
+- [Local mesh edits](local-edits.sculpt.ts) — Edit one pocket of a tiled plate while remote pockets stay untouched. Change the edited pocket diameter and remote pocket count; compare the local report with the `fullRebuild` export in the console or CLI stderr.
 
 ## CLI examples
 
@@ -52,6 +53,8 @@ node bin/tsculpt.cjs compile example/features/branching-loft.sculpt.ts --params 
 node bin/tsculpt.cjs compile example/features/branching-loft.sculpt.ts --export sealedPassage --params '{"Cavity diameter":4}' -o sealed.stl
 node bin/tsculpt.cjs compile example/features/patterns.sculpt.ts --params '{"Hole diameter":4,"Skipped site":3}' -o patterns.stl
 node bin/tsculpt.cjs compile example/features/patterns.sculpt.ts --export acrossFaces --params '{"Face bore diameter":8,"Skipped site":3}' -o faces.stl
+node bin/tsculpt.cjs compile example/features/local-edits.sculpt.ts --params '{"Pocket diameter":8,"Remote pockets":2}' -o local-edits.stl
+node bin/tsculpt.cjs compile example/features/local-edits.sculpt.ts --export fullRebuild --params '{"Pocket diameter":8,"Remote pockets":2}' -o full-rebuild.stl
 ```
 
 The open loft intentionally has two boundary loops. The [text example](./text.sculpt.ts) uses a [licensed local font](./OFL-LiberationSansNarrow-subset.txt). Its 2D contours and extruded meshes preserve all three openings as two disconnected closed solids: B has two counters and O has one.

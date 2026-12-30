@@ -90,6 +90,14 @@ import {
 	loftSolidBase,
 } from './solid-loft'
 import {
+	type LocalMeshEditCallback,
+	type LocalMeshEditDependencies,
+	type LocalMeshEditOptions,
+	type LocalMeshEditRebuildCallback,
+	type LocalMeshEditResult,
+	localMeshEditBase,
+} from './local-mesh-edits'
+import {
 	type SurfacePatchBoundaries,
 	type SurfacePatchCurve,
 	type SurfacePatchOptions,
@@ -1040,6 +1048,75 @@ export function featurePattern(
 			{ previewEligible: true }
 		)
 	) as Computed<FeaturePatternResult>
+}
+
+/** Options for the computed `localMeshEdit` facade, whose fields may be computed. */
+export interface ComputableLocalMeshEditOptions {
+	host: Computable<AMesh>
+	dependencies: Computable<LocalMeshEditDependencies> | LocalMeshEditDependencies
+	edit: Computable<LocalMeshEditCallback> | LocalMeshEditCallback
+	tolerance?: Computable<number>
+	maxExpansion?: Computable<number>
+	rebuild?: Computable<LocalMeshEditRebuildCallback> | LocalMeshEditRebuildCallback
+	validate?: Computable<boolean>
+}
+
+/**
+ * Computed `localMeshEdit(options)`: resolves the host, dependency face
+ * selections/indices/predicate, tolerance/expansion options and callbacks
+ * with the same semantics as `localMeshEditBase`. Only the dirty region and
+ * any required adjacency expansion are replaced; untouched faces, locked
+ * boundary samples and persistent selections survive.
+ */
+export function localMeshEdit(
+	options: ComputableLocalMeshEditOptions | Computable<LocalMeshEditOptions>
+): Computed<LocalMeshEditResult> {
+	if (isComputableValue(options)) {
+		return computedRegistry.wrap(
+			createDerivedComputation(
+				[options],
+				([resolved]) => localMeshEditBase(resolved as LocalMeshEditOptions),
+				{ previewEligible: true }
+			)
+		) as Computed<LocalMeshEditResult>
+	}
+	if (!options || typeof options !== 'object' || Array.isArray(options))
+		throw new Error('localMeshEdit: options must be an object { host, dependencies, edit }')
+	const opts = options as unknown as Record<string, unknown>
+	const deps: unknown[] = []
+	const seen = new Set<unknown>()
+	for (const key of [
+		'host',
+		'dependencies',
+		'edit',
+		'tolerance',
+		'maxExpansion',
+		'rebuild',
+		'validate',
+	]) {
+		const value = opts[key]
+		if (!seen.has(value)) {
+			seen.add(value)
+			deps.push(value)
+		}
+	}
+	collectFeaturePatternComputables(options, deps, seen)
+	return computedRegistry.wrap(
+		createDerivedComputation(
+			deps,
+			(resolved) => {
+				const resolvedByDep = new Map<unknown, unknown>()
+				for (let index = 0; index < deps.length; index++)
+					resolvedByDep.set(deps[index], resolved[index])
+				const built = resolveFeaturePatternValues(
+					options as unknown as ComputableLocalMeshEditOptions,
+					resolvedByDep
+				)
+				return localMeshEditBase(built as unknown as LocalMeshEditOptions)
+			},
+			{ previewEligible: true }
+		)
+	) as Computed<LocalMeshEditResult>
 }
 
 /** Alias for {@link draftWalls}. */

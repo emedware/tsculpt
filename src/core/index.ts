@@ -41,6 +41,7 @@ export {
 	extrudeToTarget,
 	extrudeToFace,
 	featurePattern,
+	localMeshEdit,
 	rect,
 	square,
 	ellipse,
@@ -120,6 +121,24 @@ export {
 	type FeaturePatternSites,
 } from './feature-patterns'
 export type { ComputableFeaturePatternOptions } from './public'
+export {
+	localMeshEditBase,
+	DEFAULT_LOCAL_EDIT_TOLERANCE,
+	type LocalBoundaryEdge,
+	type LocalBoundarySample,
+	type LocalMeshEditCallback,
+	type LocalMeshEditContext,
+	type LocalMeshEditDependencies,
+	type LocalMeshEditFallback,
+	type LocalMeshEditFeatureResult,
+	type LocalMeshEditOptions,
+	type LocalMeshEditOutput,
+	type LocalMeshEditRebuildCallback,
+	type LocalMeshEditRebuildContext,
+	type LocalMeshEditReport,
+	type LocalMeshEditResult,
+} from './local-mesh-edits'
+export type { ComputableLocalMeshEditOptions } from './public'
 export {
 	decimateMesh,
 	decimateMeshDetailed,

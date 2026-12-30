@@ -24,6 +24,7 @@ import {
 	featurePattern as publicFeaturePattern,
 	frame as publicFrame,
 	guidedSweep as publicGuidedSweep,
+	localMeshEdit as publicLocalMeshEdit,
 	loftSolid as publicLoftSolid,
 	planarFace as publicPlanarFace,
 	rect as publicRect,
@@ -37,7 +38,7 @@ import { v2 } from '../core/types/builders'
 import { v3 } from '../core/types/builders'
 import { Matrix4, Vector3 } from '../core/types/bunches'
 import { Contour, Polygon } from '../core/types/contour'
-import { Mesh } from '../core/types/mesh'
+import { Mesh, MeshBase } from '../core/types/mesh'
 import { type StlTriangle, serializeBinaryStl } from '../io/binary-stl'
 import { checkBinaryStl } from './boolean-quality-support'
 import {
@@ -2359,6 +2360,404 @@ async function runFeaturePattern(
 	return { stagesMs: stages, totalMs: Object.values(stages).reduce((a, b) => a + b, 0), geometry }
 }
 
+// --- Fixtures: local mesh edits (direct vs public) -------------------------
+// A 30 x 8 x 2 plate split into three 10 x 8 tiles, each with one square
+// through-pocket. The edited tile-0 pocket runs the size sequence [3, 4, 5]
+// while remote pockets stay size 2. Direct rebuilds the full plate at equal
+// sampling for each step; public keeps a base plate and selects tile 0 for
+// localMeshEdit, replacing only that tile's top/bottom annuli and pocket wall.
+
+const LOCAL_EDIT_SIZES = [3, 4, 5] as const
+type LocalEditSize = (typeof LOCAL_EDIT_SIZES)[number]
+const FINAL_LOCAL_EDIT_SIZE = LOCAL_EDIT_SIZES[LOCAL_EDIT_SIZES.length - 1]
+const LOCAL_EDIT_TILES = 3
+const LOCAL_EDIT_CELL_WIDTH = 10
+const LOCAL_EDIT_CELL_DEPTH = 8
+const LOCAL_EDIT_THICKNESS = 2
+const LOCAL_EDIT_REMOTE_SIZE = 2
+
+type LocalEditPoint = [number, number, number]
+type LocalEditQuad = [LocalEditPoint, LocalEditPoint, LocalEditPoint, LocalEditPoint]
+
+const localEditSub = (a: LocalEditPoint, b: LocalEditPoint): LocalEditPoint => [
+	a[0] - b[0],
+	a[1] - b[1],
+	a[2] - b[2],
+]
+const localEditCross = (a: LocalEditPoint, b: LocalEditPoint): LocalEditPoint => [
+	a[1] * b[2] - a[2] * b[1],
+	a[2] * b[0] - a[0] * b[2],
+	a[0] * b[1] - a[1] * b[0],
+]
+const localEditDot = (a: LocalEditPoint, b: LocalEditPoint): number =>
+	a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+class LocalEditMeshBuilder {
+	readonly vectors: Vector3[] = []
+	readonly faces: [number, number, number][] = []
+	private readonly indices = new Map<string, number>()
+
+	vertex(point: LocalEditPoint): number {
+		const key = `${point[0].toFixed(9)},${point[1].toFixed(9)},${point[2].toFixed(9)}`
+		const existing = this.indices.get(key)
+		if (existing !== undefined) return existing
+		const index = this.vectors.length
+		this.vectors.push(v3(point[0], point[1], point[2]))
+		this.indices.set(key, index)
+		return index
+	}
+
+	quad(quad: LocalEditQuad, desiredNormal: LocalEditPoint): void {
+		let [a, b, c, d] = quad
+		const normal = localEditCross(localEditSub(b, a), localEditSub(c, a))
+		if (localEditDot(normal, desiredNormal) < 0) [b, d] = [d, b]
+		const ia = this.vertex(a)
+		const ib = this.vertex(b)
+		const ic = this.vertex(c)
+		const id = this.vertex(d)
+		this.faces.push([ia, ib, ic], [ia, ic, id])
+	}
+
+	mesh(): MeshBase {
+		return MeshBase.preservingTopology(this.faces, this.vectors)
+	}
+}
+
+function localEditTileCenter(tileIndex: number, tileCount = LOCAL_EDIT_TILES): number {
+	return (tileIndex - (tileCount - 1) / 2) * LOCAL_EDIT_CELL_WIDTH
+}
+
+function addLocalEditTile(
+	builder: LocalEditMeshBuilder,
+	cx: number,
+	size: number,
+	includeOuterSides: boolean
+): void {
+	const x0 = cx - LOCAL_EDIT_CELL_WIDTH / 2
+	const x1 = cx + LOCAL_EDIT_CELL_WIDTH / 2
+	const y0 = -LOCAL_EDIT_CELL_DEPTH / 2
+	const y1 = LOCAL_EDIT_CELL_DEPTH / 2
+	const zTop = LOCAL_EDIT_THICKNESS / 2
+	const zBot = -LOCAL_EDIT_THICKNESS / 2
+	const hx0 = cx - size / 2
+	const hx1 = cx + size / 2
+	const hy0 = -size / 2
+	const hy1 = size / 2
+	const outerTop: LocalEditPoint[] = [
+		[x0, y0, zTop],
+		[x1, y0, zTop],
+		[x1, y1, zTop],
+		[x0, y1, zTop],
+	]
+	const innerTop: LocalEditPoint[] = [
+		[hx0, hy0, zTop],
+		[hx1, hy0, zTop],
+		[hx1, hy1, zTop],
+		[hx0, hy1, zTop],
+	]
+	const outerBottom: LocalEditPoint[] = [
+		[x0, y0, zBot],
+		[x1, y0, zBot],
+		[x1, y1, zBot],
+		[x0, y1, zBot],
+	]
+	const innerBottom: LocalEditPoint[] = [
+		[hx0, hy0, zBot],
+		[hx1, hy0, zBot],
+		[hx1, hy1, zBot],
+		[hx0, hy1, zBot],
+	]
+	for (let i = 0; i < 4; i++) {
+		const j = (i + 1) % 4
+		builder.quad([outerTop[i], outerTop[j], innerTop[j], innerTop[i]], [0, 0, 1])
+		builder.quad(
+			[outerBottom[i], outerBottom[j], innerBottom[j], innerBottom[i]],
+			[0, 0, -1]
+		)
+		const midX = (innerTop[i][0] + innerTop[j][0]) / 2
+		const midY = (innerTop[i][1] + innerTop[j][1]) / 2
+		builder.quad(
+			[innerTop[i], innerTop[j], innerBottom[j], innerBottom[i]],
+			[cx - midX, 0 - midY, 0]
+		)
+	}
+	if (includeOuterSides) {
+		builder.quad(
+			[
+				[x0, y0, zBot],
+				[x1, y0, zBot],
+				[x1, y0, zTop],
+				[x0, y0, zTop],
+			],
+			[0, -1, 0]
+		)
+		builder.quad(
+			[
+				[x1, y1, zBot],
+				[x0, y1, zBot],
+				[x0, y1, zTop],
+				[x1, y1, zTop],
+			],
+			[0, 1, 0]
+		)
+	}
+}
+
+function buildLocalEditTilePatch(cx: number, size: number): AMesh {
+	const builder = new LocalEditMeshBuilder()
+	addLocalEditTile(builder, cx, size, false)
+	return builder.mesh()
+}
+
+function buildLocalEditPlate(
+	editedSize: number,
+	tileCount = LOCAL_EDIT_TILES
+): AMesh {
+	const builder = new LocalEditMeshBuilder()
+	for (let i = 0; i < tileCount; i++) {
+		const size = i === 0 ? editedSize : LOCAL_EDIT_REMOTE_SIZE
+		addLocalEditTile(builder, localEditTileCenter(i, tileCount), size, true)
+	}
+	const left = -tileCount * LOCAL_EDIT_CELL_WIDTH * 0.5
+	const right = -left
+	const y0 = -LOCAL_EDIT_CELL_DEPTH / 2
+	const y1 = -y0
+	const zTop = LOCAL_EDIT_THICKNESS / 2
+	const zBot = -zTop
+	builder.quad(
+		[
+			[left, y1, zBot],
+			[left, y0, zBot],
+			[left, y0, zTop],
+			[left, y1, zTop],
+		],
+		[-1, 0, 0]
+	)
+	builder.quad(
+		[
+			[right, y0, zBot],
+			[right, y1, zBot],
+			[right, y1, zTop],
+			[right, y0, zTop],
+		],
+		[1, 0, 0]
+	)
+	return builder.mesh()
+}
+
+async function directLocalMeshEdit(size: LocalEditSize): Promise<AMesh> {
+	return buildLocalEditPlate(size)
+}
+
+interface PublicLocalEditBase {
+	tileCount: number
+	host: AMesh
+	edited: ReturnType<AMesh['select']>
+	remote: ReturnType<AMesh['select']>
+	dirtyFaces: number
+}
+const publicLocalEditBaseCache = new Map<number, PublicLocalEditBase>()
+function publicLocalEditBase(tileCount = LOCAL_EDIT_TILES): PublicLocalEditBase {
+	const cached = publicLocalEditBaseCache.get(tileCount)
+	if (cached) return cached
+	const host = buildLocalEditPlate(LOCAL_EDIT_REMOTE_SIZE, tileCount)
+	const tilePredicate = (tileIndex: number) => {
+		const cx = localEditTileCenter(tileIndex, tileCount)
+		const x0 = cx - LOCAL_EDIT_CELL_WIDTH / 2
+		const x1 = cx + LOCAL_EDIT_CELL_WIDTH / 2
+		const y0 = -LOCAL_EDIT_CELL_DEPTH / 2
+		const y1 = LOCAL_EDIT_CELL_DEPTH / 2
+		const eps = 1e-6
+		return (face: { centroid: readonly [number, number, number] }) =>
+			face.centroid[0] > x0 + eps &&
+			face.centroid[0] < x1 - eps &&
+			face.centroid[1] > y0 + eps &&
+			face.centroid[1] < y1 - eps
+	}
+	const edited = host.select('edited pocket', { kind: 'face', predicate: tilePredicate(0) })
+	const remote = host.select('remote pocket', {
+		kind: 'face',
+		predicate: tilePredicate(tileCount - 1),
+	})
+	const resolved = resolveSelectionBase(host, edited)
+	if (resolved.status !== 'resolved') throw new Error('local edit benchmark: selection lost')
+	const base: PublicLocalEditBase = {
+		tileCount,
+		host,
+		edited,
+		remote,
+		dirtyFaces: resolved.faces.length,
+	}
+	publicLocalEditBaseCache.set(tileCount, base)
+	return base
+}
+
+async function publicLocalMeshEditStep(
+	size: LocalEditSize,
+	tileCount = LOCAL_EDIT_TILES
+): Promise<AMesh> {
+	const base = publicLocalEditBase(tileCount)
+	const resolvedRemote = resolveSelectionBase(base.host, base.remote)
+	if (resolvedRemote.status !== 'resolved')
+		throw new Error('local edit benchmark: remote selection lost before edit')
+	let patchFaces = -1
+	let dependencyFaces = -1
+	const result = await publicLocalMeshEdit({
+		host: base.host,
+		dependencies: base.edited,
+		edit: (context) => {
+			patchFaces = context.patch.faces.length
+			dependencyFaces = context.dependencyFaces.length
+			return buildLocalEditTilePatch(localEditTileCenter(0, tileCount), size)
+		},
+	}).compute()
+	if (!result.mesh || !result.report.ok)
+		throw new Error(`local edit benchmark failed: ${result.report.message}`)
+	if (result.report.scope !== 'local' || result.report.dirtyFaceCount !== base.dirtyFaces)
+		throw new Error(
+			`local edit benchmark touched ${result.report.dirtyFaceCount} faces in scope ${result.report.scope}, expected ${base.dirtyFaces} local faces`
+		)
+	if (
+		result.report.expansions !== 0 ||
+		patchFaces !== base.dirtyFaces ||
+		dependencyFaces !== base.dirtyFaces
+	)
+		throw new Error(
+			`local edit benchmark work was not local: expansions=${result.report.expansions}, patchFaces=${patchFaces}, dependencyFaces=${dependencyFaces}, dirty=${base.dirtyFaces}`
+		)
+	const after = resolveSelectionBase(result.mesh, base.remote)
+	if (after.status !== 'resolved' || after.faces.length !== resolvedRemote.faces.length)
+		throw new Error('local edit benchmark: remote selection did not survive')
+	return result.mesh as AMesh
+}
+
+interface LocalEditWorkProbe {
+	readonly hostFaces: number
+	readonly dirtyFaces: number
+	readonly patchFaces: number
+	readonly dependencyFaces: number
+	readonly editCalls: number
+	readonly expansions: number
+	readonly scope: string
+}
+
+async function measureLocalEditWork(tileCount: number): Promise<LocalEditWorkProbe> {
+	const base = publicLocalEditBase(tileCount)
+	let patchFaces = -1
+	let dependencyFaces = -1
+	let editCalls = 0
+	const result = await publicLocalMeshEdit({
+		host: base.host,
+		dependencies: base.edited,
+		edit: (context) => {
+			editCalls++
+			patchFaces = context.patch.faces.length
+			dependencyFaces = context.dependencyFaces.length
+			return buildLocalEditTilePatch(
+				localEditTileCenter(0, tileCount),
+				FINAL_LOCAL_EDIT_SIZE
+			)
+		},
+	}).compute()
+	if (!result.mesh || !result.report.ok)
+		throw new Error(`local edit scaling probe failed: ${result.report.message}`)
+	return {
+		hostFaces: base.host.faces.length,
+		dirtyFaces: result.report.dirtyFaceCount,
+		patchFaces,
+		dependencyFaces,
+		editCalls,
+		expansions: result.report.expansions,
+		scope: result.report.scope,
+	}
+}
+
+async function verifyLocalMeshEditScaling(): Promise<void> {
+	const small = await measureLocalEditWork(LOCAL_EDIT_TILES)
+	const large = await measureLocalEditWork(LOCAL_EDIT_TILES * 2)
+	expect(large.hostFaces).toBeGreaterThan(small.hostFaces * 1.5)
+	expect(large.dirtyFaces).toBe(small.dirtyFaces)
+	expect(large.patchFaces).toBe(small.patchFaces)
+	expect(large.dependencyFaces).toBe(small.dependencyFaces)
+	expect(large.editCalls).toBe(small.editCalls)
+	expect(large.expansions).toBe(small.expansions)
+	expect(large.scope).toBe(small.scope)
+	expect(small.scope).toBe('local')
+	expect(small.expansions).toBe(0)
+}
+
+const localMeshEditBuilderFor = (label: string) =>
+	label.includes('public') ? publicLocalMeshEditStep : directLocalMeshEdit
+const localMeshEditComparatorCache = new Map<string, AMesh>()
+async function localMeshEditComparator(label: string): Promise<AMesh> {
+	const counterpart = label.includes('public')
+		? 'local-mesh-edit-direct'
+		: 'local-mesh-edit-public'
+	const key = `${counterpart}@${FINAL_LOCAL_EDIT_SIZE}`
+	let mesh = localMeshEditComparatorCache.get(key)
+	if (!mesh) {
+		mesh = await localMeshEditBuilderFor(counterpart)(FINAL_LOCAL_EDIT_SIZE)
+		localMeshEditComparatorCache.set(key, mesh)
+	}
+	return mesh
+}
+
+async function runLocalMeshEdit(
+	build: (size: LocalEditSize) => Promise<AMesh>,
+	label: string
+): Promise<Sample> {
+	if (label.includes('public')) await verifyLocalMeshEditScaling()
+	const stages: StageMap = {}
+	const booleanBefore = booleanCallsNow()
+	const mesh = await timed(stages, 'computeMs', async () => {
+		let last: AMesh | undefined
+		for (const size of LOCAL_EDIT_SIZES) last = await build(size)
+		return last as AMesh
+	})
+	const measuredBooleanCalls = booleanCallsNow() - booleanBefore
+	await timed(stages, 'packMs', () => packStage(mesh))
+	const expectedVolume =
+		LOCAL_EDIT_TILES * LOCAL_EDIT_CELL_WIDTH * LOCAL_EDIT_CELL_DEPTH * LOCAL_EDIT_THICKNESS -
+		(FINAL_LOCAL_EDIT_SIZE ** 2 +
+			(LOCAL_EDIT_TILES - 1) * LOCAL_EDIT_REMOTE_SIZE ** 2) *
+			LOCAL_EDIT_THICKNESS
+	const geometry = await timed(stages, 'analyzeMs', () => metrics(mesh, expectedVolume))
+	geometry.booleanCalls = measuredBooleanCalls
+
+	const stats = analyzeGeometry(mesh)
+	expect(geometry.backend, `${label} backend`).toBe('Mesh')
+	expect(measuredBooleanCalls, `${label} measured Boolean calls`).toBe(0)
+	expect(stats.printability, `${label} printability`).toBe('printable')
+	expect(stats.isWatertight, `${label} watertight`).toBe(true)
+	expect(stats.isManifold, `${label} manifold`).toBe(true)
+	expect(stats.isConsistentOrientation, `${label} consistent orientation`).toBe(true)
+	expect(stats.boundaryEdges, `${label} boundary edges`).toBe(0)
+	expect(stats.nonManifoldEdges, `${label} non-manifold edges`).toBe(0)
+	expect(stats.volume, `${label} volume`).toBeCloseTo(expectedVolume, 9)
+	expect(geometry.triangles, `${label} triangles`).toBeGreaterThan(0)
+	const b = meshBounds(mesh)
+	expect(b.minX, `${label} minX`).toBeCloseTo(-15, 9)
+	expect(b.maxX, `${label} maxX`).toBeCloseTo(15, 9)
+	expect(b.minY, `${label} minY`).toBeCloseTo(-4, 9)
+	expect(b.maxY, `${label} maxY`).toBeCloseTo(4, 9)
+	expect(b.minZ, `${label} minZ`).toBeCloseTo(-1, 9)
+	expect(b.maxZ, `${label} maxZ`).toBeCloseTo(1, 9)
+
+	const other = await localMeshEditComparator(label)
+	const otherStats = analyzeGeometry(other)
+	expect(otherStats.volume, `${label} cross-compare volume`).toBeCloseTo(stats.volume, 6)
+	expect(otherStats.printability, `${label} cross-compare printability`).toBe('printable')
+	expect(otherStats.boundaryEdges, `${label} cross-compare boundary`).toBe(0)
+	expect(otherStats.nonManifoldEdges, `${label} cross-compare non-manifold`).toBe(0)
+	expect(otherStats.isConsistentOrientation, `${label} cross-compare winding`).toBe(true)
+	expect(other.faces.length, `${label} cross-compare triangles`).toBe(mesh.faces.length)
+	expect(other.vectors.length, `${label} cross-compare vertices`).toBe(mesh.vectors.length)
+	const ob = meshBounds(other)
+	for (const key of ['minX', 'maxX', 'minY', 'maxY', 'minZ', 'maxZ'] as const)
+		expect(Math.abs(b[key] - ob[key]), `${label} cross-compare bounds ${key}`).toBeLessThan(1e-6)
+	return { stagesMs: stages, totalMs: Object.values(stages).reduce((a, b) => a + b, 0), geometry }
+}
+
 const ALL_FIXTURES: {
 	id: string
 	description: string
@@ -2635,6 +3034,30 @@ const ALL_FIXTURES: {
 		parameters: { diameterSteps: FEATURE_PATTERN_DIAMETERS, excluded: 'site-3' },
 		expectedBackend: 'Mesh',
 		run: () => runFeaturePattern(publicFeaturePatternStep, 'feature-pattern-public'),
+	},
+	{
+		id: 'local-mesh-edit-direct',
+		description:
+			'Direct local mesh edit comparison: a hand-built 30 x 8 x 2 plate split into three 10 x 8 tiles with one square through-pocket each; each sample rebuilds the full plate at equal sampling for the edited tile-0 pocket size sequence [3, 4, 5] while remote pockets stay size 2, and the final step is measured and cross-compared untimed against the public localMeshEdit build. Dimensions, analytic volume, boundary incidence (0), winding, printability, counts and Boolean calls (expected 0) are gated first. Paired with local-mesh-edit-public.',
+		parameters: {
+			editedSizes: LOCAL_EDIT_SIZES,
+			remoteSize: LOCAL_EDIT_REMOTE_SIZE,
+			tiles: LOCAL_EDIT_TILES,
+		},
+		expectedBackend: 'Mesh',
+		run: () => runLocalMeshEdit(directLocalMeshEdit, 'local-mesh-edit-direct'),
+	},
+	{
+		id: 'local-mesh-edit-public',
+		description:
+			'Public local mesh edit: the same 30 x 8 x 2 tiled plate built once as a base host (all pockets size 2), one computed face selection naming tile 0, and the edited size sequence [3, 4, 5] through the computed localMeshEdit facade; each step replaces only tile 0 top/bottom annuli and pocket wall against locked outer boundary edges, reports a local dirty region and preserves the remote pocket selection. Before timing, a scaling gate doubles the remote tile count (3 -> 6) and asserts the measured local edit work (dirty faces, patch faces, dependency faces, edit calls, expansions and scope) is unchanged while unrelated host faces grow. The final step is measured and cross-compared untimed against the direct full rebuild at equal sampling. Dimensions, analytic volume, boundary incidence (0), winding, printability, counts and Boolean calls (expected 0) are gated first. Paired with local-mesh-edit-direct.',
+		parameters: {
+			editedSizes: LOCAL_EDIT_SIZES,
+			remoteSize: LOCAL_EDIT_REMOTE_SIZE,
+			tiles: LOCAL_EDIT_TILES,
+		},
+		expectedBackend: 'Mesh',
+		run: () => runLocalMeshEdit(publicLocalMeshEditStep, 'local-mesh-edit-public'),
 	},
 	{
 		id: 'standard-brick',

@@ -116,6 +116,7 @@ function sidebar(zh: boolean) {
 		{
 			text: zh ? '网格检查与编辑' : 'Mesh inspection and editing',
 			items: [
+				item('Local mesh edits', '局部网格编辑', 'local-mesh-edits'),
 				item('Sections', '截面', 'mesh-section'),
 				item('Projection & thickening', '投影与增厚', 'mesh-projection'),
 				item('Normals', '法线', 'mesh-normals'),

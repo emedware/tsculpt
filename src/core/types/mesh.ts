@@ -20,6 +20,11 @@ import {
 	vertexNormals,
 } from '../geometry-utils'
 import { type HoleSpec, holesMesh } from '../holes'
+import {
+	type LocalMeshEditOptions,
+	type LocalMeshEditResult,
+	localMeshEditBase,
+} from '../local-mesh-edits'
 import { projectMesh, thickenMesh } from '../mesh-projection-thickening'
 import {
 	type MeshDecimationOptions,
@@ -679,6 +684,18 @@ export abstract class AMesh {
 		return featurePatternBase({ ...options, host: this } as FeaturePatternOptions)
 	}
 
+	/**
+	 * Locally edit only the faces affected by a feature: dependencies seed the
+	 * dirty region, which expands through adjacency until the replacement patch
+	 * preserves every locked boundary edge. Untouched faces, vertices and
+	 * persistent selections survive. See `localMeshEditBase` for details.
+	 */
+	localEdit(
+		options: Omit<LocalMeshEditOptions, 'host'>
+	): MaybePromise<LocalMeshEditResult> {
+		return localMeshEditBase({ ...options, host: this })
+	}
+
 	/** Cut a batch of dimensioned holes; see {@link AMesh.hole}. */
 	holes(specs: readonly HoleSpec[]): MaybePromise<Mesh> {
 		return holesMesh(this, specs) as MaybePromise<Mesh>
@@ -941,6 +958,9 @@ markComputedMethod(AMesh.prototype, 'hole')
 markComputedMethod(AMesh.prototype, 'holes')
 markComputedMethod(AMesh.prototype, 'featurePattern', {
 	optionFields: ['sites', 'ids', 'exclude', 'orientation', 'tolerance', 'feature'],
+})
+markComputedMethod(AMesh.prototype, 'localEdit', {
+	optionFields: ['dependencies', 'tolerance', 'maxExpansion', 'edit', 'rebuild', 'validate'],
 })
 
 export { Mesh as MeshBase }

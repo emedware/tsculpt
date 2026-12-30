@@ -247,6 +247,18 @@ const variants = [
 		{ 'Face bore diameter': 4, 'Skipped site': 1 },
 		{ 'Face bore diameter': 12, 'Skipped site': 6 },
 	],
+	[
+		'local-edits',
+		'default',
+		{ 'Pocket diameter': 3, 'Remote pockets': 1 },
+		{ 'Pocket diameter': 11, 'Remote pockets': 5 },
+	],
+	[
+		'local-edits',
+		'fullRebuild',
+		{ 'Pocket diameter': 3, 'Remote pockets': 1 },
+		{ 'Pocket diameter': 11, 'Remote pockets': 5 },
+	],
 ] as const
 
 it.concurrent.each(variants)(
@@ -793,6 +805,42 @@ it.concurrent.each(variants)(
 							`pattern: 5 face holes across 6 sites, site-${skipped} skipped`
 						)
 				}
+			}
+		}
+		if (file === 'local-edits') {
+			for (const [mesh, diameter, remote] of [
+				[standard, 8, 2],
+				[low, 3, 1],
+				[high, 11, 5],
+			] as const) {
+				const stats = mesh.analyze()
+				expect(stats.printability).toBe('printable')
+				expect(stats.boundaryEdges).toBe(0)
+				expect(stats.nonManifoldEdges).toBe(0)
+				const tileCount = remote + 1
+				const b = bounds(mesh)
+				expect(b.minX).toBeCloseTo((-tileCount * 14) / 2, 2)
+				expect(b.maxX).toBeCloseTo((tileCount * 14) / 2, 2)
+				expect(b.minY).toBeCloseTo(-7, 2)
+				expect(b.maxY).toBeCloseTo(7, 2)
+				expect(b.minZ).toBeCloseTo(-2.5, 2)
+				expect(b.maxZ).toBeCloseTo(2.5, 2)
+				const area = (d: number) => 0.5 * 12 * (d / 2) ** 2 * Math.sin((2 * Math.PI) / 12)
+				const expected =
+					tileCount * 14 * 14 * 5 - (area(diameter) + remote * area(5)) * 5
+				expect(stats.volume).toBeCloseTo(expected, 3)
+			}
+			if (name === 'default') {
+				expect(standardResult.stderr).toContain('local-edits: rebuilt')
+				expect(standardResult.stderr).toContain('scope local')
+				expect(standardResult.stderr).toContain('remote pocket resolved')
+				const other = await compile(file, 'fullRebuild', {
+					'Pocket diameter': 8,
+					'Remote pockets': 2,
+				})
+				expect(standard.analyze().volume).toBeCloseTo(other.analyze().volume, 4)
+				expect(standard.vectors.length).toBe(other.vectors.length)
+				expect(standard.faces.length).toBe(other.faces.length)
 			}
 		}
 		if (file === 'branching-loft') {

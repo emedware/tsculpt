@@ -467,6 +467,13 @@
     ],
     "demos": []
   },
+  "local-mesh-edits": {
+    "title": "local-mesh-edits",
+    "pages": [
+      "docs/local-mesh-edits.md"
+    ],
+    "demos": []
+  },
   "feature-patterns": {
     "title": "feature-patterns",
     "pages": [
