@@ -27,6 +27,7 @@ export * from './assembly-checks'
 export * from './print-joints'
 export * from './fastener-seats'
 export * from './printable-threads'
+export * from './captive-mechanisms'
 
 /**
  * Optional manufacturing profiles (`tsculpt/manufacturing`): printer and

@@ -546,6 +546,15 @@
       "threads"
     ]
   },
+  "captive-mechanisms": {
+    "title": "captive-mechanisms",
+    "pages": [
+      "docs/captive-mechanisms.md"
+    ],
+    "demos": [
+      "print-in-place"
+    ]
+  },
   "model-diagnostics": {
     "title": "model-diagnostics",
     "pages": [
