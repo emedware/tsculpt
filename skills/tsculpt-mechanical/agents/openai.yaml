@@ -1,4 +1,0 @@
-interface:
-  display_name: "tSculpt Mechanical"
-  short_description: "Fitted parts, shelling, fillets, manufacturing profiles"
-  default_prompt: "Use $tsculpt-mechanical to design fitted tsculpt parts, shell solids, fillet/chamfer selected edges (including variable-radius fillet stations), and use tsculpt/manufacturing catalogs, calibrated fits, coupons and one-time compensation in this project."

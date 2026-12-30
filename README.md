@@ -54,7 +54,7 @@ Try “Use $tsculpt-modeling to create an 80 × 50 × 4 mm mounting plate
 with four 5 mm through holes, then compile it and check the dimensions.”
 
 Start with [modeling](skills/tsculpt-modeling/SKILL.md). The other skills cover
-primitives, CSG, profiles, parametric controls, mechanical fits, validation and export.
+primitives, CSG, profiles, parametric controls, manufacturing, validation and export.
 Each includes a runnable scene. The validation skill includes a binary STL checker.
 
 Installation skips existing skill directories. After updating the npm dependency,

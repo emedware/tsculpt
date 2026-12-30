@@ -1,4 +1,3 @@
-add-print-joints
 add-fastener-seats
 add-printable-threads
 add-captive-mechanisms

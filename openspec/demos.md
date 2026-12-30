@@ -19,7 +19,6 @@ The [feature demo specification](specs/feature-demos/spec.md) records shipped fe
 
 | Demo artifact | OpenSpec change | What to demonstrate and verify |
 |---|---|---|
-| `manufacturing/joints.sculpt.ts` | `add-print-joints` | Compare keyed pins, dovetails, tongue-and-groove and snap fits. Show stops, lead-ins and insertion paths. |
 | `manufacturing/fasteners.sculpt.ts` | `add-fastener-seats` | Section a screw boss, pilot, insert seat and captive nut trap. Check tool access and remaining walls. |
 | `manufacturing/threads.sculpt.ts` | `add-printable-threads` | Match internal and external threads. Vary pitch, starts, handedness, lead-in and flank clearance. |
 | `manufacturing/print-in-place.sculpt.ts` | `add-captive-mechanisms` | Move a captive hinge and slider through their limits. Highlight first-layer fusion and trapped supports. |

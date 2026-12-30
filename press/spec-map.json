@@ -519,6 +519,15 @@
       "travel"
     ]
   },
+  "print-joints": {
+    "title": "print-joints",
+    "pages": [
+      "docs/print-joints.md"
+    ],
+    "demos": [
+      "joints"
+    ]
+  },
   "model-diagnostics": {
     "title": "model-diagnostics",
     "pages": [

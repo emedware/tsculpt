@@ -24,6 +24,7 @@ import { AMesh, Mesh } from './types/mesh'
 import type { ParametersConfig } from './types/parameters'
 export type { NamedCollection, NamedOrAnonymousCollection } from './named-collections'
 export * from './assembly-checks'
+export * from './print-joints'
 
 /**
  * Optional manufacturing profiles (`tsculpt/manufacturing`): printer and
