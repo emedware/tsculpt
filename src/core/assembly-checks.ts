@@ -1,3 +1,8 @@
+import {
+	type DiagnosticMode,
+	normalizeDiagnosticMode,
+	recordAutomaticDiagnostic,
+} from './diagnostics'
 import { trianglesCollide } from './geometry-utils'
 import {
 	type FrameOptions,
@@ -208,6 +213,8 @@ export interface AssemblyCheckOptions {
 	partFrame?: FrameOptions | LocalFrameBase
 	/** Numerical contact tolerance (mm). Default `max(1e-9, diagonal * 1e-9)`. */
 	contactTolerance?: number
+	/** Diagnostic mode for automatic findings. Default `'auto'`. */
+	diagnostics?: DiagnosticMode
 }
 
 export interface AssemblyPoseReport {
@@ -1133,11 +1140,13 @@ interface NormalizedOptions {
 	maxRefinementDepth: number
 	partFrame: LocalFrameBase
 	contactTolerance?: number
+	diagnostics: DiagnosticMode
 }
 
 function normalizeOptions(options: AssemblyCheckOptions): NormalizedOptions {
 	if (!options || typeof options !== 'object')
 		throw new Error('assembly check: options must be an object')
+	const diagnostics = normalizeDiagnosticMode(options.diagnostics)
 	if (!options.moving) throw new Error('assembly check: moving part is required')
 	if (!options.obstacles?.length)
 		throw new Error('assembly check: obstacles must list at least one fixed part')
@@ -1202,6 +1211,7 @@ function normalizeOptions(options: AssemblyCheckOptions): NormalizedOptions {
 		maxRefinementDepth,
 		partFrame,
 		contactTolerance,
+		diagnostics,
 	}
 }
 
@@ -1638,7 +1648,7 @@ export function checkAssemblyPath(options: AssemblyCheckOptions): AssemblyCheckR
 			? `assembly check: collision; ${collisions.length} colliding sample(s), minimum gap ${minText}; ${unresolved.length} unresolved interval(s); samples ${sampling.samples}, pose spacing ${poseSpacing.toFixed(4)}, uncertainty ${uncertaintyMm.toFixed(3)} mm`
 			: `assembly check: unresolved; ${unresolved.length} interval(s) not resolved (${budgetUnresolvedCount} sampling budget, ${resolutionUnresolvedCount} sampling resolution; ${evaluations}/${opts.samplingBudget} evaluations); pose spacing ${poseSpacing.toFixed(4)}, uncertainty ${uncertaintyMm.toFixed(3)} mm`
 
-	return {
+	const report: AssemblyCheckReport = {
 		ok,
 		status,
 		pathKind: opts.path.kind,
@@ -1655,4 +1665,38 @@ export function checkAssemblyPath(options: AssemblyCheckOptions): AssemblyCheckR
 		sampling,
 		message,
 	}
+	if (status === 'collision') {
+		recordAutomaticDiagnostic(opts.diagnostics, {
+			severity: 'error',
+			code: 'assembly-collision',
+			source: 'assembly-checks',
+			message,
+			details: {
+				status,
+				obstacleId: minimumGap?.obstacleId,
+				poseT: minimumGap?.poseT,
+				pose: minimumGap?.pose,
+				measuredGapMm: minimumGap?.measuredGapMm,
+				toleranceExtreme: minimumGap?.toleranceExtreme,
+				collisions: collisions.length,
+				unresolvedIntervals: unresolved.length,
+			},
+		})
+	} else if (status === 'unresolved') {
+		recordAutomaticDiagnostic(opts.diagnostics, {
+			severity: 'warning',
+			code: 'assembly-unresolved',
+			source: 'assembly-checks',
+			message,
+			details: {
+				status,
+				unresolvedIntervals: unresolved.map((interval) => ({ ...interval })),
+				poseSpacing,
+				uncertaintyMm,
+				evaluations: sampling.evaluations,
+				budget: sampling.budget,
+			},
+		})
+	}
+	return report
 }

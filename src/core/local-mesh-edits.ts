@@ -644,7 +644,7 @@ function getHostSummary(host: AMesh): HostSummary {
 		cached.vertexCount === host.vectors.length
 	)
 		return cached
-	const stats = analyzeGeometry(host)
+	const stats = analyzeGeometry(host, { diagnostics: 'silent' })
 	const closedConsistent =
 		stats.isWatertight &&
 		stats.isManifold &&
@@ -668,7 +668,7 @@ function getHostSummary(host: AMesh): HostSummary {
 }
 
 function validateFullResult(hostSummary: HostSummary, result: AMesh): string | null {
-	const stats = analyzeGeometry(result)
+	const stats = analyzeGeometry(result, { diagnostics: 'silent' })
 	const hostStats = hostSummary.stats
 	if (stats.invalidIndices > 0)
 		return `result has ${stats.invalidIndices} face(s) with invalid indices`
@@ -716,7 +716,7 @@ function validateLocalResult(output: AMesh): string | null {
 	// matching (checked before merge) ties the patch to the host orientation,
 	// so local manifold/orientation and detached-component volume checks cover
 	// the merged result without rescanning distant geometry.
-	const stats = analyzeGeometry(output)
+	const stats = analyzeGeometry(output, { diagnostics: 'silent' })
 	if (stats.invalidIndices > 0)
 		return `result has ${stats.invalidIndices} face(s) with invalid indices`
 	if (stats.nonFiniteVertices > 0)

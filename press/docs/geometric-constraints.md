@@ -109,15 +109,27 @@ option fields (and observes plain option mutations between evaluations); it is
 a fresh solve from the supplied values, so use `createConstraintSystem` when
 the last valid solution must survive conflicting edits across calls.
 
+### Diagnostics
+
+`createConstraintSystem({ ..., diagnostics })` and `solve({ diagnostics })`
+accept `'auto'` (default), `'warn'` and `'silent'`. A conflict records an
+`error` diagnostic naming the conflicting constraints and the retained last
+valid solution (`constraint-conflict`); an underconstrained solve records a
+`warning` with the remaining degrees of freedom
+(`constraint-underconstrained`). Solved systems stay quiet. `'warn'` downgrades
+the conflict to a warning, and `'silent'` omits automatic findings; return
+values and retained values never change. See [Model diagnostics](./model-diagnostics.md).
+
 ## Geometry, demo and commands
 
 The default export of `example/features/constraints.sculpt.ts` resizes a
 32-segment shaft (`height 20`) inside a concentric sleeve tube (`height 12`,
-prescribed radial gap `2`, wall `3`) and logs center, gap and diameter errors.
-The `free` export adds one free planar point to report one remaining DOF; the
-`conflict` export edits the diameter to `14` while a radius dimension remains
-at `5`, reports both conflicting constraints and keeps the last valid 10 mm
-shaft.
+prescribed radial gap `2`, wall `3`) and reports center, gap and diameter
+errors as `info` findings. The `free` export adds one free planar point to
+report one remaining DOF; the `conflict` export edits the diameter to `14`
+while a radius dimension remains at `5`, reports both conflicting constraints
+and keeps the last valid 10 mm shaft using warning mode for the intentional
+failure.
 
 ```sh
 node bin/tsculpt.cjs compile example/features/constraints.sculpt.ts \

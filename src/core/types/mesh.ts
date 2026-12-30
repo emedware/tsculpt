@@ -7,6 +7,7 @@ import {
 	featurePatternBase,
 } from '../feature-patterns'
 import {
+	type AnalyzeOptions,
 	type GeometryStats,
 	type MeshSmoothOptions,
 	type RepairOptions,
@@ -472,8 +473,8 @@ export abstract class AMesh {
 	 * Returns comprehensive stats including watertight/manifold checks,
 	 * surface area, volume, and a printability assessment.
 	 */
-	analyze(): GeometryStats {
-		return analyzeGeometry(this)
+	analyze(options: AnalyzeOptions = {}): GeometryStats {
+		return analyzeGeometry(this, options)
 	}
 
 	/**

@@ -3,8 +3,10 @@ import {
 	type Decimal,
 	MeshBase,
 	type Vector3,
+	assert,
 	createConstraintSystem,
 	cylinder,
+	info,
 	tube,
 	v3,
 } from 'tsculpt'
@@ -150,7 +152,7 @@ export default async function constraintsDemo({
 		.setConstraintValue('sleeve wall', sleeveWall)
 		.solve()
 	const errors = constraintErrors(result.values, shaftDiameter, radialGap, sleeveWall)
-	console.warn(
+	info(
 		`${result.message}, center error ${errors.centerError.toFixed(6)}, ` +
 			`gap error ${errors.gapError.toFixed(6)}, diameter error ${errors.diameterError.toFixed(6)}`
 	)
@@ -196,7 +198,7 @@ export async function free() {
 	})
 	const result = system.solve()
 	const errors = constraintErrors(result.values, 10, 2, 3)
-	console.warn(
+	info(
 		`${result.message}, center error ${errors.centerError.toFixed(6)}, ` +
 			`gap error ${errors.gapError.toFixed(6)}`
 	)
@@ -208,11 +210,12 @@ export async function free() {
 export async function conflict() {
 	conflictSystem.setConstraintValue('shaft diameter', 10)
 	const valid = conflictSystem.solve()
+	assert(valid.ok, `constraints demo: ${valid.message}`)
 	if (!valid.ok) throw new Error(`constraints demo: ${valid.message}`)
 	conflictSystem.setConstraintValue('shaft diameter', 14)
-	const conflicted = conflictSystem.solve()
+	const conflicted = conflictSystem.solve({ diagnostics: 'warn' })
 	const errors = constraintErrors(conflicted.values, 10, 2, 3)
-	console.warn(
+	info(
 		`${conflicted.message}, last valid gap error ${errors.gapError.toFixed(6)}, ` +
 			`diameter error ${errors.diameterError.toFixed(6)}`
 	)

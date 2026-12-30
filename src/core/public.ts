@@ -1356,6 +1356,7 @@ export interface ComputableGeometricConstraintOptions {
 	maxIterations?: Computable<number>
 	stepTolerance?: Computable<number>
 	rankTolerance?: Computable<number>
+	diagnostics?: Computable<ConstraintSystemOptions['diagnostics']>
 }
 
 /**
@@ -1389,6 +1390,7 @@ export function solveConstraints(
 		'maxIterations',
 		'stepTolerance',
 		'rankTolerance',
+		'diagnostics',
 	]) {
 		Object.defineProperty(liveOptions, key, {
 			enumerable: true,

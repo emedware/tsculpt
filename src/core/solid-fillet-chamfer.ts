@@ -464,7 +464,7 @@ export function analyzeSolidFacets(mesh: AMesh): SolidFacetAnalysis {
 const MIN_FACET_TURN_DEGREES = 30
 
 function qualify(mesh: AMesh, analysis: SolidFacetAnalysis): void {
-	const stats = analyzeGeometry(mesh)
+	const stats = analyzeGeometry(mesh, { diagnostics: 'silent' })
 	if (stats.printability !== 'printable')
 		throw new Error(
 			`chamfer/fillet rejected: a closed manifold solid is required (mesh is ${stats.printability}: ${stats.issues.join('; ') || 'invalid'})`
@@ -766,7 +766,7 @@ class Builder {
 			if (volume6 < 0) this.faces = this.faces.map((f) => [f[0], f[2], f[1]] as Numbers3)
 		}
 		const mesh = MeshBase.preservingTopology(this.faces, this.verts)
-		const stats = analyzeGeometry(mesh)
+		const stats = analyzeGeometry(mesh, { diagnostics: 'silent' })
 		if (stats.printability !== 'printable') {
 			throw new Error(
 				`${op} result failed validation (${stats.printability}: ${stats.issues.join('; ')})`
@@ -1098,7 +1098,7 @@ function buildGeneral(mesh: AMesh): GeneralBuild {
 				`chamfer/fillet rejected: a closed manifold solid is required (face ${fi} references an invalid vertex)`
 			)
 	}
-	const stats = analyzeGeometry(mesh)
+	const stats = analyzeGeometry(mesh, { diagnostics: 'silent' })
 	if (stats.printability !== 'printable')
 		throw new Error(
 			`chamfer/fillet rejected: a closed manifold solid is required (mesh is ${stats.printability}: ${stats.issues.join('; ') || 'invalid'})`

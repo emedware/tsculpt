@@ -604,6 +604,77 @@ describe('PreviewSession cancel', () => {
 		expect(cancelled).toBe(0)
 	})
 
+	it('keeps diagnostics on cancel, ignores stale replies and replaces them on clean reruns', async () => {
+		const { session, renderGates, flush } = makeSession()
+		const diag = (message: string) => ({
+			severity: 'warning' as const,
+			code: 'model-warn',
+			source: 'warn',
+			message,
+		})
+		const stats = (id: string): TestStats => ({
+			for: id,
+			printability: 'printable',
+			issues: [],
+		})
+		const packA: TestPack = { id: 'A', stats: stats('A'), diagnostics: [diag('finding A')] }
+		session.submit('A')
+		renderGates.get('A')!.resolve(packA)
+		await flush()
+		expect(session.displayedPack?.diagnostics?.map((d) => d.message)).toEqual(['finding A'])
+
+		// Cancel while B is running and C is pending restores A's findings.
+		const pB = session.submit('B')
+		const bSettled = expect(pB).rejects.toThrowError(/cancelled/i)
+		session.submit('C')
+		session.cancelPending()
+		await bSettled
+		expect(session.displayedPack?.diagnostics?.map((d) => d.message)).toEqual(['finding A'])
+		// A late superseded B reply must not alter the displayed findings.
+		renderGates.get('B')!.resolve({
+			id: 'B',
+			stats: stats('B'),
+			diagnostics: [diag('stale B')],
+		})
+		await flush()
+		expect(session.displayedPack?.id).toBe('A')
+		expect(session.displayedPack?.diagnostics?.map((d) => d.message)).toEqual(['finding A'])
+
+		// Navigation invalidation keeps the preserved pack until a new render.
+		session.invalidate('navigated')
+		expect(session.displayedPack?.diagnostics?.map((d) => d.message)).toEqual(['finding A'])
+
+		// Clean rerun replaces the displayed findings with its own (empty) set.
+		const pD = session.submit('D')
+		renderGates.get('D')!.resolve({ id: 'D', stats: stats('D'), diagnostics: [] })
+		await pD
+		await flush()
+		expect(session.displayedPack?.id).toBe('D')
+		expect(session.displayedPack?.diagnostics ?? []).toEqual([])
+
+		// Stale superseded result carries its own findings only for its own id.
+		const pE = session.submit('E')
+		const pF = session.submit('F')
+		renderGates.get('E')!.resolve({
+			id: 'E',
+			stats: stats('E'),
+			diagnostics: [diag('stale E')],
+		})
+		await flush()
+		// The superseded E reply never publishes its findings while F waits.
+		expect(session.displayedPack).toBeNull()
+		renderGates.get('F')!.resolve({
+			id: 'F',
+			stats: stats('F'),
+			diagnostics: [diag('finding F')],
+		})
+		await expect(pF).resolves.toMatchObject({ id: 'F' })
+		await expect(pE).resolves.toMatchObject({ id: 'F' })
+		await flush()
+		expect(session.displayedPack?.id).toBe('F')
+		expect(session.displayedPack?.diagnostics?.map((d) => d.message)).toEqual(['finding F'])
+	})
+
 	it('export/repair after cancel uses the preserved mesh and its stats (regression: latestPackPromise was rejected)', async () => {
 		const { session, renderGates, analysisGates, flush } = makeSession()
 		const packA: TestPack = { id: 'A' }
@@ -752,6 +823,12 @@ describe('PreviewSession cancel', () => {
 interface TestPack {
 	id: string
 	stats?: TestStats | null
+	diagnostics?: Array<{
+		severity: 'error' | 'warning' | 'info'
+		code: string
+		source: string
+		message: string
+	}>
 }
 interface TestStats {
 	for: string

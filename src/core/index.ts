@@ -91,7 +91,8 @@ export {
 } from './extrusions'
 export { extrude, type ExtrusionSpec } from './types/extrusion'
 export type { ContourFn, PathFn } from './types/extrusion'
-export { assert } from './ts/debug'
+export * from './diagnostics'
+export { assert as debugAssert } from './ts/debug'
 export * from './math'
 export {
 	analyzeSolidFacets,
@@ -181,6 +182,7 @@ export {
 	type ConstraintGroupResult,
 	type ConstraintResidualDetail,
 	type ConstraintResidualUnit,
+	type ConstraintSolveOptions,
 	type ConstraintSolveResult,
 	type ConstraintSolveStatus,
 	type ConstraintSystemOptions,
@@ -348,6 +350,7 @@ export {
 } from './persistent-selection'
 export {
 	analyzeGeometry,
+	type AnalyzeOptions,
 	type GeometryStats,
 	type Printability,
 	repairMesh,

@@ -1,6 +1,7 @@
 export type GenericGetter<Output> = (path: string, ...args: any[]) => Output | Promise<Output>
 
 /** Wrap a result with buffers to transfer (zero-copy) instead of structured-clone. */
+import { errorDiagnostics } from '@tsculpt/diagnostics'
 export interface TransferableResult<T> {
 	__transferable: true
 	value: T
@@ -67,9 +68,11 @@ export default function expose<
 		} catch (error) {
 			console.error(`[worker] ${type}:`, error)
 			const msg = error instanceof Error ? `${error.message}\n${error.stack || ''}` : String(error)
+			const diagnostics = errorDiagnostics(error)
 			self.postMessage({
 				requestId,
 				error: msg,
+				...(diagnostics.length > 0 ? { diagnostics } : {}),
 			})
 		}
 	}

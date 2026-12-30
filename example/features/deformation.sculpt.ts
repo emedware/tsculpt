@@ -36,7 +36,7 @@ async function runDeformation({
 			: {}),
 	}).compute()
 	if (!report.ok || !mesh) throw new Error(`deformation: ${report.message}`)
-	const stats = analyzeGeometry(mesh)
+	const stats = analyzeGeometry(mesh, { diagnostics: 'silent' })
 	const seamOpen = stats.boundaryEdges + stats.nonManifoldEdges
 	console.warn(
 		`deformation: ${report.vertices} vertices, ${report.triangles} triangles, ` +

@@ -23,8 +23,8 @@ class FakeWorker {
 		this.onmessage?.({ data: { requestId, result } })
 		for (const l of this.listeners) l({ data: { requestId, result } })
 	}
-	replyError(requestId: string, error: string) {
-		this.onmessage?.({ data: { requestId, error } })
+	replyError(requestId: string, error: string, diagnostics?: unknown[]) {
+		this.onmessage?.({ data: { requestId, error, diagnostics } })
 	}
 }
 
@@ -97,8 +97,21 @@ describe('WorkerManager factory / timeout / restart', () => {
 		await expect(p2).resolves.toBe('ok')
 	})
 
-	it('worker-level __worker_error rejects pending, replaces worker, next request succeeds on new worker', async () => {
+	it('attaches diagnostics from a rejected worker response to the rejected error', async () => {
 		const { manager, workers } = setup({ requestTimeout: 60_000 })
+		const p = manager.call.render('m', 'e', {}, {})
+		const diagnostics = [{ severity: 'error', code: 'model-assert', source: 'assert', message: 'bad' }]
+		const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {})
+		workers[0]!.replyError(workers[0]!.posted[0].requestId, 'render failed', diagnostics)
+		await expect(p).rejects.toMatchObject({
+			message: 'render failed',
+			diagnostics,
+		})
+		errorLog.mockRestore()
+		expect(workers).toHaveLength(1)
+	})
+
+	it('worker-level __worker_error rejects pending, replaces worker, next request succeeds on new worker', async () => {		const { manager, workers } = setup({ requestTimeout: 60_000 })
 		const p = manager.call.render('m', 'e', {}, {})
 		const assertion = expect(p).rejects.toThrowError(/Worker crashed.*Mode 4/)
 		const w0 = workers[0]!

@@ -1220,8 +1220,8 @@ function tryDirect(
 		outFaces,
 		outVectors.map((v) => new Vector3(v[0], v[1], v[2]))
 	)
-	const stats = analyzeGeometry(result)
-	const origStats = analyzeGeometry(mesh)
+	const stats = analyzeGeometry(result, { diagnostics: 'silent' })
+	const origStats = analyzeGeometry(mesh, { diagnostics: 'silent' })
 	if (
 		!stats.isWatertight ||
 		!stats.isManifold ||
@@ -1362,7 +1362,7 @@ export function holesMesh(
 	}
 	const tol = Math.max(diag, 1) * 1e-9
 
-	const stats = analyzeGeometry(mesh)
+	const stats = analyzeGeometry(mesh, { diagnostics: 'silent' })
 	const shapeOk =
 		stats.isWatertight &&
 		stats.isManifold &&
@@ -1565,7 +1565,7 @@ export function holesMesh(
 	// naming the feature, never silently returned geometry.
 	let result: AMesh | Promise<AMesh> = mesh as AMesh
 	const validateBooleanResult = (out: AMesh, h: NormHole, beforeVolume: number): AMesh => {
-		const st = analyzeGeometry(out)
+		const st = analyzeGeometry(out, { diagnostics: 'silent' })
 		if (
 			!st.isWatertight ||
 			!st.isManifold ||
@@ -1589,7 +1589,7 @@ export function holesMesh(
 		h: NormHole,
 		cutter: MeshBase
 	): AMesh | Promise<AMesh> => {
-		const beforeVolume = analyzeGeometry(current).volume
+		const beforeVolume = analyzeGeometry(current, { diagnostics: 'silent' }).volume
 		let produced: AMesh | Promise<AMesh>
 		try {
 			produced = subtract3(current, cutter) as AMesh | Promise<AMesh>

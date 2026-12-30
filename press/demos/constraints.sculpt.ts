@@ -5,6 +5,7 @@ import {
 	type Vector3,
 	createConstraintSystem,
 	cylinder,
+	info,
 	tube,
 	v3,
 } from 'tsculpt'
@@ -78,7 +79,7 @@ export default async function constraintsDemo({
 	const centerError = Math.hypot(shaftCenter[0] - sleeveCenter[0], shaftCenter[1] - sleeveCenter[1])
 	const gapError = Math.abs(boreRadius - shaftRadius - radialGap)
 	const diameterError = Math.abs(shaftRadius * 2 - shaftDiameter)
-	console.warn(
+	info(
 		`${result.message}, center error ${centerError.toFixed(6)}, ` +
 			`gap error ${gapError.toFixed(6)}, diameter error ${diameterError.toFixed(6)}`
 	)

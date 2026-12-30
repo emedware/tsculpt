@@ -520,7 +520,7 @@ export function deformSolidBase(
 		return [face[0], face[1], face[2]]
 	})
 
-	const inputStats = analyzeGeometry(mesh)
+	const inputStats = analyzeGeometry(mesh, { diagnostics: 'silent' })
 	const inputVolume = signedVolumeRelative(inputFaces, inputVectorsWorld)
 	if (
 		!inputStats.isWatertight ||
@@ -795,7 +795,7 @@ export function deformSolidBase(
 		? workFaces.map((face) => [face[0], face[2], face[1]] as Numbers3)
 		: workFaces
 	const resultMesh = MeshBase.preservingTopology(resultFaces, worldVectors)
-	const resultStats = analyzeGeometry(resultMesh)
+	const resultStats = analyzeGeometry(resultMesh, { diagnostics: 'silent' })
 	// Local input faces were normalized to positive local orientation above, so
 	// the deformed local volume is the world signed volume as well.
 	const resultVolume = signedVolumeRelative(workFaces, mappedLocal)

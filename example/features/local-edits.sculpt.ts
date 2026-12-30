@@ -163,7 +163,7 @@ export default async function localEdits({
 	}).compute()
 	if (!report.ok || !mesh) throw new Error(`local-edits: ${report.message}`)
 	const resolvedAfter = mesh.resolveSelection(remotePocket)
-	const volume = analyzeGeometry(mesh).volume
+	const volume = analyzeGeometry(mesh, { diagnostics: 'silent' }).volume
 	console.warn(
 		`local-edits: rebuilt ${report.dirtyFaceCount} of ${host.faces.length} faces ` +
 			`(scope ${report.scope}), remote pocket ${resolvedAfter.status} ` +
@@ -183,6 +183,6 @@ export async function fullRebuild({
 		i === 0 ? diameter / 2 : BASE_DIAMETER / 2
 	)
 	const mesh = await plateMesh(radii)
-	console.warn(`local-edits: full rebuild volume ${analyzeGeometry(mesh).volume.toFixed(2)}`)
+	console.warn(`local-edits: full rebuild volume ${analyzeGeometry(mesh, { diagnostics: 'silent' }).volume.toFixed(2)}`)
 	return mesh
 }

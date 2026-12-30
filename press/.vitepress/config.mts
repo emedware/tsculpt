@@ -125,6 +125,7 @@ function sidebar(zh: boolean) {
 				item('Normals', '法线', 'mesh-normals'),
 				item('Repair', '修复', 'mesh-repair'),
 				item('Validation', '验证', 'mesh-validation'),
+				item('Model diagnostics', '模型诊断', 'model-diagnostics'),
 				item('Smoothing', '平滑', 'mesh-smoothing'),
 				item('Subdivision', '细分', 'mesh-subdivision'),
 				item('Decimation', '抽减', 'mesh-decimation'),

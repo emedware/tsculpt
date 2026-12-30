@@ -194,6 +194,157 @@ describe('compileMesh temporary module handling', () => {
 		return readFile(output)
 	}
 
+	it('collects deferred lazy Computed findings before gating writes and drains pending work on rejection', async () => {
+		const dir = await scratch()
+		const file = join(process.cwd(), 'example/deferred-diagnostics-fixture.sculpt.ts')
+		const yamlPath = join(dir, 'generation.yaml')
+		await writeFile(yamlPath, 'version: 1\ngeneration:\n  maxEdgeLength: 0.25\n')
+		const deferredOut = join(dir, 'deferred.stl')
+		const messages: string[] = []
+		const spy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+			messages.push(args.map(String).join(' '))
+		})
+		let error: unknown
+		try {
+			await compileMesh(file, {
+				format: 'stl',
+				output: deferredOut,
+				inlineParams: { Width: 16 },
+				paramsFile: yamlPath,
+			})
+		} catch (caught) {
+			error = caught
+		} finally {
+			spy.mockRestore()
+		}
+		const stderr = messages.join('\n')
+		expect(error).toBeInstanceOf(Error)
+		expect((error as Error).message).toContain('Model reported 2 error diagnostic(s)')
+		expect(stderr).toContain('deferred helper width=16 maxEdge=0.25')
+		expect(stderr).toContain('constraint-conflict')
+		expect(stderr).toContain('deferred segment width=16 maxEdge=0.25')
+		expect(stderr.indexOf('deferred helper width=16')).toBeLessThan(
+			stderr.indexOf('constraint-conflict')
+		)
+		expect(stderr.indexOf('constraint-conflict')).toBeLessThan(
+			stderr.indexOf('deferred segment width=16')
+		)
+		expect(await readdir(dir)).not.toContain('deferred.stl')
+		expect(stderr.match(/deferred helper width=16/g)).toHaveLength(1)
+
+		const rejectOut = join(dir, 'reject.stl')
+		const rejectYaml = join(dir, 'reject-generation.yaml')
+		await writeFile(rejectYaml, 'version: 1\ngeneration:\n  maxEdgeLength: 0.4\n')
+		const rejectMessages: string[] = []
+		const rejectSpy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+			rejectMessages.push(args.map(String).join(' '))
+		})
+		let rejectError: unknown
+		try {
+			await compileMesh(file, {
+				format: 'stl',
+				output: rejectOut,
+				exportName: 'deferredReject',
+				paramsFile: rejectYaml,
+			})
+		} catch (caught) {
+			rejectError = caught
+		} finally {
+			rejectSpy.mockRestore()
+		}
+		const rejectStderr = rejectMessages.join('\n')
+		expect(rejectError).toBeInstanceOf(Error)
+		expect((rejectError as Error).message).toContain('deferred diagnostics failure')
+		expect(rejectStderr).toContain('deferred failure width=12')
+		expect(rejectStderr).toContain(
+			'pending framework branch width=12 maxEdge=0.4 grain=0.1'
+		)
+		expect(rejectStderr.indexOf('deferred failure width=12')).toBeLessThan(
+			rejectStderr.indexOf('pending framework branch width=12')
+		)
+		expect(await readdir(dir)).not.toContain('reject.stl')
+
+		const clean = join(dir, 'clean.sculpt.ts')
+		await writeFile(
+			clean,
+			"import { box } from 'tsculpt'\nexport default () => box({ radius: 1 })\n"
+		)
+		const cleanOut = join(dir, 'clean.stl')
+		await compileMesh(clean, { format: 'stl', output: cleanOut })
+		expect(await readdir(dir)).toContain('clean.stl')
+	})
+
+	it('gates output on error diagnostics, reports all of them and writes advisory success', async () => {
+		const dir = await scratch()
+		const captureStderr = async (fn: () => Promise<void>) => {
+			const messages: string[] = []
+			const spy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+				messages.push(args.map(String).join(' '))
+			})
+			let error: unknown
+			try {
+				await fn()
+			} catch (caught) {
+				error = caught
+			} finally {
+				spy.mockRestore()
+			}
+			return { messages, stderr: messages.join('\n'), error }
+		}
+
+		const failing = join(dir, 'failing.sculpt.ts')
+		await writeFile(
+			failing,
+			"import { assert, box } from 'tsculpt'\n" +
+				"assert(false, 'module init failed')\n" +
+				'export default () => {\n' +
+				"  assert(false, 'first model error')\n" +
+				"  assert(false, 'second model error')\n" +
+				"  return box({ radius: 1 })\n" +
+				'}\n'
+		)
+		const failingOut = join(dir, 'failing.stl')
+		await writeFile(failingOut, 'preexisting output')
+		const failed = await captureStderr(() =>
+			compileMesh(failing, { format: 'stl', output: failingOut })
+		)
+		expect(failed.error).toBeInstanceOf(Error)
+		expect((failed.error as Error).message).toContain('Model reported 3 error diagnostic(s)')
+		expect(failed.stderr).toContain('module init failed')
+		expect(failed.stderr).toContain('first model error')
+		expect(failed.stderr).toContain('second model error')
+		expect(failed.stderr).toContain('error:')
+		expect(await readFile(failingOut, 'utf-8')).toBe('preexisting output')
+
+		const absentOut = join(dir, 'absent.stl')
+		const absent = await captureStderr(() =>
+			compileMesh(failing, { format: 'stl', output: absentOut })
+		)
+		expect(absent.error).toBeInstanceOf(Error)
+		expect(await readdir(dir)).not.toContain('absent.stl')
+
+		const advisory = join(dir, 'advisory.sculpt.ts')
+		await writeFile(
+			advisory,
+			"import { box, info, warn } from 'tsculpt'\n" +
+				'export default () => {\n' +
+				"  warn(false, 'advisory note')\n" +
+				"  info('measurement note')\n" +
+				"  return box({ radius: 1 })\n" +
+				'}\n'
+		)
+		const advisoryOut = join(dir, 'advisory.stl')
+		const advised = await captureStderr(() =>
+			compileMesh(advisory, { format: 'stl', output: advisoryOut })
+		)
+		expect(advised.error).toBeUndefined()
+		expect(advised.stderr).toContain('warning:')
+		expect(advised.stderr).toContain('advisory note')
+		expect(advised.stderr).toContain('info:')
+		expect(advised.stderr).toContain('measurement note')
+		expect(await readdir(dir)).toContain('advisory.stl')
+	})
+
 	it('evaluates the current source when recompiling after an edit (no stale module cache)', async () => {
 		const dir = await scratch()
 		const file = join(dir, 'model.sculpt.ts')

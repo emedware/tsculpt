@@ -11,11 +11,19 @@ import {
 	AMesh,
 	GenerationParameters,
 	GeometryStats,
+	ModelDiagnostic,
 	ParametersConfig,
 	reconstructParameterArguments,
 } from '@tsculpt'
 import { invalidateComputationsForParameters, invalidatePreviewCache } from '@tsculpt/computed'
-import { trackGenerationReads, withGlobalsRoot } from '@tsculpt/globals'
+import {
+	type DiagnosticScope,
+	type DiagnosticsResult,
+	assertDiagnosticScopeActive,
+	attachErrorDiagnostics,
+	withDiagnostics,
+} from '@tsculpt/diagnostics'
+import { trackGenerationReads } from '@tsculpt/globals'
 import { registerRuntimeAlgorithms } from '@tsculpt/ts/algorithmOrder'
 import { MaybeComputable, isComputation, resolveComputable } from '@tsculpt/ts/async'
 import { algorithmModules } from '../algorithms/registry'
@@ -81,6 +89,12 @@ const logicalPath = (path: string) =>
 	path.startsWith('/') && isSculptFileName(path) ? stripSculptSuffix(path.slice(1)) : undefined
 
 const moduleCache = new Map<() => Promise<Module>, Promise<Module>>()
+/**
+ * Module initialization diagnostics captured when a module is first loaded
+ * outside a render (entries/workspace). They attach once to that module's
+ * next render so top-level findings are not lost and do not repeat.
+ */
+const moduleInitDiagnostics = new Map<string, ModelDiagnostic[]>()
 type RenderableEntry =
 	| ((parameters: GenerationParameters) => MaybeComputable<AMesh>)
 	| MaybeComputable<AMesh>
@@ -107,13 +121,30 @@ const lastRenderParameters = new Map<string, string>()
 	return rv as Ref<Promise<Module>>
 }
 */
-async function readModule(path: string): Promise<Module> {
+async function readModule(path: string, owner?: DiagnosticScope): Promise<Module> {
 	path = actualPath(path)
 	const evaluate = modules[path] as () => Promise<Module>
 	if (!evaluate) throw new Error(`Module ${path} not found`)
 	if (moduleCache.has(evaluate)) return moduleCache.get(evaluate)!
 	// Cache the decorated module so every reader receives the same metadata.
-	const parameterized = (async () => parameterizedExports(await evaluate()))()
+	// Explicit ownership decides where initialization findings go: render
+	// passes its owner; metadata loading without an owner runs independently
+	// and preserves initialization findings once for the first render.
+	const parameterized = (async () => {
+		const initialize = async () => parameterizedExports(await evaluate())
+		if (owner) {
+			// The render callback already entered its generation entry; module
+			// initialization runs directly in that entry, so ordinary model
+			// overrides inherit the stable entry without nesting another scope.
+			assertDiagnosticScopeActive(owner)
+			return initialize()
+		}
+		const outcome = await withDiagnostics(async (scope) =>
+			scope.withGlobals(async () => initialize(), {})
+		)
+		if (outcome.diagnostics.length > 0) moduleInitDiagnostics.set(path, outcome.diagnostics)
+		return outcome.value
+	})()
 	moduleCache.set(evaluate, parameterized)
 	import.meta.hot?.accept(() => {
 		self.postMessage({
@@ -121,6 +152,7 @@ async function readModule(path: string): Promise<Module> {
 			path: logicalPath(path),
 		})
 		moduleCache.delete(evaluate)
+		moduleInitDiagnostics.delete(path)
 		// Reloaded source must not restore snapshots from the previous module.
 		invalidatePreviewCache()
 	})
@@ -163,56 +195,80 @@ expose<SourceFiles>({
 		parameters: GenerationParameters,
 		model?: Record<string, unknown>
 	): Promise<MeshPack> {
-		const module = await readModule(path)
-		entry ??= 'default'
-		if (!module[entry]) throw new Error(`Entry ${entry} not found in module ${path}`)
-		const generate = module[entry] as RenderableEntry
-		const renderKey = `${path}#${entry}`
-		const modelValues = model ?? parameters
-		const sortedEntries = (values: Record<string, unknown>) =>
-			Object.keys(values)
-				.sort()
-				.map((key) => [key, values[key]])
-		const parametersKey = JSON.stringify([sortedEntries(parameters), sortedEntries(modelValues)])
-		const { mesh, generationReads } = await withGlobalsRoot(async () => {
-			// Parameter comparison + selective invalidation must happen inside
-			// withGlobalsRoot: it serializes renders, so an overlapping render
-			// cannot invalidate (or reuse a pending promise from) a render
-			// that is still in flight under different parameters. Function
-			// exports create fresh computations from the parameters argument;
-			// constant exports reuse cached ones, so selectively invalidate
-			// only branches whose recorded generation reads changed
-			// (ineligible/opaque branches are re-evaluated conservatively).
-			if (lastRenderParameters.get(renderKey) !== parametersKey) {
-				lastRenderParameters.set(renderKey, parametersKey)
-				if (isComputation(generate)) invalidateComputationsForParameters(generate, parameters)
-			}
-			const bindings = (
-				generate as unknown as { paramBindings?: import('@tsculpt').ParameterBinding[] }
-			).paramBindings
-			// Real per-evaluation read set: generation keys actually read while
-			// constructing *and* resolving this render (constructors may read
-			// generation eagerly), not static/config dependencies.
-			const tracked = await trackGenerationReads(() =>
-				resolveComputable(
-					typeof generate === 'function'
-						? bindings && bindings.length > 0
-							? generate(
-									reconstructParameterArguments(bindings, modelValues) as GenerationParameters
-								)
-							: generate({ ...parameters, ...model })
-						: generate
-				)
-			)
-			return { mesh: tracked.value, generationReads: [...tracked.reads.keys()] }
-		}, parameters)
-		// Worker-owned copies, transferred zero-copy; source mesh/cache buffers
-		// are never detached, so consecutive renders/export stay correct.
-		// packMeshForTransfer attaches stats of the canonical unpacked form.
-		// Geometry first: no synchronous analysis on the render path. Stats are
-		// computed later by analyzePack below (separate worker instance).
-		const { pack, transfer } = packMeshForTransfer(mesh, { analyze: false })
-		pack.reads = generationReads
+		const modulePath = actualPath(path)
+		const pendingInit = moduleInitDiagnostics.get(modulePath)
+		if (pendingInit) moduleInitDiagnostics.delete(modulePath)
+		let outcome: DiagnosticsResult<{ pack: MeshPack; transfer: Transferable[] }>
+		try {
+			outcome = await withDiagnostics(async (scope) => {
+				return scope.withGlobalsRoot(async (ownedScope) => {
+					const module = await readModule(path, ownedScope)
+					entry ??= 'default'
+					if (!module[entry]) throw new Error(`Entry ${entry} not found in module ${path}`)
+					const generate = module[entry] as RenderableEntry
+					const renderKey = `${path}#${entry}`
+					const modelValues = model ?? parameters
+					const sortedEntries = (values: Record<string, unknown>) =>
+						Object.keys(values)
+							.sort()
+							.map((key) => [key, values[key]])
+					const parametersKey = JSON.stringify([
+						sortedEntries(parameters),
+						sortedEntries(modelValues),
+					])
+					// Parameter comparison + selective invalidation must happen inside
+					// the owner-bound root globals scope: it serializes renders, so an
+					// overlapping render cannot invalidate (or reuse a pending promise
+					// from) a render that is still in flight under different parameters.
+					// Function exports create fresh computations from the parameters
+					// argument; constant exports reuse cached ones, so selectively
+					// invalidate only branches whose recorded generation reads changed
+					// (ineligible/opaque branches are re-evaluated conservatively).
+					if (lastRenderParameters.get(renderKey) !== parametersKey) {
+						lastRenderParameters.set(renderKey, parametersKey)
+						if (isComputation(generate))
+							invalidateComputationsForParameters(generate, parameters)
+					}
+					const bindings = (
+						generate as unknown as { paramBindings?: import('@tsculpt').ParameterBinding[] }
+					).paramBindings
+					// Real per-evaluation read set: generation keys actually read while
+					// constructing *and* resolving this render (constructors may read
+					// generation eagerly), not static/config dependencies.
+					const tracked = await trackGenerationReads(() =>
+						resolveComputable(
+							typeof generate === 'function'
+								? bindings && bindings.length > 0
+									? generate(
+											reconstructParameterArguments(
+												bindings,
+												modelValues
+											) as GenerationParameters
+										)
+									: generate({ ...parameters, ...model })
+								: generate
+						)
+					)
+					const { mesh, generationReads } = {
+						mesh: tracked.value,
+						generationReads: [...tracked.reads.keys()],
+					}
+					// Worker-owned copies, transferred zero-copy; source mesh/cache
+					// buffers are never detached, so consecutive renders/export stay
+					// correct. Geometry first: no synchronous analysis on the render
+					// path. Stats are computed later by analyzePack below (separate
+					// worker instance).
+					const { pack, transfer } = packMeshForTransfer(mesh, { analyze: false })
+					pack.reads = generationReads
+					return { pack, transfer }
+				}, parameters)
+			})
+		} catch (error) {
+			if (pendingInit?.length) attachErrorDiagnostics(error, pendingInit)
+			throw error
+		}
+		const { pack, transfer } = outcome.value
+		pack.diagnostics = [...(pendingInit ?? []), ...outcome.diagnostics]
 		return transferResult(pack, transfer) as unknown as MeshPack
 	},
 	async analyzePack(pack: MeshPack): Promise<GeometryStats> {

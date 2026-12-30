@@ -747,7 +747,7 @@ export async function guidedSweepBase(options: GuidedSweepOptions): Promise<Mesh
 		throw new Error(message.replace(/^loftSolid:/, 'guidedSweep:'))
 	}
 	if (closed) {
-		const stats = analyzeGeometry(mesh)
+		const stats = analyzeGeometry(mesh, { diagnostics: 'silent' })
 		if (stats.printability !== 'printable')
 			throw new Error(
 				`guidedSweep: closed sweep failed seam validation (printability=${stats.printability}, watertight=${stats.isWatertight}, manifold=${stats.isManifold}, consistentOrientation=${stats.isConsistentOrientation}, boundaryEdges=${stats.boundaryEdges}, nonManifoldEdges=${stats.nonManifoldEdges}, signedVolume=${stats.signedVolume}): ${stats.issues.join('; ') || stats.printability}`

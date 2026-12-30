@@ -3,6 +3,7 @@ import {
 	generationReadsMatchCurrent,
 	trackGenerationReads,
 } from '../globals'
+import { trackDiagnosticWork } from '../diagnostics'
 import type { GenerationParameters } from '../globals'
 import {
 	Matrix,
@@ -882,6 +883,12 @@ export class RuntimeComputation<T> extends AbstractComputation<T> {
 	}
 
 	public compute(): Promise<T> {
+		const promise = this.#computeInternal()
+		trackDiagnosticWork(promise)
+		return promise
+	}
+
+	#computeInternal(): Promise<T> {
 		if (this.#currentPromise && this.#cacheVersion === this.#version) {
 			if (this.#cacheEpoch !== previewCacheEpoch) {
 				// Epoch (reload/backend) changed since this entry began/settled:

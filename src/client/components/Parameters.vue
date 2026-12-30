@@ -194,31 +194,88 @@
 			</AccordionContent>
 		</AccordionPanel>
 		<AccordionPanel value="statistics">
-			<AccordionHeader>Status</AccordionHeader>
+			<AccordionHeader>
+				<span class="status-header">
+					<span>Status</span>
+					<span
+						v-if="diagnosticSummary"
+						class="status-badges"
+						:aria-label="`Model diagnostics: ${diagnosticSummary}`"
+					>
+						<span
+							v-if="diagnosticCounts.error"
+							class="status-badge status-badge-error"
+							data-severity="error"
+							:title="`${diagnosticCounts.error} error${diagnosticCounts.error === 1 ? '' : 's'}`"
+						>
+							🔴 {{ diagnosticCounts.error }}
+						</span>
+						<span
+							v-if="diagnosticCounts.warning"
+							class="status-badge status-badge-warning"
+							data-severity="warning"
+							:title="`${diagnosticCounts.warning} warning${diagnosticCounts.warning === 1 ? '' : 's'}`"
+						>
+							🟡 {{ diagnosticCounts.warning }}
+						</span>
+						<span
+							v-if="diagnosticCounts.info"
+							class="status-badge status-badge-info"
+							data-severity="info"
+							:title="`${diagnosticCounts.info} info`"
+						>
+							🔵 {{ diagnosticCounts.info }}
+						</span>
+					</span>
+				</span>
+			</AccordionHeader>
 			<AccordionContent>
-				<table class="statistics-table">
-					<tbody>
-						<tr v-for="item in statistics" :key="item.field" :class="item.cssClass">
-							<th>{{ item.field }}</th>
-							<td>{{ item.value }}</td>
-						</tr>
-					</tbody>
-				</table>
-				<div v-if="meshRepairable && !isRepaired" class="repair-section">
-					<Button
-						label="🔧 Repair"
-						class="p-button-sm"
-						@click="$emit('repair')"
-						title="Attempt to repair this mesh (flip normals, remove degenerate faces, fill holes)"
-					/>
-				</div>
-				<div v-else-if="isRepaired && repairReport" class="repair-section repaired">
-					<span class="repair-summary">🔧 {{ repairReportText(repairReport) }}</span>
-					<Button
-						label="Revert"
-						class="p-button-text p-button-sm"
-						@click="$emit('revert')"
-					/>
+				<div ref="statusContentRef" class="status-content">
+					<section
+						v-if="diagnosticList.length"
+						class="model-diagnostics"
+						data-testid="model-diagnostics"
+					>
+						<h3>Model diagnostics</h3>
+						<ul>
+							<li
+								v-for="(entry, index) in diagnosticList"
+								:key="`${entry.source}-${entry.code}-${index}`"
+								:data-severity="entry.severity"
+								:aria-label="`${entry.severity}: ${entry.message}`"
+							>
+								<span class="model-diagnostic-icon" aria-hidden="true">{{ severityIcon(entry.severity) }}</span>
+								<span class="model-diagnostic-body">
+									<span class="model-diagnostic-message">{{ entry.message }}</span>
+									<span class="model-diagnostic-meta">{{ entry.source }}/{{ entry.code }}</span>
+								</span>
+							</li>
+						</ul>
+					</section>
+					<table class="statistics-table">
+						<tbody>
+							<tr v-for="item in statistics" :key="item.field" :class="item.cssClass">
+								<th>{{ item.field }}</th>
+								<td>{{ item.value }}</td>
+							</tr>
+						</tbody>
+					</table>
+					<div v-if="meshRepairable && !isRepaired" class="repair-section">
+						<Button
+							label="🔧 Repair"
+							class="p-button-sm"
+							@click="$emit('repair')"
+							title="Attempt to repair this mesh (flip normals, remove degenerate faces, fill holes)"
+						/>
+					</div>
+					<div v-else-if="isRepaired && repairReport" class="repair-section repaired">
+						<span class="repair-summary">🔧 {{ repairReportText(repairReport) }}</span>
+						<Button
+							label="Revert"
+							class="p-button-text p-button-sm"
+							@click="$emit('revert')"
+						/>
+					</div>
 				</div>
 			</AccordionContent>
 		</AccordionPanel>
@@ -260,6 +317,7 @@ import type {
 	AMesh,
 	GenerationParameters,
 	GeometryStats,
+	ModelDiagnostic,
 	ParameterPresetDocument,
 	ParametersConfig,
 	RepairReport,
@@ -278,7 +336,7 @@ import {
 	validationErrorsForEvaluation,
 } from '@tsculpt'
 import { defaultGlobals, globalsConfig } from '@tsculpt/globals'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { AcceptedWaitable, awaited, hasResult } from './Await.vue'
 import ParameterGroup from './ParameterGroup.vue'
 
@@ -330,6 +388,7 @@ const props = defineProps<{
 	readKeys?: readonly string[]
 	isRepaired?: boolean
 	repairReport?: RepairReport | null
+	diagnostics?: ModelDiagnostic[]
 }>()
 
 const emit = defineEmits<{
@@ -344,7 +403,7 @@ const statistics = computed(() => {
 	if (!workerStats && !hasResult(viewed)) return []
 	// Worker-provided stats for plain previews; analyze only repaired meshes.
 	// Guard above ensures a mesh is present whenever workerStats is absent.
-	const stats = workerStats ?? (viewed as AMesh).analyze()
+	const stats = workerStats ?? (viewed as AMesh).analyze({ diagnostics: 'silent' })
 	// Counts come from the same canonical stats (worker stats describe the
 	// deduped/unpacked mesh), falling back to prop/viewed counts only when
 	// no stats are available — never raw pack lengths over canonical stats.
@@ -429,8 +488,55 @@ const meshRepairable = computed(() => {
 	if (props.stats) return props.stats.printability !== 'printable'
 	const viewed = awaited(props.viewed)
 	if (!hasResult(viewed)) return false
-	return viewed.analyze().printability !== 'printable'
+	return viewed.analyze({ diagnostics: 'silent' }).printability !== 'printable'
 })
+
+const diagnosticList = computed<ModelDiagnostic[]>(() => props.diagnostics ?? [])
+const diagnosticCounts = computed(() => {
+	const counts = { error: 0, warning: 0, info: 0 }
+	for (const entry of diagnosticList.value) counts[entry.severity]++
+	return counts
+})
+const diagnosticSummary = computed(() => {
+	const c = diagnosticCounts.value
+	const parts: string[] = []
+	if (c.error) parts.push(`${c.error} error${c.error === 1 ? '' : 's'}`)
+	if (c.warning) parts.push(`${c.warning} warning${c.warning === 1 ? '' : 's'}`)
+	if (c.info) parts.push(`${c.info} info`)
+	return parts.join(', ')
+})
+function severityIcon(severity: ModelDiagnostic['severity']): string {
+	if (severity === 'error') return '🔴'
+	if (severity === 'warning') return '🟡'
+	return '🔵'
+}
+const statusContentRef = ref<HTMLElement | null>(null)
+const previousErrorKeys = ref<Set<string> | null>(null)
+function errorKey(entry: ModelDiagnostic): string {
+	return `${entry.source}\u0000${entry.code}\u0000${entry.message}`
+}
+function expandStatus() {
+	if (!shown.value.includes('statistics')) shown.value = [...shown.value, 'statistics']
+}
+function openStatus() {
+	expandStatus()
+	nextTick(() => statusContentRef.value?.scrollIntoView({ block: 'nearest' }))
+}
+defineExpose({ openStatus })
+
+watch(
+	diagnosticList,
+	(entries) => {
+		const errorKeys = new Set(
+			entries.filter((entry) => entry.severity === 'error').map(errorKey)
+		)
+		const previous = previousErrorKeys.value
+		const hasNewError = [...errorKeys].some((key) => !previous?.has(key))
+		previousErrorKeys.value = errorKeys
+		if (hasNewError) expandStatus()
+	},
+	{ immediate: true }
+)
 
 const actionModes = [
 	{ value: 'load', label: 'Load parameters', icon: 'pi pi-folder-open' },
@@ -1032,6 +1138,84 @@ function hasChanges(config: ParametersConfig) {
 .right-button
 	margin-left: auto
 	margin-right: .5rem
+
+.status-header
+	display: flex
+	align-items: center
+	gap: 0.5rem
+	width: 100%
+
+.status-badges
+	display: inline-flex
+	align-items: center
+	gap: 0.4rem
+	margin-left: auto
+	font-size: 0.78rem
+	font-weight: 600
+
+.status-badge
+	display: inline-flex
+	align-items: center
+	gap: 0.15rem
+
+.status-badge-error
+	color: #ef4444
+
+.status-badge-warning
+	color: #b45309
+
+.status-badge-info
+	color: #3b82f6
+
+.status-content
+	min-width: 0
+
+.model-diagnostics
+	margin: 0.5rem 0.5rem 0.75rem
+
+	h3
+		margin: 0 0 0.4rem
+		font-size: 0.85rem
+		font-weight: 700
+
+	ul
+		list-style: none
+		margin: 0
+		padding: 0
+		display: flex
+		flex-direction: column
+		gap: 0.35rem
+
+	li
+		display: flex
+		gap: 0.4rem
+		font-size: 0.8rem
+		line-height: 1.35
+
+.model-diagnostic-icon
+	flex: none
+
+.model-diagnostic-body
+	display: flex
+	flex-direction: column
+	min-width: 0
+
+.model-diagnostic-message
+	overflow-wrap: anywhere
+
+.model-diagnostic-meta
+	opacity: 0.7
+	font-size: 0.72rem
+	color: var(--text-color-secondary)
+
+.model-diagnostics li[data-severity='error'] .model-diagnostic-message
+	color: #ef4444
+
+.model-diagnostics li[data-severity='warning'] .model-diagnostic-message
+	color: #b45309
+
+.model-diagnostics li[data-severity='info'] .model-diagnostic-message
+	color: var(--text-color-secondary)
 
 .statistics-table
 	width: 100%

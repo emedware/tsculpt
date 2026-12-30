@@ -147,6 +147,11 @@ console.log(manufacturingReportText(report))
 - If you also declare slicer compensation (`slicerDeclared`), overlapping
   axes are flagged as `duplicate-slicer-compensation`. Only your supplied
   declaration is compared — tsculpt never infers your slicer's settings.
+  During a managed evaluation each report's warning is recorded once as a
+  manufacturing diagnostic; cached report reads do not repeat it. Pass
+  `{ diagnostics: 'silent' }` to `applyManufacturingCompensation` or
+  `compensateMesh` to suppress it for that call (see
+  [Model diagnostics](./model-diagnostics.md)).
 
 ## Failure behavior
 

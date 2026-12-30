@@ -19,7 +19,11 @@ import {
 	parameterPresetMap,
 	parseParameterPresetDocumentText,
 } from '../core/configuration-presets'
-import { withGlobals } from '../core/globals'
+import {
+	errorDiagnostics,
+	formatDiagnostics,
+	withDiagnostics,
+} from '../core/diagnostics'
 import {
 	decodeParameterDocument,
 	encodeParameterDocument,
@@ -546,7 +550,11 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 		// Import the transpiled module. `pathToFileURL` percent-encodes
 		// characters such as spaces and `#` that would otherwise corrupt the URL.
 		const moduleUrl = pathToFileURL(tempModulePath).href
-		const module = await import(moduleUrl)
+		let mesh: unknown
+		let evaluationDiagnostics: Awaited<ReturnType<typeof withDiagnostics>>['diagnostics']
+		try {
+			const outcome = await withDiagnostics(async (scope) => {
+		const module = await scope.withGlobals(async () => await import(moduleUrl), {})
 
 		// Semantic validation of the resolved snapshot including library
 		// buckets. Document model/generation and statically resolved library
@@ -646,7 +654,23 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 			)
 			return resolveComputable(raw)
 		}
-		const mesh = await withGlobals(evaluateScene, generationOverrides as never)
+		const evaluatedMesh = await scope.withGlobals(evaluateScene, generationOverrides as never)
+				return evaluatedMesh
+			})
+			mesh = outcome.value
+			evaluationDiagnostics = outcome.diagnostics
+		} catch (error) {
+			const diagnostics = errorDiagnostics(error)
+			if (diagnostics.length > 0) console.error(formatDiagnostics(diagnostics))
+			throw error
+		}
+		if (evaluationDiagnostics.length > 0)
+			console.error(formatDiagnostics(evaluationDiagnostics))
+		const errorCount = evaluationDiagnostics.filter((entry) => entry.severity === 'error').length
+		if (errorCount > 0)
+			throw new Error(
+				`Model reported ${errorCount} error diagnostic(s); output was not written`
+			)
 
 		if (!isMeshLike(mesh)) {
 			throw new Error('Scene function must return a Mesh')

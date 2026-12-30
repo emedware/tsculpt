@@ -548,7 +548,7 @@ export async function extrudeToTargetBase(
 		orientedFaces,
 		vertices.map((point) => new Vector3(point[0], point[1], point[2]))
 	)
-	const stats = analyzeGeometry(mesh)
+	const stats = analyzeGeometry(mesh, { diagnostics: 'silent' })
 	if (
 		!stats.isWatertight ||
 		!stats.isManifold ||

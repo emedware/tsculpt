@@ -1,5 +1,10 @@
 import earcut from 'earcut'
 import { Box3, Vector3 as ThreeVector3 } from 'three'
+import {
+	type DiagnosticMode,
+	normalizeDiagnosticMode,
+	recordAutomaticDiagnostic,
+} from './diagnostics'
 import { copyMeshSelectionMetadata } from './selection-metadata'
 import { AMesh, MeshBase, Vector3 } from './types'
 import { Vector2 } from './types/bunches'
@@ -85,10 +90,16 @@ export interface GeometryStats {
 	 */
 	issues: string[]
 }
+export interface AnalyzeOptions {
+	/** Diagnostic mode for automatic findings. Default `'auto'`. */
+	diagnostics?: DiagnosticMode
+}
+
 /**
  * Calculate comprehensive geometry statistics
  */
-export function analyzeGeometry(mesh: AMesh): GeometryStats {
+export function analyzeGeometry(mesh: AMesh, options: AnalyzeOptions = {}): GeometryStats {
+	const diagnosticsMode = normalizeDiagnosticMode(options.diagnostics)
 	// Capture both arrays once: a `TypedMesh` getter materializes the whole
 	// vertex/face array on every access, so re-reading inside the face loop
 	// would scale as faces × vertices.
@@ -277,7 +288,7 @@ export function analyzeGeometry(mesh: AMesh): GeometryStats {
 		printability = 'printable'
 	}
 
-	return {
+	const stats: GeometryStats = {
 		vertexCount,
 		faceCount,
 		boundingBox: {
@@ -303,6 +314,25 @@ export function analyzeGeometry(mesh: AMesh): GeometryStats {
 		nonFiniteVertices,
 		issues,
 	}
+	if (printability !== 'printable' || issues.length > 0) {
+		recordAutomaticDiagnostic(diagnosticsMode, {
+			severity: 'error',
+			code: 'mesh-invalid',
+			source: 'mesh-validation',
+			message: `mesh validation: ${printability}${issues.length ? ` (${issues.join('; ')})` : ''}`,
+			details: {
+				printability,
+				issues: [...issues],
+				boundaryEdges,
+				nonManifoldEdges,
+				inconsistentOrientationEdges,
+				degenerateFaces,
+				invalidIndices,
+				nonFiniteVertices,
+			},
+		})
+	}
+	return stats
 }
 
 // ---------------------------------------------------------------------------

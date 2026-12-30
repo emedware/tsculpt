@@ -1,0 +1,59 @@
+import { type Integer, assert, box, info, union, v3, withGlobals } from 'tsculpt'
+
+// Module initialization finding: captured by the evaluation that loads the
+// module, once, without requiring a fresh diagnostic root.
+assert(false, 'worker gate module init finding')
+
+// Ordinary public override during module initialization after an await: must
+// inherit the render owner without deadlocking on its parent globals lock.
+const initOverride = await withGlobals(
+	async () => {
+		await Promise.resolve()
+		assert(false, 'worker gate module init override finding')
+		return 'module-init-ok'
+	},
+	{ maxEdgeLength: 0.5 }
+)
+void initOverride
+
+const CHANNEL = 'tsculpt-worker-gate'
+
+function announce(message: Record<string, unknown>): void {
+	const channel = new BroadcastChannel(CHANNEL)
+	channel.postMessage(message)
+	channel.close()
+}
+
+async function branch(label: string) {
+	await Promise.resolve()
+	return withGlobals(
+		async () => {
+			await Promise.resolve()
+			announce({ type: 'branch', label })
+			assert(false, `worker gate branch ${label} finding`)
+			return box({
+				radius: v3(1, 1, 1),
+				center: v3(label === 'a' ? -2 : 2, 0, 0),
+			})
+		},
+		{ maxEdgeLength: 0.25 }
+	)
+}
+
+export default async function gated({ Release: _release = 0 as Integer<0, 1> } = {}) {
+	const branches = [branch('a'), branch('b')]
+	const channel = new BroadcastChannel(CHANNEL)
+	announce({ type: 'render-entered' })
+	try {
+		await new Promise<void>((resolve) => {
+			channel.addEventListener('message', (event) => {
+				if (event.data?.type === 'release') resolve()
+			})
+		})
+	} finally {
+		channel.close()
+	}
+	const parts = await Promise.all(branches)
+	info('worker gate render complete')
+	return union(parts[0], parts[1])
+}

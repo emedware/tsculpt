@@ -1,4 +1,4 @@
-import { type AMesh, type GeometryStats, MeshBase, Vector3, v3 } from '@tsculpt'
+import { type AMesh, type GeometryStats, type ModelDiagnostic, MeshBase, Vector3, v3 } from '@tsculpt'
 
 export interface MeshPack {
 	vertices: Float32Array
@@ -7,6 +7,8 @@ export interface MeshPack {
 	stats?: GeometryStats
 	/** Generation keys actually read during this render (per-evaluation read set for discovery). */
 	reads?: string[]
+	/** Model diagnostics reported during this render. */
+	diagnostics?: ModelDiagnostic[]
 }
 
 export function isMeshPack(value: unknown): value is MeshPack {
@@ -62,7 +64,7 @@ export function packMeshForTransfer(
 
 /** Statistics of the canonical (unpacked/exported) form of a pack. */
 export function analyzePack(pack: MeshPack): GeometryStats {
-	return unpackMesh(pack).analyze()
+	return unpackMesh(pack).analyze({ diagnostics: 'silent' })
 }
 
 /** Bounding box of packed vertices: [minX,minY,minZ,maxX,maxY,maxZ]. */

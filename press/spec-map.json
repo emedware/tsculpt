@@ -518,5 +518,15 @@
     "demos": [
       "travel"
     ]
+  },
+  "model-diagnostics": {
+    "title": "model-diagnostics",
+    "pages": [
+      "docs/model-diagnostics.md"
+    ],
+    "demos": [
+      "diagnostics",
+      "deferred-diagnostics"
+    ]
   }
 }

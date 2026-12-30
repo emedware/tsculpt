@@ -49,4 +49,34 @@ describe('workerRef transfer', () => {
 		expect(posted[0].message.result).toEqual(['a'])
 		expect(posted[0].transfer).toBeUndefined()
 	})
+
+	it('transports diagnostics attached to failures', async () => {
+		const { fake, posted } = installFakeSelf()
+		const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+		expose({
+			async render() {
+				const error = new Error('render failed') as Error & { diagnostics?: unknown[] }
+				error.diagnostics = [
+					{
+						severity: 'error',
+						code: 'model-assert',
+						source: 'assert',
+						message: 'failed during render',
+					},
+				]
+				throw error
+			},
+		})
+		await fake.onmessage({ data: { requestId: 'r3', type: 'render', args: [] } })
+		expect(posted[0].message.error).toContain('render failed')
+		expect(posted[0].message.diagnostics).toEqual([
+			{
+				severity: 'error',
+				code: 'model-assert',
+				source: 'assert',
+				message: 'failed during render',
+			},
+		])
+		log.mockRestore()
+	})
 })

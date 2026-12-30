@@ -1,3 +1,15 @@
+import {
+	type DiagnosticScope,
+	assertDiagnosticScopeActive,
+	createCallbackScope,
+	diagnosticScopeToken,
+	drainDiagnosticWorkForNode,
+	registerDiagnosticWorkOwnerProvider,
+	runDiagnosticRoot,
+	runInDiagnosticScope,
+	trackDiagnosticWork,
+	DiagnosticScopeExpiredError,
+} from './diagnostics'
 import { MaybePromise } from './ts/async'
 import { Semaphore } from './ts/semaphore'
 import { ParametersConfig } from './types/parameters'
@@ -93,10 +105,7 @@ const generationTarget: GenerationParameters = { ...defaultGlobals }
  * active collectors can only over-invalidate (a parent inherits its
  * children's reads, overlapping siblings share reads), never miss a read.
  * Collectors are removed by identity, so overlapping executions that
- * finish out of order cannot pop each other's collector. Top-level
- * `withGlobals` scopes additionally serialize preview renders; a scope
- * nested in the active async execution merges into the enclosing scope
- * instead of re-acquiring that serialization (see `runScoped` below).
+ * finish out of order cannot pop each other's collector.
  */
 const generationReadCollectors: Array<Map<string, unknown>> = []
 
@@ -177,10 +186,16 @@ function replaceGlobals(next: Partial<GenerationParameters>) {
 function useGlobals(usedGlobals: Partial<GenerationParameters>) {
 	Object.assign(generationTarget, { ...defaultGlobals, ...generationTarget, ...usedGlobals })
 }
+
 interface ScopeNode {
 	parent: ScopeNode | undefined
 	active: boolean
 	children: Semaphore
+	/** Callback-bound handle for this exact generation node. */
+	handle: DiagnosticScope
+	/** Stable generation entry node for ordinary post-await overrides. */
+	generationEntry: ScopeNode
+	isGenerationEntry: boolean
 }
 interface ScopeContext {
 	getStore(): ScopeNode | undefined
@@ -193,20 +208,38 @@ interface ScopeContext {
  * Loading is lazy so browser bundles never pull in `node:async_hooks`.
  */
 let scopeContextPromise: Promise<ScopeContext | null> | undefined
+let loadedScopeContext: ScopeContext | null | undefined
 function getScopeContext(): Promise<ScopeContext | null> {
 	if ((globalThis as any).__TSCULPT_FORCE_GLOBALS_FALLBACK__) return Promise.resolve(null)
 	if (!scopeContextPromise) {
 		scopeContextPromise = (async () => {
-			if (typeof process === 'undefined' || !process.versions?.node) return null
+			if (typeof process === 'undefined' || !process.versions?.node) {
+				loadedScopeContext = null
+				return null
+			}
 			try {
 				const { AsyncLocalStorage } = await import('node:async_hooks')
-				return new AsyncLocalStorage<ScopeNode>() as ScopeContext
+				const context = new AsyncLocalStorage<ScopeNode>() as ScopeContext
+				loadedScopeContext = context
+				return context
 			} catch {
+				loadedScopeContext = null
 				return null
 			}
 		})()
 	}
 	return scopeContextPromise
+}
+
+/** Current globals node owning newly tracked framework work. */
+function currentDiagnosticOwnerNode(): ScopeNode | undefined {
+	if ((globalThis as any).__TSCULPT_FORCE_GLOBALS_FALLBACK__ || loadedScopeContext === null) {
+		return fallbackSettingsOwner
+	}
+	if (loadedScopeContext) {
+		return nearestActiveScope(loadedScopeContext.getStore())
+	}
+	return undefined
 }
 
 function nearestActiveScope(scope: ScopeNode | undefined): ScopeNode | undefined {
@@ -219,143 +252,244 @@ function nearestActiveScope(scope: ScopeNode | undefined): ScopeNode | undefined
 }
 
 /**
- * Browser fallback scope tracking. Without async-local context, nested scopes
- * entered synchronously from an executing callback attach to that callback's
- * scope node; scopes entered after an await attach to the active top-level
- * root/public scope (there is at most one because top-level scopes hold
- * `globalUsage`). Nested scopes serialize through their parent's child
- * semaphore (the parent itself does not hold it), so simultaneous and delayed
- * nested siblings under the same top-level scope cannot mutate the shared
- * globals concurrently. Root and independent top-level host renders still
- * acquire `globalUsage`. Limitations: a browser fallback cannot identify the
- * async chain of a scope entered after an await, so deeper nesting entered
- * after an await is not supported (it attaches to the top-level scope), and
- * an independent public scope started while a root or public scope is active
- * is treated as nested. Hosts must start independent work through
- * `withGlobalsRoot` (root renders still queue on `globalUsage`) or serialize
- * public scopes outside `withGlobals`.
+ * Fallback scope tracking without async context.
+ *
+ * - `fallbackSyncScopes` captures the immediate parent while a callback's
+ *   synchronous invocation segment runs, preserving synchronous implicit
+ *   nesting.
+ * - `fallbackCurrentEntry` is the stable generation entry for the active
+ *   evaluation. Ordinary free overrides after await target this entry, never
+ *   the most recently active override. Advanced deeper overrides use the
+ *   immediate parent's callback handle (`parent.withGlobals`), which targets
+ *   that exact node's child semaphore.
+ * - Each parent node has its own child semaphore; siblings serialize on it,
+ *   and descendants acquire their own parent's semaphore rather than an
+ *   ancestor-held one.
  */
-let fallbackRootDepth = 0
-let fallbackPublicDepth = 0
-let fallbackTopScope: ScopeNode | undefined
 const fallbackSyncScopes: ScopeNode[] = []
+let fallbackCurrentEntry: ScopeNode | undefined
+// Computations pin the settings installed when compute() starts, even after
+// suspension. This binding must never select the parent of an override.
+let fallbackSettingsOwner: ScopeNode | undefined
 
-function fallbackParentNode(): ScopeNode | undefined {
-	return fallbackSyncScopes[fallbackSyncScopes.length - 1] ?? fallbackTopScope
-}
-
-async function runWithGlobals<T>(
-	fn: () => MaybePromise<T>,
+async function runWithGlobalsImpl<T>(
+	fn: (scope: DiagnosticScope) => MaybePromise<T>,
 	usedGlobals: Partial<GenerationParameters>,
-	fallbackScope?: ScopeNode
+	handle: DiagnosticScope,
+	drainNode: ScopeNode,
+	fallbackSync: boolean
 ): Promise<T> {
 	const previousGlobals = { ...generation }
+	const previousOwner = fallbackSettingsOwner
 	useGlobals(usedGlobals)
+	if (fallbackSync) fallbackSettingsOwner = drainNode
 	try {
-		// Mark the synchronous invocation segment so fallback can recognize
-		// scopes entered directly from an executing callback (including
-		// nested scopes whose parent is on the synchronous call stack).
-		if (fallbackScope) fallbackSyncScopes.push(fallbackScope)
+		if (fallbackSync) fallbackSyncScopes.push(drainNode)
 		let result: MaybePromise<T>
 		try {
-			result = fn()
+			result = fn(handle)
 		} finally {
-			if (fallbackScope) fallbackSyncScopes.pop()
+			if (fallbackSync) fallbackSyncScopes.pop()
 		}
 		return await result
 	} finally {
-		replaceGlobals(previousGlobals)
+		// Even a synchronous throw can leave computations in flight.
+		try {
+			await drainDiagnosticWorkForNode(drainNode)
+		} finally {
+			if (fallbackSync) fallbackSettingsOwner = previousOwner
+			replaceGlobals(previousGlobals)
+		}
 	}
 }
 
+function makeScopeNode(
+	parentNode: ScopeNode | undefined,
+	parentHandle: DiagnosticScope
+): { node: ScopeNode; expire: () => void } {
+	const node = {
+		parent: parentNode,
+		active: true,
+		children: new Semaphore(),
+		handle: undefined as unknown as DiagnosticScope,
+		generationEntry: undefined as unknown as ScopeNode,
+		isGenerationEntry: parentNode === undefined,
+	}
+	node.generationEntry = parentNode ? parentNode.generationEntry : node
+	const created = createCallbackScope(parentHandle, node)
+	node.handle = created.scope
+	return { node, expire: created.expire }
+}
+
+function assertParentAvailable(
+	parentNode: ScopeNode | undefined,
+	parentHandle: DiagnosticScope
+): void {
+	assertDiagnosticScopeActive(parentHandle)
+	if (parentNode) {
+		if (!parentNode.active) throw new DiagnosticScopeExpiredError()
+		assertDiagnosticScopeActive(parentNode.handle)
+	}
+}
+
+async function executeNativeNode<T>(
+	context: ScopeContext,
+	node: ScopeNode,
+	expire: () => void,
+	fn: (scope: DiagnosticScope) => MaybePromise<T>,
+	usedGlobals: Partial<GenerationParameters>
+): Promise<T> {
+	const execution = context.run(node, async () => {
+		try {
+			return await runInDiagnosticScope(node.handle, () =>
+				runWithGlobalsImpl(fn, usedGlobals, node.handle, node, false)
+			)
+		} finally {
+			node.active = false
+			expire()
+		}
+	})
+	trackDiagnosticWork(execution, node)
+	return execution
+}
+
+async function executeFallbackNode<T>(
+	node: ScopeNode,
+	expire: () => void,
+	fn: (scope: DiagnosticScope) => MaybePromise<T>,
+	usedGlobals: Partial<GenerationParameters>
+): Promise<T> {
+	const execution = (async () => {
+		const previousEntry = fallbackCurrentEntry
+		if (node.isGenerationEntry) fallbackCurrentEntry = node
+		try {
+			return await runInDiagnosticScope(node.handle, () =>
+				runWithGlobalsImpl(fn, usedGlobals, node.handle, node, true)
+			)
+		} finally {
+			node.active = false
+			expire()
+			if (fallbackCurrentEntry === node) fallbackCurrentEntry = previousEntry
+		}
+	})()
+	trackDiagnosticWork(execution, node)
+	return execution
+}
+
 /**
- * Top-level scopes acquire `globalUsage`, so independent concurrent scopes
- * are serialized and each restores the globals just as it found them. A
- * truly nested scope (the same async execution chain already inside a
- * `withGlobals` call, e.g. a sculpt's own scope inside the preview worker's
- * render scope) merges its overrides over the enclosing scope for its
- * duration and restores them on exit instead of deadlocking on that
- * semaphore. Nested scopes under the same active parent serialize through
- * that parent's child semaphore (the parent itself does not hold it), so
- * concurrent nested siblings cannot mutate the shared globals at the same
- * time. An inactive scope token (for example a detached callback that runs
- * after its scope completed) is skipped, so it re-enters as top-level and
- * queues on `globalUsage` instead of bypassing it.
+ * Ordinary free globals entry.
  *
- * The generation-read collectors above are untouched either way, so nested
- * reads are attributed to every active collector with the nested (effective)
- * values.
+ * Native hosts inherit the immediate ALS parent; a standalone root creates a
+ * fresh diagnostic owner. Fallback captures the synchronous parent at
+ * invocation, otherwise targets the stable generation entry; a standalone
+ * root creates a fresh diagnostic owner and enters a generation entry.
  */
-async function runScoped<T>(
-	fn: () => MaybePromise<T>,
+async function runScopedEntry<T>(
+	fn: (scope: DiagnosticScope) => MaybePromise<T>,
 	usedGlobals: Partial<GenerationParameters>,
 	root: boolean
 ): Promise<T> {
-	const fallbackNestedAtEntry =
-		!root && (fallbackSyncScopes.length > 0 || fallbackRootDepth > 0 || fallbackPublicDepth > 0)
-	const fallbackParentAtEntry = fallbackNestedAtEntry ? fallbackParentNode() : undefined
+	// Unbound withGlobalsRoot always enters as an independent root entry;
+	// only ordinary public withGlobals participates in implicit nesting.
+	const syncParentAtEntry = root
+		? undefined
+		: fallbackSyncScopes[fallbackSyncScopes.length - 1]
+	const stableEntryAtEntry = root ? undefined : fallbackCurrentEntry
 	const context = await getScopeContext()
 	if (context) {
-		const parent = nearestActiveScope(context.getStore())
-		const execute = () => {
-			const scope: ScopeNode = { parent, active: true, children: new Semaphore() }
-			const body = async () => {
-				try {
-					return await runWithGlobals(fn, usedGlobals)
-				} finally {
-					scope.active = false
-				}
-			}
-			return context.run(scope, body)
+		const parent = root ? undefined : nearestActiveScope(context.getStore())
+		if (parent) {
+			return parent.children.execute(async () => {
+				assertParentAvailable(parent, parent.handle)
+				const { node, expire } = makeScopeNode(parent, parent.handle)
+				return executeNativeNode(context, node, expire, fn, usedGlobals)
+			})
 		}
-		return parent ? parent.children.execute(execute) : globalUsage.execute(execute)
+		const outcome = await runDiagnosticRoot(async (rootHandle) =>
+			globalUsage.execute(async () => {
+				assertDiagnosticScopeActive(rootHandle)
+				const { node, expire } = makeScopeNode(undefined, rootHandle)
+				return executeNativeNode(context, node, expire, fn, usedGlobals)
+			})
+		)
+		return outcome.value
 	}
-	const scope: ScopeNode = {
-		parent: fallbackParentAtEntry,
-		active: true,
-		children: new Semaphore(),
+	const fallbackParent = syncParentAtEntry ?? stableEntryAtEntry
+	if (fallbackParent) {
+		return fallbackParent.children.execute(async () => {
+			assertParentAvailable(fallbackParent, fallbackParent.handle)
+			const { node, expire } = makeScopeNode(fallbackParent, fallbackParent.handle)
+			return executeFallbackNode(node, expire, fn, usedGlobals)
+		})
 	}
-	const execute = async () => {
-		if (fallbackParentAtEntry) {
-			fallbackPublicDepth++
-		} else {
-			fallbackTopScope = scope
-			if (root) fallbackRootDepth++
-			else fallbackPublicDepth++
-		}
-		try {
-			return await runWithGlobals(fn, usedGlobals, scope)
-		} finally {
-			scope.active = false
-			if (fallbackParentAtEntry) {
-				fallbackPublicDepth--
-			} else {
-				if (root) fallbackRootDepth--
-				else fallbackPublicDepth--
-				if (fallbackTopScope === scope) fallbackTopScope = undefined
-			}
-		}
-	}
-	if (fallbackParentAtEntry) return fallbackParentAtEntry.children.execute(execute)
-	return globalUsage.execute(execute)
-}
-
-export function withGlobals<T>(
-	fn: () => MaybePromise<T>,
-	usedGlobals: Partial<GenerationParameters>
-): Promise<T> {
-	return runScoped(fn, usedGlobals, false)
+	const outcome = await runDiagnosticRoot(async (rootHandle) =>
+		globalUsage.execute(async () => {
+			assertDiagnosticScopeActive(rootHandle)
+			const { node, expire } = makeScopeNode(undefined, rootHandle)
+			return executeFallbackNode(node, expire, fn, usedGlobals)
+		})
+	)
+	return outcome.value
 }
 
 /**
- * Internal root-scope entry for hosts that already own a serialized render
- * scope (the preview worker). Nested public `withGlobals` calls inside the
- * callback run reentrantly in browsers too, where no async-local context
- * exists.
+ * Owner-bound globals entry for `DiagnosticScope.withGlobals*`. The exact
+ * parent is the handle's generation node token (or a new generation entry for
+ * a root handle). Never starts a new diagnostic root or reacquires the turn;
+ * takes the parent node's child semaphore or `globalUsage` for an entry.
  */
-export function withGlobalsRoot<T>(
-	fn: () => MaybePromise<T>,
+async function runOwnedScoped<T>(
+	parentHandle: DiagnosticScope,
+	fn: (scope: DiagnosticScope) => MaybePromise<T>,
+	usedGlobals: Partial<GenerationParameters>,
+	_root: boolean
+): Promise<T> {
+	const token = diagnosticScopeToken(parentHandle) as ScopeNode | undefined
+	assertDiagnosticScopeActive(parentHandle)
+	const context = await getScopeContext()
+	if (context) {
+		const invoke = async () => {
+			assertParentAvailable(token, parentHandle)
+			const { node, expire } = makeScopeNode(token, parentHandle)
+			return executeNativeNode(context, node, expire, fn, usedGlobals)
+		}
+		return token ? token.children.execute(invoke) : globalUsage.execute(invoke)
+	}
+	const invoke = async () => {
+		assertParentAvailable(token, parentHandle)
+		const { node, expire } = makeScopeNode(token, parentHandle)
+		return executeFallbackNode(node, expire, fn, usedGlobals)
+	}
+	return token ? token.children.execute(invoke) : globalUsage.execute(invoke)
+}
+
+/** Internal owner-bound entry used by `DiagnosticScope.withGlobals*`. */
+export function withGlobalsForDiagnosticScope<T>(
+	parentHandle: DiagnosticScope,
+	fn: (scope: DiagnosticScope) => MaybePromise<T>,
+	usedGlobals: Partial<GenerationParameters>,
+	root: boolean
+): Promise<T> {
+	return runOwnedScoped(parentHandle, fn, usedGlobals, root)
+}
+
+export function withGlobals<T>(
+	fn: (scope: DiagnosticScope) => MaybePromise<T>,
 	usedGlobals: Partial<GenerationParameters>
 ): Promise<T> {
-	return runScoped(fn, usedGlobals, true)
+	return runScopedEntry(fn, usedGlobals, false)
 }
+
+/**
+ * Root-scope entry for hosts that already own a serialized render scope.
+ * Nested public `withGlobals` calls inside the callback run reentrantly in
+ * browsers too, where no async-local context exists.
+ */
+export function withGlobalsRoot<T>(
+	fn: (scope: DiagnosticScope) => MaybePromise<T>,
+	usedGlobals: Partial<GenerationParameters>
+): Promise<T> {
+	return runScopedEntry(fn, usedGlobals, true)
+}
+
+registerDiagnosticWorkOwnerProvider(currentDiagnosticOwnerNode)

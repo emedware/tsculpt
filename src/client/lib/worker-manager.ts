@@ -109,11 +109,11 @@ export class WorkerManager<Works extends Record<string, (...args: any[]) => any>
 				// Don't return - let the normal handler also process other messages
 			}
 
-			const { requestId, result, error } = event.data
+			const { requestId, result, error, diagnostics } = event.data
 
 			// Handle response messages
 			if (requestId && (result !== undefined || error !== undefined)) {
-				this.handleResponse(requestId, result, error)
+				this.handleResponse(requestId, result, error, diagnostics)
 				return
 			}
 		}
@@ -200,7 +200,7 @@ export class WorkerManager<Works extends Record<string, (...args: any[]) => any>
 		return remove
 	}
 
-	private handleResponse(requestId: string, result?: any, error?: string) {
+	private handleResponse(requestId: string, result?: any, error?: string, diagnostics?: any[]) {
 		const pendingRequest = this.pendingRequests.get(requestId)
 		if (!pendingRequest) {
 			// Late response for a cancelled/timed-out/replaced request: ignore quietly.
@@ -211,7 +211,15 @@ export class WorkerManager<Works extends Record<string, (...args: any[]) => any>
 		// Resolve or reject the promise
 		if (error) {
 			console.error(`Worker error for request ${requestId}:`, error)
-			pendingRequest.reject(new Error(error))
+			const failure = new Error(error) as Error & { diagnostics?: unknown[] }
+			if (Array.isArray(diagnostics) && diagnostics.length > 0)
+				Object.defineProperty(failure, 'diagnostics', {
+					value: diagnostics,
+					enumerable: false,
+					configurable: true,
+					writable: true,
+				})
+			pendingRequest.reject(failure)
 		} else pendingRequest.resolve(result)
 
 		this.pendingRequests.delete(requestId)

@@ -26,6 +26,16 @@ The packaged CLI compiles a sculpt that repairs a supported planar hole and retu
 
 When an installed CLI runs a sculpt that repairs a simple concave planar hole, compilation succeeds and the exported cap is nonoverlapping and consistently wound.
 
+## Model diagnostic gating
+
+Compilation collects model diagnostics through module initialization and
+evaluation. Every finding is printed to stderr as `severity: message
+(source/code)`. Warning and info findings leave compilation successful and
+still write the geometry; any error finding rejects compilation after printing
+all findings and leaves output files absent or untouched. See
+[Model diagnostics](./model-diagnostics.md).
+
 ## See also
 
+- [Model diagnostics](./model-diagnostics.md)
 - [Getting started](./quickstart.md)

@@ -7,6 +7,13 @@ import {
 	isComputation,
 	isPromiseLike,
 } from './computed'
+import {
+	type DiagnosticMode,
+	type DiagnosticSink,
+	currentDiagnosticSink,
+	normalizeDiagnosticMode,
+	recordAutomaticDiagnostic,
+} from './diagnostics'
 import { box as boxBase } from './geometries'
 import { analyzeGeometry } from './geometry-utils'
 import { type NamedCollection, normalizeNamedCollection } from './named-collections'
@@ -782,6 +789,49 @@ const compensatedByInput = new WeakMap<
 // stacking on the already-compensated geometry.
 const compensatedOutputMeta = new WeakMap<object, CompensatedOutputMeta>()
 
+/**
+ * Deduplicate repeated reads of the same (possibly cloned) compensation report
+ * within one evaluation collector. Separate evaluations get separate sinks and
+ * report again, matching the per-call contract.
+ */
+const reportOrigins = new WeakMap<CompensationReport, CompensationReport>()
+const reportedOriginsBySink = new WeakMap<DiagnosticSink, WeakSet<CompensationReport>>()
+
+export interface CompensationOptions {
+	/** Diagnostic mode for manufacturing warnings. Default `'auto'`. */
+	diagnostics?: DiagnosticMode
+}
+
+function reportOrigin(report: CompensationReport): CompensationReport {
+	return reportOrigins.get(report) ?? report
+}
+
+function reportCompensationWarnings(
+	report: CompensationReport,
+	mode: DiagnosticMode
+): void {
+	const sink = currentDiagnosticSink()
+	if (!sink) return
+	if (mode === 'silent') return
+	const origin = reportOrigin(report)
+	let reported = reportedOriginsBySink.get(sink)
+	if (!reported) {
+		reported = new WeakSet<CompensationReport>()
+		reportedOriginsBySink.set(sink, reported)
+	}
+	if (reported.has(origin)) return
+	reported.add(origin)
+	for (const warning of report.warnings) {
+		recordAutomaticDiagnostic(mode, {
+			severity: 'warning',
+			code: warning.code,
+			source: 'manufacturing',
+			message: warning.message,
+			details: { warningCode: warning.code },
+		})
+	}
+}
+
 /** Canonical signature of a compensation profile (all fields, -0 normalized). */
 function compensationSignature(
 	xy: number,
@@ -805,7 +855,7 @@ function compensationSignature(
 }
 
 function cloneReport(report: CompensationReport, alreadyApplied: boolean): CompensationReport {
-	return {
+	const cloned: CompensationReport = {
 		...report,
 		alreadyApplied,
 		nominal: { sizeMm: [...report.nominal.sizeMm] as [number, number, number] },
@@ -813,6 +863,8 @@ function cloneReport(report: CompensationReport, alreadyApplied: boolean): Compe
 		corrections: { ...report.corrections },
 		warnings: report.warnings.map((w) => ({ ...w })),
 	}
+	reportOrigins.set(cloned, reportOrigin(report))
+	return cloned
 }
 
 /**
@@ -837,8 +889,12 @@ function cloneReport(report: CompensationReport, alreadyApplied: boolean): Compe
  */
 export function applyManufacturingCompensation(
 	mesh: AMesh,
-	compensation: ManufacturingCompensation
+	compensation: ManufacturingCompensation,
+	options: CompensationOptions = {}
 ): { mesh: Mesh; report: CompensationReport } {
+	if (!options || typeof options !== 'object')
+		throw new Error('manufacturing compensation: options must be an object')
+	const diagnosticsMode = normalizeDiagnosticMode(options.diagnostics)
 	const xy = compensation.xyShrinkage ?? 0
 	const z = compensation.zShrinkage ?? 0
 	const hole = compensation.holeCorrectionPerSideMm ?? 0
@@ -865,14 +921,20 @@ export function applyManufacturingCompensation(
 	let source: AMesh = mesh
 	const outputMeta = compensatedOutputMeta.get(mesh)
 	if (outputMeta) {
-		if (outputMeta.signature === signature)
-			return { mesh: mesh as Mesh, report: cloneReport(outputMeta.report, true) }
+		if (outputMeta.signature === signature) {
+			const report = cloneReport(outputMeta.report, true)
+			reportCompensationWarnings(report, diagnosticsMode)
+			return { mesh: mesh as Mesh, report }
+		}
 		source = outputMeta.input
 	}
 
 	let bySignature = compensatedByInput.get(source)
 	const cached = bySignature?.get(signature)
-	if (cached) return cached
+	if (cached) {
+		reportCompensationWarnings(cached.report, diagnosticsMode)
+		return cached
+	}
 
 	const nominal = { sizeMm: sizeMmOf(source) }
 
@@ -946,6 +1008,7 @@ export function applyManufacturingCompensation(
 	// compensated; a no-op output stays a valid nominal input for a later,
 	// real profile.
 	if (hasCorrection) compensatedOutputMeta.set(out, { signature, input: source, report })
+	reportCompensationWarnings(report, diagnosticsMode)
 	return result
 }
 
@@ -957,12 +1020,14 @@ export function applyManufacturingCompensation(
  */
 export function compensateMesh(
 	mesh: Computable<AMesh>,
-	compensation: ManufacturingCompensation
+	compensation: ManufacturingCompensation,
+	options: CompensationOptions = {}
 ): Computed<AMesh> {
 	return computedRegistry.wrap(
 		createDerivedComputation(
 			[mesh],
-			([resolved]) => applyManufacturingCompensation(resolved as AMesh, compensation).mesh,
+			([resolved]) =>
+				applyManufacturingCompensation(resolved as AMesh, compensation, options).mesh,
 			{ previewEligible: true }
 		)
 	) as Computed<AMesh>
@@ -1957,7 +2022,7 @@ function prismMeshSections(sections: readonly PrismSection[], flip: boolean): Me
 	const last = sections.length - 1
 	cap(rings[last]!, last * n, false)
 	const mesh = Mesh.preservingTopology(faces, vectors)
-	const stats = analyzeGeometry(mesh)
+	const stats = analyzeGeometry(mesh, { diagnostics: 'silent' })
 	if (
 		!stats.isWatertight ||
 		!stats.isManifold ||
@@ -2107,7 +2172,7 @@ function socketMesh(
 	const lastIdx = rings.length - 1
 	annulus(rings[lastIdx]!, sectionStart[lastIdx]!, 4, false)
 	const mesh = Mesh.preservingTopology(faces, vectors)
-	const stats = analyzeGeometry(mesh)
+	const stats = analyzeGeometry(mesh, { diagnostics: 'silent' })
 	if (
 		!stats.isWatertight ||
 		!stats.isManifold ||

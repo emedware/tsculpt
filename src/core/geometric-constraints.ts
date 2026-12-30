@@ -1,3 +1,9 @@
+import {
+	type DiagnosticMode,
+	normalizeDiagnosticMode,
+	recordAutomaticDiagnostic,
+} from './diagnostics'
+
 export type ConstraintAxis = 0 | 1 | 2 | 'x' | 'y' | 'z'
 export type ConstraintResidualUnit = 'linear' | 'angular'
 export type ConstraintSolveStatus = 'solved' | 'underconstrained' | 'conflict'
@@ -82,6 +88,13 @@ export interface ConstraintSystemOptions {
 	readonly stepTolerance?: number
 	/** Relative Jacobian rank threshold. Default `1e-7`. */
 	readonly rankTolerance?: number
+	/** Default diagnostic mode for solves. Default `'auto'`. */
+	readonly diagnostics?: DiagnosticMode
+}
+
+export interface ConstraintSolveOptions {
+	/** Override the system's diagnostic mode for this solve. */
+	readonly diagnostics?: DiagnosticMode
 }
 
 export const DEFAULT_CONSTRAINT_TOLERANCE = 1e-6
@@ -976,10 +989,12 @@ export class ConstraintSystemBase {
 	private constraintInputs: readonly GeometricConstraint[]
 	private committed: number[][]
 	private readonly pendingSeeds = new Map<string, number[]>()
+	private readonly diagnostics: DiagnosticMode
 
 	constructor(options: ConstraintSystemOptions) {
 		if (!isPlainObject(options))
 			throw new Error('constraints: options must be an object { variables, constraints }')
+		this.diagnostics = normalizeDiagnosticMode(options.diagnostics)
 		if (!isPlainObject(options.variables))
 			throw new Error('constraints: variables must be an object of named values')
 		if (!Array.isArray(options.constraints))
@@ -1112,7 +1127,10 @@ export class ConstraintSystemBase {
 		throw new Error(`constraints: constraint "${name}" has no numeric target value`)
 	}
 
-	solve(): ConstraintSolveResult {
+	solve(options: ConstraintSolveOptions = {}): ConstraintSolveResult {
+		if (!isPlainObject(options))
+			throw new Error('constraints: solve options must be an object')
+		const diagnosticsMode = normalizeDiagnosticMode(options.diagnostics ?? this.diagnostics)
 		const compiled = compileConstraints(this.constraintInputs, this.defsByName)
 		const settings: SolverSettings = {
 			tolerance: this.tolerance,
@@ -1243,7 +1261,7 @@ export class ConstraintSystemBase {
 			? `constraints: ${status}, ${formatDof(totalDof)}`
 			: `constraints: conflict (${conflictingConstraints.join(', ')}); kept last valid solution`
 
-		return {
+		const result: ConstraintSolveResult = {
 			ok: converged,
 			status,
 			converged,
@@ -1264,6 +1282,29 @@ export class ConstraintSystemBase {
 			angleTolerance: this.angleTolerance,
 			message,
 		}
+		if (status === 'conflict') {
+			recordAutomaticDiagnostic(diagnosticsMode, {
+				severity: 'error',
+				code: 'constraint-conflict',
+				source: 'geometric-constraints',
+				message,
+				details: {
+					status,
+					committed: false,
+					conflictingConstraints: [...conflictingConstraints],
+					violatedConstraints: [...violatedConstraints],
+				},
+			})
+		} else if (status === 'underconstrained') {
+			recordAutomaticDiagnostic(diagnosticsMode, {
+				severity: 'warning',
+				code: 'constraint-underconstrained',
+				source: 'geometric-constraints',
+				message,
+				details: { status, degreesOfFreedom: totalDof },
+			})
+		}
+		return result
 	}
 }
 

@@ -965,7 +965,7 @@ function copyMesh(mesh: AMesh): MeshBase {
 }
 
 function meshStats(mesh: AMesh): { vertices: number; triangles: number; volume: number } {
-	const stats = analyzeGeometry(mesh)
+	const stats = analyzeGeometry(mesh, { diagnostics: 'silent' })
 	return {
 		vertices: mesh.vectors.length,
 		triangles: mesh.faces.length,

@@ -83,6 +83,9 @@ export async function openBox({
 } = {}) {
 	const refinedOpen = refine(await openBoxSource(), iterations)
 	const simplifiedOpen = simplify(refinedOpen, target)
-	console.warn('open box rim boundary edges retained:', simplifiedOpen.analyze().boundaryEdges)
+	console.warn(
+		'open box rim boundary edges retained:',
+		simplifiedOpen.analyze({ diagnostics: 'silent' }).boundaryEdges
+	)
 	return simplifiedOpen
 }

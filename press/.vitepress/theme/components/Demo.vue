@@ -97,6 +97,25 @@ const viewport = ref<HTMLElement | null>(null)
 const status = ref<'idle' | 'computing' | 'rendered' | 'error'>('idle')
 const statusText = ref('idle')
 const host = ref<HTMLElement | null>(null)
+type DemoDiagnostic = { severity: string; code: string; source: string; message: string }
+const diagnostics = ref<DemoDiagnostic[]>([])
+const diagnosticCounts = computed(() => {
+	const counts = { error: 0, warning: 0, info: 0 }
+	for (const entry of diagnostics.value) {
+		if (entry.severity === 'error') counts.error++
+		else if (entry.severity === 'warning') counts.warning++
+		else counts.info++
+	}
+	return counts
+})
+const diagnosticSummary = computed(() => {
+	const c = diagnosticCounts.value
+	const parts = []
+	if (c.error) parts.push(`${c.error} error${c.error === 1 ? '' : 's'}`)
+	if (c.warning) parts.push(`${c.warning} warning${c.warning === 1 ? '' : 's'}`)
+	if (c.info) parts.push(`${c.info} info`)
+	return parts.join(', ')
+})
 
 // Shared, single-flight loaders: importing boot runs the full runtime
 // registration (all WASM backends, un-narrowed) once per session.
@@ -143,32 +162,60 @@ async function run() {
 	const seq = ++runSeq
 	status.value = 'computing'
 	statusText.value = 'computing…'
+	// Clear previous findings at run start so a pending reevaluation never
+	// shows stale diagnostics from the prior parameters.
+	diagnostics.value = []
+	let evaluatedDiagnostics: DemoDiagnostic[] | null = null
 	const startedAt = performance.now()
 	try {
 		const boot = await loadBoot()
-		const demoModule = await import(/* @vite-ignore */ `${manifest.assetDir}/${demo!.entry}`)
-		const exports = boot.parameterizedExports(demoModule)
-		const fn = exports.default
-		if (typeof fn !== 'function') throw new Error(`Demo "${props.name}" has no default export`)
-		const mesh = await boot.withGlobalsRoot(
-			async () =>
-				boot.resolveComputable(
-					await fn(
-						fn.paramBindings?.length
-							? boot.reconstructParameterArguments(fn.paramBindings, params)
-							: { ...params }
+		const outcome = await boot.withDiagnostics(
+			async (scope: {
+				withGlobalsRoot<T>(
+					fn: () => Promise<T>,
+					overrides: Record<string, unknown>
+				): Promise<T>
+			}) => {
+				return scope.withGlobalsRoot(async () => {
+					const demoModule = await import(
+						/* @vite-ignore */ `${manifest.assetDir}/${demo!.entry}`
 					)
-				),
-			{ ...boot.defaultGlobals }
+					const exports = boot.parameterizedExports(demoModule)
+					const fn = exports.default
+					if (typeof fn !== 'function')
+						throw new Error(`Demo "${props.name}" has no default export`)
+					return boot.resolveComputable(
+						await fn(
+							fn.paramBindings?.length
+								? boot.reconstructParameterArguments(fn.paramBindings, params)
+								: { ...params }
+						)
+					)
+				}, { ...boot.defaultGlobals })
+			}
 		)
 		if (seq !== runSeq) return // a newer run superseded this one
+		const mesh = outcome.value
+		evaluatedDiagnostics = outcome.diagnostics
+		diagnostics.value = outcome.diagnostics
 		await render(mesh)
 		status.value = 'rendered'
-		statusText.value = `rendered in ${Math.round(performance.now() - startedAt)} ms · ${(mesh.faces?.length ?? 0).toLocaleString()} triangles`
+		const counts = diagnosticCounts.value
+		const diagText =
+			outcome.diagnostics.length > 0
+				? ` · ${counts.error} error(s), ${counts.warning} warning(s), ${counts.info} info`
+				: ''
+		statusText.value = `rendered in ${Math.round(performance.now() - startedAt)} ms · ${(mesh.faces?.length ?? 0).toLocaleString()} triangles${diagText}`
 	} catch (error) {
 		if (seq !== runSeq) return
 		status.value = 'error'
 		statusText.value = error instanceof Error ? error.message : String(error)
+		const attached = (error as { diagnostics?: DemoDiagnostic[] })?.diagnostics
+		// Preserve model findings captured before a later render failure;
+		// only replace them when the failure itself carries diagnostics.
+		diagnostics.value = Array.isArray(attached)
+			? attached
+			: (evaluatedDiagnostics ?? [])
 	}
 }
 
@@ -412,6 +459,19 @@ onBeforeUnmount(() => {
 			<span v-if="active" class="tsculpt-demo-hint">Drag to orbit · right-drag to pan · scroll to zoom · Esc to exit</span>
 		</div>
 		<p class="tsculpt-demo-status" role="status" :data-status="status">{{ statusText }}</p>
+		<details v-if="diagnostics.length" class="tsculpt-demo-diagnostics">
+			<summary>{{ diagnosticSummary }}</summary>
+			<ul>
+				<li
+					v-for="(entry, index) in diagnostics"
+					:key="`${entry.source}-${entry.code}-${index}`"
+					:data-severity="entry.severity"
+				>
+					<strong>{{ entry.severity }}:</strong> {{ entry.message }}
+					<span class="tsculpt-demo-diagnostic-source">({{ entry.source }}/{{ entry.code }})</span>
+				</li>
+			</ul>
+		</details>
 	</div>
 </template>
 
@@ -489,5 +549,26 @@ onBeforeUnmount(() => {
 }
 .tsculpt-demo-status[data-status='error'] {
 	color: var(--vp-c-danger-1);
+}
+.tsculpt-demo-diagnostics {
+	margin-top: 8px;
+	font-size: 13px;
+}
+.tsculpt-demo-diagnostics summary {
+	cursor: pointer;
+}
+.tsculpt-demo-diagnostics ul {
+	margin: 6px 0 0;
+	padding-left: 18px;
+}
+.tsculpt-demo-diagnostics li[data-severity='error'] {
+	color: var(--vp-c-danger-1);
+}
+.tsculpt-demo-diagnostics li[data-severity='warning'] {
+	color: var(--vp-c-warning-1);
+}
+.tsculpt-demo-diagnostic-source {
+	opacity: 0.7;
+	font-size: 12px;
 }
 </style>

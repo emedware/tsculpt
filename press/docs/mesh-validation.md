@@ -33,6 +33,15 @@ When a mesh with holes is displayed, the Status panel reports it as not watertig
 
 Check printability before exporting: `analyze()` reports vertices, faces, watertight/manifold flags, area, volume, bounds and issue counts. Faces with invalid indices or non-finite vertices are excluded from the geometric totals and classify the mesh `degenerate`. A merely *reversed* triangle is different: it stays in the totals and is counted in `inconsistentOrientationEdges`, classifying the mesh `inconsistent-orientation`. The public `box(...)` is a computed facade, so resolve it with `.compute()` before calling `analyze()` on the concrete mesh.
 
+`analyze(options?)` accepts `{ diagnostics: 'auto' | 'warn' | 'silent' }`.
+During a managed evaluation, non-printable geometry or any reported issue
+records an `error` diagnostic (`mesh-invalid`) whose details include the
+printability classification and issue counts. Printable, clean meshes stay
+quiet; `'warn'` downgrades the finding to warning severity and `'silent'`
+omits automatic validation findings. Internal geometry operations pass silent
+mode for their own probe analyses so one call does not duplicate findings.
+See [Model diagnostics](./model-diagnostics.md).
+
 ```ts
 import { box } from 'tsculpt'
 

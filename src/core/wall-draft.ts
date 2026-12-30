@@ -402,7 +402,7 @@ export function draftMesh(mesh: AMesh, options: WallDraftOptions): WallDraftResu
 	const selectedFaces = [...selectedFaceSet].sort((a, b) => a - b)
 
 	// Reject inputs that are not closed, consistently oriented positive solids.
-	const inputStats = analyzeGeometry(mesh)
+	const inputStats = analyzeGeometry(mesh, { diagnostics: 'silent' })
 	const inputVolume = signedVolumeRelative(
 		inputFaces.map((f) => f.idx),
 		inputVectors
@@ -682,7 +682,7 @@ export function draftMesh(mesh: AMesh, options: WallDraftOptions): WallDraftResu
 		resultingFaceList,
 		movedVectors.map((p) => new Vector3(p[0], p[1], p[2]))
 	)
-	const resultStats = analyzeGeometry(resultMesh)
+	const resultStats = analyzeGeometry(resultMesh, { diagnostics: 'silent' })
 	const resultVolume = signedVolumeRelative(resultingFaceList, movedVectors)
 	if (
 		!resultStats.isWatertight ||

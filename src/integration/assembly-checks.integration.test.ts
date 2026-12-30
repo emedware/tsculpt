@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { withDiagnostics } from '../core/diagnostics'
 import { box } from '../core/geometries'
 import { analyzeGeometry } from '../core/geometry-utils'
 import { checkAssemblyPath } from '../manufacturing'
@@ -63,29 +64,28 @@ describe('assembly checks on real backends', () => {
 	it('travel demo builds watertight geometry and emits viewer diagnostics', async () => {
 		const raw = (await import('../../press/demos/travel.sculpt')) as Record<string, unknown>
 		const fn = parameterizedExports(raw).default as (args?: Record<string, unknown>) => unknown
-		const warnings: string[] = []
-		const original = console.warn
-		console.warn = (...args: unknown[]) => {
-			warnings.push(args.map(String).join(' '))
-		}
-		try {
-			const mesh = (await resolveComputable(await fn({}))) as {
-				analyze(): { isWatertight: boolean; signedVolume: number; volume: number }
+		const outcome = await withDiagnostics(async () => fn({}))
+		const mesh = (await resolveComputable(outcome.value)) as {
+			analyze(options?: { diagnostics?: 'silent' }): {
+				isWatertight: boolean
+				signedVolume: number
+				volume: number
 			}
-			expect(mesh).toBeTruthy()
-			const stats = mesh.analyze()
-			expect(stats.isWatertight).toBe(true)
-			expect(stats.signedVolume).toBeGreaterThan(0)
-			expect(stats.volume).toBeGreaterThan(0)
-		} finally {
-			console.warn = original
 		}
-		expect(warnings.length).toBeGreaterThan(0)
-		const diagnostic = warnings.join('\n')
-		expect(diagnostic).toContain('assembly: collision')
-		expect(diagnostic).toContain('rib')
-		expect(diagnostic).toContain('t=0.')
-		expect(diagnostic).toContain('tolerance extremes [min, nominal, max]')
-		expect(diagnostic).toContain('unresolved interval(s)')
+		expect(mesh).toBeTruthy()
+		const stats = mesh.analyze()
+		expect(stats.isWatertight).toBe(true)
+		expect(stats.signedVolume).toBeGreaterThan(0)
+		expect(stats.volume).toBeGreaterThan(0)
+		expect(outcome.diagnostics.length).toBeGreaterThan(0)
+		const warning = outcome.diagnostics.find((entry) => entry.severity === 'warning')
+		expect(warning?.code).toBe('assembly-collision')
+		expect(warning?.source).toBe('assembly-checks')
+		expect(warning?.message).toContain('collision')
+		expect(warning?.message).toContain('rib')
+		expect(warning?.message).toContain('t=0.')
+		const info = outcome.diagnostics.find((entry) => entry.severity === 'info')
+		expect(info?.message).toContain('tolerance extremes [min, nominal, max]')
+		expect(info?.message).toContain('unresolved interval(s)')
 	})
 })

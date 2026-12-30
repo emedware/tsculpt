@@ -29,6 +29,7 @@ import type {
 	AMesh,
 	GenerationParameters,
 	GeometryStats,
+	ModelDiagnostic,
 	ParameterPresetDocument,
 	ParametersConfig,
 	QualityProfiles,
@@ -143,6 +144,30 @@ function clearRenderReads() {
 	renderReads.value = null
 }
 const renderError = ref<Error | null>(null)
+const diagnostics = ref<ModelDiagnostic[]>([])
+const diagnosticCounts = computed(() => {
+	const counts = { error: 0, warning: 0, info: 0 }
+	for (const entry of diagnostics.value) counts[entry.severity]++
+	return counts
+})
+const diagnosticSummary = computed(() => {
+	const c = diagnosticCounts.value
+	const parts: string[] = []
+	if (c.error) parts.push(`${c.error} error${c.error === 1 ? '' : 's'}`)
+	if (c.warning) parts.push(`${c.warning} warning${c.warning === 1 ? '' : 's'}`)
+	if (c.info) parts.push(`${c.info} info`)
+	return parts.join(', ')
+})
+function errorDiagnostics(error: unknown): ModelDiagnostic[] {
+	const attached = (error as { diagnostics?: unknown } | null)?.diagnostics
+	return Array.isArray(attached) ? (attached as ModelDiagnostic[]) : []
+}
+const parametersRef = ref<{ openStatus: () => void } | null>(null)
+async function showDiagnosticsInSidebar() {
+	displaySettings.value.showParameters = true
+	await nextTick()
+	parametersRef.value?.openStatus()
+}
 const showCog = ref(false)
 const pendingElapsedSeconds = ref(0)
 const renderCancelled = ref(false)
@@ -244,6 +269,7 @@ const session = new PreviewSession<RenderSnapshot, MeshPack, GeometryStats, AMes
 			displayedMesh.value = session.displayedSource ?? pack
 			displayedPack.value = repairedMesh.value ? null : pack
 			displayedStats.value = pack.stats ?? null
+			diagnostics.value = pack.diagnostics ?? []
 			// Key reads by the snapshot that produced them, not the current props:
 			// a late geometry reply from an older entry can never leak into the
 			// newly selected entry's discovery classification.
@@ -281,6 +307,7 @@ const session = new PreviewSession<RenderSnapshot, MeshPack, GeometryStats, AMes
 		},
 		onError: (error) => {
 			renderError.value = asError(error)
+			diagnostics.value = errorDiagnostics(error)
 		},
 	}
 )
@@ -293,6 +320,7 @@ function cancelPreview() {
 	const previousMesh = displayedMesh.value
 	const previousPack = session.displayedPack
 	const previousStats = session.displayedStats
+	const previousDiagnostics = diagnostics.value
 	session.cancelPending(() => {
 		cancelRender()
 		cancelAnalyze()
@@ -303,14 +331,17 @@ function cancelPreview() {
 		displayedPack.value = session.displayedPack
 		displayedMesh.value = session.displayedSource ?? session.displayedPack
 		displayedStats.value = session.displayedStats
+		diagnostics.value = session.displayedPack.diagnostics ?? []
 	} else if (previousPack) {
 		displayedPack.value = previousPack
 		displayedMesh.value = previousMesh
 		displayedStats.value = previousStats
+		diagnostics.value = previousDiagnostics
 	} else if (previousMesh && !previousPack) {
 		// Previous mesh still visible (e.g. first render cancelled after a
 		// prior mesh was shown); keep it mounted.
 		displayedMesh.value = previousMesh
+		diagnostics.value = previousDiagnostics
 	}
 	renderError.value = null
 	cog.end()
@@ -334,6 +365,7 @@ function submitPreview() {
 	currentStats.value = null
 	exportWarning.value = ''
 	renderError.value = null
+	diagnostics.value = []
 	// Reads describe the previous evaluation; clear before dispatching so the
 	// panel never classifies the pending render with stale read keys.
 	clearRenderReads()
@@ -495,7 +527,7 @@ async function resolveExport(): Promise<{ mesh: AMesh; stats: GeometryStats }> {
 	// teardown instead of looping (see PreviewSession.resolveExport).
 	const { mesh, stats } = await session.resolveExport(
 		(pack) => unpackMesh(pack),
-		(m) => m.analyze()
+		(m) => m.analyze({ diagnostics: 'silent' })
 	)
 	return { mesh, stats }
 }
@@ -661,6 +693,7 @@ if (extraMenuItems) {
 	<Splitter
 		ref="splitterRef"
 		class="full-size"
+		:class="{ 'viewer-splitter-hidden': !displaySettings.showParameters }"
 		stateStorage="local"
 		:stateKey="displaySettings.showParameters ? 'viewer-parameter-splitter' : undefined"
 	>
@@ -694,11 +727,28 @@ if (extraMenuItems) {
 				<div v-if="renderCancelled && !renderError" class="render-cancelled" role="status">
 					Render cancelled
 				</div>
+				<button
+					v-if="!displaySettings.showParameters && (diagnosticCounts.error || diagnosticCounts.warning)"
+					type="button"
+					class="viewer-diagnostics-indicator"
+					:aria-label="`Show model diagnostics: ${diagnosticSummary}`"
+					:title="`Show model diagnostics: ${diagnosticSummary}`"
+					@click="showDiagnosticsInSidebar"
+				>
+					<span v-if="diagnosticCounts.error" class="viewer-diagnostics-indicator-error">
+						🔴 {{ diagnosticCounts.error }}
+					</span>
+					<span v-if="diagnosticCounts.warning" class="viewer-diagnostics-indicator-warning">
+						🟡 {{ diagnosticCounts.warning }}
+					</span>
+				</button>
 			</div>
 		</SplitterPanel>
-		<SplitterPanel v-if="displaySettings.showParameters" :size="20" :style="{ minWidth: '300px' }">
+		<SplitterPanel :size="displaySettings.showParameters ? 20 : 0" :style="{ minWidth: '300px' }">
 			<div class="parameters-panel">
 				<Parameters
+					ref="parametersRef"
+					:diagnostics="diagnostics"
 					v-model:presetDocument="presetDocument"
 					:viewed="repairedMesh ?? undefined"
 					:stats="repairedMesh ? null : (displayedStats ?? displayedPack?.stats ?? null)"
@@ -842,6 +892,14 @@ if (extraMenuItems) {
 	height: 100%
 	overflow: hidden
 
+.viewer-splitter-hidden
+	:deep(.p-splitter-gutter)
+		display: none
+	:deep(.p-splitterpanel:last-child)
+		display: none
+	:deep(.p-splitterpanel:first-child)
+		flex-basis: 100% !important
+
 .viewer-spinner-box
 	position: relative
 	width: 3rem
@@ -902,6 +960,32 @@ if (extraMenuItems) {
 	font-size: 0.85rem
 	font-weight: 600
 	z-index: 10
+
+.viewer-diagnostics-indicator
+	position: absolute
+	top: 0.75rem
+	left: 0.75rem
+	display: inline-flex
+	align-items: center
+	gap: 0.4rem
+	padding: 0.3rem 0.55rem
+	border-radius: 999px
+	border: 1px solid var(--surface-border, #dee2e6)
+	background: var(--surface-ground, #f8f9fa)
+	color: var(--text-color)
+	font-size: 0.78rem
+	font-weight: 600
+	cursor: pointer
+	z-index: 0
+
+.viewer-diagnostics-indicator:hover
+	border-color: var(--primary-color, #3b82f6)
+
+.viewer-diagnostics-indicator-error
+	color: #ef4444
+
+.viewer-diagnostics-indicator-warning
+	color: #b45309
 
 .parameters-panel
 	height: 100%

@@ -92,6 +92,18 @@ budget, global `poseSpacing` (largest t gap between sampled poses) and
 poses). All calibration and sampling state is scoped to the call: no state
 is shared between evaluations.
 
+### Diagnostics
+
+`checkAssemblyPath` accepts an optional `diagnostics` mode: `'auto'` (default),
+`'warn'` and `'silent'`. A collision records an `error` (`assembly-collision`)
+identifying the obstacle, pose and signed gap in millimetres at the reported
+minimum; unresolved travel intervals record a `warning`
+(`assembly-unresolved`) reporting the unresolved intervals and uncertainty
+without claiming clearance. Clear travel and intentional press contacts stay
+quiet. Warning mode downgrades the collision to a warning so an intentional
+failure can still compile; return values stay unchanged. See
+[Model diagnostics](./model-diagnostics.md).
+
 ### Press fits and tolerance extremes
 
 Interference is classified as `intentional` when its witness midpoint lies
@@ -125,8 +137,9 @@ top-level status but does not remove unresolved intervals.
 
 The default export of `example/manufacturing/travel.sculpt.ts` slides a pin
 from `-6` to `+6` past a rib that is clear at both endpoints and collides
-halfway. It logs the status, intermediate pose, obstacle, minimum gap,
-tolerance extremes, pose spacing, uncertainty and unresolved count, and
+halfway. It reports the status, intermediate pose, obstacle, minimum gap,
+tolerance extremes, pose spacing, uncertainty and unresolved count as `info`
+findings, uses warning mode for the intentional collision diagnostic, and
 returns the rib with the pin shown at both clear endpoints. The
 `example/manufacturing` directory also includes the mating-fits and
 manufacturing-profile examples. Compile the demo geometry with:

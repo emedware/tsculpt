@@ -1,4 +1,4 @@
-import { type AMesh, type Decimal, box, union, v3 } from 'tsculpt'
+import { type AMesh, type Decimal, box, info, union, v3 } from 'tsculpt'
 import { checkAssemblyPath } from 'tsculpt/manufacturing'
 
 // Assembly-checks demo (add-assembly-checks). A pin slides past a rib that
@@ -24,8 +24,9 @@ export default async function assemblyTravel({
 		nearContact,
 		minPoseSpacing: 0.02,
 		samplingBudget: 2048,
+		diagnostics: 'warn',
 	})
-	console.warn(
+	info(
 		`assembly: ${report.status}, minimum gap ${report.minimumGapMm?.toFixed(3) ?? 'n/a'} mm ` +
 			`at t=${report.minimumGap?.poseT.toFixed(3) ?? 'n/a'} against ` +
 			`${report.minimumGap?.obstacleId ?? 'n/a'} (${report.minimumGap?.toleranceExtreme ?? 'none'}), ` +

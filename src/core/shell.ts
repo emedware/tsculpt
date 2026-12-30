@@ -109,7 +109,7 @@ export function shellMesh(mesh: AMesh, thickness: number): MeshBase {
 	// reference-relative sum: at large absolute coordinates the
 	// origin-relative tetrahedron sum in analyzeGeometry can cancel to
 	// the wrong sign/magnitude for a perfectly valid solid.
-	const stats = analyzeGeometry(mesh)
+	const stats = analyzeGeometry(mesh, { diagnostics: 'silent' })
 	const outerVolume = signedVolumeRelative(faces, vectors)
 	if (
 		!stats.isWatertight ||
@@ -266,7 +266,7 @@ export function shellMesh(mesh: AMesh, thickness: number): MeshBase {
 	// size, where the offset reflects onto the opposite walls: every
 	// offset face keeps its normal there, but the inside-out cavity has
 	// negative signed volume, so the combined volume exceeds the outer.
-	const combined = analyzeGeometry(result)
+	const combined = analyzeGeometry(result, { diagnostics: 'silent' })
 	const innerVolume = signedVolumeRelative(faces, inner)
 	const combinedVolume = outerVolume - innerVolume
 	if (

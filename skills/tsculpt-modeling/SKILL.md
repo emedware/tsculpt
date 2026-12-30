@@ -18,6 +18,8 @@ For common solids, use `box({ radius: v3(width / 2, depth / 2, height / 2), cent
 
 Keep a single tessellation-first workflow: contours, curves and primitives are sampled to vertices when constructed, booleans/lofts/extrusions consume those vertices, and mesh processing changes triangles afterward. Set `grain`/`segments`/generation controls before the operation whose fidelity matters rather than expecting a later step to resample. When a workflow combines steps (project a footprint, then thicken; section a solid, then extrude the contour; shell then cut drains), name each step's input/output type (mesh vs contour vs open patch) before chaining. Where an operation takes a named collection — loft section `holes`, mating `features` or fillet radius stations — pass either the existing positional array or a keyed record whose own enumerable keys supply ids (record values omit `id`; empty keys/non-object values/inline ids throw with collection/key context; order is irrelevant; empty record equals empty array; inherited properties are ignored). The public types `NamedCollection<T>` and `NamedOrAnonymousCollection<T>` describe these unions, so narrow with `Array.isArray` before calling array methods on an option field.
 
+Use model diagnostics for explicit checks: import `assert`, `warn` and `info` from `tsculpt`. `assert(condition, message)` records an error when falsy, `warn(condition, message)` records a warning, and `info(message)` records an informational finding; they never throw or alter geometry, stay quiet when true, and appear in CLI stderr, the viewer's expandable diagnostics status and Press demos. Automatic producers (constraint solves, assembly checks, `analyze()`, compensation warnings) accept per-call `diagnostics: 'auto' | 'warn' | 'silent'` to downgrade intentional errors or suppress expected findings. Models need no diagnostic context: return geometry, lazy `Computed` chains or awaited operations and TSculpt keeps the evaluation scope live through implicit resolution and framework-managed work. Detached, unawaited user callbacks outliving evaluation have no attribution guarantee. See the validation and mechanical skills for producer-specific details.
+
 The example rests on Z=0 and measures 40 × 24 × 6.
 
 ## Working example
@@ -25,10 +27,13 @@ The example rests on Z=0 and measures 40 × 24 × 6.
 Save as `src/part.sculpt.ts` in the project and run `npx tsculpt compile src/part.sculpt.ts -f stl -o part.stl`. Use a fresh filename when needed.
 
 ```ts
-import { box, v3 } from 'tsculpt'
+import { assert, box, info, v3, warn } from 'tsculpt'
 
 export default function part() {
   const block = box({ radius: v3(20, 12, 3) })
+  assert(block, 'box was created')
+  warn(true, 'no thin-wall warning')
+  info('part built for 40 x 24 x 6 mm stock')
   return block.translate(v3(0, 0, 3))
 }
 ```

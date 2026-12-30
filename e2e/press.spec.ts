@@ -354,6 +354,111 @@ test('touch swipe scrolls while inactive, exit button and focus loss release, ca
 	await context.close()
 })
 
+test('demo diagnostics show expandable counts and findings', async ({ page }) => {
+	await page.goto('/docs/geometric-constraints.html')
+	const demo = page.locator('[data-demo="constraints"]')
+	await demo.scrollIntoViewIfNeeded()
+	await expect(demo.locator('.tsculpt-demo-status')).toHaveAttribute('data-status', 'rendered', {
+		timeout: 90_000,
+	})
+	const details = demo.locator('.tsculpt-demo-diagnostics')
+	await expect(details).toBeVisible()
+	const summary = details.locator('summary')
+	await expect(summary).toContainText('info')
+	await expect(details).not.toHaveAttribute('open', '')
+	await summary.focus()
+	await summary.press('Enter')
+	await expect(details).toHaveAttribute('open', '')
+	await expect(details).toContainText('constraints: solved')
+})
+
+test('demo diagnostics clear on reevaluation and survive render failure', async ({ page }) => {
+	await page.goto('/docs/model-diagnostics.html')
+	const demo = page.locator('[data-demo="diagnostics"]')
+	await demo.scrollIntoViewIfNeeded()
+	await expect(demo.locator('.tsculpt-demo-status')).toHaveAttribute('data-status', 'rendered', {
+		timeout: 90_000,
+	})
+	const details = demo.locator('.tsculpt-demo-diagnostics')
+	await expect(details.locator('summary')).toContainText('warning')
+	await expect(details).toContainText('diagnostics demo width 6 mm')
+
+	const width = demo
+		.locator('.tsculpt-demo-control', { hasText: 'Width' })
+		.locator('input[type="number"]')
+	await width.fill('10')
+	await width.press('Enter')
+	await expect(demo.locator('.tsculpt-demo-status')).toHaveAttribute('data-status', 'rendered', {
+		timeout: 90_000,
+	})
+	await expect(details.locator('summary')).not.toContainText('warning')
+	await expect(details).toContainText('diagnostics demo width 10 mm')
+
+	await width.fill('20')
+	await width.press('Enter')
+	await expect(demo.locator('.tsculpt-demo-status')).toHaveAttribute('data-status', 'error', {
+		timeout: 90_000,
+	})
+	await expect(details).toContainText('diagnostics demo width 20 mm')
+	await expect(details).toContainText('Hard maximum reached')
+
+	const failureContext = await page.context().browser()!.newContext()
+	await failureContext.addInitScript(() => {
+		const original = HTMLCanvasElement.prototype.getContext
+		HTMLCanvasElement.prototype.getContext = function (
+			this: HTMLCanvasElement,
+			type: string,
+			...rest: unknown[]
+		) {
+			if (type.includes('webgl')) throw new Error('forced webgl failure')
+			return (original as any).call(this, type, ...rest)
+		} as any
+	})
+	const failurePage = await failureContext.newPage()
+	await failurePage.goto('/docs/model-diagnostics.html')
+	const failureDemo = failurePage.locator('[data-demo="diagnostics"]')
+	await failureDemo.scrollIntoViewIfNeeded()
+	await expect(failureDemo.locator('.tsculpt-demo-status')).toHaveAttribute(
+		'data-status',
+		'error',
+		{ timeout: 90_000 }
+	)
+	const failureDetails = failureDemo.locator('.tsculpt-demo-diagnostics')
+	await expect(failureDetails).toContainText('diagnostics demo width 6 mm')
+	await expect(failureDetails.locator('summary')).toContainText('warning')
+	await failureContext.close()
+})
+
+test('deferred diagnostics demo keeps preview geometry and clears on a clean reevaluation', async ({
+	page,
+}) => {
+	await page.goto('/docs/model-diagnostics.html')
+	const demo = page.locator('[data-demo="deferred-diagnostics"]')
+	await demo.scrollIntoViewIfNeeded()
+	await expect(demo.locator('.tsculpt-demo-status')).toHaveAttribute('data-status', 'rendered', {
+		timeout: 90_000,
+	})
+	await expect(demo.locator('canvas')).toBeVisible()
+	const details = demo.locator('.tsculpt-demo-diagnostics')
+	await expect(details.locator('summary')).toContainText('3 errors')
+	await expect(details.locator('summary')).toContainText('1 info')
+	await expect(details).toContainText('press deferred helper width=10 maxEdge=0')
+	await expect(details).toContainText('constraint-conflict')
+	await expect(details).toContainText('press deferred info width=10 maxEdge=0')
+	await expect(details).toContainText('press pending branch maxEdge=0 grain=0.1')
+
+	const width = demo
+		.locator('.tsculpt-demo-control', { hasText: 'Width' })
+		.locator('input[type="number"]')
+	await width.fill('4')
+	await width.press('Enter')
+	await expect(demo.locator('.tsculpt-demo-status')).toHaveAttribute('data-status', 'rendered', {
+		timeout: 90_000,
+	})
+	await expect(details).toHaveCount(0)
+	await expect(demo.locator('canvas')).toBeVisible()
+})
+
 test('bézier listing fits desktop width with sidebar visible', async ({ page }) => {
 	await page.setViewportSize({ width: 1280, height: 900 })
 	await page.goto('/docs/parametric-curves.html')

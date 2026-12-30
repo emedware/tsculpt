@@ -21,7 +21,7 @@ export default async function deformationDemo({
 		map: (point, context) => v3(point.x * (1 - 0.25 * context.t), point.y, point.z),
 	}).compute()
 	if (!report.ok || !mesh) throw new Error(`deformation: ${report.message}`)
-	const stats = analyzeGeometry(mesh)
+	const stats = analyzeGeometry(mesh, { diagnostics: 'silent' })
 	const seamOpen = stats.boundaryEdges + stats.nonManifoldEdges
 	console.warn(
 		`deformation: ${report.vertices} vertices, ${report.triangles} triangles, ` +

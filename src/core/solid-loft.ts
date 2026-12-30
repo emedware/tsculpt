@@ -1825,7 +1825,7 @@ async function loftSolidTopologyBase(
 	}
 
 	const mesh = new MeshBase(faces, vectorMap.vectors)
-	const stats = analyzeGeometry(mesh)
+	const stats = analyzeGeometry(mesh, { diagnostics: 'silent' })
 	if (caps) {
 		if (stats.printability !== 'printable')
 			throw new Error(
@@ -2159,7 +2159,7 @@ export async function loftSolidBase(
 	}
 
 	const mesh = new MeshBase(faces, vectorMap.vectors)
-	const stats = analyzeGeometry(mesh)
+	const stats = analyzeGeometry(mesh, { diagnostics: 'silent' })
 	if (caps) {
 		if (stats.printability !== 'printable')
 			throw new Error(

@@ -28,3 +28,7 @@ Open the file in a slicer or mesh viewer. The washer has a 30-unit outer diamete
 ## Export orientation
 
 STL and OBJ preserve the mesh's source coordinates and triangle winding. Browser and CLI exports of the same model use the same axes. If the part arrives rotated or mirrored, check the receiving application's import axis settings.
+
+## Diagnostics and output files
+
+CLI compilation prints every model diagnostic to stderr. Warning and info findings keep the export successful; any error finding rejects the compile and leaves the geometry output absent or untouched after printing all findings. Use `assert`/`warn` for model checks and per-call `diagnostics` modes to downgrade intentional errors to warnings or suppress expected findings. See [Model diagnostics](./model-diagnostics.md).
