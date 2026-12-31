@@ -18,6 +18,12 @@ title: 计算门面
 
 当被提升的差值函数接收来自 8 的承诺和来自 3 的计算时，计算结果得到 5，令第二个输入失效会使差值失效。
 
+### 可组合几何
+
+`box` 和 `cylinder` 接受普通或计算选项字段（`radius`、`center`、`height`、`segments`），`box` 还接受计算元组角点。公共布尔运算（`union`、`subtract`、`intersect`、`hull`）、网格阵列（`linearArray`、`gridArray`、`circularArray`）、变换（`translate`、`rotate`、`scale` 等）以及网格方法都接受在同一表达式中混用普通操作数和延迟操作数。
+
+雕刻模型可以返回延迟表达式，例如 `subtract(union(hollow, studs, outerTubes), bores)`，其中空腔和孔也可由计算得出，无需在模型侧调用 `.compute()`、进行网格类型转换或建立执行缓存。查看器和 CLI 会在求值边界解析返回的 `Computed` 表达式。
+
 ### 结果包装
 
 门面支持同类链式调用，通过原型链解析已注册的结果类型，并保持普通结果可计算。

@@ -1,0 +1,8 @@
+version: 1
+model:
+  Rod diameter: 22
+  Socket depth: 28
+  Foot angle from vertical: 34
+  Show rods: false
+  Fit: loose
+  Clearance per side: 0.8

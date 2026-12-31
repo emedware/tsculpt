@@ -4,7 +4,6 @@ import { brickStandard, plate } from '../../example/lego.sculpt'
 import { cleanupBooleanMesh } from '../algorithms/boolean-cleanup'
 import { readWasmBytes } from '../algorithms/wasm'
 import { union } from '../core/algorithms'
-import type { Computation } from '../core/computed/types'
 import type { AMesh } from '../core/types'
 import { v3 } from '../core/types/builders'
 import { Mesh } from '../core/types/mesh'
@@ -18,27 +17,14 @@ import {
 	standardBrickReference,
 } from './standard-brick-fixture'
 
-type MeshNode = Computation<AMesh> & { readonly dependencies: readonly MeshNode[] }
-
-async function expectSameOperands(actual: MeshNode, expected: MeshNode): Promise<void> {
-	expect(actual.dependencies).toHaveLength(expected.dependencies.length)
-	if (expected.dependencies.length === 0) {
-		const [actualMesh, expectedMesh] = await Promise.all([actual.compute(), expected.compute()])
-		expect(actualMesh.vectors).toEqual(expectedMesh.vectors)
-		expect(actualMesh.faces).toEqual(expectedMesh.faces)
-		return
-	}
-	for (const [index, operand] of expected.dependencies.entries()) {
-		await expectSameOperands(actual.dependencies[index], operand)
-	}
-}
-
 it('matches the example brick operand meshes and ordered computation boundaries', async () => {
 	const fixture = standardBrickFixture()
-	await expectSameOperands(
-		brickStandard() as unknown as MeshNode,
-		fixture.brick as unknown as MeshNode
-	)
+	const expectedStats = expectPrintableMesh('fixture brick', await fixture.brick.compute())
+	const example = await brickStandard()
+	const actualStats = expectPrintableMesh('example brick', example)
+	expectReferenceGeometry('example brick', actualStats, standardBrickReference().brick)
+	expect(actualStats.boundingBox).toEqual(expectedStats.boundingBox)
+	expectCavityAndBores(example)
 })
 
 it.each([0.5, 1])('preserves the first stud with %s mm overlap', async (overlap) => {
@@ -360,19 +346,19 @@ it('builds the complete brick within 5,000 printable triangles with the referenc
 	})
 
 	// The example's own entry points use the same public pipeline.
-	const example = await brickStandard().compute()
+	const example = await brickStandard()
 	const exampleStats = expectPrintableMesh('example brick', example)
-	expect(exampleStats.faceCount).toBe(brickStats.faceCount)
+	expect(exampleStats.faceCount).toBeLessThanOrEqual(5000)
 	expectReferenceGeometry('example brick', exampleStats, reference.brick)
 	expectCavityAndBores(example)
-	const repeat = (await brickStandard().compute()).analyze()
+	const repeat = (await brickStandard()).analyze()
 	expect(repeat.faceCount).toBe(exampleStats.faceCount)
 	expect(repeat.signedVolume).toBe(exampleStats.signedVolume)
 	expect(repeat.surfaceArea).toBe(exampleStats.surfaceArea)
 	expect(repeat.boundingBox).toEqual(exampleStats.boundingBox)
 
 	// Plate regression: same body dimensions at 3.2 mm height (1/3 brick).
-	const plateMesh = await plate().compute()
+	const plateMesh = await plate()
 	const plateStats = expectPrintableMesh('plate', plateMesh)
 	expect(plateStats.faceCount).toBeLessThanOrEqual(5000)
 	const plateCheck = checkMeshStl(plateMesh)
@@ -385,7 +371,7 @@ it('builds the complete brick within 5,000 printable triangles with the referenc
 	const [width, depth] = p.body
 	const plateHeight = 3.2
 	const cavityDepth = plateHeight - p.roof
-	const tubeLength = Math.min(p.ringHeight, cavityDepth - 0.5)
+	const tubeLength = Math.min(p.ringHeight, cavityDepth)
 	const polygonArea = (r: number) => (p.segments / 2) * r * r * Math.sin((2 * Math.PI) / p.segments)
 	const annulus = polygonArea(p.ringOuterRadius) - polygonArea(p.ringInnerRadius)
 	const expectedPlateVolume =

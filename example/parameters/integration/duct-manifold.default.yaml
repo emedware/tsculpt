@@ -1,0 +1,6 @@
+version: 1
+model:
+  Outlet angle: 25
+  Section size: 24
+  Wall thickness: 3
+  Branch gap: 2

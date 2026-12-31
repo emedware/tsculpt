@@ -1,0 +1,8 @@
+version: 1
+model:
+  Rod diameter: 18
+  Socket depth: 25
+  Foot angle from vertical: 32
+  Show rods: false
+  Fit: sliding
+  Clearance per side: 0

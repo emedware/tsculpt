@@ -1,23 +1,30 @@
-# Design
+# Authoring target
 
-## Context
+These sketches describe consumer behavior. API spelling is illustrative.
 
-The current rack builds triangles directly. src/integration/coat-rack-reference.ts also exercises a separate Boolean workload. Preserve both baselines. Other examples need stable interfaces from pending changes.
+```ts
+function brickBody(height: number) {
+  const body = box(31.8, 15.8, height).shell({ open: 'bottom', wall: 1.2, roof: 1 })
+  const studs = cylinder({ diameter: 4.8, height: 1.8 }).grid([4, 2], 8).on(body.top)
+  const tubes = tube({ outerDiameter: 6.51, innerDiameter: 4.26, height: Math.min(6, height - 1) })
+    .grid([3, 1], 8).under(body.roof)
+  return union(body, studs, tubes)
+}
+```
 
-## Goals / Non-Goals
+Center both patterns on the body. Seat studs on its upper face and tubes against the roof underside. Attachment must yield one closed printable body. Check both heights and stacked seating against the existing fixtures.
 
-Demonstrate reusable public operations and independent part generation. Keep each script readable without hand-built triangles or example-specific kernel branches. Mechanical checks describe geometry only and make no load or sealing claims.
+```ts
+const stock = roundStock({ diameter: rodDiameter })
+const joint = stock.mating({ fit })
+const socket = joint.socket({ depth: socketDepth, wall: 3 })
+const hook = hookBody.bore(joint)
+```
 
-## Decisions
+The rack declares the selected relationship once. Resolve its geometry under the active printer, material and calibration. Use distinct named fixture records to demonstrate PLA and PETG. Keep measured allowances inspectable through structured results.
 
-Use one sculpt file per object. Reconstruct part inputs from shared labels and nested groups. Separate print coordinates from assembly transforms. Keep illustrations, PCB envelopes and motion diagnostics out of printable exports. Supply a default and a non-default configuration per model using the parameter-file schema.
+## Integration decisions
 
-- Rack depends on parameter buckets, frames, planar faces, hole features, sewing, edge selection and loft correspondence. Freeze the current source before editing it. Retain the default hub and legacy labels and exports for CLI, benchmark and slider tests.
-- LEGO uses one 4×2 layout for the brick and plate. Derive the shell, stud pattern and underside tubes from the same pitch, roof thickness and body height. Use public shell, pattern and tube operations without face-by-face construction or ad hoc Boolean offsets. Verify tube winding before relying on it and track any remaining kernel defect separately. Stack a brick and plate in the preview using their seating planes.
-- Enclosure depends on shell, manufacturing profiles, mating fits, print joints, fastener seats, feature patterns, text and multipart export. Drive case and lid from a common perimeter and PCB datum. Group controls by dimensions, board, fastening, ventilation, appearance and manufacturing.
-- Arm depends on local frames, geometric constraints, mating fits and assembly checks. Compose two pivot rotations and translations independently of printable link geometry. Check forward kinematics against a two-link planar reference and sample the motion path.
-- Manifold depends on branching lofts, surface patches, surface sewing and section checks. Construct inner and outer junctions around the same branch frames. Join them at annular ports so material is closed and air passages remain open.
+Use improve-geometry-composability for evaluation boundaries and add-shared-printing-context for printing settings. Keep the enclosure's board datum, fastening and keep-outs visible. Review repeated board parameter metadata across exports before proposing a shared declaration mechanism. Use the arm to verify pose-independent print geometry and the manifold to verify both open passages. Preserve independently callable exports and native print coordinates. Keep the frozen rack benchmark and its paired protocol.
 
-## Risks / Trade-offs
-
-Version the rack baseline before any parameter migration. Use the paired protocol in press/docs/benchmarks.md. Compare section areas and connectivity rather than triangle order. Validate each printable body separately because assemblies can include distinct moving parts. Keep unsupported prerequisites visible as outstanding tasks instead of simulating them with private APIs.
+Use structured results for manufacturing assertions and geometric measurements for design-specific checks. Review remaining infrastructure in the complete example, including imported helpers. Record concrete public API gaps discovered during migration.

@@ -18,6 +18,12 @@ When a known counter facade marks add but leaves hidden unmarked, the facade exp
 
 When a lifted difference function receives a promise for 8 and a computation for 3, computing the result yields 5 and invalidating the second input invalidates the difference.
 
+### Composable geometry
+
+`box` and `cylinder` accept concrete or computed option fields (`radius`, `center`, `height`, `segments`), and `box` also accepts computed tuple corners. Public booleans (`union`, `subtract`, `intersect`, `hull`), mesh patterns (`linearArray`, `gridArray`, `circularArray`), transforms (`translate`, `rotate`, `scale`, …) and mesh methods accept concrete and deferred operands in the same expression.
+
+A sculpt can return a deferred expression such as `subtract(union(hollow, studs, outerTubes), bores)` with the cavity and bores also computed, without author-side `.compute()` calls, mesh casts or execution caches. Viewer and CLI resolve the returned `Computed` expression at the evaluation boundary.
+
 ### Result wrapping
 
 The facade supports same-class chaining, resolves registered result types through their prototype chain, and keeps plain results computable.

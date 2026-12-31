@@ -1,25 +1,19 @@
-# Proposal
+# Integration demos as authoring examples
 
 ## Why
 
-Single-operation demos cannot show whether shared dimensions, mating clearances and printed parts stay consistent across exports. The existing coat-rack also needs a readable public-API implementation measured against its direct construction. The LEGO demo obscures how the brick fits together with hand-tuned overlaps, cutter offsets and a workaround for tube winding.
+The five models already exercise manufacturing operations. Their source still asks designers to schedule geometry evaluation, assemble print settings and format analysis results. A reader should be able to trace a dimension or mating relationship from its declaration to the printable part.
 
 ## What Changes
 
-- Rewrite the coat-rack and LEGO brick/plate demos using readable public modeling operations. Add an electronics enclosure, articulated arm and duct manifold in `example/`.
-- Give each model printable part exports, an assembly view and reproducible dimension, fit or connectivity checks.
-- Preserve the original rack and its performance baseline before changing geometry.
+Use the five sculpts as consumer acceptance examples for geometry composition and shared printing parameters. Verify the resulting parts and reports independently of how the sculpt presents them.
 
 ## Capabilities
 
 ### New Capabilities
 
-- `integration-demos` — Five parameterized, end-to-end modeling examples with cross-part verification.
-
-### Modified Capabilities
-
-None.
+- `integration-demos` covers authoring and reproducible verification of five complete models.
 
 ## Impact
 
-Affects examples, integration and browser fixtures, benchmark references and usage documentation. Schedule after the modeling, parameter and manufacturing prerequisites in the design. Keep kernel implementations in their own changes.
+Depends on improve-geometry-composability and add-shared-printing-context. Preserve public exports, saved configurations, part checks, and the paired rack benchmark. Review the sculpts and their helpers using the repository modeling skill.

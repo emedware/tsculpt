@@ -24,6 +24,12 @@ Use JSDoc for author-facing Markdown guidance rather than runtime tags. Leading 
 
 The example rests on Z=0 and measures 40 × 24 × 6.
 
+## Reviewing a printable sculpt
+
+Read the exported part and its imported helpers together. Trace one dimension from its control to the geometry, and one functional relationship from its nominal member to the mating feature. Check that datums, fit intent, attachment faces and units are clear at the construction site.
+
+Count explicit compute calls, mesh casts, evaluation caches, repeated parameter metadata, catalog adapters and hand-built topology. For each occurrence, identify the geometric decision that needs it. Prefer a supported composable expression where one exists. Record a public API gap when moving the same work to a helper would merely hide it. Keep fixture calibration and report formatting out of ordinary part builders. Verify the result through its public export and measured geometry.
+
 ## Working example
 
 Save as `src/part.sculpt.ts` in the project and run `npx tsculpt compile src/part.sculpt.ts -f stl -o part.stl`. Use a fresh filename when needed.

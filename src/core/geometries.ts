@@ -3,7 +3,7 @@ import { resolveSegmentCount, resolveSubdivisions } from './tessellation'
 import { Vector3, v3 } from './types'
 import { Mesh } from './types/mesh'
 
-type BoxSpec = { radius?: number | Vector3; center?: Vector3 } | [Vector3, Vector3]
+export type BoxSpec = { radius?: number | Vector3; center?: Vector3 } | [Vector3, Vector3]
 
 function bSpec(spec: BoxSpec): { radius: number | Vector3; center: Vector3 } {
 	if (Array.isArray(spec) && spec.length === 2) {
@@ -152,7 +152,7 @@ export function sphere(spec: BoxSpec = {}): Mesh {
 	return geodesicSphere({ radius, subdivisions, center })
 }
 
-type CylinderSpec = {
+export type CylinderSpec = {
 	radius?: number | Vector3
 	height?: number
 	center?: Vector3

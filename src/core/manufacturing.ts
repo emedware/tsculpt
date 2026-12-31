@@ -1348,6 +1348,31 @@ export function manufacturingSelectionFromValues(
 	}
 }
 
+/**
+ * Turn a resolved manufacturing selection into mating-pair options with the
+ * public allowance precedence (explicit non-zero input, then calibrated fit,
+ * then default). Printer/material/process/orientation/feature-class drive the
+ * calibration context so descriptor edits reach every mating operation.
+ */
+export function matingOptionsFromSelection(
+	selection: ManufacturingSelection,
+	calibrationRecords: readonly CalibrationRecord[] = []
+): MatingPairOptions {
+	const holeCorrection = selection.compensation.holeCorrectionPerSideMm ?? 0
+	return {
+		...(selection.inputAllowancePerSideMm !== 0
+			? { clearance: selection.inputAllowancePerSideMm + holeCorrection }
+			: {}),
+		fit: selection.fit,
+		calibrationRecords,
+		printerId: selection.printer.id,
+		materialId: selection.material.id,
+		process: selection.printer.process,
+		orientation: selection.orientation,
+		featureClass: selection.featureClass,
+	}
+}
+
 // ---------------------------------------------------------------------------
 // Mating fits: matched interfaces and signed clearance
 // ---------------------------------------------------------------------------

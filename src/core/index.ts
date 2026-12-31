@@ -68,6 +68,12 @@ export {
 	frame,
 	type ComputableFrameOptions,
 } from './public'
+export type {
+	ComputableBoxOptions,
+	ComputableBoxSpec,
+	ComputableCylinderOptions,
+	ComputableCylinderSpec,
+} from './public'
 export { textContourBase } from './text'
 export type { CurveOptions, CurvePoint } from './curves'
 export {

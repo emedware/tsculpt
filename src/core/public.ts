@@ -1,11 +1,14 @@
 import {
 	computedRegistry,
+	createComputation,
 	createDerivedComputation,
 	isComputation,
 	isPromiseLike,
 	lift,
+	previewInputKeyCallbacks,
+	resolveComputable,
 } from './computed'
-import type { Computable, Computed } from './computed/types'
+import type { Computable, Computation, Computed } from './computed/types'
 import {
 	type ConstraintSolveResult,
 	type ConstraintSystemOptions,
@@ -26,6 +29,8 @@ import {
 	catmullRom as catmullRomBase,
 } from './curves'
 import {
+	type BoxSpec,
+	type CylinderSpec,
 	box as boxBase,
 	capsule3D as capsule3DBase,
 	cone as coneBase,
@@ -140,7 +145,7 @@ import {
 	draftMesh,
 } from './wall-draft'
 export type { ComputableWallDraftOptions } from './wall-draft'
-import type { AMesh, ContourBase, MeshBase } from './types'
+import type { AMesh, ContourBase, MeshBase, Vector3 } from './types'
 
 export const rect = lift(rectBase, { name: 'rect', previewEligible: true })
 export const square = lift(squareBase, { name: 'square', previewEligible: true })
@@ -277,9 +282,160 @@ export function nurbsSurface(
 	) as Computed<NurbsSurfaceResult>
 }
 
-export const box = lift(boxBase, { name: 'box', previewEligible: true })
+function liveOptionFingerprint(
+	getField: (key: string) => unknown,
+	keys: readonly string[],
+	knownTokens: ReadonlyMap<unknown, number>
+): Record<string, unknown> {
+	const live: Record<string, unknown> = {}
+	let unknownComputationToken = 0
+	for (const key of keys) {
+		Object.defineProperty(live, key, {
+			enumerable: true,
+			configurable: true,
+			get: () => {
+				const value = getField(key)
+				if (!isComputableValue(value)) return value
+				const known = knownTokens.get(value)
+				if (known !== undefined) {
+					// Stable identity token distinct from concrete `undefined` and
+					// from other computations; dependency versions track this value.
+					return { __computedOption: known }
+				}
+				// An unknown computation (for example a plain field mutated to a
+				// computed value after construction) has no registered dependency
+				// yet, so defeat reuse to rerun and resolve its current value.
+				return { __unknownComputedOption: ++unknownComputationToken }
+			},
+		})
+	}
+	return live
+}
+
+function createLiveOptionComputation<T>(
+	fieldKeys: readonly string[],
+	getField: (key: string) => unknown,
+	build: (fields: Record<string, unknown>) => T
+): Computed<T> {
+	const knownDeps: unknown[] = []
+	for (const key of fieldKeys) {
+		const value = getField(key)
+		if (isComputableValue(value) && !knownDeps.includes(value)) knownDeps.push(value)
+	}
+	const knownTokens = new Map(knownDeps.map((value, index) => [value, index + 1]))
+	const live = liveOptionFingerprint(getField, fieldKeys, knownTokens)
+	// Keep construction-time computations subscribed for invalidation, but read
+	// and resolve the fields currently on the options object on every run. The
+	// fixed dependency list is never resolved as inputs, so a replaced promise
+	// or computation cannot stall or fail evaluation after the field changes.
+	const dependencies: unknown[] = [live, ...knownDeps]
+	return computedRegistry.wrap(
+		createComputation(
+			async () => {
+				const current: Record<string, unknown> = {}
+				for (const key of fieldKeys) current[key] = getField(key)
+				const pendingByValue = new Map<unknown, Promise<unknown>>()
+				const fields: Record<string, unknown> = {}
+				for (const key of fieldKeys) {
+					const value = current[key]
+					if (!isComputableValue(value)) {
+						fields[key] = value
+						continue
+					}
+					let pending = pendingByValue.get(value)
+					if (!pending) {
+						pending = Promise.resolve(resolveComputable(value as Computable<unknown>))
+						pendingByValue.set(value, pending)
+					}
+					fields[key] = await pending
+				}
+				return build(fields)
+			},
+			dependencies,
+			{
+				previewEligible: true,
+				...previewInputKeyCallbacks([live]),
+			}
+		) as Computation<Awaited<T>>
+	) as unknown as Computed<T>
+}
+
+/** `box` options whose fields (or whole spec/tuple) may be computed. */
+export interface ComputableBoxOptions {
+	radius?: Computable<number | Vector3>
+	center?: Computable<Vector3>
+}
+
+export type ComputableBoxSpec =
+	| Computable<BoxSpec>
+	| ComputableBoxOptions
+	| readonly [Computable<Vector3>, Computable<Vector3>]
+
+/**
+ * Computed `box(spec)`: the spec object, tuple corners or any individual
+ * `radius`/`center` field may be computed and resolve with the same sampling
+ * and semantics as `boxBase`.
+ */
+export function box(spec: ComputableBoxSpec = {}): Computed<MeshBase> {
+	if (isComputableValue(spec)) {
+		return computedRegistry.wrap(
+			createDerivedComputation([spec], ([resolved]) => boxBase(resolved as BoxSpec), {
+				previewEligible: true,
+			})
+		) as unknown as Computed<MeshBase>
+	}
+	if (!spec || typeof spec !== 'object') {
+		throw new Error('box: spec must be an options object or [min, max] tuple')
+	}
+	const isTuple = Array.isArray(spec) && spec.length === 2
+	const fieldKeys = isTuple ? ['0', '1'] : ['radius', 'center']
+	const getField = (key: string) => (spec as Record<string, unknown>)[key]
+	return createLiveOptionComputation<MeshBase>(fieldKeys, getField, (fields) =>
+		boxBase(
+			(isTuple
+				? [fields['0'], fields['1']]
+				: { radius: fields.radius, center: fields.center }) as BoxSpec
+		)
+	) as unknown as Computed<MeshBase>
+}
+
 export const sphere = lift(sphereBase, { name: 'sphere', previewEligible: true })
-export const cylinder = lift(cylinderBase, { name: 'cylinder', previewEligible: true })
+/** `cylinder` options whose fields (or whole spec) may be computed. */
+export interface ComputableCylinderOptions {
+	radius?: Computable<number | Vector3>
+	height?: Computable<number>
+	center?: Computable<Vector3>
+	segments?: Computable<number>
+}
+
+export type ComputableCylinderSpec = Computable<CylinderSpec> | ComputableCylinderOptions
+
+/**
+ * Computed `cylinder(spec)`: the spec object or any field may be computed and
+ * resolves with the same sampling and semantics as `cylinderBase`.
+ */
+export function cylinder(spec: ComputableCylinderSpec = {}): Computed<MeshBase> {
+	if (isComputableValue(spec)) {
+		return computedRegistry.wrap(
+			createDerivedComputation([spec], ([resolved]) => cylinderBase(resolved as CylinderSpec), {
+				previewEligible: true,
+			})
+		) as unknown as Computed<MeshBase>
+	}
+	if (!spec || typeof spec !== 'object') {
+		throw new Error('cylinder: spec must be an options object')
+	}
+	const fieldKeys = ['radius', 'height', 'center', 'segments']
+	const getField = (key: string) => (spec as Record<string, unknown>)[key]
+	return createLiveOptionComputation<MeshBase>(fieldKeys, getField, (fields) =>
+		cylinderBase({
+			radius: fields.radius,
+			height: fields.height,
+			center: fields.center,
+			segments: fields.segments,
+		} as CylinderSpec)
+	) as unknown as Computed<MeshBase>
+}
 export const cone = lift(coneBase, { name: 'cone', previewEligible: true })
 export const torus = lift(torusBase, { name: 'torus', previewEligible: true })
 export const frustum = lift(frustumBase, { name: 'frustum', previewEligible: true })

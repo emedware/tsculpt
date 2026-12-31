@@ -1,0 +1,34 @@
+version: 1
+model:
+  Board length: 60
+  Board width: 40
+  Board thickness: 1.6
+  Wall thickness: 2
+  Lid thickness: 1.6
+  Component height: 8
+  Mounting hole diameter: 3
+  Mounting inset: 6
+  Fastening: insert
+  Button diameter: 8
+  Vent count: 5
+  Vent diameter: 2.5
+  Label: BO
+  Gasket: true
+  Gasket thickness: 1.2
+  Engrave depth: 0.4
+  Exploded: 0
+libraries:
+  tsculpt/manufacturing:
+    Printer: generic-fdm-220
+    Material: pla
+    Fit: sliding
+    Input allowance per side: 0
+    Orientation: vertical
+    Feature class: bore
+    Compensation enabled: false
+    XY shrinkage: 0.003
+    Z shrinkage: 0.002
+    Hole correction per side: 0
+    First-layer relief: 0
+    Minimum wall: 0.8
+    Minimum feature size: 0.4

@@ -42,11 +42,17 @@ runs all fixtures in one process (diagnostic mode only).
  parameter sequence `{'Socket depth', 'Foot angle from vertical'}` =
  (20, 25), (25, 32), (30, 35). One sample runs the whole sequence.
 - **`coat-rack-hub-direct-parameter-sequence`** — the **direct** hub
- workload: the current default export of `example/coat-rack.sculpt.ts`
- (`hangerHub`), which builds the printable sole directly (ridge outline +
- cap, no subtraction; backend `Mesh`) at the same fixed parameter
- sequence. Reporting both fixtures side by side separates the direct
- construction from the original Boolean workload for the same inputs.
+ workload, now the recast public construction in
+ `example/coat-rack.sculpt.ts` (public contours/lofts/frames + shared
+ mating-fit resolution; backend `Mesh`) at the same fixed parameter sequence
+ as the reference fixture. Each sample times the recast build in
+ `evaluateMs`/`packMs`/`analyzeMs` and the paired frozen direct baseline in
+ `frozenEvaluateMs`/`frozenPackMs`/`frozenAnalyzeMs`; the frozen baseline is
+ verified against its recorded `COAT_RACK_DIRECT_BASELINE` metrics while the
+ recast build has independent closed/printable/volume/bounds gates. The
+ frozen direct source remains benchmark-only comparator material. Reporting
+ both fixtures side by side separates the paired constructions for the same
+ inputs.
 - **`four-cylinder-cut`** — an 80×60×3 plate minus the union of four
  disconnected through-cylinders (r=2, h=3.2, 26 segments at (±30, ±20));
  the ts-csg control fixture.

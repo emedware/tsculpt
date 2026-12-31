@@ -3,6 +3,7 @@ import { availableParallelism } from 'node:os'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import hangerHub from '../../example/coat-rack.sculpt'
+import { COAT_RACK_DIRECT_BASELINE, directHangerHub } from './coat-rack-direct-reference'
 import tsCsg, { planarSubtractStats } from '../algorithms/ts-csg'
 import { summarize, summarizeStages } from '../benchmarks/stats'
 import { box, cylinder, tube } from '../core/geometries'
@@ -305,17 +306,73 @@ async function runHubSequence(
 	}
 }
 
-const directHubBuilder: HubBuilder = (params) =>
-	hangerHub(params as Parameters<typeof hangerHub>[0])
+const frozenDirectHubBuilder: HubBuilder = (params) => directHangerHub(params)
 const referenceHubBuilder: HubBuilder = (params) => referenceCoatRackHub(params)
 
 /** Original workload: frozen pointed hub + raw general ts-csg box subtraction. */
 const runReferenceHubSequence = (): Promise<Sample> =>
-	runHubSequence(referenceHubBuilder, 'ts-csg-wasm', directHubBuilder)
+	runHubSequence(referenceHubBuilder, 'ts-csg-wasm', frozenDirectHubBuilder)
 
-/** Direct workload: printable example hub, no Boolean (plain Mesh). */
-const runDirectHubSequence = (): Promise<Sample> =>
-	runHubSequence(directHubBuilder, 'Mesh', referenceHubBuilder)
+/**
+ * Direct workload: the recast public construction in
+ * example/coat-rack.sculpt.ts, paired on every parameter state with a timed
+ * run of the frozen direct baseline. Geometry gates are independent because
+ * the recast mating-fit hub intentionally differs; the frozen baseline is
+ * additionally verified against its recorded COAT_RACK_DIRECT_BASELINE
+ * metrics so the pairing remains meaningful rather than self-referential.
+ */
+async function runDirectHubSequence(): Promise<Sample> {
+	const stages: StageMap = {}
+	let geometry: GeometryMetrics | undefined
+	const baselineKeys = ['min', 'default', 'max'] as const
+	for (const [index, params] of HUB_PARAMETER_SEQUENCE.entries()) {
+		const t0 = performance.now()
+		const mesh = await materialiseHub(hangerHub(params as Parameters<typeof hangerHub>[0]))
+		stages.evaluateMs = (stages.evaluateMs ?? 0) + (performance.now() - t0)
+		await timed(stages, 'packMs', () => packStage(mesh))
+		geometry = await timed(stages, 'analyzeMs', () => metrics(mesh))
+		const where = `recast hub at ${JSON.stringify(params)}`
+		expect(geometry.boundaryEdges, `${where} boundary (open) edges`).toBe(0)
+		expect(geometry.nonManifoldEdges, `${where} non-manifold edges`).toBe(0)
+		expect(geometry.printability, `${where} printability/orientation`).toBe('printable')
+		expect(geometry.volume, `${where} volume`).toBeGreaterThan(0)
+		const b = meshBounds(mesh)
+		expect(b.minZ, `${where} print-bed minZ`).toBeCloseTo(0, 2)
+		expect(b.maxX, `${where} body maxX`).toBeCloseTo(50, 2)
+		expect(b.minX, `${where} body minX`).toBeCloseTo(-50, 2)
+		expect(b.maxY, `${where} body maxY`).toBeCloseTo(24, 2)
+		expect(b.minY, `${where} body minY`).toBeCloseTo(-24, 2)
+
+		// Paired frozen direct baseline timing and recorded-metric validation.
+		const tb = performance.now()
+		const baselineMesh = await materialiseHub(directHangerHub(params))
+		stages.frozenEvaluateMs = (stages.frozenEvaluateMs ?? 0) + (performance.now() - tb)
+		await timed(stages, 'frozenPackMs', () => packStage(baselineMesh))
+		const baselineGeometry = await timed(stages, 'frozenAnalyzeMs', () =>
+			metrics(baselineMesh)
+		)
+		const expected = COAT_RACK_DIRECT_BASELINE.hub[baselineKeys[index]!]
+		expect(baselineGeometry.boundaryEdges, `${where} frozen boundary`).toBe(0)
+		expect(baselineGeometry.nonManifoldEdges, `${where} frozen non-manifold`).toBe(0)
+		expect(baselineGeometry.printability, `${where} frozen printability`).toBe('printable')
+		expect(
+			Math.abs(baselineGeometry.volume - expected.volume) / expected.volume,
+			`${where} frozen baseline volume`
+		).toBeLessThan(1e-4)
+		const fb = meshBounds(baselineMesh)
+		expect(fb.minX, `${where} frozen minX`).toBeCloseTo(expected.bounds[0][0], 2)
+		expect(fb.maxX, `${where} frozen maxX`).toBeCloseTo(expected.bounds[1][0], 2)
+		expect(fb.minY, `${where} frozen minY`).toBeCloseTo(expected.bounds[0][1], 2)
+		expect(fb.maxY, `${where} frozen maxY`).toBeCloseTo(expected.bounds[1][1], 2)
+		expect(fb.minZ, `${where} frozen minZ`).toBeCloseTo(expected.bounds[0][2], 2)
+		expect(fb.maxZ, `${where} frozen maxZ`).toBeCloseTo(expected.bounds[1][2], 2)
+	}
+	return {
+		stagesMs: stages,
+		totalMs: Object.values(stages).reduce((a, b) => a + b, 0),
+		geometry: geometry as GeometryMetrics,
+	}
+}
 
 // --- Fixture 2: four-cylinder disconnected cutter --------------------------
 
@@ -3301,10 +3358,12 @@ const ALL_FIXTURES: {
 	{
 		id: 'coat-rack-hub-direct-parameter-sequence',
 		description:
-			'Direct hub workload: the current example/coat-rack.sculpt.ts default export (hangerHub), which ' +
-			'builds the sole directly (ridge outline + cap, no subtraction), at the same fixed parameter ' +
-			'sequence as the reference fixture; evaluate = construct + compute (no Boolean), pack = materialise ' +
-			'vertex/face arrays, analyze = geometry statistics. One sample runs the whole sequence.',
+			'Direct hub workload: the recast public construction in example/coat-rack.sculpt.ts ' +
+			'(public primitives/frames + shared mating-fit resolution) at the same fixed parameter sequence ' +
+			'as the reference fixture; evaluate/pack/analyze times the recast build, while ' +
+			'frozenEvaluateMs/frozenPackMs/frozenAnalyzeMs time the paired frozen direct baseline ' +
+			'(verified against COAT_RACK_DIRECT_BASELINE metrics) on the same states. One sample runs ' +
+			'the whole paired sequence.',
 		parameters: { sequence: HUB_PARAMETER_SEQUENCE },
 		expectedBackend: 'Mesh',
 		run: runDirectHubSequence,

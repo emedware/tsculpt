@@ -74,6 +74,7 @@ function sidebar(zh: boolean) {
 			items: [
 				item('Quickstart', '快速开始', 'quickstart'),
 				item('Feature demos', '功能演示', 'feature-demos'),
+				item('Integrated examples', '集成示例', 'integration-demos'),
 			],
 		},
 		{

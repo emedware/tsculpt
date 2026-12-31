@@ -1,0 +1,12 @@
+version: 1
+model:
+  Shoulder angle: -15
+  Elbow angle: 95
+  Upper link length: 75
+  Lower link length: 65
+  Link width: 16
+  Link thickness: 8
+  Pin diameter: 6
+  Pin play: 0.4
+  Base diameter: 50
+  Obstruction: false

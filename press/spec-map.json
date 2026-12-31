@@ -616,5 +616,12 @@
     "demos": [
       "multipart"
     ]
+  },
+  "integration-demos": {
+    "title": "integration-demos",
+    "pages": [
+      "docs/integration-demos.md"
+    ],
+    "demos": []
   }
 }
