@@ -6,7 +6,7 @@ import { assert, box, withGlobals } from 'tsculpt'
 withGlobals(
 	async () => {
 		await Promise.resolve()
-		assert(false, 'worker init failure finding')
+		assert(false).error`worker init failure finding`
 		throw new Error('worker init failure')
 	},
 	{ maxEdgeLength: 0.5 }

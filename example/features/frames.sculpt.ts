@@ -1,6 +1,9 @@
+/**
+ * Two mirrored placements use the same upright bracket. Adjust **Tilt (degrees)** to
+ * incline them together.
+ */
 import { type Decimal, box, frameBase, union, v3 } from 'tsculpt'
 
-// The upright bracket is defined once in part coordinates.
 export default async function brackets({ 'Tilt (degrees)': tilt = 25 as Decimal<0, 60> } = {}) {
 	const angle = (tilt * Math.PI) / 180
 	const bracket = await union(

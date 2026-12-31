@@ -1,3 +1,8 @@
+/**
+ * The lift raises the top corners and the sag dips the top curve; a smooth planar
+ * neighbor on the bottom edge supplies tangent continuity for the transfinite
+ * transition.
+ */
 import { type Decimal, planarFace, surfacePatch, v3 } from 'tsculpt'
 
 const WIDTH = 20
@@ -16,9 +21,6 @@ function patchBoundaries(lift: number, sag: number, samples = 5) {
 	return { bottom, right, top, left }
 }
 
-// Four-boundary surface patch demo (add-surface-patches). The lift raises the
-// top corners and the sag dips the top curve; a smooth planar neighbor on the
-// bottom edge supplies tangent continuity for the transfinite transition.
 export default async function surfacePatchDemo({
 	Lift: lift = 4 as Decimal<2, 8>,
 	Sag: sag = 1 as Decimal<0, 2>,

@@ -1,18 +1,11 @@
+/**
+ * Compare three fits from left to right. A 10 mm pin with 0.15 mm clearance per side
+ * needs a 10.30 mm bore. A negative allowance of −0.05 mm gives a 9.90 mm press fit. The
+ * keyed pair splits the allowance between both members and leaves 0.3 mm of axial play.
+ */
 import { type AMesh, ContourBase, type Decimal, union, v2, v3 } from 'tsculpt'
 import { matingPair } from 'tsculpt/manufacturing'
 
-// Mating-fits demo (add-mating-fits). One nominal profile drives both
-// members; only the offset boundary changes, never the part walls.
-// Left to right:
-// 1. Round pair, male fixed: a 10 mm pin at +0.15 mm per side needs a
-//    10.30 mm bore (the `Clearance per side` control).
-// 2. Signed allowance: at -0.05 mm the same pin needs a 9.90 mm bore
-//    (designed interference / press fit).
-// 3. Keyed pair splitting 0.2 mm evenly (0.1 mm per side) with 0.3 mm
-//    axial play at the seated stop.
-// Controls are demo-local model parameters with safe ranges; every
-// boundary value must still build a valid pair.
-// Runnable example: `example/manufacturing/clearance.sculpt.ts`.
 export default function matingFits({
 	'Clearance per side': clearance = 0.15 as Decimal<-0.2, 0.5>,
 	'Axial play': axialClearance = 0.3 as Decimal<0, 1>,

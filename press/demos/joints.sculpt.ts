@@ -1,17 +1,16 @@
-import { type Decimal, box, info, note, union, v3 } from 'tsculpt'
+/**
+ * Compare the keyed pin and socket, dovetail, tongue-and-groove and cantilever snap fit.
+ * Each pair shares an insertion direction and matching stop gap, lead-in and root
+ * relief.
+ */
+import { type Decimal, box, info, union, v3 } from 'tsculpt'
 import { printJoint } from 'tsculpt/manufacturing'
 
-// Print-joints demo (add-print-joints). Left to right: keyed pin, keyed
-// socket pair, dovetail, tongue-and-groove and cantilever snap fit. Every
-// pair uses one common insertion frame and one keyed cross-section, so the
-// stop gap, lead-in and root relief stay matched for both members. The
-// dovetail carries a surrounding bracket on the -Z approach side of its
-// insertion path: the report locates that obstruction and flags the joint
-// inaccessible, and warning mode records the finding for the viewer
-// diagnostics without failing the build. Controls are demo-local model
-// parameters with safe ranges; every boundary value still builds valid
-// geometry and a report.
-// Runnable example: `example/manufacturing/joints.sculpt.ts`.
+/**
+ * ## Expected behaviour
+ *
+ * Expect a dovetail access warning in **Status**. The surrounding bracket deliberately blocks the insertion path.
+ */
 export default async function printJoints({
 	'Dovetail length': engagement = 12 as Decimal<8, 22>,
 	'Stop gap': stopAllowance = 0.4 as Decimal<0.1, 1>,
@@ -20,11 +19,6 @@ export default async function printJoints({
 	'Entry chamfer': entryChamfer = 1 as Decimal<0.2, 2>,
 	'Root radius': rootRadius = 1 as Decimal<0.2, 2>,
 } = {}) {
-	note`
-		## Expected behaviour
-
-		Expect a dovetail access warning in **Status**. The surrounding bracket deliberately blocks the insertion path.
-	`
 	const clearance = 0.12
 	const common = {
 		engagement,
@@ -79,23 +73,18 @@ export default async function printJoints({
 	})
 	for (const result of [pin, keyed, dovetail, tongue, snap]) {
 		const m = result.report.measurements
-		info(
-			`${result.report.kind} joint: ${result.report.accessibility}, stop gap ${m.stopGapMm.toFixed(3)} mm, socket depth ${m.socketDepthMm.toFixed(3)} mm, lead-in ${m.leadInMm.toFixed(3)} mm, root relief ${m.rootReliefMm.toFixed(3)} mm${
-				result.report.kind === 'snap'
-					? `, entry chamfer ${m.entryChamferMm?.toFixed(3)} mm, root radius ${m.rootRadiusMm?.toFixed(3)} mm`
-					: ''
-			}`
-		)
-	}
-	const blockerObstruction = dovetail.report.obstructions[0]
-	info(
-		`dovetail approach: ${dovetail.report.accessibility}${
-			blockerObstruction
-				? ` against ${blockerObstruction.obstacleId} at t=${blockerObstruction.poseT.toFixed(3)} ` +
-					`(${blockerObstruction.measuredGapMm.toFixed(3)} mm)`
+		info`${result.report.kind} joint: ${result.report.accessibility}, stop gap ${m.stopGapMm.toFixed(3)} mm, socket depth ${m.socketDepthMm.toFixed(3)} mm, lead-in ${m.leadInMm.toFixed(3)} mm, root relief ${m.rootReliefMm.toFixed(3)} mm${
+			result.report.kind === 'snap'
+				? `, entry chamfer ${m.entryChamferMm?.toFixed(3)} mm, root radius ${m.rootRadiusMm?.toFixed(3)} mm`
 				: ''
 		}`
-	)
+	}
+	const blockerObstruction = dovetail.report.obstructions[0]
+	info`dovetail approach: ${dovetail.report.accessibility}${
+		blockerObstruction
+			? ` against ${blockerObstruction.obstacleId} at t=${blockerObstruction.poseT.toFixed(3)} (${blockerObstruction.measuredGapMm.toFixed(3)} mm)`
+			: ''
+	}`
 	return union(
 		pin.male,
 		pin.socket,

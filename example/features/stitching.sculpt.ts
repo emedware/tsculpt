@@ -1,3 +1,4 @@
+/** Change **Lid segments** to see how the lid fits a wall with a single matching edge. */
 import { type Decimal, type Integer, planarFace, sewSurfaces, v3 } from 'tsculpt'
 
 function lidLoop(size: number, lidSegments: number) {
@@ -9,7 +10,7 @@ function lidLoop(size: number, lidSegments: number) {
 	return lid
 }
 
-// Open lid panel showing the subdivided front edge on its own.
+/** Open lid panel showing the subdivided front edge on its own. */
 export function lid({
 	'Box size': size = 20 as Decimal<10, 30>,
 	'Lid segments': lidSegments = 3 as Integer<1, 6>,
@@ -17,9 +18,10 @@ export function lid({
 	return planarFace({ outer: lidLoop(size, lidSegments) })
 }
 
-// Six independent planar panels with unequal seam sampling: the lid's front
-// edge is split into `Lid segments` pieces while the matching front wall edge
-// stays one long edge. Sewing reconciles both sides into one ordered seam.
+/**
+ * The front wall has one long edge. Sewing splits it to match the lid segments and joins
+ * all six panels into a box.
+ */
 export default async function stitchedBox({
 	'Box size': size = 20 as Decimal<10, 30>,
 	'Lid segments': lidSegments = 3 as Integer<1, 6>,

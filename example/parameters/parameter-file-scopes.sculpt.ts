@@ -1,8 +1,9 @@
+/**
+ * Try saving and loading model, generation and library settings separately, then compare
+ * them with a full parameter file.
+ */
 import { type Decimal, box, libraryParameterDescriptor, v3 } from 'tsculpt'
 
-// Parameter-files viewer scope fixture (add-parameter-files): one model
-// parameter pair, the default generation bucket and a declared library
-// bucket exercise full/model/generation/libraries save and load in the viewer.
 export const libraryParameters = libraryParameterDescriptor('gear-lib', {
 	'Tooth count': { default: 12, type: 'Integer', args: [1, 100] },
 })

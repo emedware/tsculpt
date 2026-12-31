@@ -104,6 +104,10 @@ export interface CompileOptions {
 	 * no declared descriptors an explicit empty config rejects library buckets.
 	 */
 	libraryConfig?: Record<string, ParametersConfig> | ParametersConfig
+	/** Minimum diagnostic severity printed to stderr (`--verbose`); defaults to `warn`. */
+	verbose?: DiagnosticVerbosity
+	/** Alias for `verbose`. */
+	verbosity?: DiagnosticVerbosity
 }
 
 type JSCADVertex = [number, number, number]
@@ -427,7 +431,34 @@ export async function importSculptModule(
 	}
 }
 
+export type DiagnosticVerbosity = 'info' | 'warn' | 'error'
+
+const DIAGNOSTIC_VERBOSITY_RANK: Record<DiagnosticVerbosity, number> = {
+	info: 0,
+	warn: 1,
+	error: 2,
+}
+const DIAGNOSTIC_SEVERITY_RANK: Record<import('../core/diagnostics').DiagnosticSeverity, number> = {
+	info: 0,
+	warning: 1,
+	error: 2,
+}
+
+export function normalizeDiagnosticVerbosity(value: unknown): DiagnosticVerbosity {
+	if (value === undefined) return 'warn'
+	if (value === 'info' || value === 'warn' || value === 'error') return value
+	throw new Error(`--verbose must be one of info, warn, error (got ${JSON.stringify(value)})`)
+}
+
+export function filterDiagnosticsByVerbosity<
+	T extends { severity: import('../core/diagnostics').DiagnosticSeverity },
+>(diagnostics: readonly T[], verbosity: DiagnosticVerbosity): T[] {
+	const threshold = DIAGNOSTIC_VERBOSITY_RANK[verbosity]
+	return diagnostics.filter((entry) => DIAGNOSTIC_SEVERITY_RANK[entry.severity] >= threshold)
+}
+
 export async function compileMesh(filePath: string, options: CompileOptions): Promise<void> {
+	const verbosity = normalizeDiagnosticVerbosity(options.verbose ?? options.verbosity)
 	// Initialize geometry services with the same backend preference as the
 	// browser/worker (RUNTIME_ALGORITHMS over the shared registry: ts-csg WASM
 	// before jscad). Idempotent: repeated compiles keep the first registration.
@@ -679,11 +710,12 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 			mesh = outcome.value
 			evaluationDiagnostics = outcome.diagnostics
 		} catch (error) {
-			const diagnostics = errorDiagnostics(error)
+			const diagnostics = filterDiagnosticsByVerbosity(errorDiagnostics(error), verbosity)
 			if (diagnostics.length > 0) console.error(formatDiagnostics(diagnostics))
 			throw error
 		}
-		if (evaluationDiagnostics.length > 0) console.error(formatDiagnostics(evaluationDiagnostics))
+		const printableDiagnostics = filterDiagnosticsByVerbosity(evaluationDiagnostics, verbosity)
+		if (printableDiagnostics.length > 0) console.error(formatDiagnostics(printableDiagnostics))
 		const errorCount = evaluationDiagnostics.filter((entry) => entry.severity === 'error').length
 		if (errorCount > 0)
 			throw new Error(`Model reported ${errorCount} error diagnostic(s); output was not written`)

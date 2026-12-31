@@ -1,3 +1,7 @@
+/**
+ * The starting box measures 20 × 12 × 8 mm and has 12 triangles before the optional top
+ * removal.
+ */
 import {
 	type AMesh,
 	type Integer,
@@ -9,7 +13,6 @@ import {
 	v3,
 } from 'tsculpt'
 
-// A closed 20 × 12 × 8 mm box (12 triangles) is the shared part.
 async function closedBox(): Promise<MeshBase> {
 	return await box({ radius: v3(10, 6, 4) }).compute()
 }
@@ -51,7 +54,10 @@ function combine(...meshes: AMesh[]): MeshBase {
 	return new MeshBase(faces, vectors)
 }
 
-// Left to right: original, Loop-refined and simplified back toward the target.
+/**
+ * From left to right, compare the original box, the subdivided box and the simplified
+ * mesh.
+ */
 export default async function compare({
 	'Subdivide iterations': iterations = 1 as Integer<0, 2>,
 	'Target triangles': target = 24 as Integer<4, 192>,
@@ -62,12 +68,12 @@ export default async function compare({
 	return combine(source.translate(v3(-25, 0, 0)), refined, simplified.translate(v3(25, 0, 0)))
 }
 
-// Loop refinement only: every iteration quadruples the triangle count.
+/** Each iteration of Loop subdivision quadruples the triangle count. */
 export async function refined({ 'Subdivide iterations': iterations = 1 as Integer<0, 2> } = {}) {
 	return refine(await closedBox(), iterations)
 }
 
-// Refine then simplify the closed part; the console reports the achieved count.
+/** The console reports how many triangles remain after simplification. */
 export async function simplified({
 	'Subdivide iterations': iterations = 1 as Integer<0, 2>,
 	'Target triangles': target = 24 as Integer<4, 192>,
@@ -75,8 +81,7 @@ export async function simplified({
 	return simplify(refine(await closedBox(), iterations), target)
 }
 
-// The same operations on an open box keep the rim loop; decimation stops at
-// topology before the target when the boundary prevents further collapses.
+/** Simplification preserves the open rim and can stop above the target triangle count. */
 export async function openBox({
 	'Subdivide iterations': iterations = 1 as Integer<0, 2>,
 	'Target triangles': target = 24 as Integer<4, 192>,

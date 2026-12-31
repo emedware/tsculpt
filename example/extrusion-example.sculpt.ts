@@ -1,49 +1,52 @@
+/**
+ * Compare linear and rotational extrusion. Select a single solid to inspect the effect
+ * of twist, scale or sweep angle.
+ */
 import { circle, linearExtrude, rotateExtrude, square, union, v2, v3 } from 'tsculpt'
 
-// Create a simple square profile
 const squareProfile = square({ size: 1 })
 
-// Linear extrusion - create a box
+/** Extrude the unit square to a height of 2. */
 export const extrudedBox = linearExtrude(squareProfile, {
 	height: 2,
 	center: true,
 })
 
-// Linear extrusion with twist - create a twisted prism
+/** Twist the square by 90° from bottom to top. */
 export const twistedPrism = linearExtrude(squareProfile, {
 	height: 3,
 	twist: Math.PI / 2, // 90 degree twist
 	center: true,
 })
 
-// Linear extrusion with scaling - create a pyramid
+/** The top is half as wide as the base. */
 export const pyramid = linearExtrude(squareProfile, {
 	height: 2,
 	scale: 0.5, // Scale down to 50% at the top
 	center: true,
 })
 
-// Linear extrusion with vector scaling - create a rectangular pyramid
+/** The top retains 30% of the width and 80% of the depth. */
 export const rectPyramid = linearExtrude(squareProfile, {
 	height: 2,
 	scale: v2(0.3, 0.8), // Different X and Y scaling
 	center: true,
 })
 
-// Rotational extrusion - create a cylinder from a rectangle
 const rectProfile = square({ size: v2(0.5, 2), center: v2(0.25, 0) })
+/** Revolve a rectangle touching the axis. */
 export const cylinder = rotateExtrude(rectProfile)
 
-// Rotational extrusion - create a torus from a circle
 const circleProfile = circle({ radius: 0.5, center: v2(1, 0) })
+/** Revolve an offset circle to leave a hole in the center. */
 export const torus = rotateExtrude(circleProfile, {})
 
-// Rotational extrusion with partial angle - create a half cylinder
+/** Stop the rectangular sweep after half a turn. */
 export const halfCylinder = rotateExtrude(rectProfile, {
 	angle: Math.PI, // 180 degrees
 })
 
-// Complex example: twisted and scaled extrusion
+/** Twist the square by 180° while shrinking it to one fifth of its width. */
 export const complexExtrusion = linearExtrude(squareProfile, {
 	height: 2,
 	twist: Math.PI, // 180 degree twist
@@ -51,7 +54,7 @@ export const complexExtrusion = linearExtrude(squareProfile, {
 	center: true,
 })
 
-// Default export: union of all objects positioned in a grid
+/** The grid shows all eight solids together. */
 export default union(
 	extrudedBox,
 	rectPyramid.translate(v3(0, 4, 0)),

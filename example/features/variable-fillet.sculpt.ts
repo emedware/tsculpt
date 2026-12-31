@@ -1,12 +1,15 @@
+/** Radius stations control the size of the rounding along the selected edges. */
 import { type Decimal, type Integer, box, v3 } from 'tsculpt'
 
 const RIB_WIDTH = 8
 const RIB_DEPTH = 16
 const RIB_HEIGHT = 20
 
-// A vertical rib whose selected corner blends from a thin base radius to a
-// thicker tip radius. The midpoint station keeps the interpolation explicit
-// so the preview shows the linear radius ramp along the chain.
+/**
+ * A vertical rib whose selected corner blends from a thin base radius to a thicker tip
+ * radius. The midpoint station keeps the interpolation explicit so the preview shows the
+ * linear radius ramp along the chain.
+ */
 export default function variableFillet({
 	'Base radius': baseRadius = 1 as Decimal<0.2, 2>,
 	'Tip radius': tipRadius = 3 as Decimal<0.2, 4>,
@@ -29,9 +32,11 @@ export default function variableFillet({
 	})
 }
 
-// A cube with a station at the distance-10 three-edge junctions. All three
-// selected edges meeting at each of those corners share the station radius
-// so their trims meet without a hole.
+/**
+ * A cube with a station at the distance-10 three-edge junctions. All three selected
+ * edges meeting at each of those corners share the station radius so their trims meet
+ * without a hole.
+ */
 export function junction({
 	'Corner radius': cornerRadius = 1.5 as Decimal<0.2, 3>,
 	'Arc segments': segments = 4 as Integer<2, 10>,

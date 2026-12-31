@@ -109,6 +109,7 @@ export interface BatchRunOptions {
 	paramsFile?: string
 	paramAliases?: Record<string, string>
 	libraryConfig?: CompileOptions['libraryConfig']
+	verbose?: CompileOptions['verbose']
 }
 
 const DEFAULT_OUTPUT_PATTERN = '{variant}-{export}.{ext}'
@@ -400,6 +401,7 @@ export async function runBatch(filePath: string, options: BatchRunOptions): Prom
 		paramsFile: options.paramsFile,
 		paramAliases: options.paramAliases,
 		libraryConfig: preflightLibConfig,
+		verbose: options.verbose,
 	}
 
 	// Preflight phase 1: resolve every combination's preset chain and the

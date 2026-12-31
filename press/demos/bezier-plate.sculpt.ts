@@ -1,6 +1,6 @@
+/** Sample the curved edge before extruding the closed profile. */
 import { ContourBase, type Decimal, type Integer, bezier, linearExtrude, v2 } from 'tsculpt'
 
-// Sample the curved edge before extruding the closed profile.
 export default async function bezierPlate({
 	'Curve rise': rise = 8 as Decimal<2, 20>,
 	'Plate height': height = 6 as Decimal<2, 12>,

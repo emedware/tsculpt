@@ -1,3 +1,7 @@
+/**
+ * Each loft joins matching points on successive cross-sections. Inspect the seams as the
+ * sections change shape or tilt.
+ */
 import { type Decimal, circle, loftSolid, square, v2, v3 } from 'tsculpt'
 
 function transition(size: number, tilt: number, caps: boolean) {
@@ -12,6 +16,7 @@ function transition(size: number, tilt: number, caps: boolean) {
 	return loftSolid([section(10, 0), section((10 + size) / 2, 2), section(size, 4, angle)], { caps })
 }
 
+/** The top and bottom faces close the transition between three square sections. */
 export default function capped({
 	'Top width': size = 6 as Decimal<4, 12>,
 	'Tilt (degrees)': tilt = 8 as Decimal<-10, 10>,
@@ -19,6 +24,7 @@ export default function capped({
 	return transition(size, tilt, true)
 }
 
+/** Both ends stay open so you can inspect how the corners connect. */
 export function openEnds({
 	'Top width': size = 6 as Decimal<4, 12>,
 	'Tilt (degrees)': tilt = 8 as Decimal<-10, 10>,
@@ -26,8 +32,10 @@ export function openEnds({
 	return transition(size, tilt, false)
 }
 
-// A square flows into a tilted circle: the four corners are anchored to
-// circle vertices, so the twist control rotates the seam without crossing.
+/**
+ * The four corners of the square connect to fixed vertices on the tilted circle. Twist
+ * rotates the seam without crossing the connecting edges.
+ */
 export function squareToCircle({
 	'Circle diameter': diameter = 8 as Decimal<4, 12>,
 	'Circle tilt (degrees)': tilt = 12 as Decimal<-15, 15>,
@@ -63,8 +71,10 @@ export function squareToCircle({
 	)
 }
 
-// A wide square pad tapers to the neck width. Two bores keep their ids when
-// the upper sections list them in swapped order.
+/**
+ * A wide square pad tapers to the neck width. Two bores keep their ids when the upper
+ * sections list them in swapped order.
+ */
 export function reducer({
 	'Neck width': neck = 14 as Decimal<12, 18>,
 	'Bore diameter': diameter = 4 as Decimal<2, 4>,

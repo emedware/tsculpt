@@ -22,4 +22,4 @@ None.
 
 ## Impact
 
-Affects src/cli/commands/compile.ts, src/cli/compiler.ts and viewer load/save. Builds on add-parameter-buckets and add-parameter-workspace. See [modeling and workflow backlog](../../../openspec/missing.md) for examples.
+Affects src/cli/commands/compile.ts, src/cli/compiler.ts and viewer load/save. Builds on add-parameter-buckets and add-parameter-workspace. See [modeling and workflow backlog](../../../../openspec/missing.md) for examples.

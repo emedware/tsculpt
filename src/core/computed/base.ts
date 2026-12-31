@@ -1,9 +1,9 @@
 import {
-	type NoteCaptureFrame,
-	bindNoteOwner,
-	captureNotes,
-	joinNoteCapture,
-	replayNotes,
+	type DiagnosticCaptureFrame,
+	captureDiagnostics,
+	currentDiagnosticSink,
+	joinDiagnosticCapture,
+	replayDiagnostics,
 	trackDiagnosticWork,
 } from '../diagnostics'
 import {
@@ -62,7 +62,7 @@ interface PreviewSnapshot<T> {
 	readonly inputKey: string | undefined
 	readonly epoch: number
 	readonly value: T
-	readonly notes: readonly string[]
+	readonly diagnostics: readonly import('../diagnostics').ModelDiagnostic[]
 }
 
 function snapshotKeyOf(
@@ -429,11 +429,11 @@ export async function resolveInputs(inputs: readonly unknown[]): Promise<readonl
 	// computations do not interleave. Geometry computers are mostly
 	// synchronous CPU work, so this costs little parallelism while keeping
 	// attribution (and therefore selective reuse) correct.
-	const owned = bindNoteOwner()
+
 	const resolved: unknown[] = []
 	for (const input of inputs) {
 		if (isComputation(input)) {
-			resolved.push(await owned(() => resolveComputable(input)))
+			resolved.push(await resolveComputable(input))
 		} else if (isPromiseLike(input)) {
 			const value = await resolveComputable(input)
 			if (typeof input === 'object' || typeof input === 'function') {
@@ -634,8 +634,8 @@ export class RuntimeComputation<T> extends AbstractComputation<T> {
 	#cacheEpoch = -1
 	#generationReads: ReadonlyMap<string, unknown> | undefined
 	#lastInputKey: string | undefined
-	#notes: readonly string[] = []
-	#pendingNotes?: NoteCaptureFrame
+	#diagnostics: readonly import('../diagnostics').ModelDiagnostic[] = []
+	#pendingDiagnostics?: DiagnosticCaptureFrame
 	readonly #snapshots = new Map<string, PreviewSnapshot<T>>()
 
 	public constructor(
@@ -725,7 +725,7 @@ export class RuntimeComputation<T> extends AbstractComputation<T> {
 		value: T,
 		reads: ReadonlyMap<string, unknown>,
 		inputKey: string | undefined,
-		notes: readonly string[]
+		diagnostics: readonly import('../diagnostics').ModelDiagnostic[]
 	): void {
 		if (!this.previewEligible) return
 		// Drop snapshots from a previous epoch/backend generation.
@@ -742,7 +742,7 @@ export class RuntimeComputation<T> extends AbstractComputation<T> {
 			inputKey,
 			epoch: previewCacheEpoch,
 			value,
-			notes,
+			diagnostics,
 		})
 		while (this.#snapshots.size > MAX_PREVIEW_SNAPSHOTS) {
 			const oldest = this.#snapshots.keys().next().value
@@ -757,16 +757,19 @@ export class RuntimeComputation<T> extends AbstractComputation<T> {
 		runEpoch: number,
 		inputKeyBefore: string | undefined
 	): Promise<T> {
-		const frame: NoteCaptureFrame = { notes: [] }
-		this.#pendingNotes = frame
-		return captureNotes(() => trackGenerationReads(() => this.#computer()), frame).then(
-			({ value: { value, reads }, notes }) => {
+		const frame: DiagnosticCaptureFrame = {
+			diagnostics: [],
+			collector: currentDiagnosticSink(),
+		}
+		this.#pendingDiagnostics = frame
+		return captureDiagnostics(() => trackGenerationReads(() => this.#computer()), frame).then(
+			({ value: { value, reads }, diagnostics }) => {
 				if (this.#version === runVersion) {
-					this.#pendingNotes = undefined
+					this.#pendingDiagnostics = undefined
 					const inputKeyAfter = this.#captureInputKey()
 					const expectedInputKeyBefore = this.#reconcileInputKey(inputKeyBefore)
 					if (
-						notes !== undefined &&
+						diagnostics !== undefined &&
 						previewCacheEpoch === runEpoch &&
 						expectedInputKeyBefore === inputKeyAfter
 					) {
@@ -775,25 +778,25 @@ export class RuntimeComputation<T> extends AbstractComputation<T> {
 						this.#cacheEpoch = runEpoch
 						this.#generationReads = reads
 						this.#lastInputKey = inputKeyAfter
-						this.#notes = notes
-						this.#storeSnapshot(value, reads, inputKeyAfter, notes)
+						this.#diagnostics = diagnostics
+						this.#storeSnapshot(value, reads, inputKeyAfter, diagnostics)
 					} else {
-						// Note ownership was ambiguous, the epoch changed or a plain input mutated
-						// while this run was in flight: the result no longer
-						// corresponds to the current input fingerprint, so leave
-						// it uncached and invalidate dependents that may have
+						// Diagnostic attribution was ambiguous, the epoch changed or a
+						// plain input mutated while this run was in flight: the result
+						// no longer corresponds to the current input fingerprint, so
+						// leave it uncached and invalidate dependents that may have
 						// observed it instead of tagging it under the new key.
 						this.invalidateForParameters()
 						this.#generationReads = undefined
 						this.#lastInputKey = undefined
-						this.#notes = []
+						this.#diagnostics = []
 					}
 				}
 				return value
 			},
 			(error: unknown) => {
 				if (this.#version === runVersion) {
-					this.#pendingNotes = undefined
+					this.#pendingDiagnostics = undefined
 					this.#currentPromise = undefined
 					this.#cacheVersion = -1
 					this.#settled = false
@@ -801,7 +804,7 @@ export class RuntimeComputation<T> extends AbstractComputation<T> {
 					// compute retries the computer from scratch.
 					this.#generationReads = undefined
 					this.#lastInputKey = undefined
-					this.#notes = []
+					this.#diagnostics = []
 				}
 				throw error
 			}
@@ -809,8 +812,8 @@ export class RuntimeComputation<T> extends AbstractComputation<T> {
 	}
 
 	#reuse(promise: Promise<T>): Promise<T> {
-		if (this.#pendingNotes) joinNoteCapture(this.#pendingNotes)
-		else replayNotes(this.#notes)
+		if (this.#pendingDiagnostics) joinDiagnosticCapture(this.#pendingDiagnostics)
+		else replayDiagnostics(this.#diagnostics)
 		return promise
 	}
 
@@ -846,8 +849,9 @@ export class RuntimeComputation<T> extends AbstractComputation<T> {
 			this.#cacheEpoch = runEpoch
 			this.#generationReads = snapshot.reads
 			this.#lastInputKey = snapshot.inputKey
-			this.#notes = snapshot.notes
-			replayNotes(snapshot.notes)
+			this.#diagnostics = snapshot.diagnostics
+			this.#pendingDiagnostics = undefined
+			replayDiagnostics(snapshot.diagnostics)
 			return promise
 		}
 		const runVersion = this.#version
@@ -949,12 +953,11 @@ export class RuntimeComputation<T> extends AbstractComputation<T> {
 
 	#invalidateCache(): void {
 		this.#version += 1
-		this.#pendingNotes = undefined
 		this.#currentPromise = undefined
 		this.#cacheVersion = -1
 		this.#settled = false
-		this.#notes = []
-
+		this.#diagnostics = []
+		this.#pendingDiagnostics = undefined
 		for (const listener of this.#listeners) {
 			listener()
 		}
@@ -1004,9 +1007,8 @@ export function createDerivedComputation<T>(
 	options: ComputationOptions = {}
 ): Computation<T> {
 	const run = async () => {
-		const owned = bindNoteOwner()
 		const resolved = await resolveInputs(inputs)
-		return owned(() => computer(resolved))
+		return computer(resolved)
 	}
 	return createComputation(run, inputs, {
 		...options,

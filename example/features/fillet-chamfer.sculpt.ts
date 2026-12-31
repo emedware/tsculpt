@@ -1,3 +1,7 @@
+/**
+ * Compare a flat chamfer with a rounded fillet and inspect how the available space
+ * limits each cut.
+ */
 import {
 	ContourBase,
 	type Decimal,
@@ -10,7 +14,7 @@ import {
 	v3,
 } from 'tsculpt'
 
-// Left to right: original, flat bevel, circular rounding.
+/** Compare the original, flat bevel and circular rounding from left to right. */
 export default function compare({
 	'Edge size': size = 2 as Decimal<0, 4>,
 	'Arc segments': segments = 5 as Integer<2, 10>,
@@ -23,14 +27,15 @@ export default function compare({
 	)
 }
 
-// A 4 mm width leaves only 2 mm on each side for the bevel.
+/** A 4 mm width leaves only 2 mm on each side for the bevel. */
 export function narrow({ Bevel: bevel = 5 as Decimal<0, 5> } = {}) {
 	return box({ radius: v3(2, 5, 5) }).chamfer(bevel)
 }
 
-// Selected edges only: round the upper rim loop of a fine cylinder and
-// leave the lower rim sharp. The position seed near (25, 0, 4) finds rim
-// segments there and `connected` expands along the rim loop.
+/**
+ * Only the upper rim is rounded. A seed near (25, 0, 4) selects the first segments and
+ * `connected` follows the rim.
+ */
 export function selected({
 	'Rim radius': radius = 3 as Decimal<0, 3>,
 	'Rim arc segments': segments = 4 as Integer<1, 8>,
@@ -43,8 +48,10 @@ export function selected({
 	})
 }
 
-// Recessed (concave) edge: fillet only the L-bracket's notch edge, which
-// adds material into the recess and leaves every other edge sharp.
+/**
+ * Rounding the inside corner adds material to the notch and leaves the other edges
+ * sharp.
+ */
 export function recessed({
 	'Edge radius': radius = 0.5 as Decimal<0, 1>,
 	'Recess arc segments': segments = 3 as Integer<1, 8>,

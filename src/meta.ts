@@ -7,6 +7,8 @@ type Metadata = {
 	functions: Record<string, ParametersConfig>
 	bindings: Record<string, ParameterBinding[]>
 	reachability?: Record<string, ExportReachability>
+	notes?: string[]
+	exportNotes?: Record<string, string[]>
 }
 export type Module = Record<string, any>
 
@@ -71,6 +73,20 @@ export function moduleReachability(module: Module): Record<string, ExportReachab
 		if (reach) out[key] = reach
 	}
 	return out
+}
+
+export interface ModuleDocumentation {
+	file: string[]
+	exports: Record<string, string[]>
+}
+
+/** Static JSDoc documentation extracted into module metadata. */
+export function moduleDocumentation(module: Module): ModuleDocumentation {
+	const metadata = module[metaKey] as Metadata | undefined
+	return {
+		file: [...(metadata?.notes ?? [])],
+		exports: { ...(metadata?.exportNotes ?? {}) },
+	}
 }
 
 /**

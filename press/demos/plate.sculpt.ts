@@ -1,3 +1,7 @@
+/**
+ * Four holes are cut in the mounting plate before extrusion. The central axle is added
+ * afterwards.
+ */
 import {
 	ContourBase,
 	type Decimal,
@@ -10,10 +14,6 @@ import {
 	v3,
 } from 'tsculpt'
 
-// A mounting plate with four through holes and a central axle.
-// The holes are
-// cut in the 2D profile before extrusion; the axle is unioned
-// afterwards.
 export default function plate({
 	// @group Plate
 	'Plate width': width = 60 as Decimal<30, 90>,

@@ -216,6 +216,7 @@ describe('compileMesh temporary module handling', () => {
 				output: deferredOut,
 				inlineParams: { Width: 16 },
 				paramsFile: yamlPath,
+				verbose: 'info',
 			})
 		} catch (caught) {
 			error = caught
@@ -329,22 +330,51 @@ describe('compileMesh temporary module handling', () => {
 		const advisory = join(dir, 'advisory.sculpt.ts')
 		await writeFile(
 			advisory,
-			"import { box, info, warn } from 'tsculpt'\n" +
+			'/**\n * Advisory JSDoc documentation must never reach stderr.\n */\n' +
+				"import { box, info, warn } from 'tsculpt'\n" +
 				'export default () => {\n' +
-				"  warn(false, 'advisory note')\n" +
-				"  info('measurement note')\n" +
+				'  warn`advisory note`\n' +
+				'  info`measurement note`\n' +
 				'  return box({ radius: 1 })\n' +
 				'}\n'
 		)
 		const advisoryOut = join(dir, 'advisory.stl')
-		const advised = await captureStderr(() =>
+		const advisedDefault = await captureStderr(() =>
 			compileMesh(advisory, { format: 'stl', output: advisoryOut })
 		)
-		expect(advised.error).toBeUndefined()
-		expect(advised.stderr).toContain('warning:')
-		expect(advised.stderr).toContain('advisory note')
-		expect(advised.stderr).toContain('info:')
-		expect(advised.stderr).toContain('measurement note')
+		expect(advisedDefault.error).toBeUndefined()
+		expect(advisedDefault.stderr).toContain('warning:')
+		expect(advisedDefault.stderr).toContain('advisory note')
+		expect(advisedDefault.stderr).not.toContain('measurement note')
+		expect(advisedDefault.stderr).not.toContain('Advisory JSDoc documentation')
+
+		const advisedInfo = await captureStderr(() =>
+			compileMesh(advisory, { format: 'stl', output: advisoryOut, verbose: 'info' })
+		)
+		expect(advisedInfo.error).toBeUndefined()
+		expect(advisedInfo.stderr).toContain('warning:')
+		expect(advisedInfo.stderr).toContain('advisory note')
+		expect(advisedInfo.stderr).toContain('info:')
+		expect(advisedInfo.stderr).toContain('measurement note')
+		expect(advisedInfo.stderr).not.toContain('Advisory JSDoc documentation')
+
+		const advisedErrorOnly = await captureStderr(() =>
+			compileMesh(advisory, { format: 'stl', output: advisoryOut, verbose: 'error' })
+		)
+		expect(advisedErrorOnly.error).toBeUndefined()
+		expect(advisedErrorOnly.stderr).not.toContain('advisory note')
+		expect(advisedErrorOnly.stderr).not.toContain('measurement note')
+		expect(await readdir(dir)).toContain('advisory.stl')
+
+		const invalidVerbose = await captureStderr(() =>
+			compileMesh(advisory, {
+				format: 'stl',
+				output: advisoryOut,
+				verbose: 'debug' as never,
+			})
+		)
+		expect(invalidVerbose.error).toBeInstanceOf(Error)
+		expect((invalidVerbose.error as Error).message).toMatch(/--verbose/)
 		expect(await readdir(dir)).toContain('advisory.stl')
 	})
 
@@ -492,12 +522,12 @@ describe('compileMesh temporary module handling', () => {
 		const file = join(dir, 'suspended-init.sculpt.ts')
 		await writeFile(
 			file,
-			"import { box, info, note, warn, withGlobals } from 'tsculpt'\n" +
+			'/**\n * Suspended init documentation must never reach stderr.\n */\n' +
+				"import { box, info, warn, withGlobals } from 'tsculpt'\n" +
 				'withGlobals(async () => {\n' +
 				'  await Promise.resolve()\n' +
-				"  warn(false, 'cli suspended init warning')\n" +
-				"  info('cli suspended init info')\n" +
-				'  note`cli suspended init note`\n' +
+				'  warn`cli suspended init warning`\n' +
+				'  info`cli suspended init info`\n' +
 				'}, { maxEdgeLength: 0.5 })\n' +
 				'export default () => box({ radius: 1 })\n'
 		)
@@ -507,14 +537,14 @@ describe('compileMesh temporary module handling', () => {
 			messages.push(args.map(String).join(' '))
 		})
 		try {
-			await compileMesh(file, { format: 'stl', output })
+			await compileMesh(file, { format: 'stl', output, verbose: 'info' })
 		} finally {
 			spy.mockRestore()
 		}
 		const stderr = messages.join('\n')
 		expect(stderr.match(/cli suspended init warning/g)).toHaveLength(1)
 		expect(stderr.match(/cli suspended init info/g)).toHaveLength(1)
-		expect(stderr).not.toContain('cli suspended init note')
+		expect(stderr).not.toContain('Suspended init documentation')
 		expect(await readdir(dir)).toContain('suspended.stl')
 		expect((await readdir(dir)).filter((name) => name.endsWith('.mjs'))).toEqual([])
 	})

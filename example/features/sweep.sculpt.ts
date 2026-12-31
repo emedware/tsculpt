@@ -1,3 +1,4 @@
+/** Follow the orientation of the cross-section as it moves along an open or closed path. */
 import { type Decimal, guidedSweep, rect, v2, v3 } from 'tsculpt'
 
 function sCurve(count = 24, amplitude = 1, length = 12) {
@@ -14,9 +15,10 @@ function circlePath(count = 32, radius = 8) {
 	})
 }
 
-// Open tapered rectangular sweep along an S-curve with an inflection. The
-// guide rail keeps the designated +X side oriented toward the rail; twist adds
-// a controlled roll around the transported tangent.
+/**
+ * The guide rail keeps the +X side of the tapered rectangle facing the rail through the
+ * S-curve. Twist adds roll around the tangent.
+ */
 export default async function guidedSweepDemo({
 	Taper: taper = 0.75 as Decimal<0.5, 1>,
 	'Twist (degrees)': twistDegrees = 0 as Decimal<-45, 45>,
@@ -39,9 +41,11 @@ export default async function guidedSweepDemo({
 	return mesh
 }
 
-// Closed circular rail carrying a full turn of twist. The seam ring is shared
-// with station 0, so the final frame matches the initial frame without a
-// duplicated end station.
+/**
+ * Closed circular rail carrying a full turn of twist. The seam ring is shared with
+ * station 0, so the final frame matches the initial frame without a duplicated end
+ * station.
+ */
 export async function loop({ Radius: radius = 8 as Decimal<7, 10> } = {}) {
 	const mesh = await guidedSweep({
 		path: circlePath(32, radius),

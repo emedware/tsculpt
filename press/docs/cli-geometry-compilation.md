@@ -29,10 +29,13 @@ When an installed CLI runs a sculpt that repairs a simple concave planar hole, c
 ## Model diagnostic gating
 
 Compilation collects model diagnostics through module initialization and
-evaluation. Every finding is printed to stderr as `severity: message
-(source/code)`. Warning and info findings leave compilation successful and
-still write the geometry; any error finding rejects compilation after printing
-all findings and leaves output files absent or untouched. See
+evaluation. Geometry-producing commands accept `--verbose <info|warn|error>`
+(default `warn`) and print findings at or above that threshold to stderr as
+`severity: message (source/code)`. Invalid levels fail before compilation.
+Warning and info findings leave compilation successful and still write the
+geometry; any error finding rejects compilation after printing all findings and
+leaves output files absent or untouched. JSDoc model notes are static
+documentation and are never printed to stderr at any verbosity. See
 [Model diagnostics](./model-diagnostics.md).
 
 ## See also

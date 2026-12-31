@@ -3,6 +3,7 @@ import type { SourceFiles } from '@client/lib/source'
 import {
 	type Module,
 	libraryDescriptorsFromModule,
+	moduleDocumentation,
 	moduleReachability,
 	parameterizedExports,
 	unionParametersConfig,
@@ -21,9 +22,6 @@ import {
 	type DiagnosticsResult,
 	assertDiagnosticScopeActive,
 	attachErrorDiagnostics,
-	attachErrorNotes,
-	currentNotes,
-	mergeNotes,
 	withDiagnostics,
 	withModuleInitialization,
 } from '@tsculpt/diagnostics'
@@ -94,15 +92,11 @@ const logicalPath = (path: string) =>
 
 const moduleCache = new Map<() => Promise<Module>, Promise<Module>>()
 /**
- * Module initialization diagnostics captured when a module is first loaded
- * outside a render (entries/workspace). They attach once to that module's
- * next render so top-level findings are not lost and do not repeat.
+ * Retain findings from metadata- or render-initiated module loads until hot reload.
+ * A render that initializes the module collects them directly; subsequent renders
+ * include them once per pack so export checks see the same file-wide errors.
  */
 const moduleInitDiagnostics = new Map<string, ModelDiagnostic[]>()
-/** File-wide notes captured during module initialization, kept until reload. */
-const moduleInitNotes = new Map<string, string[]>()
-/** No-owner metadata init notes attached once to the next applicable render. */
-const pendingModuleInitNotes = new Map<string, string[]>()
 type RenderableEntry =
 	| ((parameters: GenerationParameters) => MaybeComputable<AMesh>)
 	| MaybeComputable<AMesh>
@@ -115,20 +109,6 @@ type RenderableEntry =
  */
 const lastRenderParameters = new Map<string, string>()
 
-/*export function module(path: string) {
-	const module = modules[path] as () => Promise<Module>
-	if (!module) throw new Error(`Module ${path} not found`)
-	if (moduleCache.has(module)) return moduleCache.get(module)!
-	const rv = ref(module())
-	moduleCache.set(module, rv)
-	async function refresh(source: any) {
-		rv.value = source?.modules[path]()
-		import.meta.hot?.accept(path, refresh)
-	}
-	import.meta.hot?.accept(path, refresh)
-	return rv as Ref<Promise<Module>>
-}
-*/
 async function readModule(path: string, owner?: DiagnosticScope): Promise<Module> {
 	path = actualPath(path)
 	const evaluate = modules[path] as () => Promise<Module>
@@ -139,28 +119,22 @@ async function readModule(path: string, owner?: DiagnosticScope): Promise<Module
 	// passes its owner; metadata loading without an owner runs independently
 	// and preserves initialization findings once for the first render.
 	const parameterized = (async () => {
+		const initDiagnostics: ModelDiagnostic[] = []
 		const initialize = async () =>
-			parameterizedExports(await withModuleInitialization(() => evaluate()))
+			parameterizedExports(await withModuleInitialization(() => evaluate(), initDiagnostics))
 		if (owner) {
 			// The render callback already entered its generation entry; module
 			// initialization runs directly in that entry, so ordinary model
 			// overrides inherit the stable entry without nesting another scope.
 			assertDiagnosticScopeActive(owner)
-			const before = currentNotes().length
-			const module = await initialize()
-			const initNotes = mergeNotes(currentNotes().slice(before))
-			if (initNotes.length > 0) moduleInitNotes.set(path, initNotes)
-			return module
+			const value = await initialize()
+			if (initDiagnostics.length > 0) moduleInitDiagnostics.set(path, initDiagnostics)
+			return value
 		}
 		const outcome = await withDiagnostics(async (scope) =>
 			scope.withGlobals(async () => initialize(), {})
 		)
 		if (outcome.diagnostics.length > 0) moduleInitDiagnostics.set(path, outcome.diagnostics)
-		if (outcome.notes.length > 0) {
-			const notes = mergeNotes(outcome.notes)
-			moduleInitNotes.set(path, notes)
-			pendingModuleInitNotes.set(path, notes)
-		}
 		return outcome.value
 	})()
 	moduleCache.set(evaluate, parameterized)
@@ -177,8 +151,6 @@ async function readModule(path: string, owner?: DiagnosticScope): Promise<Module
 		})
 		moduleCache.delete(evaluate)
 		moduleInitDiagnostics.delete(path)
-		moduleInitNotes.delete(path)
-		pendingModuleInitNotes.delete(path)
 		// Reloaded source must not restore snapshots from the previous module.
 		invalidatePreviewCache()
 	})
@@ -206,15 +178,18 @@ expose<SourceFiles>({
 		libraryConfig: ParametersConfig
 		libraryPackages: string[]
 		notes: string[]
+		exportNotes: Record<string, string[]>
 	}> {
 		const module = await readModule(path)
 		const { descriptors, config: libraryConfig } = libraryDescriptorsFromModule(module)
+		const documentation = moduleDocumentation(module)
 		return {
 			config: unionParametersConfig(module),
 			reachability: moduleReachability(module),
 			libraryConfig,
 			libraryPackages: descriptors.map((d) => d.package),
-			notes: moduleInitNotes.get(actualPath(path)) ?? [],
+			notes: documentation.file,
+			exportNotes: documentation.exports,
 		}
 	},
 	async render(
@@ -224,17 +199,15 @@ expose<SourceFiles>({
 		model?: Record<string, unknown>
 	): Promise<MeshPack> {
 		const modulePath = actualPath(path)
+		// Keep initialization findings attached to every render pack for this
+		// module so a later export evaluation still reports errors that were
+		// emitted while the module initialized. Hot reload clears the entry.
 		const pendingInit = moduleInitDiagnostics.get(modulePath)
-		if (pendingInit) moduleInitDiagnostics.delete(modulePath)
-		const pendingNotes = pendingModuleInitNotes.get(modulePath)
-		if (pendingNotes) pendingModuleInitNotes.delete(modulePath)
-		let globalNotes: string[] = moduleInitNotes.get(modulePath) ?? []
 		let outcome: DiagnosticsResult<{ pack: MeshPack; transfer: Transferable[] }>
 		try {
 			outcome = await withDiagnostics(async (scope) => {
 				return scope.withGlobalsRoot(async (ownedScope) => {
 					const module = await readModule(path, ownedScope)
-					globalNotes = moduleInitNotes.get(modulePath) ?? globalNotes
 					entry ??= 'default'
 					if (!module[entry]) throw new Error(`Entry ${entry} not found in module ${path}`)
 					const generate = module[entry] as RenderableEntry
@@ -293,12 +266,10 @@ expose<SourceFiles>({
 			})
 		} catch (error) {
 			if (pendingInit?.length) attachErrorDiagnostics(error, pendingInit)
-			if (globalNotes.length > 0) attachErrorNotes(error, globalNotes)
 			throw error
 		}
 		const { pack, transfer } = outcome.value
 		pack.diagnostics = [...(pendingInit ?? []), ...outcome.diagnostics]
-		pack.notes = mergeNotes(pendingNotes, outcome.notes)
 		return transferResult(pack, transfer) as unknown as MeshPack
 	},
 	async analyzePack(pack: MeshPack): Promise<GeometryStats> {

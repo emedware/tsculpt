@@ -394,3 +394,113 @@ describe('extractParameterMetadata static exports and library descriptors', () =
 		expect(reExport.exports).toContain('libraryParameters')
 	})
 })
+
+describe('extractParameterMetadata JSDoc notes', () => {
+	it('keeps leading blocks before an initial import file-wide and preserves Markdown', () => {
+		const source = `/**
+ * # File title
+ *
+ * First paragraph.
+ */
+/** Second file block. */
+import { box } from 'tsculpt'
+
+/**
+ * Model description.
+ *
+ *     indented code
+ *
+ * @param value ignored tag
+ */
+export default function model() {}
+`
+		const metadata = extractParameterMetadata(source)
+		expect(metadata.notes).toEqual(['# File title\n\nFirst paragraph.', 'Second file block.'])
+		expect(metadata.exportNotes.default).toEqual(['Model description.\n\n    indented code'])
+	})
+
+	it('assigns leading blocks to the first model in an import-free file', () => {
+		const metadata = extractParameterMetadata(`/**
+ * Standalone model.
+ */
+export function model() {}
+`)
+		expect(metadata.notes).toEqual([])
+		expect(metadata.exportNotes.model).toEqual(['Standalone model.'])
+	})
+
+	it('resolves named, default, alias and constant export documentation', () => {
+		const source = `/** Shared local doc. */
+function helper() {}
+/** Named declaration doc. */
+export function named() {}
+const aliasTarget = () => {}
+export { aliasTarget as alias }
+/** Local default doc. */
+const defaultValue = () => {}
+export default defaultValue
+/** Constant export doc. */
+export const constant = 1
+/** Export-site doc overrides local. */
+function override() {}
+export { override }
+/** Unrelated helper doc. */
+function unrelated() {}
+`
+		const metadata = extractParameterMetadata(source)
+		expect(metadata.exportNotes.named).toEqual(['Named declaration doc.'])
+		expect(metadata.exportNotes.alias).toBeUndefined()
+		expect(metadata.exportNotes.default).toEqual(['Local default doc.'])
+		expect(metadata.exportNotes.constant).toEqual(['Constant export doc.'])
+		expect(metadata.exportNotes.override).toEqual(['Export-site doc overrides local.'])
+		expect(metadata.exportNotes).not.toHaveProperty('unrelated')
+	})
+
+	it('uses a documented local declaration when aliases have no export-site doc', () => {
+		const source = `/** Local alias doc. */
+const target = () => {}
+export { target as alias }
+/** Local constant doc. */
+const value = {}
+export default value
+`
+		const metadata = extractParameterMetadata(source)
+		expect(metadata.exportNotes.alias).toEqual(['Local alias doc.'])
+		expect(metadata.exportNotes.default).toEqual(['Local constant doc.'])
+	})
+
+	it('emits metadata for documented parameterless exports and survives the Press transform', async () => {
+		const transform = paramMetadataInjector().transform as (
+			code: string,
+			id: string
+		) => Promise<string>
+		const source = `/** Parameterless documentation. */
+export default function plain() {}
+`
+		const transformed = await transform(source, '/plain.sculpt.ts')
+		expect(transformed).toContain('export const tsculptMetadata')
+		const marker = 'export const tsculptMetadata = JSON.parse('
+		const at = transformed.lastIndexOf(marker)
+		const json = transformed
+			.slice(at + marker.length)
+			.trim()
+			.replace(/\);$/, '')
+		expect(JSON.parse(JSON.parse(json)).exportNotes.default).toEqual([
+			'Parameterless documentation.',
+		])
+
+		const demo = readFileSync(
+			new URL('../../press/demos/diagnostics.sculpt.ts', import.meta.url),
+			'utf8'
+		)
+		const transformedDemo = await transform(demo, '/diagnostics.sculpt.ts')
+		const demoAt = transformedDemo.lastIndexOf(marker)
+		const demoJson = transformedDemo
+			.slice(demoAt + marker.length)
+			.trim()
+			.replace(/\);$/, '')
+		const demoMetadata = JSON.parse(JSON.parse(demoJson))
+		expect(demoMetadata.exportNotes.default?.join('\n')).toContain('Expected behaviour')
+		expect(demoMetadata.notes).toEqual([])
+	})
+})

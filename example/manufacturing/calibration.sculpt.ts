@@ -1,3 +1,13 @@
+/**
+ * From left to right, compare the nominal block with its compensated copy, then inspect
+ * the 0.10, 0.20 and 0.30 mm bore coupons and the calibrated socket. The socket uses a
+ * measured gap of 0.34 mm for the 0.30 mm coupon. Adjust the manufacturing controls to
+ * see how shrinkage and hole correction affect the parts.
+ *
+ * ```sh
+ * tsculpt compile example/manufacturing/calibration.sculpt.ts -o calibration.stl
+ * ```
+ */
 import { type Decimal, box, libraryParameterDescriptor, union, v3 } from 'tsculpt'
 import {
 	boreFrameMesh,
@@ -8,32 +18,6 @@ import {
 	resolveCalibration,
 } from 'tsculpt/manufacturing'
 
-// Manufacturing-profiles demo (add-manufacturing-profiles), left to right:
-// 1. A nominal block (Part width wide, uncompensated).
-// 2. The same nominal block with one-time compensation applied
-//    (XY/Z shrinkage about the part centre/bed, first-layer relief), so
-//    nominal vs compensated dimensions can be compared directly: the
-//    compensated block is `Part width / (1 - XY shrinkage)` wide.
-// 3. Labeled vertical-bore gap coupons (0.10 / 0.20 / 0.30 mm) whose bores
-//    also carry the hole correction, applied at construction.
-// 4. A socket sized from the saved calibration record: the 0.30 mm coupon
-//    is saved as a version-1 record (measured gap 0.34 mm) keyed by
-//    printer/material/process/orientation/feature/fit, resolved back, and
-//    its per-side correction sizes this bore via `boreFrameMesh`.
-//
-// The published descriptor is limited to the compensation controls
-// demonstrated here. Its defaults match the signature defaults below, and
-// the model reads the controls from the `lib:tsculpt/manufacturing:` bucket
-// through `manufacturingSelectionFromValues`, so editing the published
-// controls changes the demo geometry (there are no duplicate bare model
-// controls for them; `Part width` stays a demo-local model parameter).
-// Compile the demo geometry headlessly:
-//
-//   tsculpt compile example/manufacturing/calibration.sculpt.ts -o calibration.stl
-//
-// A vertical bore requesting `sliding` without such a record is diagnosed
-// by `resolveCalibration`/`resolveInputAllowance` instead of reusing a
-// horizontal-bore correction.
 export const libraryParameters = libraryParameterDescriptor('tsculpt/manufacturing', {
 	'Compensation enabled': { default: true, type: 'boolean', args: [], group: 'Compensation' },
 	'XY shrinkage': {

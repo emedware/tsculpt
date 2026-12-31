@@ -3,8 +3,6 @@ import {
 	assert,
 	type DiagnosticScope,
 	errorDiagnostics,
-	errorNotes,
-	note,
 	withDiagnostics,
 	withModuleInitialization,
 } from './diagnostics'
@@ -30,13 +28,12 @@ export async function checkModuleInitializationCases() {
 						async () => {
 							await Promise.resolve()
 							events.push('spawned')
-							assert(false, 'spawned init finding')
-							note`spawned init note`
+							assert(false).error`spawned init finding`
 						},
 						{ grain: 0.1 }
 					)
 					events.push('init-after-spawn')
-					assert(false, 'suspended init finding')
+					assert(false).error`suspended init finding`
 				},
 				{ maxEdgeLength: 0.5 }
 			)
@@ -49,22 +46,19 @@ export async function checkModuleInitializationCases() {
 		'suspended init finding',
 		'spawned init finding',
 	])
-	expect(suspended.notes).toEqual(['spawned init note'])
 	expect(generation).toEqual(previous)
 
 	const sync = await inHostEvaluation(async () => {
 		await withModuleInitialization(() => {
 			withGlobals(
 				() => {
-					assert(false, 'sync init finding')
-					note`sync init note`
+					assert(false).error`sync init finding`
 				},
 				{ maxEdgeLength: 0.25 }
 			)
 		})
 	})
 	expect(sync.diagnostics.map((entry) => entry.message)).toEqual(['sync init finding'])
-	expect(sync.notes).toEqual(['sync init note'])
 	expect(generation).toEqual(previous)
 
 	const siblings: string[] = []
@@ -97,15 +91,13 @@ export async function checkModuleInitializationCases() {
 			withGlobalsRoot(
 				async () => {
 					await Promise.resolve()
-					assert(false, 'root init finding')
-					note`root init note`
+					assert(false).error`root init finding`
 				},
 				{ maxEdgeLength: 0.4 }
 			)
 		})
 	})
 	expect(rootInit.diagnostics.map((entry) => entry.message)).toEqual(['root init finding'])
-	expect(rootInit.notes).toEqual(['root init note'])
 	expect(generation).toEqual(previous)
 
 	const ownedInit = await inHostEvaluation(async () => {
@@ -115,8 +107,7 @@ export async function checkModuleInitializationCases() {
 					await Promise.resolve()
 					await scope.withDiagnostics(async () => {
 						await Promise.resolve()
-						assert(false, 'owned init finding')
-						note`owned init note`
+						assert(false).error`owned init finding`
 					})
 				},
 				{ maxEdgeLength: 0.45 }
@@ -124,7 +115,6 @@ export async function checkModuleInitializationCases() {
 		})
 	})
 	expect(ownedInit.diagnostics.map((entry) => entry.message)).toEqual(['owned init finding'])
-	expect(ownedInit.notes).toEqual(['owned init note'])
 	expect(generation).toEqual(previous)
 
 	let failure: unknown
@@ -134,8 +124,7 @@ export async function checkModuleInitializationCases() {
 				withGlobals(
 					async () => {
 						await Promise.resolve()
-						assert(false, 'failing init finding')
-						note`failing init note`
+						assert(false).error`failing init finding`
 						throw new Error('init boom')
 					},
 					{ maxEdgeLength: 0.75 }
@@ -148,7 +137,6 @@ export async function checkModuleInitializationCases() {
 	expect(failure).toBeInstanceOf(Error)
 	expect((failure as Error).message).toBe('init boom')
 	expect(errorDiagnostics(failure).map((entry) => entry.message)).toEqual(['failing init finding'])
-	expect(errorNotes(failure)).toEqual(['failing init note'])
 	expect(generation).toEqual(previous)
 
 	// A later independent initialization does not reuse the failed session.
@@ -157,7 +145,7 @@ export async function checkModuleInitializationCases() {
 			withGlobals(
 				async () => {
 					await Promise.resolve()
-					assert(false, 'retry finding')
+					assert(false).error`retry finding`
 				},
 				{ maxEdgeLength: 0.35 }
 			)

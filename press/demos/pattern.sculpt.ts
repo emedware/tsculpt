@@ -1,3 +1,7 @@
+/**
+ * The third hole site is skipped. Each remaining cut follows the local inward normal of
+ * the plate.
+ */
 import { type Decimal, type Integer, box, featurePattern, frameBase, v3 } from 'tsculpt'
 
 const SITE_IDS = ['site-1', 'site-2', 'site-3', 'site-4', 'site-5', 'site-6'] as const
@@ -17,9 +21,7 @@ function siteIds() {
 	return [...SITE_IDS]
 }
 
-// Generic feature patterns demo (add-feature-patterns). Six hole sites follow
-// a curved polyline on a plate; site three is excluded before validation and
-// every remaining site is cut along its local inward-facing surface normal.
+/** Six sites follow a curved path on the top face. */
 export default async function curvedPattern({
 	'Hole diameter': diameter = 4 as Decimal<2, 6>,
 	'Skipped site': skipped = 3 as Integer<1, 6>,
@@ -48,8 +50,7 @@ export default async function curvedPattern({
 	return mesh
 }
 
-// The same pattern repeated across coordinates on a selected face, skipping
-// the third site in row-major order; every frame still points into the plate.
+/** The selected face uses a grid with sites numbered in row-major order. */
 export async function acrossFaces({
 	'Face bore diameter': diameter = 8 as Decimal<4, 12>,
 	'Skipped site': skipped = 3 as Integer<1, 6>,

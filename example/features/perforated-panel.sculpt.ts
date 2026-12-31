@@ -1,6 +1,6 @@
+/** A concave outline with an extra boundary segment and two separate cutouts. */
 import { type Decimal, frameBase, planarFace, v3 } from 'tsculpt'
 
-// A concave outline with an extra boundary segment and two separate cutouts.
 export default function panel({
 	'Tilt (degrees)': tilt = 25 as Decimal<0, 60>,
 	'Opening width': width = 4 as Decimal<2, 6>,

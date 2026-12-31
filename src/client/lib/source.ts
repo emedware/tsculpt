@@ -43,8 +43,10 @@ export type SourceFiles = {
 		/** Namespaced library controls discovered from exported descriptors (`lib:<pkg>:<label>`). */
 		libraryConfig: ParametersConfig
 		libraryPackages: string[]
-		/** File-wide notes emitted during module initialization. */
+		/** File-wide JSDoc descriptions. */
 		notes: string[]
+		/** Per-export JSDoc descriptions keyed by export name. */
+		exportNotes: Record<string, string[]>
 	}>
 	/** Omit model for legacy flat parameters. An empty model supplies no overrides. */
 	render(

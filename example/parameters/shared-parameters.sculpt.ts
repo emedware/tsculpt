@@ -1,10 +1,9 @@
+/**
+ * Set **Rod diameter** to 19 mm. The pin radius becomes 9.5 mm before allowances and the
+ * socket follows, even though the controls appear in different groups.
+ */
 import { type Decimal, box, v3 } from 'tsculpt'
 
-// Shared labels demo (add-parameter-buckets): 'Rod diameter' is declared once
-// per export under different nested groups and local binding names, but it is
-// one value per sculpt file. Set it to 19 in the viewer (or pass
-// --params '{"Rod diameter": 19}' to the CLI) and both parts follow: the pin
-// takes radius 9.5 before allowances, the socket the matching outside size.
 export function pin({
 	Pin: {
 		'Rod diameter': diameter = 18 as Decimal<10, 30>,

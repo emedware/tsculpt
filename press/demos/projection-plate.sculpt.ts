@@ -1,9 +1,9 @@
+/**
+ * Project an L bracket onto an inclined plane, lay the footprint flat and thicken it
+ * into a plate.
+ */
 import { ContourBase, type Decimal, MeshBase, linearExtrude, v2, v3 } from 'tsculpt'
 
-// Project an L-bracket onto an inclined plane, lay the
-// footprint flat, and
-// thicken it into a plate. Adapted from
-// example/features/projection.sculpt.ts.
 export default async function plate({
 	Height: height = 6 as Decimal<2, 10>,
 	'Tilt (degrees)': tilt = 30 as Decimal<0, 60>,

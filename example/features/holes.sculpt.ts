@@ -1,8 +1,10 @@
+/**
+ * The 80 × 60 × 6 mm plate has a tapered blind socket and three through holes with
+ * counterbored, countersunk and plain openings. All four cuts start on the top face and
+ * run along −Z.
+ */
 import { type Decimal, box, v3 } from 'tsculpt'
 
-// Multi-hole mounting plate (80 x 60 x 6): a tapered blind socket, a
-// counterbored through hole, a countersunk through hole and a plain
-// through hole, all cut in one batch on the top face (z = 3) along -Z.
 export default function mountingPlate({
 	'Bore diameter': bore = 8 as Decimal<4, 12>,
 	'Blind depth': blindDepth = 4 as Decimal<2, 5>,

@@ -27,14 +27,15 @@ export interface DiagnosticSink {
 	record(input: DiagnosticInput): void
 }
 
-export interface NoteCaptureFrame {
-	readonly notes: string[]
-	ambiguous?: boolean
-	possibleParents?: readonly NoteCaptureFrame[]
-	consumers?: ((entry: string) => void)[]
+export type DiagnosticTag = (strings: TemplateStringsArray, ...values: unknown[]) => string
+
+export interface AssertDiagnosticTags {
+	info: DiagnosticTag
+	warn: DiagnosticTag
+	error: DiagnosticTag
 }
 
-/** Normalize an author note: CRLF to LF, common indentation removed, outer whitespace trimmed. */
+/** Normalize a JSDoc description: CRLF to LF, common indentation removed, outer whitespace trimmed. */
 export function normalizeNoteMarkdown(markdown: string): string {
 	const lines = String(markdown).replace(/\r\n?/g, '\n').split('\n')
 	while (lines.length > 0 && lines[0]!.trim() === '') lines.shift()
@@ -64,7 +65,6 @@ export function mergeNotes(...lists: ReadonlyArray<readonly string[] | undefined
 }
 
 class Collector implements DiagnosticSink {
-	readonly notes: string[] = []
 	readonly diagnostics: ModelDiagnostic[] = []
 	readonly pending = new Map<Promise<void>, object | undefined>()
 	closed = false
@@ -79,17 +79,11 @@ class Collector implements DiagnosticSink {
 			...(input.details ? { details: { ...input.details } } : {}),
 		})
 	}
-
-	recordNote(note: string): void {
-		if (this.closed) return
-		if (note && !this.notes.includes(note)) this.notes.push(note)
-	}
 }
 
 export interface DiagnosticsResult<T> {
 	value: T
 	diagnostics: ModelDiagnostic[]
-	notes: string[]
 }
 
 export interface DiagnosticScope {
@@ -129,13 +123,21 @@ interface ModuleInitSession {
 	closed: boolean
 }
 
+export interface DiagnosticCaptureFrame {
+	readonly diagnostics: ModelDiagnostic[]
+	readonly collector: DiagnosticSink | undefined
+	ambiguous?: boolean
+	possibleParents?: readonly DiagnosticCaptureFrame[]
+	consumers?: ((entry: ModelDiagnostic) => void)[]
+}
+
 interface DiagnosticStore {
 	collector: Collector
 	scope: DiagnosticScopeImpl
-	/** Active computation note capture frames (async-local per capture). */
-	noteFrames?: readonly NoteCaptureFrame[]
 	/** Ambient module-initialization session while a sculpt module is imported. */
 	moduleInit?: ModuleInitSession
+	/** Active per-computation diagnostic capture frames (Node async context path). */
+	diagnosticFrames?: readonly DiagnosticCaptureFrame[]
 }
 
 interface DiagnosticContext {
@@ -143,9 +145,46 @@ interface DiagnosticContext {
 	run<T>(store: DiagnosticStore, fn: () => T): T
 }
 
-interface NoteContext {
-	getFrames(): readonly NoteCaptureFrame[] | undefined
-	run<T>(frames: readonly NoteCaptureFrame[], fn: () => T): T
+interface CaptureContext {
+	getFrames(): readonly DiagnosticCaptureFrame[] | undefined
+	run<T>(frames: readonly DiagnosticCaptureFrame[], fn: () => T): T
+}
+
+// Diagnostic capture attribution uses async-local frames whenever the host
+// provides them, including hosts that force the *globals* browser fallback in
+// Node. Without async context (real browsers), unbound async continuations are
+// treated as ambiguous instead of guessed so evaluation findings cannot
+// contaminate a pending computation's cached findings.
+let captureContext: CaptureContext | null | undefined
+let captureContextPromise: Promise<CaptureContext | null> | undefined
+
+function ensureDiagnosticCaptureContext(): Promise<CaptureContext | null> {
+	if (captureContext !== undefined) return Promise.resolve(captureContext)
+	if (!captureContextPromise) {
+		captureContextPromise = (async () => {
+			if (
+				(globalThis as any).__TSCULPT_FORCE_DIAGNOSTIC_CAPTURE_FALLBACK__ ||
+				typeof process === 'undefined' ||
+				!process.versions?.node
+			) {
+				captureContext = null
+				return null
+			}
+			try {
+				const { AsyncLocalStorage } = await import('node:async_hooks')
+				const storage = new AsyncLocalStorage<readonly DiagnosticCaptureFrame[]>()
+				captureContext = {
+					getFrames: () => storage.getStore(),
+					run: (frames, fn) => storage.run(frames, fn),
+				}
+				return captureContext
+			} catch {
+				captureContext = null
+				return null
+			}
+		})()
+	}
+	return captureContextPromise
 }
 
 function isBrowserLike(): boolean {
@@ -178,69 +217,31 @@ function getDiagnosticContext(): Promise<DiagnosticContext | null> {
 	return contextPromise
 }
 
-// Note capture attribution uses async-local frames whenever the host provides
-// them, including hosts that force the *globals* browser fallback in Node.
-// Without async context (real browsers), unbound async continuations are
-// treated as ambiguous instead of guessed so evaluation notes cannot
-// contaminate a pending computation's cached notes.
-let noteContext: NoteContext | null | undefined
-let noteContextPromise: Promise<NoteContext | null> | undefined
-
-function ensureNoteContext(): Promise<NoteContext | null> {
-	if (noteContext !== undefined) return Promise.resolve(noteContext)
-	if (!noteContextPromise) {
-		noteContextPromise = (async () => {
-			if (typeof process === 'undefined' || !process.versions?.node) {
-				noteContext = null
-				return null
-			}
-			try {
-				const { AsyncLocalStorage } = await import('node:async_hooks')
-				const storage = new AsyncLocalStorage<readonly NoteCaptureFrame[]>()
-				noteContext = {
-					getFrames: () => storage.getStore(),
-					run: (frames, fn) => storage.run(frames, fn),
-				}
-				return noteContext
-			} catch {
-				noteContext = null
-				return null
-			}
-		})()
-	}
-	return noteContextPromise
-}
-
 // Browser fallback: one independent evaluation turn per shared binding.
 // Every independent entry acquires this turn before taking any globals lock.
 // Owned children run inside the enclosing root and never reacquire the turn
 // or a globals lock held by their parent.
 let fallbackQueueTail: Promise<void> = Promise.resolve()
 let fallbackActiveCollector: Collector | null = null
-const pendingNoteFrames = new Set<NoteCaptureFrame>()
-let fallbackChain: readonly NoteCaptureFrame[] | undefined
 
 // Browser fallback has no async-local context, so active module-init sessions
 // are keyed by the current diagnostic owner/collector and serialized per key.
 const fallbackModuleInitSessions = new Map<object, ModuleInitSession>()
 const fallbackModuleInitQueues = new WeakMap<object, Promise<void>>()
 const fallbackAnonymousModuleInitKey = {}
+const pendingDiagnosticFrames = new Set<DiagnosticCaptureFrame>()
+let fallbackDiagnosticChain: readonly DiagnosticCaptureFrame[] | undefined
 
 // Carry the synchronous owner chain across framework-controlled awaits only.
 // Never leave it installed while a promise is suspended: siblings can overlap.
-function inNoteChain<T>(chain: readonly NoteCaptureFrame[], fn: () => T): T {
-	const previous = fallbackChain
-	fallbackChain = chain
+function inDiagnosticChain<T>(chain: readonly DiagnosticCaptureFrame[], fn: () => T): T {
+	const previous = fallbackDiagnosticChain
+	fallbackDiagnosticChain = chain
 	try {
 		return fn()
 	} finally {
-		fallbackChain = previous
+		fallbackDiagnosticChain = previous
 	}
-}
-
-export function bindNoteOwner(): <T>(fn: () => T) => T {
-	const chain = fallbackChain
-	return (fn) => (chain ? inNoteChain(chain, fn) : fn())
 }
 
 async function acquireFallbackTurn(): Promise<() => void> {
@@ -264,102 +265,94 @@ export function currentDiagnostics(): readonly ModelDiagnostic[] {
 
 /** Raw recording for producer hosts; inactive outside a managed evaluation. */
 export function recordDiagnostic(input: DiagnosticInput): void {
-	currentDiagnosticSink()?.record(input)
+	const sink = currentDiagnosticSink()
+	if (!sink) return
+	const entry: ModelDiagnostic = {
+		severity: input.severity,
+		code: input.code,
+		source: input.source,
+		message: input.message,
+		...(input.details ? { details: { ...input.details } } : {}),
+	}
+	sink.record(entry)
+	for (const frame of activeDiagnosticFrames()) appendFrameDiagnostic(frame, entry)
 }
 
-function activeNoteFrames(): readonly NoteCaptureFrame[] {
-	if (noteContext) return noteContext.getFrames() ?? []
-	if (activeContext) return activeContext.getStore()?.noteFrames ?? []
-	if (fallbackChain) return fallbackChain
-	// Without async context there is no sound way to attribute an unbound
-	// continuation to a pending computation. Keep the emission in the
-	// evaluation, but never cache a guessed owner.
-	for (const frame of pendingNoteFrames) frame.ambiguous = true
+function activeDiagnosticFrames(): readonly DiagnosticCaptureFrame[] {
+	if (captureContext) return captureContext.getFrames() ?? []
+	if (activeContext) return activeContext.getStore()?.diagnosticFrames ?? []
+	if (fallbackDiagnosticChain) return fallbackDiagnosticChain
+	// Browser fallback has no async context. Never guess an owner for an
+	// unbound continuation (even with a single pending frame: an enclosing
+	// evaluation may have emitted it while the computation was suspended).
+	// Keep the finding in the evaluation, but mark pending frames ambiguous so
+	// their results are not cached with foreign diagnostics.
+	for (const frame of pendingDiagnosticFrames) frame.ambiguous = true
 	return []
 }
 
-function recordNormalizedNote(normalized: string): void {
-	if (!normalized) return
-	const sink = currentDiagnosticSink()
-	if (!sink) return
-	if (sink instanceof Collector) sink.recordNote(normalized)
-	for (const frame of activeNoteFrames()) appendFrameNote(frame, normalized)
-}
-
-function appendFrameNote(frame: NoteCaptureFrame, entry: string): void {
-	if (frame.notes.includes(entry)) return
+function appendFrameDiagnostic(frame: DiagnosticCaptureFrame, entry: ModelDiagnostic): void {
+	if (frame.diagnostics.includes(entry)) return
 	for (const parent of frame.possibleParents ?? []) parent.ambiguous = true
-	frame.notes.push(entry)
+	frame.diagnostics.push(entry)
 	for (const consume of frame.consumers ?? []) consume(entry)
 }
 
 /** A shared run keeps its original context. Capture the joining caller now,
  * replay the prefix and forward subsequent emissions in occurrence order. */
-export function joinNoteCapture(source: NoteCaptureFrame): void {
+export function joinDiagnosticCapture(source: DiagnosticCaptureFrame): void {
 	const sink = currentDiagnosticSink()
-	if (!sink) return
-	const unbound = !noteContext && !activeContext && !fallbackChain
-	const possibleParents = unbound ? [...pendingNoteFrames] : []
-	const frames = unbound ? [] : activeNoteFrames()
-	const consume = (entry: string) => {
-		if (sink instanceof Collector) sink.recordNote(entry)
+	const unbound = !captureContext && !activeContext && !fallbackDiagnosticChain
+	const possibleParents = unbound ? [...pendingDiagnosticFrames] : []
+	const frames = unbound ? [] : activeDiagnosticFrames()
+	const targetSink = sink
+	const sourceSink = source.collector
+	const consume = (entry: ModelDiagnostic) => {
+		if (targetSink && targetSink !== sourceSink) targetSink.record(entry)
 		for (const parent of possibleParents) parent.ambiguous = true
-		for (const frame of frames) appendFrameNote(frame, entry)
+		for (const frame of frames) appendFrameDiagnostic(frame, entry)
 	}
-	for (const entry of source.notes) consume(entry)
+	for (const entry of source.diagnostics) consume(entry)
 	source.consumers ??= []
 	source.consumers.push(consume)
 }
 
-/**
- * Record author Markdown. Normalizes indentation and surrounding whitespace,
- * ignores empty notes, dedupes identical Markdown within one evaluation, and
- * is harmless outside a managed evaluation.
- */
-export function recordNote(markdown: string): void {
-	recordNormalizedNote(normalizeNoteMarkdown(markdown))
-}
-
-/** Replay notes previously emitted by a cached/reused computation into the active evaluation. */
-export function replayNotes(notes: readonly string[] | undefined): void {
-	for (const entry of notes ?? []) recordNormalizedNote(normalizeNoteMarkdown(entry))
-}
-
-/**
- * Markdown tagged template for model and file-wide notes. Supports
- * interpolation; returns normalized Markdown even outside an evaluation.
- */
-export function note(strings: TemplateStringsArray, ...values: unknown[]): string {
-	let markdown = ''
-	for (let index = 0; index < strings.length; index++) {
-		markdown += strings[index] ?? ''
-		if (index < values.length) markdown += String(values[index])
+function cloneDiagnostic(entry: ModelDiagnostic): ModelDiagnostic {
+	return {
+		severity: entry.severity,
+		code: entry.code,
+		source: entry.source,
+		message: entry.message,
+		...(entry.details ? { details: { ...entry.details } } : {}),
 	}
-	const normalized = normalizeNoteMarkdown(markdown)
-	recordNormalizedNote(normalized)
-	return normalized
 }
 
-export function currentNotes(): readonly string[] {
+/** Replay findings previously emitted by a cached/reused computation into the active evaluation. */
+export function replayDiagnostics(diagnostics: readonly ModelDiagnostic[] | undefined): void {
 	const sink = currentDiagnosticSink()
-	return sink instanceof Collector ? sink.notes : []
+	if (!sink) return
+	for (const stored of diagnostics ?? []) {
+		const entry = cloneDiagnostic(stored)
+		sink.record(entry)
+		for (const frame of activeDiagnosticFrames()) appendFrameDiagnostic(frame, entry)
+	}
 }
 
 /**
- * Run a computation body while capturing the notes it (and its deferred
- * continuations) emit. Notes still reach the enclosing evaluation; the
+ * Run a computation body while capturing the diagnostics it (and its deferred
+ * continuations) emit. Findings still reach the enclosing evaluation; the
  * returned list is stored with the computation result for cache replay.
  */
-export function captureNotes<T>(
+export function captureDiagnostics<T>(
 	fn: () => MaybePromise<T>,
-	frame: NoteCaptureFrame = { notes: [] }
-): Promise<{ value: T; notes: string[] | undefined }> {
-	if (noteContext) {
-		const parent = noteContext.getFrames() ?? []
+	frame: DiagnosticCaptureFrame = { diagnostics: [], collector: currentDiagnosticSink() }
+): Promise<{ value: T; diagnostics: ModelDiagnostic[] | undefined }> {
+	if (captureContext) {
+		const parent = captureContext.getFrames() ?? []
 		try {
-			return Promise.resolve(noteContext.run([...parent, frame], fn)).then((value) => ({
+			return Promise.resolve(captureContext.run([...parent, frame], fn)).then((value) => ({
 				value,
-				notes: frame.notes.slice(),
+				diagnostics: frame.ambiguous ? undefined : frame.diagnostics.slice(),
 			}))
 		} catch (error) {
 			return Promise.reject(error)
@@ -368,31 +361,38 @@ export function captureNotes<T>(
 	if (activeContext) {
 		const parent = activeContext.getStore()
 		if (!parent)
-			return Promise.resolve(fn()).then((value) => ({ value, notes: frame.notes.slice() }))
+			return Promise.resolve(fn()).then((value) => ({
+				value,
+				diagnostics: frame.ambiguous ? undefined : frame.diagnostics.slice(),
+			}))
 		const nested: DiagnosticStore = {
 			...parent,
-			noteFrames: [...(parent.noteFrames ?? []), frame],
+			diagnosticFrames: [...(parent.diagnosticFrames ?? []), frame],
 		}
 		try {
 			return Promise.resolve(activeContext.run(nested, fn)).then((value) => ({
 				value,
-				notes: frame.notes.slice(),
+				diagnostics: frame.ambiguous ? undefined : frame.diagnostics.slice(),
 			}))
 		} catch (error) {
 			return Promise.reject(error)
 		}
 	}
-	return captureFallbackNotes(frame, fn)
+	return captureFallbackDiagnostics(frame, fn)
 }
 
-async function captureFallbackNotes<T>(frame: NoteCaptureFrame, fn: () => MaybePromise<T>) {
-	if (!fallbackChain && pendingNoteFrames.size) frame.possibleParents = [...pendingNoteFrames]
-	pendingNoteFrames.add(frame)
+async function captureFallbackDiagnostics<T>(
+	frame: DiagnosticCaptureFrame,
+	fn: () => MaybePromise<T>
+): Promise<{ value: T; diagnostics: ModelDiagnostic[] | undefined }> {
+	if (!fallbackDiagnosticChain && pendingDiagnosticFrames.size)
+		frame.possibleParents = [...pendingDiagnosticFrames]
+	pendingDiagnosticFrames.add(frame)
 	try {
-		const value = await inNoteChain([...(fallbackChain ?? []), frame], fn)
-		return { value, notes: frame.ambiguous ? undefined : frame.notes.slice() }
+		const value = await inDiagnosticChain([...(fallbackDiagnosticChain ?? []), frame], fn)
+		return { value, diagnostics: frame.ambiguous ? undefined : frame.diagnostics.slice() }
 	} finally {
-		pendingNoteFrames.delete(frame)
+		pendingDiagnosticFrames.delete(frame)
 	}
 }
 
@@ -529,11 +529,9 @@ async function drainModuleInitSession(session: ModuleInitSession) {
 function attachModuleInitFailure(error: unknown, session: ModuleInitSession): unknown {
 	const collector = session.collector
 	if (!collector) return error
-	const reported =
-		collector.notes.length > 0 ? attachErrorNotes(error, collector.notes.slice()) : error
 	return collector.diagnostics.length > 0
-		? attachErrorDiagnostics(reported, collector.diagnostics.slice())
-		: reported
+		? attachErrorDiagnostics(error, collector.diagnostics.slice())
+		: error
 }
 
 async function acquireFallbackModuleInitTurn(key: object): Promise<() => void> {
@@ -554,11 +552,21 @@ async function acquireFallbackModuleInitTurn(key: object): Promise<() => void> {
  * returning the imported module. Work started after the session closes keeps
  * the ordinary detached-callback behavior.
  */
-export async function withModuleInitialization<T>(run: () => Promise<T> | T): Promise<T> {
+export async function withModuleInitialization<T>(
+	run: () => Promise<T> | T,
+	diagnosticsOut?: ModelDiagnostic[]
+): Promise<T> {
 	if (!activeContext && !contextFailed && !isBrowserLike()) await getDiagnosticContext()
+	await ensureDiagnosticCaptureContext()
+	const collectInitDiagnostics = (collector: Collector | undefined, before: number) => {
+		if (!diagnosticsOut || !collector) return
+		diagnosticsOut.push(...collector.diagnostics.slice(before))
+	}
 	if (activeContext) {
 		const current = activeContext.getStore()
-		const session = createModuleInitSession(current?.collector)
+		const collector = current?.collector
+		const before = collector?.diagnostics.length ?? 0
+		const session = createModuleInitSession(collector)
 		const store = current ? { ...current, moduleInit: session } : undefined
 		let value!: T
 		let runFailure: { error: unknown } | undefined
@@ -575,6 +583,7 @@ export async function withModuleInitialization<T>(run: () => Promise<T> | T): Pr
 		}
 		if (runFailure) throw runFailure.error
 		if (drainFailure) throw attachModuleInitFailure(drainFailure.error, session)
+		collectInitDiagnostics(collector, before)
 		return value
 	}
 
@@ -587,10 +596,14 @@ export async function withModuleInitialization<T>(run: () => Promise<T> | T): Pr
 	const session = createModuleInitSession(sink instanceof Collector ? sink : undefined)
 	fallbackModuleInitSessions.set(key, session)
 	try {
+		const collector = sink instanceof Collector ? sink : undefined
+		const before = collector?.diagnostics.length ?? 0
 		let value!: T
 		let runFailure: { error: unknown } | undefined
 		try {
-			value = await (noteContext ? noteContext.run([], () => run()) : inNoteChain([], () => run()))
+			value = await (captureContext
+				? captureContext.run([], () => run())
+				: inDiagnosticChain([], () => run()))
 		} catch (error) {
 			runFailure = { error }
 		}
@@ -603,6 +616,7 @@ export async function withModuleInitialization<T>(run: () => Promise<T> | T): Pr
 		}
 		if (runFailure) throw runFailure.error
 		if (drainFailure) throw attachModuleInitFailure(drainFailure.error, session)
+		collectInitDiagnostics(collector, before)
 		return value
 	} finally {
 		if (fallbackModuleInitSessions.get(key) === session) fallbackModuleInitSessions.delete(key)
@@ -633,21 +647,60 @@ export function recordAutomaticDiagnostic(
 	recordDiagnostic({ ...input, severity })
 }
 
-/** Global `assert(condition, message)`: records an error when falsy. */
-export function assert(condition: unknown, message: string): boolean {
-	if (!condition) {
-		recordDiagnostic({
-			severity: 'error',
-			code: 'model-assert',
-			source: 'assert',
-			message,
-		})
+function interpolateTag(strings: TemplateStringsArray, values: readonly unknown[]): string {
+	let message = ''
+	for (let index = 0; index < strings.length; index++) {
+		message += strings[index] ?? ''
+		if (index < values.length) message += String(values[index])
 	}
-	return Boolean(condition)
+	return message
 }
 
-/** Global `warn(condition, message)`: records a warning when falsy. */
-export function warn(condition: unknown, message: string): boolean {
+function createTag(severity: DiagnosticSeverity, code: string, source: string): DiagnosticTag {
+	return (strings, ...values) => {
+		const message = interpolateTag(strings, values)
+		recordDiagnostic({ severity, code, source, message })
+		return message
+	}
+}
+
+const noopTag: DiagnosticTag = (strings, ...values) => interpolateTag(strings, values)
+const noopTags: AssertDiagnosticTags = { info: noopTag, warn: noopTag, error: noopTag }
+
+const infoTag = createTag('info', 'model-info', 'info')
+const warnTag = createTag('warning', 'model-warn', 'warn')
+const errorTag = createTag('error', 'model-error', 'error')
+const assertTags: AssertDiagnosticTags = { info: infoTag, warn: warnTag, error: errorTag }
+
+/** Tagged template `info`: records an informational finding and returns its message. */
+export function info(strings: TemplateStringsArray, ...values: unknown[]): string
+export function info(message: string, details?: Record<string, unknown>): void
+export function info(
+	strings: TemplateStringsArray | string,
+	...values: unknown[]
+): string | undefined {
+	if (typeof strings !== 'string') return infoTag(strings, ...values)
+	const details = values[0] as Record<string, unknown> | undefined
+	recordDiagnostic({
+		severity: 'info',
+		code: 'model-info',
+		source: 'info',
+		message: strings,
+		...(details ? { details } : {}),
+	})
+}
+
+/** Tagged template `warn`: records a warning finding and returns its message. */
+export function warn(strings: TemplateStringsArray, ...values: unknown[]): string
+export function warn(condition: unknown, message: string): boolean
+export function warn(
+	conditionOrStrings: TemplateStringsArray | unknown,
+	...values: unknown[]
+): string | boolean {
+	if (Array.isArray(conditionOrStrings))
+		return warnTag(conditionOrStrings as unknown as TemplateStringsArray, ...values)
+	const condition = conditionOrStrings
+	const message = String(values[0] ?? '')
 	if (!condition) {
 		recordDiagnostic({
 			severity: 'warning',
@@ -659,74 +712,61 @@ export function warn(condition: unknown, message: string): boolean {
 	return Boolean(condition)
 }
 
-/** Global `info(message)`: records an informational finding. */
-export function info(message: string, details?: Record<string, unknown>): void {
-	recordDiagnostic({
-		severity: 'info',
-		code: 'model-info',
-		source: 'info',
-		message,
-		...(details ? { details } : {}),
-	})
+/** Tagged template `error`: records an error finding and returns its message. */
+export function error(strings: TemplateStringsArray, ...values: unknown[]): string {
+	return errorTag(strings, ...values)
+}
+
+/**
+ * Conditional diagnostic assertion. Returns the reporting tags when the
+ * condition is falsy and shared no-op tags when it is truthy.
+ */
+export function assert(condition: unknown): AssertDiagnosticTags
+export function assert(condition: unknown, message: string): boolean
+export function assert(condition: unknown, message?: string): AssertDiagnosticTags | boolean {
+	if (message !== undefined) {
+		if (!condition) {
+			recordDiagnostic({
+				severity: 'error',
+				code: 'model-assert',
+				source: 'assert',
+				message,
+			})
+		}
+		return Boolean(condition)
+	}
+	return condition ? noopTags : assertTags
 }
 
 /** Attach diagnostics to a failure so hosts can transport them with errors. */
-export function attachErrorDiagnostics(error: unknown, diagnostics: ModelDiagnostic[]): unknown {
-	const existing = errorDiagnostics(error)
+export function attachErrorDiagnostics(err: unknown, diagnostics: ModelDiagnostic[]): unknown {
+	const existing = errorDiagnostics(err)
 	const merged = existing.slice()
 	for (const diagnostic of diagnostics) {
 		if (!merged.includes(diagnostic)) merged.push(diagnostic)
 	}
-	if (error && (typeof error === 'object' || typeof error === 'function')) {
+	if (err && (typeof err === 'object' || typeof err === 'function')) {
 		try {
-			Object.defineProperty(error, 'diagnostics', {
+			Object.defineProperty(err, 'diagnostics', {
 				value: merged,
 				configurable: true,
 				enumerable: false,
 				writable: true,
 			})
-			return error
+			return err
 		} catch {
 			// Fall through to a wrapper when the error is frozen/non-extensible.
 		}
 	}
-	const wrapped = new Error(String(error)) as Error & { diagnostics?: ModelDiagnostic[] }
+	const wrapped = new Error(String(err)) as Error & { diagnostics?: ModelDiagnostic[] }
 	wrapped.diagnostics = merged
 	return wrapped
 }
 
-export function errorDiagnostics(error: unknown): ModelDiagnostic[] {
-	if (!error || (typeof error !== 'object' && typeof error !== 'function')) return []
-	const diagnostics = (error as { diagnostics?: unknown }).diagnostics
+export function errorDiagnostics(err: unknown): ModelDiagnostic[] {
+	if (!err || (typeof err !== 'object' && typeof err !== 'function')) return []
+	const diagnostics = (err as { diagnostics?: unknown }).diagnostics
 	return Array.isArray(diagnostics) ? (diagnostics as ModelDiagnostic[]).slice() : []
-}
-
-/** Attach collected notes to a failure so hosts can transport them with errors. */
-export function attachErrorNotes(error: unknown, notes: string[]): unknown {
-	const existing = errorNotes(error)
-	const merged = mergeNotes(existing, notes)
-	if (error && (typeof error === 'object' || typeof error === 'function')) {
-		try {
-			Object.defineProperty(error, 'notes', {
-				value: merged,
-				configurable: true,
-				enumerable: false,
-				writable: true,
-			})
-			return error
-		} catch {
-			// Fall through to a wrapper when the error is frozen/non-extensible.
-		}
-	}
-	const wrapped = new Error(String(error)) as Error & { notes?: string[] }
-	wrapped.notes = merged
-	return wrapped
-}
-
-export function errorNotes(error: unknown): string[] {
-	if (!error || (typeof error !== 'object' && typeof error !== 'function')) return []
-	const notes = (error as { notes?: unknown }).notes
-	return Array.isArray(notes) ? (notes as string[]).slice() : []
 }
 
 function runInScopeImpl<T>(scope: DiagnosticScopeImpl, fn: () => MaybePromise<T>): MaybePromise<T> {
@@ -735,7 +775,7 @@ function runInScopeImpl<T>(scope: DiagnosticScopeImpl, fn: () => MaybePromise<T>
 		const store: DiagnosticStore = {
 			collector: scope.collector,
 			scope,
-			...(current?.noteFrames ? { noteFrames: current.noteFrames } : {}),
+			...(current?.diagnosticFrames ? { diagnosticFrames: current.diagnosticFrames } : {}),
 			...(current?.moduleInit ? { moduleInit: current.moduleInit } : {}),
 		}
 		return activeContext.run(store, fn)
@@ -794,7 +834,7 @@ export function runInDiagnosticScope<T>(
 		const store: DiagnosticStore = {
 			collector: impl.collector,
 			scope: impl,
-			...(current?.noteFrames ? { noteFrames: current.noteFrames } : {}),
+			...(current?.diagnosticFrames ? { diagnosticFrames: current.diagnosticFrames } : {}),
 			...(current?.moduleInit ? { moduleInit: current.moduleInit } : {}),
 		}
 		return activeContext.run(store, fn)
@@ -830,10 +870,6 @@ class DiagnosticScopeImpl implements DiagnosticScope {
 		return this.collector.diagnostics.slice()
 	}
 
-	snapshotNotes(): string[] {
-		return this.collector.notes.slice()
-	}
-
 	private isExpired(): boolean {
 		return !this.active || this.collector.closed
 	}
@@ -856,10 +892,9 @@ class DiagnosticScopeImpl implements DiagnosticScope {
 			try {
 				const value = await fn(child)
 				child.assertActivePublic()
-				return { value, diagnostics: this.snapshot(), notes: this.snapshotNotes() }
-			} catch (error) {
-				const reported = attachErrorNotes(error, this.collector.notes)
-				throw attachErrorDiagnostics(reported, this.collector.diagnostics)
+				return { value, diagnostics: this.snapshot() }
+			} catch (err) {
+				throw attachErrorDiagnostics(err, this.collector.diagnostics)
 			} finally {
 				child.expire()
 			}
@@ -898,9 +933,8 @@ class DiagnosticScopeImpl implements DiagnosticScope {
 		return runInScopeImpl(this, async () => {
 			try {
 				return await withGlobalsForDiagnosticScope(this, fn, overrides, root)
-			} catch (error) {
-				const reported = attachErrorNotes(error, this.collector.notes)
-				throw attachErrorDiagnostics(reported, this.collector.diagnostics)
+			} catch (err) {
+				throw attachErrorDiagnostics(err, this.collector.diagnostics)
 			}
 		})
 	}
@@ -915,9 +949,14 @@ export async function runDiagnosticRoot<T>(
 	run: (scope: DiagnosticScope) => MaybePromise<T>
 ): Promise<DiagnosticsResult<T>> {
 	if (!activeContext && !contextFailed && !isBrowserLike()) await getDiagnosticContext()
-	await ensureNoteContext()
+	await ensureDiagnosticCaptureContext()
 	const collector = new Collector()
 	const scope = new DiagnosticScopeImpl(collector, undefined)
+	// An independent root must inherit neither the caller's collector nor its cache frames.
+	const runRoot = () =>
+		captureContext
+			? captureContext.run([], () => run(scope))
+			: inDiagnosticChain([], () => run(scope))
 	if (activeContext) {
 		const store: DiagnosticStore = { collector, scope }
 		try {
@@ -925,21 +964,14 @@ export async function runDiagnosticRoot<T>(
 			let failure: unknown
 			let failed = false
 			try {
-				value = await Promise.resolve(
-					activeContext.run(store, () =>
-						noteContext ? noteContext.run([], () => run(scope)) : run(scope)
-					)
-				)
-			} catch (error) {
+				value = await activeContext.run(store, runRoot)
+			} catch (err) {
 				failed = true
-				failure = error
+				failure = err
 			}
 			await drainCollector(collector)
-			if (failed) {
-				const reported = attachErrorNotes(failure, collector.notes)
-				throw attachErrorDiagnostics(reported, collector.diagnostics)
-			}
-			return { value, diagnostics: scope.snapshot(), notes: scope.snapshotNotes() }
+			if (failed) throw attachErrorDiagnostics(failure, collector.diagnostics)
+			return { value, diagnostics: scope.snapshot() }
 		} finally {
 			scope.closeRoot()
 		}
@@ -951,19 +983,14 @@ export async function runDiagnosticRoot<T>(
 		let failure: unknown
 		let failed = false
 		try {
-			value = await (noteContext
-				? noteContext.run([], () => run(scope))
-				: inNoteChain([], () => run(scope)))
-		} catch (error) {
+			value = await runRoot()
+		} catch (err) {
 			failed = true
-			failure = error
+			failure = err
 		}
 		await drainCollector(collector)
-		if (failed) {
-			const reported = attachErrorNotes(failure, collector.notes)
-			throw attachErrorDiagnostics(reported, collector.diagnostics)
-		}
-		return { value, diagnostics: scope.snapshot(), notes: scope.snapshotNotes() }
+		if (failed) throw attachErrorDiagnostics(failure, collector.diagnostics)
+		return { value, diagnostics: scope.snapshot() }
 	} finally {
 		if (fallbackActiveCollector === collector) fallbackActiveCollector = null
 		scope.closeRoot()

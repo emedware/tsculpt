@@ -1,20 +1,21 @@
-import { type Decimal, Mesh, type Vector3, note, v3 } from 'tsculpt'
+/**
+ * All dimensions are in millimeters, with Z pointing up. **Rod diameter** sets the rod
+ * preview, socket sizes and hook bores across all parts.
+ */
+import { type Decimal, Mesh, type Vector3, v3 } from 'tsculpt'
 
-// All lengths in mm. Z is vertical. Radii below locate the centres of the blind ends.
-// 'Rod diameter' is shared by every export in this file: one value drives the
-// rod preview, the matching sockets and the hook bores (see rodRadii below).
+/**
+ * ## Hanger hub
+ *
+ * The hub prints flat on its triangular sole. Rod sockets use the shared
+ * **Rod diameter** (10–30 mm) and size **Socket depth** (20–30 mm).
+ */
 export default function hangerHub({
 	'Rod diameter': rodDiameter = 18 as Decimal<10, 30>,
 	'Socket depth': depth = 25 as Decimal<20, 30>,
 	'Foot angle from vertical': footDegrees = 32 as Decimal<25, 35>,
 	'Show rods': showRods = false as boolean,
 } = {}) {
-	note`
-		## Hanger hub
-
-		The hub prints flat on its triangular sole. Rod sockets use the shared
-		**Rod diameter** (${rodDiameter} mm) and size **Socket depth** (${depth} mm).
-	`
 	const { rodRadius, boreRadius, rimRadius } = rodRadii(rodDiameter)
 	const length = 580
 	const footRoot = 13
@@ -162,8 +163,10 @@ export default function hangerHub({
 	return hub
 }
 
-// Print three copies. The flat sole lies on Z=0 and the socket points toward
-// the hub. Match the angle control to the hub when changing the leg splay.
+/**
+ * Print three copies. The flat sole lies on Z=0 and the socket points toward the hub.
+ * Match the angle control to the hub when changing the leg splay.
+ */
 export function foot({
 	'Rod diameter': diameter = 18 as Decimal<10, 30>,
 	'Foot angle from vertical': footDegrees = 32 as Decimal<25, 35>,
@@ -223,9 +226,11 @@ export function foot({
 	return new Mesh(faces)
 }
 
-// Hook fittings for the rack. Each is constructed as one continuous surface,
-// with rounded arm outlines and raised tips. Z is vertical and +X is the rod's
-// lean direction.
+/**
+ * Hook fittings for the rack. Each is constructed as one continuous surface, with
+ * rounded arm outlines and raised tips. Z is vertical and +X is the rod's lean
+ * direction.
+ */
 export function centerHooks({
 	'Rod diameter': rodDiameter = 18 as Decimal<10, 30>,
 	'Hook reach': reach = 65 as Decimal<45, 90>,
@@ -234,7 +239,7 @@ export function centerHooks({
 	return hookFitting(3, reach, 0, depth, rodRadii(rodDiameter).rodRadius)
 }
 
-// Closed collar. Slide it over a rod end before assembly. No taper or clamp.
+/** Closed collar. Slide it over a rod end before assembly. No taper or clamp. */
 export function sideHooks({
 	'Rod diameter': diameter = 18 as Decimal<10, 30>,
 	'Hook reach': reach = 65 as Decimal<45, 90>,

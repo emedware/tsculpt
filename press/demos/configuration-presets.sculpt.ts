@@ -1,18 +1,10 @@
+/**
+ * Load `presets.yaml` in **Presets**, lock **Clearance** and apply `pla`. The material
+ * density changes while the clearance stays fixed. The viewer lists the skipped setting
+ * above the controls.
+ */
 import { type Decimal, box, libraryParameterDescriptor, union, v3 } from 'tsculpt'
 
-// Configuration-presets demo (add-configuration-presets): 'Part size',
-// 'Material density' and 'Clearance' are shared labels, so one preset
-// document (presets.yaml beside the runnable example) can drive both
-// exports. The `gear-lib` library descriptor declares its own bucket.
-// Load the runnable example's presets file in the viewer (Presets…),
-// lock Clearance with its Lock button, then Apply `pla`: the density
-// changes while the locked clearance stays, and the skip is listed above
-// the parameter list.
-//
-// CLI batch (2 sizes x 3 materials x 2 exports = 12 outputs):
-//   tsculpt compile example/parameters/presets.sculpt.ts \
-//     --presets-file example/parameters/presets.yaml \
-//     --batch --out-dir out-presets
 export const libraryParameters = libraryParameterDescriptor('gear-lib', {
 	'Tooth count': { default: 12, type: 'Integer', args: [1, 100] },
 })

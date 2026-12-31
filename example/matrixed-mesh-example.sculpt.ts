@@ -1,3 +1,7 @@
+/**
+ * The convex hull encloses a central box and three transformed copies of a sphere.
+ * Change the radius to scale their offsets.
+ */
 import { type Decimal, hull, v3 } from 'tsculpt'
 import { box, sphere } from 'tsculpt'
 

@@ -26,10 +26,10 @@ export default function deferred({ Width = 10 as Decimal<4, 20> } = {}) {
 	const seed = box({ radius: v3(Width / 2, 5, 3), center: v3(0, 0, 3) })
 	const stage = lift(async (mesh: AMesh) => {
 		await Promise.resolve()
-		assert(false, `deferred helper width=${Width} maxEdge=${generation.maxEdgeLength}`)
+		assert(false).error`deferred helper width=${Width} maxEdge=${generation.maxEdgeLength}`
 		conflict.setConstraintValue('shaft diameter', 14)
 		conflict.solve()
-		info(`deferred segment width=${Width} maxEdge=${generation.maxEdgeLength}`)
+		info`deferred segment width=${Width} maxEdge=${generation.maxEdgeLength}`
 		return mesh
 	})(seed)
 	return lift((mesh: AMesh) => mesh)(stage)
@@ -41,10 +41,8 @@ export function deferredReject({ Span = 12 as Decimal<4, 20> } = {}) {
 	const pending = lift(async (mesh: AMesh) => {
 		await new Promise((resolve) => setTimeout(resolve, 20))
 		const effectiveGrain = await withGlobals(async () => generation.grain, { grain: 0.1 })
-		assert(
-			false,
-			`pending framework branch width=${Span} maxEdge=${generation.maxEdgeLength} grain=${effectiveGrain}`
-		)
+		assert(false)
+			.error`pending framework branch width=${Span} maxEdge=${generation.maxEdgeLength} grain=${effectiveGrain}`
 		return mesh
 	})(pendingSeed).compute()
 	void pending
@@ -52,7 +50,7 @@ export function deferredReject({ Span = 12 as Decimal<4, 20> } = {}) {
 	const failingSeed = box({ radius: v3(Span / 2, 5, 3) })
 	return lift(async (_mesh: AMesh) => {
 		await Promise.resolve()
-		assert(false, `deferred failure width=${Span}`)
+		assert(false).error`deferred failure width=${Span}`
 		throw new Error('deferred diagnostics failure')
 	})(failingSeed)
 }

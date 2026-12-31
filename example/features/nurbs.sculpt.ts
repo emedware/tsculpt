@@ -1,3 +1,7 @@
+/**
+ * Change the middle weight to reshape the rational arc. A weight of `sqrt(0.5)` gives a
+ * quarter circle.
+ */
 import { type Decimal, nurbsCurve, nurbsSurface, v2, v3 } from 'tsculpt'
 
 const ARC_CONTROLS = [v2(1, 0), v2(1, 1), v2(0, 1)]
@@ -26,10 +30,7 @@ function radiusRange(points: readonly { x: number; y: number }[]) {
 	return { min, max }
 }
 
-// NURBS demo (add-nurbs-surfaces). A rational quadratic quarter circle is
-// swept across a v control net with one interior knot span; the middle
-// weight defaults to sqrt(0.5), giving unit-radius samples, and neighboring v
-// spans share their boundary row.
+/** The sweep shares a row of samples where neighboring spans meet. */
 export default async function nurbsSurfaceDemo({
 	'Middle weight': weight = Math.SQRT1_2 as Decimal<0.5, 1>,
 	Height: height = 10 as Decimal<4, 16>,
@@ -64,8 +65,10 @@ export default async function nurbsSurfaceDemo({
 	return mesh
 }
 
-// The same rational arc swept as a short ribbon (degree 1 along v) so the
-// arc weights can be compared on their own without changing u sampling.
+/**
+ * The same rational arc swept as a short ribbon (degree 1 along v) so the arc weights
+ * can be compared on their own without changing u sampling.
+ */
 export async function arc({
 	'Middle weight': weight = Math.SQRT1_2 as Decimal<0.5, 1>,
 	Height: height = 10 as Decimal<4, 16>,

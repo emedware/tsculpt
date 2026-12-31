@@ -1,3 +1,7 @@
+/**
+ * The square starts at Z = 0. Positive **Setback** stops short of the target along +Z,
+ * while negative values extend beyond it.
+ */
 import { type Decimal, extrudeToTarget, planarFace, square, v3 } from 'tsculpt'
 
 const PROFILE_SIZE = 10
@@ -49,10 +53,7 @@ async function extrude(
 	return result.mesh
 }
 
-// Target-extrusion demo (add-target-extrusion). A square profile rises from
-// z = 0 to the infinite supporting plane of a small inclined reference face.
-// `Setback` is signed along +Z: positive stops short, zero meets the plane and
-// negative extends beyond it.
+/** The target plane extends beyond the edges of the inclined reference face. */
 export default async function extrudeToFace({
 	'Reference height': height = 12 as Decimal<6, 20>,
 	'Tilt (degrees)': tiltDegrees = 8 as Decimal<0, 20>,
@@ -61,7 +62,7 @@ export default async function extrudeToFace({
 	return extrude('face', height, tiltDegrees, setback)
 }
 
-// The same profile extruded to a horizontal world-Z reference height.
+/** The same profile extruded to a horizontal world-Z reference height. */
 export async function horizontal({
 	'Reference height': height = 12 as Decimal<6, 20>,
 	Setback: setback = 2 as Decimal<-4, 4>,

@@ -1,3 +1,4 @@
+/** Inspect how mesh repair handles an open boundary and a seam shared by two shells. */
 import { type Decimal, MeshBase, repairReportText, v3 } from 'tsculpt'
 
 type Mode = 'Original' | 'Default' | 'Opt-in'
@@ -23,7 +24,7 @@ function repair(source: MeshBase, mode: Mode) {
 	return repaired
 }
 
-// Four walls with one raised corner leave a non-planar opening.
+/** Four walls with one raised corner leave a non-planar opening. */
 export default function opening({
 	Rise: rise = 4 as Decimal<1, 8>,
 	Mode: mode = 'Opt-in' as 'Original' | 'Default' | 'Opt-in',
@@ -49,8 +50,10 @@ export default function opening({
 	return repair(new MeshBase(faces, vertices), mode)
 }
 
-// Two tetrahedra touch along edge 0–1. Explode the separated lower shell
-// for inspection so STL readers cannot weld the coincident seam back together.
+/**
+ * Two tetrahedra touch along edge 0–1. Explode the separated lower shell for inspection
+ * so STL readers cannot weld the coincident seam back together.
+ */
 export function seam({
 	Length: length = 20 as Decimal<12, 30>,
 	Mode: mode = 'Opt-in' as 'Original' | 'Default' | 'Opt-in',

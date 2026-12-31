@@ -41,3 +41,9 @@ Transfer a copy of packed membership with preview geometry. Assign colors in sta
 ## Migration Plan
 
 Land membership and construction helpers first, then generators and operations, then viewer support. Rebuild and ship WASM with its matching adapter. Gate release on operation coverage and geometry regression tests. Roll back paired backend and adapter changes together. No manufacturing file migration is required.
+
+## Extension boundaries
+
+Consumers can key an external Map by SurfaceRef within one construction. Transfer dense slots and rebind them to the receiving result table. Consumers crossing a worker boundary must send any external associations explicitly by slot with the same snapshot. Neither names nor slot numbers identify surfaces across rebuilds.
+
+Document the last point where each operation knows its source elements. Splitters know parent faces and intersection positions, winding changes know corner permutations, and mergers know contributors before cleanup. Future attribute code can interpolate there or prevent a merge at an independent seam inside a surface. A shared identity alone cannot reconstruct corner data. Keep these decisions local without allocating unused channel buffers or retaining ancestry after evaluation.

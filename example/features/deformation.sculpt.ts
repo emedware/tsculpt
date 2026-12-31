@@ -1,3 +1,7 @@
+/**
+ * The base of the bar stays fixed. Compare the combined deformation with each operation
+ * on its own.
+ */
 import { type Decimal, analyzeGeometry, box, deformSolid, v3 } from 'tsculpt'
 
 const WIDTH = 24
@@ -47,9 +51,10 @@ async function runDeformation({
 	return mesh
 }
 
-// Solid-deformation demo (add-solid-deformation). Bend, twist and taper a
-// finished bar about its base; shared vertices map once, long edges refine
-// before the bend and the output stays closed and watertight.
+/**
+ * The bar bends, twists and tapers in one operation. Long edges subdivide before bending
+ * to keep the surface smooth.
+ */
 export default async function deformationDemo({
 	'Bend radius': bendRadius = 60 as Decimal<20, 200>,
 	'Twist (degrees)': twistDegrees = 30 as Decimal<0, 180>,
@@ -57,17 +62,17 @@ export default async function deformationDemo({
 	return runDeformation({ bendRadius, twistDegrees, taper: true })
 }
 
-// Bend only: the base stays fixed and the top follows the signed bend radius.
+/** The top follows the bend radius. */
 export async function bend({ 'Bend radius': bendRadius = 60 as Decimal<20, 200> } = {}) {
 	return runDeformation({ bendRadius })
 }
 
-// Twist only: the base stays fixed and the top rotates by the twist angle.
+/** The top rotates by the selected angle. */
 export async function twist({ 'Twist (degrees)': twistDegrees = 30 as Decimal<0, 180> } = {}) {
 	return runDeformation({ twistDegrees })
 }
 
-// Custom point map only: taper the width with the active axial parameter.
+/** The bar narrows as the distance from its base increases. */
 export async function custom() {
 	return runDeformation({ taper: true })
 }

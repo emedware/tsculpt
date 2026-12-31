@@ -24,7 +24,7 @@ import {
 	wirePreviewDispatch,
 } from '@client/lib/preview-controller'
 import { localStored } from '@client/lib/stores'
-import { errorNotes, mergeNotes, repairReportText, splitParameterConfigs } from '@tsculpt'
+import { mergeNotes, repairReportText, splitParameterConfigs } from '@tsculpt'
 import type {
 	AMesh,
 	GenerationParameters,
@@ -52,8 +52,10 @@ const props = defineProps<{
 	libraryConfig?: ParametersConfig
 	/** Independent preview/final quality profiles; preview is applied to dispatched previews. */
 	qualityProfiles?: QualityProfiles
-	/** File-wide notes emitted during module initialization. */
+	/** File-wide JSDoc descriptions. */
 	notes?: string[]
+	/** Per-export JSDoc descriptions keyed by export name. */
+	exportNotes?: Record<string, string[]>
 	reachability?: Record<
 		string,
 		{
@@ -147,9 +149,11 @@ function clearRenderReads() {
 }
 const renderError = ref<Error | null>(null)
 const diagnostics = ref<ModelDiagnostic[]>([])
-/** Notes emitted by the last accepted preview outcome (success or failure). */
-const modelNotes = ref<string[]>([])
-const displayedNotes = computed(() => mergeNotes(props.notes ?? [], modelNotes.value))
+
+const displayedNotes = computed(() =>
+	mergeNotes(props.notes ?? [], props.exportNotes?.[props.entry] ?? [])
+)
+
 const diagnosticCounts = computed(() => {
 	const counts = { error: 0, warning: 0, info: 0 }
 	for (const entry of diagnostics.value) counts[entry.severity]++
@@ -209,6 +213,7 @@ const cog = new DelayedIndicator(
 // watcher submits the first preview during setup, before later declarations run.
 const showExportDialog = ref(false)
 const exportWarning = ref('')
+const exportError = ref<string | null>(null)
 const currentMesh = shallowRef<AMesh | null>(null)
 const currentStats = ref<GeometryStats | null>(null)
 /** Presets loaded from the Parameters toolbar, shared with export options. */
@@ -275,7 +280,7 @@ const session = new PreviewSession<RenderSnapshot, MeshPack, GeometryStats, AMes
 			displayedPack.value = repairedMesh.value ? null : pack
 			displayedStats.value = pack.stats ?? null
 			diagnostics.value = pack.diagnostics ?? []
-			modelNotes.value = mergeNotes(pack.notes)
+
 			// Key reads by the snapshot that produced them, not the current props:
 			// a late geometry reply from an older entry can never leak into the
 			// newly selected entry's discovery classification.
@@ -314,7 +319,6 @@ const session = new PreviewSession<RenderSnapshot, MeshPack, GeometryStats, AMes
 		onError: (error) => {
 			renderError.value = asError(error)
 			diagnostics.value = errorDiagnostics(error)
-			modelNotes.value = mergeNotes(errorNotes(error))
 		},
 	}
 )
@@ -328,7 +332,7 @@ function cancelPreview() {
 	const previousPack = session.displayedPack
 	const previousStats = session.displayedStats
 	const previousDiagnostics = diagnostics.value
-	const previousNotes = modelNotes.value
+
 	session.cancelPending(() => {
 		cancelRender()
 		cancelAnalyze()
@@ -340,19 +344,16 @@ function cancelPreview() {
 		displayedMesh.value = session.displayedSource ?? session.displayedPack
 		displayedStats.value = session.displayedStats
 		diagnostics.value = session.displayedPack.diagnostics ?? []
-		modelNotes.value = mergeNotes(session.displayedPack.notes)
 	} else if (previousPack) {
 		displayedPack.value = previousPack
 		displayedMesh.value = previousMesh
 		displayedStats.value = previousStats
 		diagnostics.value = previousDiagnostics
-		modelNotes.value = previousNotes
 	} else if (previousMesh && !previousPack) {
 		// Previous mesh still visible (e.g. first render cancelled after a
 		// prior mesh was shown); keep it mounted.
 		displayedMesh.value = previousMesh
 		diagnostics.value = previousDiagnostics
-		modelNotes.value = previousNotes
 	}
 	renderError.value = null
 	cog.end()
@@ -377,7 +378,7 @@ function submitPreview() {
 	exportWarning.value = ''
 	renderError.value = null
 	diagnostics.value = []
-	modelNotes.value = []
+
 	// Reads describe the previous evaluation; clear before dispatching so the
 	// panel never classifies the pending render with stale read keys.
 	clearRenderReads()
@@ -534,14 +535,28 @@ function triggerDownload(data: ArrayBuffer | string, extension: string) {
 	URL.revokeObjectURL(url)
 }
 
-async function resolveExport(): Promise<{ mesh: AMesh; stats: GeometryStats }> {
+async function resolveExport(): Promise<{
+	mesh: AMesh
+	stats: GeometryStats
+	pack: MeshPack | null
+}> {
 	// Follows the latest revision, awaits matching analysis, throws after
 	// teardown instead of looping (see PreviewSession.resolveExport).
-	const { mesh, stats } = await session.resolveExport(
+	const { mesh, stats, pack } = await session.resolveExport(
 		(pack) => unpackMesh(pack),
 		(m) => m.analyze({ diagnostics: 'silent' })
 	)
-	return { mesh, stats }
+	return { mesh, stats, pack }
+}
+
+function diagnosticErrorMessage(errors: readonly ModelDiagnostic[]): string {
+	return `Export blocked by model diagnostics: ${errors.map((entry) => entry.message).join('; ')}`
+}
+
+function exportBlockingErrors(
+	diagnostics: readonly ModelDiagnostic[] | undefined
+): ModelDiagnostic[] {
+	return (diagnostics ?? []).filter((entry) => entry.severity === 'error')
 }
 
 async function doExport() {
@@ -555,21 +570,56 @@ async function doExport() {
 		return
 	}
 	exportPreviewRevision++
+	exportError.value = null
 	let mesh: AMesh | null = null
 	if (repairedMesh.value && !exportPreset.value) {
+		const repairErrors = exportBlockingErrors(diagnostics.value)
+		if (repairErrors.length > 0) {
+			exportError.value = diagnosticErrorMessage(repairErrors)
+			return
+		}
 		mesh = repairedMesh.value
 	} else {
 		// Final/export path: re-render with the *final* quality profile instead
 		// of reusing the preview pack (which was rendered with 'preview').
 		try {
 			const pack = await renderFinalExport(exportStore)
+			diagnostics.value = pack.diagnostics ?? []
+			const finalErrors = exportBlockingErrors(pack.diagnostics)
+			if (finalErrors.length > 0) {
+				exportError.value = diagnosticErrorMessage(finalErrors)
+				return
+			}
 			mesh = unpackMesh(pack)
-		} catch {
+		} catch (error) {
+			const attached = errorDiagnostics(error)
+			const attachedErrors = exportBlockingErrors(attached)
+			if (attachedErrors.length > 0) {
+				diagnostics.value = attached
+				exportError.value = diagnosticErrorMessage(attachedErrors)
+				return
+			}
 			if (exportPreset.value) {
 				exportPresetError.value = `Could not render preset "${exportPreset.value}".`
 				return
 			}
-			mesh = (await resolveExport().catch(() => ({ mesh: currentMesh.value, stats: null }))).mesh
+			try {
+				const resolved = await resolveExport()
+				const resolvedErrors = exportBlockingErrors(resolved.pack?.diagnostics)
+				diagnostics.value = resolved.pack?.diagnostics ?? diagnostics.value
+				if (resolvedErrors.length > 0) {
+					exportError.value = diagnosticErrorMessage(resolvedErrors)
+					return
+				}
+				mesh = resolved.mesh
+			} catch {
+				const fallbackErrors = exportBlockingErrors(diagnostics.value)
+				if (fallbackErrors.length > 0) {
+					exportError.value = diagnosticErrorMessage(fallbackErrors)
+					return
+				}
+				mesh = currentMesh.value
+			}
 		}
 	}
 	if (!mesh) return
@@ -596,6 +646,7 @@ async function doExport() {
 async function onExportPresetChange() {
 	exportPresetError.value = null
 	exportPresetSkipped.value = []
+	exportError.value = null
 	const revision = ++exportPreviewRevision
 	try {
 		let exportStore: GenerationParameters
@@ -606,8 +657,11 @@ async function onExportPresetChange() {
 			return
 		}
 		if (!exportPreset.value) {
-			const { mesh, stats } = await resolveExport()
+			const { mesh, stats, pack } = await resolveExport()
 			if (revision !== exportPreviewRevision || !showExportDialog.value) return
+			const resolvedErrors = exportBlockingErrors(pack?.diagnostics)
+			diagnostics.value = pack?.diagnostics ?? diagnostics.value
+			exportError.value = resolvedErrors.length > 0 ? diagnosticErrorMessage(resolvedErrors) : null
 			currentMesh.value = mesh
 			currentStats.value = stats
 			exportWarning.value = printabilityWarning(stats)
@@ -618,12 +672,22 @@ async function onExportPresetChange() {
 		currentMesh.value = unpackMesh(pack)
 		currentStats.value = null
 		exportWarning.value = ''
+		const presetErrors = exportBlockingErrors(pack.diagnostics)
+		diagnostics.value = pack.diagnostics ?? []
+		exportError.value = presetErrors.length > 0 ? diagnosticErrorMessage(presetErrors) : null
 		const stats = await analyzePackRemote(pack).catch(() => null)
 		if (revision !== exportPreviewRevision || !showExportDialog.value) return
 		currentStats.value = stats
 		exportWarning.value = stats ? printabilityWarning(stats) : ''
 	} catch (error) {
 		if (revision !== exportPreviewRevision) return
+		const attached = errorDiagnostics(error)
+		const attachedErrors = exportBlockingErrors(attached)
+		if (attachedErrors.length > 0) {
+			diagnostics.value = attached
+			exportError.value = diagnosticErrorMessage(attachedErrors)
+			return
+		}
 		exportPresetError.value = error instanceof Error ? error.message : String(error)
 	}
 }
@@ -633,13 +697,19 @@ async function openExportDialog(format: ExportFormat) {
 	// the newest worker pack — waiting out any in-flight render). unpackMesh
 	// only reads the pack — its transferred buffers are not detached, so
 	// preview/export can repeat with the same pack.
-	const { mesh, stats } = await resolveExport()
+	const { mesh, stats, pack } = await resolveExport()
+	const resolvedErrors = exportBlockingErrors(pack?.diagnostics)
+	diagnostics.value = pack?.diagnostics ?? diagnostics.value
+	exportError.value = resolvedErrors.length > 0 ? diagnosticErrorMessage(resolvedErrors) : null
 	currentMesh.value = mesh
 	exportFormat.value = format
 	currentStats.value = stats
 	exportWarning.value = printabilityWarning(stats)
 	exportPresetError.value = null
 	exportPresetSkipped.value = []
+	const openErrors = exportBlockingErrors(pack?.diagnostics)
+	if (pack?.diagnostics) diagnostics.value = pack.diagnostics
+	exportError.value = openErrors.length > 0 ? diagnosticErrorMessage(openErrors) : null
 	showExportDialog.value = true
 	if (exportPreset.value) void onExportPresetChange()
 }
@@ -836,6 +906,11 @@ if (extraMenuItems) {
 			</div>
 			<div v-if="exportWarning" class="export-warning">
 				{{ exportWarning }}
+			</div>
+			<div v-if="exportError" class="parameter-validation-errors" role="alert" data-testid="export-error">
+				{{ exportError }}
+			</div>
+			<div hidden>
 			</div>
 		</div>
 		<div class="export-preset">

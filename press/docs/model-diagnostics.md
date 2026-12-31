@@ -1,27 +1,28 @@
 # Model diagnostics
 
-Model diagnostics report findings from an evaluation with a stable severity, code, source and message. Automatic producers cover geometric constraint solves, assembly checks, explicit mesh validation and manufacturing compensation warnings; models can add their own findings with `assert`, `warn` and `info`.
+Model diagnostics report findings from an evaluation with a stable severity, code, source and message. Automatic producers cover geometric constraint solves, assembly checks, explicit mesh validation and manufacturing compensation warnings; models can add their own findings with the `info`, `warn` and `error` tagged templates and `assert(condition)`.
 
 ## Author helpers
 
 ```ts
-import { assert, box, info, v3, warn } from 'tsculpt'
+import { assert, box, error, info, v3, warn } from 'tsculpt'
 
 export default function part({ Width = 20 } = {}) {
-  assert(Width > 0, `Width must be positive (got ${Width})`)
-  warn(Width >= 5, 'Thin parts may be fragile')
-  info(`Building part with width ${Width}`)
+  assert(Width > 0).error`Width must be positive (got ${Width})`
+  assert(Width >= 5).warn`Thin parts may be fragile`
+  warn`Width ${Width} mm is below the recommended value`
+  info`Building part with width ${Width}`
+  error`Hard maximum reached at Width ${Width}`
   return box({ radius: v3(Width / 2, 5, 2) })
 }
 ```
 
-- `assert(condition, message)` records an `error` when the condition is falsy.
-- `warn(condition, message)` records a `warning` when the condition is falsy.
-- `info(message, details?)` records an `info` finding.
-- The helpers never throw and never change the returned geometry. True conditions stay quiet. Ordering follows execution order, including across awaits.
+- `info`, `warn` and `error` are tagged templates accepting interpolation values; they record `info`, `warning` and `error` findings respectively.
+- `assert(condition)` returns those same reporting functions when the condition is falsy and shared no-op tags when it is truthy. Use `assert(condition).error`, `assert(condition).warn` or `assert(condition).info`.
+- The helpers never throw and never change the returned geometry. Ordering follows execution order, including across awaits; interpolation expressions still evaluate for truthy assertions.
 - Findings are collected only inside a managed evaluation (CLI compile, worker render, Press demo or `withDiagnostics`). Outside one, the helpers are inert; standalone library calls keep their report and exception behavior.
 
-Each finding has `severity` (`'error' | 'warning' | 'info'`), `code`, `source`, `message` and optional `details`. User helpers use the codes `model-assert`, `model-warn` and `model-info` with matching sources.
+Each finding has `severity` (`'error' | 'warning' | 'info'`), `code`, `source`, `message` and optional `details`. User tags use the codes `model-info`, `model-warn` and `model-error` with matching sources.
 
 ## Automatic producers
 
@@ -57,11 +58,13 @@ The same modes work on `createConstraintSystem({ ..., diagnostics })`, the compu
 
 ### CLI
 
-The CLI prints every finding to stderr as `severity: message (source/code)`. Any error finding rejects the compile, leaves geometry output absent or untouched and exits nonzero after printing all findings. Warning and info findings keep the compile successful and still write the requested output.
+Geometry-producing commands accept `--verbose <info|warn|error>` (default `warn`). The CLI prints findings at or above the selected threshold to stderr as `severity: message (source/code)`. Any error finding rejects the compile, leaves geometry output absent or untouched and exits nonzero after printing all findings. Warning and info findings keep the compile successful and still write the requested output. JSDoc notes are static documentation and are never printed to stderr at any verbosity.
 
 ### Viewer and Press demos
 
 EntryViewer shows model diagnostics inside the **Status** section of the parameters sidebar, above mesh statistics, with severity counts on the Status header and details listed only when the section is expanded. The diagnostics subsection is hidden when there are no findings, Status expands automatically when a new error appears, and a small clickable warning/error indicator stays in the viewport while the sidebar is hidden. Press demos show an expandable status containing error, warning and info counts with each finding's message, source and code. Rendering diagnostics errors keep the geometry visible; a genuine render exception shows the error view with any diagnostics attached at failure. Cancelled, stale and superseded renders do not replace the displayed findings.
+
+Viewer export checks the actual output evaluation for error findings before creating a download, including reused geometry and preset or final-grain rerenders. Warnings allow export, recoverable preview errors block export while remaining visible in Status, and export-specific errors are reported without creating a download.
 
 ### Scripts and advanced scopes
 
@@ -75,10 +78,10 @@ A free `withDiagnostics(fn)` starts one independent root evaluation and supplies
 import { assert, box, v3, withDiagnostics, withGlobals } from 'tsculpt'
 
 const { value, diagnostics } = await withDiagnostics(async (scope) => {
-  assert(false, 'root finding')
+  assert(false).error`root finding`
   await Promise.resolve()
   const nested = await scope.withDiagnostics(async (childScope) => {
-    assert(false, 'nested finding')
+    assert(false).error`nested finding`
     return 'nested value'
   })
   const part = await scope.withGlobalsRoot(async (owned) => {

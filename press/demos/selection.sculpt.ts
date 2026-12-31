@@ -1,3 +1,7 @@
+/**
+ * Change the cylinder sampling and watch the flange stay attached. The named upper rim
+ * resolves to new edges after each rebuild.
+ */
 import { type Decimal, type Integer, cylinder, union, v3 } from 'tsculpt'
 
 const RIM_RADIUS = 10
@@ -14,10 +18,6 @@ function topRimCriteria(segments: number) {
 	}
 }
 
-// Persistent-selection demo (add-persistent-selection). The coarse cylinder
-// names its upper rim once; the body is rebuilt at the controlled sampling
-// and the same handle resolves to the new rim edges. A flange whose radius
-// and plane come from the resolved rim stays attached across the edit.
 export default async function persistentSelection({
 	'Rim segments': segments = 16 as Integer<8, 32>,
 	'Flange thickness': flangeThickness = 1 as Decimal<0.5, 2>,

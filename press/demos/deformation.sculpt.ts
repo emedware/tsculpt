@@ -1,12 +1,13 @@
+/**
+ * The bar bends, twists and tapers in one operation. Long edges subdivide before bending
+ * to keep the surface smooth.
+ */
 import { type Decimal, analyzeGeometry, box, deformSolid, v3 } from 'tsculpt'
 
 const WIDTH = 24
 const DEPTH = 12
 const HEIGHT = 8
 
-// Solid-deformation demo (add-solid-deformation). Bend, twist and taper a
-// finished bar about its base; shared vertices map once, long edges refine
-// before the bend and the output stays closed and watertight.
 export default async function deformationDemo({
 	'Bend radius': bendRadius = 60 as Decimal<20, 200>,
 	'Twist (degrees)': twistDegrees = 30 as Decimal<0, 180>,

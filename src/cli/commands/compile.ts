@@ -1,6 +1,6 @@
 import { Command } from 'commander'
 import { runBatch } from '../batch'
-import { compileMesh } from '../compiler'
+import { compileMesh, normalizeDiagnosticVerbosity } from '../compiler'
 import { loadConfig, mergeConfig } from '../config'
 
 function hasOwn(record: object, key: string): boolean {
@@ -69,10 +69,12 @@ export function createCompileCommand(): Command {
 			'Alias migration for a renamed label, old=new (repeatable; overrides config paramAliases)',
 			(value: string, previous: string[] = []) => [...previous, value]
 		)
+		.option('--verbose <level>', 'Minimum diagnostic severity to print (info, warn, error)', 'warn')
 		.option('-c, --config <path>', 'Path to config file (default: discovered tsculpt.config.*)')
 		.action(async (file, options) => {
 			try {
 				const config = await loadConfig(options.config)
+				const verbose = normalizeDiagnosticVerbosity(options.verbose)
 				const merged = mergeConfig(config, {
 					output: options.output,
 					format: options.format ?? config.defaultFormat,
@@ -148,6 +150,7 @@ export function createCompileCommand(): Command {
 						inlineParams,
 						paramsFile: options.paramsFile,
 						paramAliases,
+						verbose,
 					})
 					return
 				}
@@ -172,6 +175,7 @@ export function createCompileCommand(): Command {
 					presetLocks: options.lock,
 					saveParams: options.saveParams,
 					paramAliases,
+					verbose,
 				})
 			} catch (error) {
 				console.error('Compilation failed:', error instanceof Error ? error.message : error)

@@ -1,3 +1,7 @@
+/**
+ * Compare the same pocket diameter in both versions of the plate to check the local edit
+ * against a full rebuild.
+ */
 import {
 	type Decimal,
 	type Integer,
@@ -136,10 +140,11 @@ function tileSelection(tileIndex: number, tileCount: number) {
 		face.centroid[1] < y1 - eps
 }
 
-// Local mesh edits demo (add-local-mesh-edits). A plate has one edited tile
-// pocket and remote repeated pockets. Changing the edited diameter rebuilds
-// only that tile's top/bottom annuli and pocket wall against locked outer
-// rectangle boundary edges, preserving remote faces, vertices and handles.
+/**
+ * A plate has one edited tile pocket and remote repeated pockets. Changing the edited
+ * diameter rebuilds only that tile's top/bottom annuli and pocket wall against locked
+ * outer rectangle boundary edges, preserving remote faces, vertices and handles.
+ */
 export default async function localEdits({
 	'Pocket diameter': diameter = 8 as Decimal<3, 11>,
 	'Remote pockets': remote = 2 as Integer<1, 5>,
@@ -173,7 +178,7 @@ export default async function localEdits({
 	return mesh
 }
 
-// Reference variant: rebuild the whole plate from the same dimensions.
+/** This version rebuilds the entire plate when the diameter changes. */
 export async function fullRebuild({
 	'Pocket diameter': diameter = 8 as Decimal<3, 11>,
 	'Remote pockets': remote = 2 as Integer<1, 5>,

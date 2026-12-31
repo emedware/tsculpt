@@ -1,16 +1,8 @@
-import { type Decimal, box, cylinder, subtract, union, v3 } from 'tsculpt'
-
 /**
- * LEGO-compatible 4x2 brick / plate (all dimensions in mm, Z=0 at the underside).
- *
- * System dimensions (LEGO basic brick):
- *   pitch 8.0, body 31.8 x 15.8 (0.2 clearance per side so bricks sit together),
- *   stud Ø4.8 x 1.8 high on the 8 mm grid, wall 1.2, top slab 1.0,
- *   underside tubes (rings) Ø6.51 outer / Ø4.26 inner at the interior grid
- *     positions, 6 long (for a 2x4: 3 tubes, between the stud columns).
- * Heights: standard brick 9.6 (= 5 plates), plate 3.2 (= brick / 3, plus studs).
- *   Total height incl. studs: 11.4 (brick), 5.0 (plate).
+ * The 4 × 2 brick and plate use an 8 mm stud grid with three hollow tubes underneath.
+ * The underside sits at Z = 0. Studs add 1.8 mm to the body height.
  */
+import { type Decimal, box, cylinder, subtract, union, v3 } from 'tsculpt'
 
 // @group Dimensions
 const PITCH = 8

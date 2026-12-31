@@ -1,3 +1,8 @@
+/**
+ * A tapered rectangular profile crosses the inflection of an S-shaped path while a guide
+ * rail keeps its designated side oriented and the twist control rolls the section around
+ * the tangent.
+ */
 import { type Decimal, guidedSweep, rect, v2, v3 } from 'tsculpt'
 
 function sCurve(count = 24, amplitude = 1, length = 12) {
@@ -7,9 +12,6 @@ function sCurve(count = 24, amplitude = 1, length = 12) {
 	})
 }
 
-// Guided sweep demo (add-guided-sweep). A tapered rectangular profile crosses
-// the inflection of an S-shaped path while a guide rail keeps its designated
-// side oriented and the twist control rolls the section around the tangent.
 export default async function guidedSweepDemo({
 	Taper: taper = 0.75 as Decimal<0.5, 1>,
 	'Twist (degrees)': twistDegrees = 0 as Decimal<-45, 45>,

@@ -20,7 +20,7 @@
 
 ## 4. Demo
 
-- [x] 4.1 Implement and verify the demo for this change as specified in the [demo backlog](../../demos.md). Remove its entry once the demo and checks pass.
+- [x] 4.1 Implement and verify the demo for this change as specified in the [demo backlog](../../../demos.md). Remove its entry once the demo and checks pass.
 
 ## Verification results
 

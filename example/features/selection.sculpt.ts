@@ -1,3 +1,7 @@
+/**
+ * A named selection can survive a change in sampling. Compare what happens when the
+ * selected geometry disappears.
+ */
 import { type Decimal, type Integer, cylinder, union, v3 } from 'tsculpt'
 
 const RIM_RADIUS = 10
@@ -14,10 +18,10 @@ function topRimCriteria(segments: number) {
 	}
 }
 
-// Persistent-selection demo (add-persistent-selection). The coarse cylinder
-// names its upper rim once; the body is rebuilt at the controlled sampling
-// and the same handle resolves to the new rim edges. A flange whose radius
-// and plane come from the resolved rim stays attached across the edit.
+/**
+ * Change the cylinder sampling and watch the flange stay attached. The named upper rim
+ * resolves to new edges after each rebuild.
+ */
 export default async function persistentSelection({
 	'Rim segments': segments = 16 as Integer<8, 32>,
 	'Flange thickness': flangeThickness = 1 as Decimal<0.5, 2>,
@@ -52,8 +56,10 @@ export default async function persistentSelection({
 	return await union(body, flange).compute()
 }
 
-// Trimming removes the named top vertex. Resolving the handle reports a lost
-// reference instead of silently redirecting to a nearby surviving vertex.
+/**
+ * Trimming removes the named top vertex. Resolving the handle reports a lost reference
+ * instead of silently redirecting to a nearby surviving vertex.
+ */
 export async function trimmed({ 'Trim depth': trimDepth = 4 as Decimal<1, 6> } = {}) {
 	const source = cylinder({ radius: RIM_RADIUS, height: RIM_HEIGHT, segments: 16 })
 	const topVertex = source.select('top vertex', {

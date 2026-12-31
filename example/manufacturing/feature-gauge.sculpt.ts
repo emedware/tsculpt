@@ -1,14 +1,11 @@
-import { type AMesh, type Decimal, box, cylinder, info, note, subtract, union, v3 } from 'tsculpt'
+/**
+ * ## Expected behaviour
+ *
+ * Expect print-feature findings in **Status**. The gauge deliberately places a thin wall, a weak pin, a narrow slot and a small raised/recessed letter near the profile minima; raising the sample resolution can make the narrow slot unresolved and request a finer resolution instead of guessing.
+ */
+import { type AMesh, type Decimal, box, cylinder, info, subtract, union, v3 } from 'tsculpt'
 import { analyzePrintFeatures } from 'tsculpt/manufacturing'
 
-// Print-feature-analysis demo (add-print-feature-analysis). Left to right: a
-// thin wall, a weak pin, a narrow slot, an embossed detail and an engraved
-// pocket. The gauge is measured against one selected process profile; each
-// feature size crosses the profile minima across its parameter range, and the
-// sample resolution can make the narrow slot unresolved so the report asks for
-// refinement. Warning mode records the findings for viewer diagnostics without
-// failing the build. Every boundary value still builds valid geometry and a
-// report.
 export default async function printFeatureGauge({
 	'Wall thickness': wallThickness = 0.6 as Decimal<0.4, 1.4>,
 	'Pin diameter': pinDiameter = 0.7 as Decimal<0.4, 1.4>,
@@ -16,11 +13,6 @@ export default async function printFeatureGauge({
 	'Letter height': letterHeight = 0.35 as Decimal<0.15, 0.9>,
 	'Sample resolution': sampleResolution = 0.1 as Decimal<0.05, 0.6>,
 } = {}) {
-	note`
-		## Expected behaviour
-
-		Expect print-feature findings in **Status**. The gauge deliberately places a thin wall, a weak pin, a narrow slot and a small raised/recessed letter near the profile minima; raising the sample resolution can make the narrow slot unresolved and request a finer resolution instead of guessing.
-	`
 	const profile = {
 		name: 'fdm-gauge',
 		minWallMm: 1,
@@ -73,8 +65,6 @@ export default async function printFeatureGauge({
 				`${finding.kind} ${finding.measuredMm.toFixed(2)}/${finding.thresholdMm.toFixed(2)} mm${finding.status === 'unresolved' ? ` unresolved (refine to ${finding.requiredRefinementMm!.toFixed(2)} mm)` : ` deficit ${finding.deficitMm.toFixed(2)} mm`} at [${finding.location.map((v) => v.toFixed(1)).join(', ')}]`
 		)
 		.join('; ')
-	info(
-		`print features (${report.profileName}): ${report.measurements.length} measured, ${report.violations.length} below minimum, ${report.unresolved.length} unresolved${summary ? ` - ${summary}` : ''}`
-	)
+	info`print features (${report.profileName}): ${report.measurements.length} measured, ${report.violations.length} below minimum, ${report.unresolved.length} unresolved${summary ? ` - ${summary}` : ''}`
 	return gauge
 }

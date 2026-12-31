@@ -1,3 +1,7 @@
+/**
+ * Resize the shaft with **Shaft diameter**. The sleeve stays concentric and preserves
+ * the selected radial gap and wall thickness.
+ */
 import {
 	type AMesh,
 	type Decimal,
@@ -26,8 +30,6 @@ function combine(...meshes: AMesh[]): MeshBase {
 	return new MeshBase(faces, vectors)
 }
 
-// Geometric-constraints demo (add-geometric-constraints). Resize a shaft
-// inside a concentric sleeve while keeping the center, radial gap and wall.
 export default async function constraintsDemo({
 	'Shaft diameter': shaftDiameter = 10 as Decimal<4, 16>,
 	'Radial gap': radialGap = 2 as Decimal<0.5, 4>,
@@ -79,10 +81,7 @@ export default async function constraintsDemo({
 	const centerError = Math.hypot(shaftCenter[0] - sleeveCenter[0], shaftCenter[1] - sleeveCenter[1])
 	const gapError = Math.abs(boreRadius - shaftRadius - radialGap)
 	const diameterError = Math.abs(shaftRadius * 2 - shaftDiameter)
-	info(
-		`${result.message}, center error ${centerError.toFixed(6)}, ` +
-			`gap error ${gapError.toFixed(6)}, diameter error ${diameterError.toFixed(6)}`
-	)
+	info`${result.message}, center error ${centerError.toFixed(6)}, gap error ${gapError.toFixed(6)}, diameter error ${diameterError.toFixed(6)}`
 	const [sleeve, shaft] = await Promise.all([
 		tube({
 			inner: boreRadius,

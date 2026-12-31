@@ -1,3 +1,7 @@
+/**
+ * Set **Width** to 4 for a clean result. At the default width, diagnostics appear as the
+ * viewer resolves the mesh.
+ */
 import {
 	assert,
 	type AMesh,
@@ -20,27 +24,22 @@ const conflict = createConstraintSystem({
 })
 conflict.solve()
 
-// Returns a lazy Computed chain without explicit resolution; implicit
-// resolution reports helper, automatic and info findings after suspending and
-// still returns geometry. Width 4 is a clean evaluation.
 export default function deferredDiagnosticsDemo({ Width = 10 as Decimal<4, 20> } = {}) {
 	const seed = box({ radius: v3(Width / 2, 6, 3) })
 	const stage = lift(async (mesh: AMesh) => {
 		await Promise.resolve()
 		if (Width >= 8) {
-			assert(false, `press deferred helper width=${Width} maxEdge=${generation.maxEdgeLength}`)
+			assert(false).error`press deferred helper width=${Width} maxEdge=${generation.maxEdgeLength}`
 			conflict.setConstraintValue('shaft diameter', 16)
 			conflict.solve()
-			info(`press deferred info width=${Width} maxEdge=${generation.maxEdgeLength}`)
+			info`press deferred info width=${Width} maxEdge=${generation.maxEdgeLength}`
 			const pending = lift(async (pendingMesh: AMesh) => {
 				await new Promise((resolve) => setTimeout(resolve, 20))
 				const effectiveGrain = await withGlobals(async () => generation.grain, {
 					grain: 0.1,
 				})
-				assert(
-					false,
-					`press pending branch maxEdge=${generation.maxEdgeLength} grain=${effectiveGrain}`
-				)
+				assert(false)
+					.error`press pending branch maxEdge=${generation.maxEdgeLength} grain=${effectiveGrain}`
 				return pendingMesh
 			})(box({ radius: v3(1, 1, 1) })).compute()
 			void pending

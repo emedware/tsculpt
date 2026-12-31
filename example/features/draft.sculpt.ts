@@ -1,3 +1,7 @@
+/**
+ * Change the draft angle and compare the two pull directions. The bottom footprint stays
+ * fixed.
+ */
 import { type Decimal, type Vec3Input, box, draftWalls, v3 } from 'tsculpt'
 
 const WIDTH = 30
@@ -28,16 +32,14 @@ async function draftEnclosure(draftDegrees: number, pull: Vec3Input) {
 	return mesh
 }
 
-// Wall-draft demo (add-wall-draft). Tilt the four selected enclosure walls
-// about the bottom neutral plane while its mating dimensions stay fixed.
+/** The four enclosure walls pivot about the bottom plane. */
 export default async function wallDraft({
 	'Draft (degrees)': draftDegrees = 5 as Decimal<0, 15>,
 } = {}) {
 	return draftEnclosure(draftDegrees, v3(0, 0, 1))
 }
 
-// Reversing the pull axis reverses the wall slope while the neutral plane
-// (and its dimensions) stays fixed.
+/** Reversing the pull direction reverses the slope of all four walls. */
 export async function reversed({ 'Draft (degrees)': draftDegrees = 5 as Decimal<0, 15> } = {}) {
 	return draftEnclosure(draftDegrees, v3(0, 0, -1))
 }

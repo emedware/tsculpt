@@ -1,6 +1,7 @@
+/** Adjust **Wall** to change the thickness of a hollow 30 × 20 × 16 mm box. */
 import { type Decimal, box, v3 } from 'tsculpt'
 
-// Slice through the middle so both walls can be measured.
+/** Slice through the middle so both walls can be measured. */
 export default function cutaway({ Wall: wall = 2 as Decimal<1, 4> } = {}) {
 	return complete({ Wall: wall }).cutByPlane(v3(0, 0, 1))
 }

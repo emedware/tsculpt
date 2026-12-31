@@ -10,6 +10,7 @@ import type {
 	SourceFile,
 } from 'ts-morph'
 import { Plugin } from 'vite'
+import { normalizeNoteMarkdown } from '../core/diagnostics'
 import { expressionDependencies } from '../core/parameter-workspace'
 import type {
 	ParameterBinding,
@@ -536,6 +537,10 @@ export interface ExtractedParameterMetadata {
 	 * the presets/params path.
 	 */
 	libraryDescriptorsOpaque: boolean
+	/** File-wide JSDoc description blocks (leading JSDoc before an initial import). */
+	notes: string[]
+	/** Per-export JSDoc description blocks keyed by runtime export name (`default` included). */
+	exportNotes: Record<string, string[]>
 }
 
 /** Property label of a binding element: quoted/computed names resolve to their string; aliases keep the property name as label. */
@@ -960,10 +965,182 @@ function computeReachability(
  * `// @group`, the presentation group). Conflicts are computed across every
  * export in the file by exact label.
  */
+/** Parse the description part of one JSDoc block, leaving structured tags to TypeScript. */
+function jsDocBlockDescription(text: string): string | undefined {
+	const trimmed = text.trim()
+	if (!trimmed.startsWith('/**') || !trimmed.endsWith('*/') || trimmed.length < 5) return undefined
+	const body = trimmed.slice(3, -2).replace(/\r\n?/g, '\n')
+	const cleaned = body.split('\n').map((line, index) => {
+		if (index === 0) return line.startsWith(' ') ? line.slice(1) : line
+		const match = line.match(/^[ \t]*\*( ?)(.*)$/)
+		return match ? (match[2] ?? '') : line
+	})
+	const tagIndex = cleaned.findIndex((line) => /^\s*@[A-Za-z][\w-]*/.test(line))
+	const description = (tagIndex === -1 ? cleaned : cleaned.slice(0, tagIndex)).join('\n')
+	const normalized = normalizeNoteMarkdown(description)
+	return normalized || undefined
+}
+
+function docsForNode(node: Node | undefined): string[] {
+	if (!node) return []
+	const anyNode = node as any
+	if (typeof anyNode.getJsDocs === 'function') {
+		const parsed = (anyNode.getJsDocs() as Node[])
+			.map((doc) => jsDocBlockDescription(doc.getText()))
+			.filter((entry): entry is string => entry !== undefined)
+		if (parsed.length > 0) return parsed
+	}
+	if (typeof anyNode.getLeadingCommentRanges === 'function') {
+		return (anyNode.getLeadingCommentRanges() as { getText(): string }[])
+			.map((range) => jsDocBlockDescription(range.getText()))
+			.filter((entry): entry is string => entry !== undefined)
+	}
+	return []
+}
+
+/** Resolve documentation attached to an export/declaration, following local aliases. */
+function declarationDocs(node: Node | undefined): string[] {
+	const seen = new Set<Node>()
+	let current = node
+	while (current && !seen.has(current)) {
+		seen.add(current)
+		const direct = docsForNode(current)
+		if (direct.length > 0) return direct
+		if (Node.isVariableDeclaration(current)) {
+			const statement = current.getVariableStatement()
+			if (statement) {
+				const statementDocs = docsForNode(statement)
+				if (statementDocs.length > 0) return statementDocs
+			}
+			const initializer = current.getInitializer()
+			if (initializer && Node.isIdentifier(initializer)) {
+				current = initializer
+				continue
+			}
+		}
+		if (Node.isIdentifier(current)) {
+			const declaration = current.getSymbol()?.getValueDeclaration()
+			if (
+				declaration &&
+				declaration !== current &&
+				declaration.getSourceFile() === current.getSourceFile()
+			) {
+				current = declaration
+				continue
+			}
+		}
+		if (Node.isExportAssignment(current)) {
+			const expression = current.getExpression()
+			if (expression) {
+				current = expression
+				continue
+			}
+		}
+		if (Node.isAsExpression(current) || Node.isParenthesizedExpression(current)) {
+			current = current.getExpression()
+			continue
+		}
+		break
+	}
+	return []
+}
+
+function topLevelDeclarations(sourceFile: SourceFile): Map<string, Node> {
+	const map = new Map<string, Node>()
+	for (const stmt of sourceFile.getStatements()) {
+		if (
+			Node.isFunctionDeclaration(stmt) ||
+			Node.isClassDeclaration(stmt) ||
+			Node.isEnumDeclaration(stmt)
+		) {
+			const name = stmt.getName?.()
+			if (name) map.set(name, stmt)
+		} else if (Node.isVariableStatement(stmt)) {
+			for (const declaration of stmt.getDeclarations()) {
+				map.set(declaration.getName(), declaration)
+			}
+		}
+	}
+	return map
+}
+
+/** File-wide JSDoc blocks precede an initial import; an import-free first model owns its blocks. */
+function collectFileNotes(sourceFile: SourceFile): string[] {
+	const first = sourceFile.getStatements()[0]
+	return first && Node.isImportDeclaration(first) ? docsForNode(first) : []
+}
+
+/** Per-export JSDoc blocks, preferring export-site docs over the exposed local declaration. */
+function collectExportNotes(sourceFile: SourceFile): Record<string, string[]> {
+	const out: Record<string, string[]> = Object.create(null)
+	const locals = topLevelDeclarations(sourceFile)
+	const localDocs = (name: string) => {
+		const local = locals.get(name)
+		return local ? declarationDocs(local) : []
+	}
+	for (const stmt of sourceFile.getStatements()) {
+		if (Node.isImportDeclaration(stmt)) continue
+		if (Node.isExportDeclaration(stmt)) {
+			if (stmt.isTypeOnly()) continue
+			const stmtDocs = docsForNode(stmt)
+			const hasModule = Boolean(stmt.getModuleSpecifier())
+			for (const named of stmt.getNamedExports()) {
+				if (named.isTypeOnly()) continue
+				const exported = named.getAliasNode()?.getText() ?? named.getName()
+				let docs = docsForNode(named)
+				if (docs.length === 0) docs = stmtDocs
+				if (docs.length === 0 && !hasModule) docs = localDocs(named.getName())
+				if (docs.length > 0) out[exported] = docs
+			}
+			const namespace = stmt.getNamespaceExport()
+			if (namespace && stmtDocs.length > 0 && !out[namespace.getName()]) {
+				out[namespace.getName()] = stmtDocs
+			}
+			continue
+		}
+		if (Node.isExportAssignment(stmt)) {
+			let docs = docsForNode(stmt)
+			if (docs.length === 0) docs = declarationDocs(stmt.getExpression())
+			if (docs.length === 0 && Node.isIdentifier(stmt.getExpression())) {
+				docs = localDocs(stmt.getExpression().getText())
+			}
+			if (docs.length > 0) out.default = docs
+			continue
+		}
+		if (isTypeOnlyDeclaration(stmt)) continue
+		const anyStmt = stmt as any
+		if (typeof anyStmt.hasModifier !== 'function') continue
+		if (!anyStmt.hasModifier(SyntaxKind.ExportKeyword)) continue
+		const isDefault = anyStmt.hasModifier(SyntaxKind.DefaultKeyword)
+		if (
+			Node.isFunctionDeclaration(stmt) ||
+			Node.isClassDeclaration(stmt) ||
+			Node.isEnumDeclaration(stmt)
+		) {
+			const name = isDefault ? 'default' : stmt.getName?.()
+			if (name) {
+				const docs = declarationDocs(stmt)
+				if (docs.length > 0) out[name] = docs
+			}
+			continue
+		}
+		if (Node.isVariableStatement(stmt)) {
+			const stmtDocs = docsForNode(stmt)
+			for (const declaration of stmt.getDeclarations()) {
+				const docs = stmtDocs.length > 0 ? stmtDocs : declarationDocs(declaration)
+				if (docs.length > 0) out[declaration.getName()] = docs
+			}
+		}
+	}
+	return out
+}
+
 export function extractParameterMetadata(code: string): ExtractedParameterMetadata {
 	const project = new Project()
 	const sourceFile = project.createSourceFile('sculpt.ts', code, { overwrite: true })
 	const resolveConstant = constantResolver(sourceFile)
+	const notes = collectFileNotes(sourceFile)
+	const exportNotes = collectExportNotes(sourceFile)
 
 	const exportedFns = Object.fromEntries(
 		listExports(sourceFile)
@@ -1012,6 +1189,8 @@ export function extractParameterMetadata(code: string): ExtractedParameterMetada
 		starExports: starSpecifiers,
 		libraryDescriptors,
 		libraryDescriptorsOpaque: opaque || star,
+		notes,
+		exportNotes,
 	}
 }
 
@@ -1022,10 +1201,15 @@ export default function paramMetadataInjector(): Plugin {
 		async transform(code, id) {
 			if (!isSculptFileName(id)) return
 
-			const { functions, bindings, conflicts, reachability } = extractParameterMetadata(code)
+			const { functions, bindings, conflicts, reachability, notes, exportNotes } =
+				extractParameterMetadata(code)
 			if (conflicts.length > 0) throw new Error(formatParameterConflicts(conflicts))
-			if (Object.keys(functions).length > 0) {
-				const json = JSON.stringify({ functions, bindings, reachability })
+			if (
+				Object.keys(functions).length > 0 ||
+				notes.length > 0 ||
+				Object.keys(exportNotes).length > 0
+			) {
+				const json = JSON.stringify({ functions, bindings, reachability, notes, exportNotes })
 				code += `\nexport const tsculptMetadata = JSON.parse(${JSON.stringify(json)});\n`
 			}
 

@@ -1,9 +1,10 @@
+/** Check that extrusion preserves the openings inside the letters. */
 import { type Decimal, linearExtrude, textContour } from 'tsculpt'
 import base64 from './font.mjs'
 
 const font = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))
 
-// The two openings of B and the single opening of O should stay clear.
+/** The two openings of B and the single opening of O should stay clear. */
 export default function lettering({
 	'Em size': size = 20 as Decimal<12, 32>,
 	Depth: height = 3 as Decimal<1, 6>,
@@ -12,7 +13,7 @@ export default function lettering({
 	return linearExtrude(textContour('BO', { font, size, align }), { height })
 }
 
-// Isolate the two smaller openings for inspection.
+/** Isolate the two smaller openings for inspection. */
 export function letterB({ Depth: height = 3 as Decimal<1, 6> } = {}) {
 	return linearExtrude(textContour('B', { font, size: 20, align: 'center' }), { height })
 }

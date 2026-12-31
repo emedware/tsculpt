@@ -1,3 +1,4 @@
+/** Adjust the plate dimensions, hole spacing and axle size to fit the latch. */
 import { type Decimal, box, cylinder, mesh, union, v3 } from 'tsculpt'
 
 export default function backPlate({

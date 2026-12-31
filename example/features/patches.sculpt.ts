@@ -1,3 +1,7 @@
+/**
+ * Inspect the edges of each surface to see how the patch preserves the original boundary
+ * samples.
+ */
 import { type Decimal, planarFace, surfacePatch, v3 } from 'tsculpt'
 
 const WIDTH = 20
@@ -16,9 +20,11 @@ function patchBoundaries(lift: number, sag: number, samples = 5) {
 	return { bottom, right, top, left }
 }
 
-// Smooth four-boundary transition. The four non-coplanar curves are joined by
-// transfinite interpolation while one smooth planar neighbor continues the
-// bottom edge tangent plane. Shared boundary samples stay locked.
+/**
+ * Smooth four-boundary transition. The four non-coplanar curves are joined by
+ * transfinite interpolation while one smooth planar neighbor continues the bottom edge
+ * tangent plane. Shared boundary samples stay locked.
+ */
 export default async function surfacePatchDemo({
 	Lift: lift = 4 as Decimal<2, 8>,
 	Sag: sag = 1 as Decimal<0, 2>,
@@ -41,9 +47,11 @@ export default async function surfacePatchDemo({
 	return mesh
 }
 
-// Ruled strip between two paired chains with unequal sample counts (5 vs 3).
-// Both original boundaries stay locked in the shared-station grid without
-// cracks, and the ruled interpolation bridges the stations smoothly.
+/**
+ * Ruled strip between two paired chains with unequal sample counts (5 vs 3). Both
+ * original boundaries stay locked in the shared-station grid without cracks, and the
+ * ruled interpolation bridges the stations smoothly.
+ */
 export async function ruled({
 	Lift: lift = 4 as Decimal<2, 8>,
 	Sag: sag = 1 as Decimal<0, 2>,

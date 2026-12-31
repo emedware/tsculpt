@@ -1,23 +1,20 @@
+/**
+ * Load `presets.yaml` in **Presets**, lock **Clearance** and apply `pla`. The material
+ * density changes while the clearance stays fixed. The viewer lists the skipped setting
+ * above the controls.
+ *
+ * ```sh
+ * tsculpt compile example/parameters/presets.sculpt.ts \
+ *   --presets-file example/parameters/presets.yaml \
+ *   --preset pla --lock 'model:Clearance' -e pin -o pin.stl
+ * # 2 sizes x 3 materials x 2 exports = 12 outputs + manifest.json:
+ * tsculpt compile example/parameters/presets.sculpt.ts \
+ *   --presets-file example/parameters/presets.yaml \
+ *   --batch --out-dir out-presets
+ * ```
+ */
 import { type Decimal, box, union, v3 } from 'tsculpt'
 
-// Configuration-presets demo (add-configuration-presets): 'Part size',
-// 'Material density' and 'Clearance' are shared labels, so one preset
-// document (presets.yaml beside this file) can drive both exports. The
-// document defines a `base` preset plus size presets (small/large) and
-// material presets (pla/abs/petg) that inherit from it, and two batch axes:
-//
-//   tsculpt compile example/parameters/presets.sculpt.ts \
-//     --presets-file example/parameters/presets.yaml \
-//     --preset pla --lock 'model:Clearance' -e pin -o pin.stl
-//
-//   # 2 sizes x 3 materials x 2 exports = 12 outputs + manifest.json:
-//   tsculpt compile example/parameters/presets.sculpt.ts \
-//     --presets-file example/parameters/presets.yaml \
-//     --batch --out-dir out-presets
-//
-// In the viewer, load presets.yaml from the Presets… button, lock Clearance
-// with its Lock button, then Apply `pla`: the density changes while the
-// locked clearance stays, and the skip is listed above the parameter list.
 export function pin({
 	Clearance: clearance = 0.2 as Decimal<0, 1>,
 	'Material density': density = 1.2 as Decimal<0.5, 5>,

@@ -1,36 +1,44 @@
 # Model notes
 
-Model notes carry Markdown guidance from a sculpt file to the viewer. Authors use the `note` tagged template to explain print orientation, parameter meaning, expected failures or other context that belongs beside the model. Notes appear in the parameters sidebar between Parameters and Status.
+Model notes carry Markdown guidance from a sculpt file to the viewer. Authors write JSDoc comments above the file imports or model exports to explain print orientation, parameter meaning, expected failures or other context that belongs beside the model. Notes appear in the parameters sidebar between Parameters and Status.
 
 ## Authoring
 
 ```ts
-import { assert, box, note, v3 } from 'tsculpt'
+/**
+ * # Print notes
+ *
+ * Print flat with supports under the overhang.
+ */
+import { assert, box, v3 } from 'tsculpt'
 
-note`# Print notes\n\nPrint flat with supports under the overhang.`
-
+/**
+ * ## Default export
+ *
+ * Width is controlled by **Width** (4–20 mm).
+ */
 export default function part({ Width = 20 } = {}) {
-  note`## Default export\n\nWidth is **${Width} mm**.`
-  assert(Width >= 4, 'Width must be at least 4 mm')
+  assert(Width >= 4).error`Width must be at least 4 mm`
   return box({ radius: v3(Width / 2, 5, 2) })
 }
 ```
 
-- The tag interpolates values like a template literal.
-- Notes emitted during module initialization, including tracked initialization scopes that settle before the module is used, are file-wide and appear for every export.
-- Notes emitted while an export runs belong to that model and its current parameter values.
-- Place expected-behavior notes before checks that can fail so the guidance stays visible beside an error.
-- A note outside a managed evaluation is harmless and simply returns its normalized Markdown.
+- Leading JSDoc blocks before the first top-level statement are file-wide notes when that statement is an import. Multiple blocks appear in source order.
+- In an import-free file, JSDoc leading the first model belongs to that model.
+- JSDoc attached to the selected model's declaration or export belongs to that export. Named, default, aliased and constant exports resolve through local declarations; JSDoc on the export site wins over the local declaration it exposes.
+- Structured tags such as `@param` are left for TypeScript and do not become note text. Markdown line breaks and indentation are preserved.
+- Describe expectations statically with applicable parameter thresholds instead of interpolating runtime parameter values.
+- JSDoc for unrelated helpers does not appear solely because a model calls them.
 
 ## Display behavior
 
-- One **Notes** section holds all notes for the current preview, with file-wide notes first.
+- One **Notes** section holds the selected export's notes, with file-wide notes first.
 - Headings, paragraphs, lists, blockquotes, fenced code, emphasis and links render as Markdown; raw HTML stays escaped text.
 - Links allow `http`, `https`, `mailto`, fragments and relative paths; other schemes render as plain text.
-- Identical Markdown after common indentation and outer whitespace normalization appears once, keeping the first occurrence. Internal indentation and distinct interpolated values stay intact.
+- Identical Markdown after common indentation and outer whitespace normalization appears once, keeping the first occurrence. Internal indentation stays intact.
 - The Notes section is omitted when there are no non-empty notes.
-- Notes follow accepted preview outcomes: notes emitted before a failure stay visible with the error, reused computation branches keep their notes, and stale results from an older export or parameter value are discarded.
+- Switching exports selects that export's documentation from workspace metadata. Documentation survives a documented render failure, and comment-only hot reload refreshes it.
 
 ## Scripts and advanced scopes
 
-`withDiagnostics` results include a `notes` array alongside `diagnostics`. Failures carry attached notes through the worker boundary so hosts can display them with the error. The viewer stores file-wide notes in workspace metadata and refreshes them with module invalidation, while model notes travel with the rendered pack. Tracked module-initialization notes—including suspended scopes that settle before export use—are file-wide, available to every export and on the first render, ordered before model notes, and deduplicated by normalized Markdown.
+Notes are static model documentation, not runtime output. `withDiagnostics` results and render packs do not carry notes, and `assert`, `warn` and `info` findings are reported separately as diagnostics. The viewer reads file-wide and per-export documentation from workspace metadata extracted at transform time.

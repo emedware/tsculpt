@@ -24,6 +24,15 @@ title: CLI 几何编译
 
 当已安装的 CLI 运行一个修复简单凹平面孔洞的 sculpt 时，编译成功，导出的盖面不重叠且绕序一致。
 
+## 模型诊断
+
+CLI 编译会收集模块初始化与求值过程中的模型诊断。几何编译命令支持
+`--verbose <info|warn|error>`（默认 `warn`），仅将不低于该级别的发现以
+`severity: message (source/code)` 打印到 stderr；无效级别会在编译前失败。
+警告与信息不影响输出，任何错误都会在打印全部发现后拒绝编译，并保持输出文件不存在或未被修改。JSDoc 模型注释属于静态文档，在任何级别都不会打印到
+stderr。参见 [模型诊断](./model-diagnostics.md)。
+
 ## 另请参阅
 
 - [快速入门](./quickstart.md)
+- [模型诊断](./model-diagnostics.md)

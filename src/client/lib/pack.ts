@@ -15,9 +15,8 @@ export interface MeshPack {
 	/** Generation keys actually read during this render (per-evaluation read set for discovery). */
 	reads?: string[]
 	/** Model diagnostics reported during this render. */
+	/** Model diagnostics reported during this render. */
 	diagnostics?: ModelDiagnostic[]
-	/** Model notes emitted during this evaluation (global notes live in workspace metadata). */
-	notes?: string[]
 }
 
 export function isMeshPack(value: unknown): value is MeshPack {

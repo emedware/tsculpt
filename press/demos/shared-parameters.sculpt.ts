@@ -1,3 +1,7 @@
+/**
+ * Set **Rod diameter** to 19 mm. The pin radius becomes 9.5 mm before allowances and the
+ * socket follows, even though the controls appear in different groups.
+ */
 import { type Decimal, box, union, v3 } from 'tsculpt'
 
 export function pin({ Pin: { 'Rod diameter': diameter = 18 as Decimal<10, 30> } = {} } = {}) {

@@ -18,9 +18,9 @@ For common solids, use `box({ radius: v3(width / 2, depth / 2, height / 2), cent
 
 Keep a single tessellation-first workflow: contours, curves and primitives are sampled to vertices when constructed, booleans/lofts/extrusions consume those vertices, and mesh processing changes triangles afterward. Set `grain`/`segments`/generation controls before the operation whose fidelity matters rather than expecting a later step to resample. When a workflow combines steps (project a footprint, then thicken; section a solid, then extrude the contour; shell then cut drains), name each step's input/output type (mesh vs contour vs open patch) before chaining. Where an operation takes a named collection — loft section `holes`, mating `features` or fillet radius stations — pass either the existing positional array or a keyed record whose own enumerable keys supply ids (record values omit `id`; empty keys/non-object values/inline ids throw with collection/key context; order is irrelevant; empty record equals empty array; inherited properties are ignored). The public types `NamedCollection<T>` and `NamedOrAnonymousCollection<T>` describe these unions, so narrow with `Array.isArray` before calling array methods on an option field.
 
-Use model diagnostics for explicit checks: import `assert`, `warn` and `info` from `tsculpt`. `assert(condition, message)` records an error when falsy, `warn(condition, message)` records a warning, and `info(message)` records an informational finding; they never throw or alter geometry, stay quiet when true, and appear in CLI stderr, the viewer's expandable diagnostics status and Press demos. Automatic producers (constraint solves, assembly checks, `analyze()`, compensation warnings) accept per-call `diagnostics: 'auto' | 'warn' | 'silent'` to downgrade intentional errors or suppress expected findings. Models need no diagnostic context: return geometry, lazy `Computed` chains or awaited operations and TSculpt keeps the evaluation scope live through implicit resolution and framework-managed work. Detached, unawaited user callbacks outliving evaluation have no attribution guarantee. See the validation and mechanical skills for producer-specific details.
+Use model diagnostics for explicit checks: import `assert`, `warn`, `error` and `info` from `tsculpt`. `info`, `warn` and `error` are tagged templates accepting interpolation values and recording `info`, `warning` and `error` findings; `assert(condition).error` / `.warn` / `.info` records conditionally and is a no-op when truthy. They never throw or alter geometry and appear in CLI stderr, the viewer's expandable diagnostics status and Press demos. Automatic producers (constraint solves, assembly checks, `analyze()`, compensation warnings) accept per-call `diagnostics: 'auto' | 'warn' | 'silent'` to downgrade intentional errors or suppress expected findings. Models need no diagnostic context: return geometry, lazy `Computed` chains or awaited operations and TSculpt keeps the evaluation scope live through implicit resolution and framework-managed work. Detached, unawaited user callbacks outliving evaluation have no attribution guarantee. See the validation and mechanical skills for producer-specific details.
 
-Use `note` for author-facing Markdown guidance: import `{ note }` from `tsculpt` and write ``note`...` `` with interpolation. File-level calls outside exported functions appear for every export; calls inside an exported function belong to that model and its parameter values. Put expected-behavior notes before checks that can fail, keep duplicates identical, and prefer headings plus short paragraphs. Notes render in the viewer's Notes section between Parameters and Status, preserve headings, dedupe after indentation/whitespace normalization, disable raw HTML and allow safe links. Repeated calls in one preview outcome and reused computation branches keep their notes visible.
+Use JSDoc for author-facing Markdown guidance rather than runtime tags. Leading JSDoc blocks before the file's first import are file-wide notes; in an import-free file or directly above a model declaration/export, JSDoc belongs to that export (aliases and default exports resolve to the local declaration). Structured tags such as `@param` stay for TypeScript. Describe expectations statically with applicable parameter thresholds instead of interpolating runtime values, and put expected-behavior notes above declarations. Notes render in the viewer's Notes section between Parameters and Status, preserve Markdown headings and indentation, dedupe after normalization, disable raw HTML and allow safe links. JSDoc for unrelated helpers does not appear solely because a model calls them.
 
 The example rests on Z=0 and measures 40 × 24 × 6.
 
@@ -31,11 +31,12 @@ Save as `src/part.sculpt.ts` in the project and run `npx tsculpt compile src/par
 ```ts
 import { assert, box, info, v3, warn } from 'tsculpt'
 
+/** Printed with the default model. */
 export default function part() {
   const block = box({ radius: v3(20, 12, 3) })
-  assert(block, 'box was created')
-  warn(true, 'no thin-wall warning')
-  info('part built for 40 x 24 x 6 mm stock')
+  assert(block).error`box was created`
+  assert(true).warn`no thin-wall warning`
+  info`part built for 40 x 24 x 6 mm stock`
   return block.translate(v3(0, 0, 3))
 }
 ```

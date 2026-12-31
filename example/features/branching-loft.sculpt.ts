@@ -1,9 +1,15 @@
+/**
+ * Follow the openings through successive loft sections to see where each passage
+ * branches or ends.
+ */
 import { type Decimal, loftSolid, square, v2, v3 } from 'tsculpt'
 
 const sq = (size: number, cx = 0, cy = 0) => square({ size, center: v2(cx, cy) })
 
-// Branching duct demo (add-branching-lofts). A hollow square inlet splits into
-// two hollow outlets; the loop ids connect each outer wall to its own bore.
+/**
+ * A square inlet splits into two outlets. Loop IDs keep each outer wall paired with its
+ * bore.
+ */
 export default function branchingDuct({
 	'Outlet offset': offset = 5 as Decimal<4.5, 6.5>,
 	'Bore size': bore = 2 as Decimal<1, 3>,
@@ -51,8 +57,7 @@ const slab = (z: number, holes: Record<string, { contour: ReturnType<typeof sq> 
 	holes,
 })
 
-// Two blind cavities: the first hole stops inside the solid and a second hole
-// starts later, each termination sealed without a connecting tunnel.
+/** The first cavity ends before the second begins. A solid partition separates them. */
 export function sealedPassage({ 'Cavity diameter': diameter = 4 as Decimal<2, 6> } = {}) {
 	return loftSolid(
 		[

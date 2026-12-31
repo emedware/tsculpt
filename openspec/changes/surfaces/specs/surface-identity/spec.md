@@ -63,3 +63,14 @@ Operations SHALL assign each genuinely new patch a deliberate identity by constr
 #### Scenario: Incomplete backend result
 - **WHEN** an operation returns a triangle with neither source nor generated assignment
 - **THEN** evaluation reports the offending operation and output triangle
+
+### Requirement: External identity lookup
+A consumer SHALL be able to key external data by a read-only surface handle within a construction. A fresh construction SHALL supply independent handles. Identity-only evaluation SHALL allocate no optional attribute channels.
+
+#### Scenario: Annotations on a split wall
+- **WHEN** a caller keys a label by a wall handle and cuts the wall into two surviving fragments
+- **THEN** both lookups retrieve that label and the wall of an independently rebuilt identical model has no matching entry
+
+#### Scenario: Receiving a packed result
+- **WHEN** a worker transfers membership for a result with repeated names
+- **THEN** each slot resolves consistently within the receiving table without requiring external data or UV buffers

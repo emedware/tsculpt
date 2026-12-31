@@ -44,3 +44,7 @@
 - [ ] 6.2 Compare dense and uniform memory and transfer costs with existing geometry benchmarks and record results.
 - [ ] 6.3 Run targeted tests for each changed area and `npm run test:smoke` locally during implementation and review fixes. Resolve regressions and repeat affected checks.
 - [ ] 6.4 Run `npm --prefix press run check:docs` and verify capability links and examples across updated guides.
+
+## 7. Extension boundary
+- [ ] 7.1 Test external Map lookup after splitting, independent rebuilds and receiver-local slot binding with duplicate names. Assert no optional channel buffers in identity-only allocations or transfers.
+- [ ] 7.2 Document split, reversal and merge decisions before ancestry is discarded. Check the operation matrix against a future seam inside one surface without implementing attribute storage.

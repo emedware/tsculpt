@@ -65,7 +65,7 @@ const entryWorkspace = thenComputed(moduleWorkspace, (ws) => ws ?? null)
 	<div class="module-viewer">
 		<Await :await="entryParameters" #default="{result: { names, entry }}">
 			<Await v-if="entry" :await="entryWorkspace" #default="{result: ws}">
-				<EntryViewer :module="props.path" :entry="hash" :parametersConfig="entry" :all-parameters-config="ws?.config" :library-config="ws?.libraryConfig" :reachability="ws?.reachability" :notes="ws?.notes" :quality-profiles="qualityProfiles"/>
+				<EntryViewer :module="props.path" :entry="hash" :parametersConfig="entry" :all-parameters-config="ws?.config" :library-config="ws?.libraryConfig" :reachability="ws?.reachability" :notes="ws?.notes" :export-notes="ws?.exportNotes" :quality-profiles="qualityProfiles"/>
 			</Await>
 			<div v-else class="choose-source">
 				<i class="pi pi-list" />

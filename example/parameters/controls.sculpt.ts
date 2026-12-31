@@ -1,17 +1,11 @@
+/** Switch between exports to see which controls are active, conditional or disabled. */
 import { type Decimal, box, cylinder, union, v3 } from 'tsculpt'
 
-// Parameter-workspace demo (add-parameter-workspace): toggle a curved branch,
-// switch exports, and inspect active / conditional / disabled controls plus
-// a derived dimension with cross-field validation.
-//
-// - `withCurve` reads 'Curve radius' only when 'Show curve' is on, so that
-//   control (and the curved-builtin generation keys) are discoverable as
-//   conditional before the branch runs.
-// - 'Inner radius' is derived (@derived) and validated: it must stay positive,
-//   i.e. 'Curve radius' - 'Wall thickness' > 0. If an edit would break that,
-//   the viewer reports the failing relationship and keeps the last valid mesh.
-// - On the `block` export the curve controls are shown disabled (unrelated),
-//   and curve sampling globals are not reachable at all.
+/**
+ * Enable **Show curve** to activate **Curve radius**. Keep it larger than **Wall
+ * thickness** so the inner radius stays positive. Invalid edits keep the last valid
+ * mesh.
+ */
 export function withCurve({
 	Dimensions: {
 		'Block size': blockSize = 20 as Decimal<8, 40>,
@@ -36,6 +30,7 @@ export function withCurve({
 	return block
 }
 
+/** The curve controls are disabled because the block uses only straight edges. */
 export function block({
 	Dimensions: { 'Block size': blockSize = 20 as Decimal<8, 40> } = {},
 } = {}) {

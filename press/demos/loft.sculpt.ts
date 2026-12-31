@@ -1,11 +1,9 @@
+/**
+ * The four corners of the square connect to fixed vertices on the tilted circle. Twist
+ * rotates the seam without crossing the connecting edges.
+ */
 import { type Decimal, circle, loftSolid, square, v3 } from 'tsculpt'
 
-// A square flows into a tilted circle: the four corners are
-// anchored to
-// circle vertices, so the twist control rotates the seam
-// without crossing.
-// Adapted from the squareToCircle export in
-// example/features/loft.sculpt.ts.
 export default function squareToCircle({
 	'Circle diameter': diameter = 8 as Decimal<4, 12>,
 	'Tilt (degrees)': tilt = 12 as Decimal<-15, 15>,

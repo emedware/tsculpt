@@ -1,3 +1,7 @@
+/**
+ * Compare how the solver handles a fully constrained shaft and sleeve, a free point and
+ * conflicting dimensions. Check **Status** for the residual errors.
+ */
 import {
 	assert,
 	type AMesh,
@@ -7,7 +11,6 @@ import {
 	createConstraintSystem,
 	cylinder,
 	info,
-	note,
 	tube,
 	v3,
 } from 'tsculpt'
@@ -140,8 +143,10 @@ async function buildSleeveMesh(values: Readonly<Record<string, number | readonly
 	return combine(sleeve, shaft)
 }
 
-// Geometric-constraints demo (add-geometric-constraints). Resize a shaft
-// inside a concentric sleeve while keeping the center, radial gap and wall.
+/**
+ * Resize the shaft with **Shaft diameter**. The sleeve stays concentric and preserves
+ * the selected radial gap and wall thickness.
+ */
 export default async function constraintsDemo({
 	'Shaft diameter': shaftDiameter = 10 as Decimal<4, 16>,
 	'Radial gap': radialGap = 2 as Decimal<0.5, 4>,
@@ -153,21 +158,16 @@ export default async function constraintsDemo({
 		.setConstraintValue('sleeve wall', sleeveWall)
 		.solve()
 	const errors = constraintErrors(result.values, shaftDiameter, radialGap, sleeveWall)
-	info(
-		`${result.message}, center error ${errors.centerError.toFixed(6)}, ` +
-			`gap error ${errors.gapError.toFixed(6)}, diameter error ${errors.diameterError.toFixed(6)}`
-	)
+	info`${result.message}, center error ${errors.centerError.toFixed(6)}, gap error ${errors.gapError.toFixed(6)}, diameter error ${errors.diameterError.toFixed(6)}`
 	return buildSleeveMesh(result.values)
 }
 
-// Underconstrained report: one planar point stays free along a line, so one
-// degree of freedom remains in the connected system.
+/**
+ * ## Expected behaviour
+ *
+ * Expect an underconstrained warning in **Status**. The point can move along X, leaving one degree of freedom.
+ */
 export async function free() {
-	note`
-		## Expected behaviour
-
-		Expect an underconstrained warning in **Status**. The example deliberately leaves a point free to move along one axis.
-	`
 	const system = createConstraintSystem({
 		variables: {
 			sleeveCenter: [0.6, -0.4],
@@ -204,31 +204,23 @@ export async function free() {
 	})
 	const result = system.solve()
 	const errors = constraintErrors(result.values, 10, 2, 3)
-	info(
-		`${result.message}, center error ${errors.centerError.toFixed(6)}, ` +
-			`gap error ${errors.gapError.toFixed(6)}`
-	)
+	info`${result.message}, center error ${errors.centerError.toFixed(6)}, gap error ${errors.gapError.toFixed(6)}`
 	return buildSleeveMesh(result.values)
 }
 
-// Conflicting report: editing the diameter to 14 while a radius dimension
-// stays at 5 reports both constraints and keeps the last valid 10 mm shaft.
+/**
+ * ## Expected behaviour
+ *
+ * Expect a constraint conflict warning in **Status**. A 14 mm diameter conflicts with the fixed 5 mm radius, so the preview keeps the last valid 10 mm shaft.
+ */
 export async function conflict() {
-	note`
-		## Expected behaviour
-
-		Expect a constraint conflict warning in **Status**. A 14 mm diameter conflicts with the fixed 5 mm radius, so the preview keeps the last valid 10 mm shaft.
-	`
 	conflictSystem.setConstraintValue('shaft diameter', 10)
 	const valid = conflictSystem.solve()
-	assert(valid.ok, `constraints demo: ${valid.message}`)
+	assert(valid.ok).error`constraints demo: ${valid.message}`
 	if (!valid.ok) throw new Error(`constraints demo: ${valid.message}`)
 	conflictSystem.setConstraintValue('shaft diameter', 14)
 	const conflicted = conflictSystem.solve({ diagnostics: 'warn' })
 	const errors = constraintErrors(conflicted.values, 10, 2, 3)
-	info(
-		`${conflicted.message}, last valid gap error ${errors.gapError.toFixed(6)}, ` +
-			`diameter error ${errors.diameterError.toFixed(6)}`
-	)
+	info`${conflicted.message}, last valid gap error ${errors.gapError.toFixed(6)}, diameter error ${errors.diameterError.toFixed(6)}`
 	return buildSleeveMesh(conflicted.values)
 }

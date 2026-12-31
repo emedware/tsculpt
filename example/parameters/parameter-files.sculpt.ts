@@ -1,19 +1,18 @@
+/**
+ * Set **Rod diameter** to 19 and enable **Show pin**. Switch to `pin` and back to
+ * `socket` to see the shared diameter persist and the socket option return. The supplied
+ * `rack.yaml` and `rack.json` produce the same geometry. Inline `--params` values
+ * override file values.
+ *
+ * ```sh
+ * tsculpt compile example/parameters/parameter-files.sculpt.ts \
+ *   --params-file example/parameters/rack.yaml -e socket -o socket.stl
+ * tsculpt compile example/parameters/parameter-files.sculpt.ts \
+ *   --params-file example/parameters/rack.json -e socket -o socket.stl
+ * ```
+ */
 import { type Decimal, box, union, v3 } from 'tsculpt'
 
-// Parameter-files demo (add-parameter-files): one shared 'Rod diameter'
-// label drives the pin and socket, while 'Show pin' stays exclusive to the
-// socket. Save Rod diameter 19 + Show pin true in the viewer (or use the
-// matching rack.yaml / rack.json beside this file) and compile either form:
-//
-//   tsculpt compile example/parameters/parameter-files.sculpt.ts \
-//     --params-file example/parameters/rack.yaml -e socket -o socket.stl
-//   tsculpt compile example/parameters/parameter-files.sculpt.ts \
-//     --params-file example/parameters/rack.json -e socket -o socket.stl
-//
-// Selecting `pin` receives the diameter without 'Show pin'; switching back
-// to `socket` restores it. An inline --params override wins over the file:
-//
-//   ... --params-file rack.yaml --params '{"Rod diameter":20}'
 export function pin({ 'Rod diameter': diameter = 18 as Decimal<10, 30> } = {}) {
 	const radius = diameter / 2
 	return box({ radius: v3(radius, radius, 20), center: v3(-20, 0, 20) })

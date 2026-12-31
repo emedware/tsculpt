@@ -1,28 +1,22 @@
-import { type Decimal, box, info, note, union, v3 } from 'tsculpt'
+/**
+ * From left to right, inspect the screw boss, through pilot, heat-set insert seat,
+ * side-entry nut trap and captive fastener pocket. The report includes remaining wall
+ * and floor thickness.
+ */
+import { type Decimal, box, info, union, v3 } from 'tsculpt'
 import { fastenerSeat } from 'tsculpt/manufacturing'
 
-// Fastener-seat demo (add-fastener-seats). Left to right: a screw boss with a
-// pilot and insert seat, a plain through pilot, a heat-set insert seat, a
-// captive nut trap with a lateral entry slot and a captive fastener pocket.
-// Each feature reports its axial dimensions, remaining wall/floor thickness
-// and checked tool path. The screw boss carries a neighboring wall above its
-// entry face so the driver path is blocked and the report identifies both the
-// blocked seat and the intervening wall; warning mode records the finding for
-// viewer diagnostics without failing the build. Controls are demo-local model
-// parameters with safe ranges; every boundary value still builds valid
-// geometry and a report.
-// Runnable example: `example/manufacturing/fasteners.sculpt.ts`.
+/**
+ * ## Expected behaviour
+ *
+ * Expect a tool access warning in **Status**. The neighboring wall deliberately blocks the driver from reaching the screw boss.
+ */
 export default async function fasteners({
 	'Insert depth': insertDepth = 6 as Decimal<3, 8>,
 	'Pilot diameter': pilotDiameter = 3 as Decimal<2, 4>,
 	'Nut thickness': nutThickness = 3 as Decimal<2, 4>,
 	'Minimum wall': minWall = 1.2 as Decimal<0.8, 2>,
 } = {}) {
-	note`
-		## Expected behaviour
-
-		Expect a tool access warning in **Status**. The neighboring wall deliberately blocks the driver from reaching the screw boss.
-	`
 	const obstacles = [
 		{
 			id: 'neighboring-wall',
@@ -106,16 +100,11 @@ export default async function fasteners({
 			m.pocketWidthMm !== undefined
 				? `pocket ${m.pocketWidthMm.toFixed(2)} x ${m.pocketLengthMm!.toFixed(2)} x ${m.pocketDepthMm!.toFixed(2)} mm`
 				: `seat Ø${m.seatDiameterMm.toFixed(2)} x ${m.seatDepthMm.toFixed(2)} mm, pilot Ø${m.pilotDiameterMm.toFixed(2)} x ${m.pilotDepthMm.toFixed(2)} mm`
-		info(
-			`fastener ${r.id}: ${r.accessibility}, ${detail}, floor ${m.floorThicknessMm.toFixed(2)} mm, minimum wall ${r.wall.minimumWallMm.toFixed(2)} mm${r.wall.ok ? '' : ' (below minimum)'}`
-		)
+		info`fastener ${r.id}: ${r.accessibility}, ${detail}, floor ${m.floorThicknessMm.toFixed(2)} mm, minimum wall ${r.wall.minimumWallMm.toFixed(2)} mm${r.wall.ok ? '' : ' (below minimum)'}`
 	}
 	const blocked = screwBoss.report.obstructions[0]
 	if (blocked) {
-		info(
-			`fastener tool path: ${blocked.obstacleId} blocks the ${screwBoss.report.toolPath.kind} path ` +
-				`for seat "${blocked.seatId}" at t=${blocked.poseT.toFixed(3)} (${blocked.measuredGapMm.toFixed(3)} mm)`
-		)
+		info`fastener tool path: ${blocked.obstacleId} blocks the ${screwBoss.report.toolPath.kind} path for seat "${blocked.seatId}" at t=${blocked.poseT.toFixed(3)} (${blocked.measuredGapMm.toFixed(3)} mm)`
 	}
 	return union(
 		screwBoss.part,
