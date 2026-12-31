@@ -582,6 +582,15 @@
       "split"
     ]
   },
+  "cavity-drainage": {
+    "title": "cavity-drainage",
+    "pages": [
+      "docs/cavity-drainage.md"
+    ],
+    "demos": [
+      "drainage"
+    ]
+  },
   "model-diagnostics": {
     "title": "model-diagnostics",
     "pages": [

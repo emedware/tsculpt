@@ -31,6 +31,7 @@ export * from './captive-mechanisms'
 export * from './print-feature-analysis'
 export * from './build-volume-splitting'
 export * from './build-orientation'
+export * from './cavity-drainage'
 
 /**
  * Optional manufacturing profiles (`tsculpt/manufacturing`): printer and

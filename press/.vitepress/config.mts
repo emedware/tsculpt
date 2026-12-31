@@ -147,6 +147,7 @@ function sidebar(zh: boolean) {
 				item('Print feature analysis', '打印特征分析', 'print-feature-analysis'),
 				item('Build orientation & supports', '构建朝向与支撑', 'build-orientation'),
 				item('Build-volume splitting', '构建体积拆分', 'build-volume-splitting'),
+				item('Cavity drainage', '空腔排液', 'cavity-drainage'),
 				item('Configuration', '配置', 'configuration-loading'),
 				item('Preview', '预览', 'mesh-preview'),
 				item('Export formats & orientation', '导出格式与朝向', 'mesh-export'),

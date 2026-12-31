@@ -31,6 +31,16 @@ The viewer SHALL display nonempty JSDoc descriptions as Markdown in one Notes ac
 - **WHEN** neither the file nor the selected export has a nonempty JSDoc description
 - **THEN** the viewer omits the Notes panel
 
+### Requirement: Keep notes separate from diagnostics
+
+The viewer SHALL let users expand and collapse Notes independently of Status. The CLI SHALL omit JSDoc notes from its output at every verbosity level.
+
+#### Scenario: Notes and a dynamic warning
+- **WHEN** a documented model emits a warning
+- **THEN** the viewer shows the documentation in Notes and the warning in Status
+- **AND** toggling Notes does not toggle Status
+- **AND** CLI compilation reports the warning at the default verbosity without printing the documentation
+
 ### Requirement: Keep notes consistent with source and selection
 
 The viewer SHALL show documentation for the current source and selection independently of geometry evaluation. It SHALL refresh documentation after source changes and discard metadata from stale selections.
