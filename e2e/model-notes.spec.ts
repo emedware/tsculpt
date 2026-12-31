@@ -17,7 +17,9 @@ test.describe('model notes in the viewer', () => {
 		await expect(notes).toContainText('Repeat helper: B')
 		await expect(notes).toContainText('indented detail for Width 10')
 		await expect(notes.getByText('Repeat helper: A')).toHaveCount(1)
-		await expect(notes.getByText('Tracked initialization note appears for every export.')).toHaveCount(1)
+		await expect(
+			notes.getByText('Tracked initialization note appears for every export.')
+		).toHaveCount(1)
 		const text = await notes.innerText()
 		expect(text.indexOf('Tracked initialization note appears')).toBeGreaterThan(-1)
 		expect(text.indexOf('Tracked initialization note appears')).toBeLessThan(

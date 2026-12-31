@@ -21,4 +21,4 @@ None.
 
 ## Impact
 
-Affects the optional manufacturing library and viewer diagnostics. Builds on add-print-joints and add-build-orientation. See [modeling and workflow backlog](../../../openspec/missing.md) for examples.
+Affects the optional manufacturing library and viewer diagnostics. Builds on add-print-joints and add-build-orientation. See [modeling and workflow backlog](../../../../openspec/missing.md) for examples.

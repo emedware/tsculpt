@@ -573,6 +573,15 @@
       "orientation"
     ]
   },
+  "build-volume-splitting": {
+    "title": "build-volume-splitting",
+    "pages": [
+      "docs/build-volume-splitting.md"
+    ],
+    "demos": [
+      "split"
+    ]
+  },
   "model-diagnostics": {
     "title": "model-diagnostics",
     "pages": [

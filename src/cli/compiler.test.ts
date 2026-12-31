@@ -493,11 +493,11 @@ describe('compileMesh temporary module handling', () => {
 		await writeFile(
 			file,
 			"import { box, info, note, warn, withGlobals } from 'tsculpt'\n" +
-				"withGlobals(async () => {\n" +
+				'withGlobals(async () => {\n' +
 				'  await Promise.resolve()\n' +
 				"  warn(false, 'cli suspended init warning')\n" +
 				"  info('cli suspended init info')\n" +
-				"  note`cli suspended init note`\n" +
+				'  note`cli suspended init note`\n' +
 				'}, { maxEdgeLength: 0.5 })\n' +
 				'export default () => box({ radius: 1 })\n'
 		)
@@ -525,7 +525,7 @@ describe('compileMesh temporary module handling', () => {
 		await writeFile(
 			file,
 			"import { assert, box, withGlobals } from 'tsculpt'\n" +
-				"withGlobals(async () => {\n" +
+				'withGlobals(async () => {\n' +
 				'  await Promise.resolve()\n' +
 				"  assert(false, 'cli rejected init finding')\n" +
 				"  throw new Error('cli init reject boom')\n" +
@@ -560,7 +560,7 @@ describe('compileMesh temporary module handling', () => {
 			file,
 			"import { box, warn, withGlobals } from 'tsculpt'\n" +
 				'let ready = false\n' +
-				"withGlobals(async () => {\n" +
+				'withGlobals(async () => {\n' +
 				'  await new Promise((resolve) => setTimeout(resolve, 10))\n' +
 				'  ready = true\n' +
 				"  warn(false, 'cli preflight init finding')\n" +

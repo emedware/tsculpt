@@ -29,6 +29,7 @@ export * from './fastener-seats'
 export * from './printable-threads'
 export * from './captive-mechanisms'
 export * from './print-feature-analysis'
+export * from './build-volume-splitting'
 export * from './build-orientation'
 
 /**

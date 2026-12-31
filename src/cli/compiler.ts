@@ -564,8 +564,7 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 		try {
 			const outcome = await withDiagnostics(async (scope) => {
 				const module = await scope.withGlobals(
-					async () =>
-						await withModuleInitialization(async () => await import(moduleUrl)),
+					async () => await withModuleInitialization(async () => await import(moduleUrl)),
 					{}
 				)
 

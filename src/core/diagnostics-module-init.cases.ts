@@ -1,19 +1,17 @@
 import { expect } from 'vitest'
 import {
 	assert,
+	type DiagnosticScope,
 	errorDiagnostics,
 	errorNotes,
 	note,
-	type DiagnosticScope,
 	withDiagnostics,
 	withModuleInitialization,
 } from './diagnostics'
 import { generation, withGlobals, withGlobalsRoot } from './globals'
 
 async function inHostEvaluation<T>(fn: () => Promise<T>) {
-	return withDiagnostics(async (scope: DiagnosticScope) =>
-		scope.withGlobals(async () => fn(), {})
-	)
+	return withDiagnostics(async (scope: DiagnosticScope) => scope.withGlobals(async () => fn(), {}))
 }
 
 /** Shared native/fallback matrix for tracked sculpt module initialization. */
@@ -46,13 +44,7 @@ export async function checkModuleInitializationCases() {
 		})
 		events.push('after-init')
 	})
-	expect(events).toEqual([
-		'import-done',
-		'init-start',
-		'init-after-spawn',
-		'spawned',
-		'after-init',
-	])
+	expect(events).toEqual(['import-done', 'init-start', 'init-after-spawn', 'spawned', 'after-init'])
 	expect(suspended.diagnostics.map((entry) => entry.message)).toEqual([
 		'suspended init finding',
 		'spawned init finding',
