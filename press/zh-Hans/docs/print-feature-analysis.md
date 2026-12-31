@@ -11,4 +11,6 @@ translationPending: true
 
 <Demo name="print-feature-gauge" />
 
-英文版见 [Print feature analysis](../../docs/print-feature-analysis.md)。销截面采样沿各网格组件由表面积协方差计算出的主轴方向切片，因此任意旋转的构建坐标系下测量保持稳定。
+英文版见 [Print feature analysis](../../docs/print-feature-analysis.md)。
+
+在活动的查看器/命令行打印上下文中，未显式设置的壁厚与槽/细节阈值默认采用共享验证指引（`Minimum wall`/材料指引与 `Minimum feature size`），再回退到内置默认值。销截面采样沿各网格组件由表面积协方差计算出的主轴方向切片，因此任意旋转的构建坐标系下测量保持稳定。

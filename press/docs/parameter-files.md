@@ -25,7 +25,7 @@ libraries:
 - `model` is keyed by exact label (case-sensitive), one value per label regardless of grouping or export.
 - Values are bare numbers/booleans in the unit declared by the parameter (its presentation unit, e.g. `mm`). A unit-qualified `{value: 19, unit: mm}` object is also accepted — it normalizes to the bare value — but a mismatched unit, a unit where none is declared, or a unit-suffixed string such as `"19mm"` is rejected.
 - `generation` is keyed by control (`grain`, `tolerance`, `angleTolerance`, `maxEdgeLength`, `minEdgeLength`); `grain` is exponential and must lie in roughly `0.05..20`.
-- `libraries` is keyed by package, then label: `lib:<package>:<label>` in the viewer store.
+- `libraries` is keyed by package, then label: `lib:<package>:<label>` in the viewer store. Legacy documents without a `libraries` bucket still load unchanged; shared printing parameters are supplied through this bucket when present. Legacy printing documents that set `Input allowance per side: 0` without `Input allowance mode` keep resolving it as automatic; set mode to `explicit` to request a numeric zero allowance.
 - Buckets may be omitted. A partial document supplies only the values it lists; everything else keeps its current (declaration or earlier-layer) value. The JSON form encodes the same document.
 
 ## Layering and precedence

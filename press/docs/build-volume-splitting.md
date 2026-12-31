@@ -72,7 +72,9 @@ and also accepts a single options object with `mesh`.
 - `clearance`, `fit`, `calibrationRecords`, `printerId`, `materialId`,
   `process`, `orientation`, `featureClass`, `defaultClearance` — forward to
   `resolveInputAllowance` for per-side assembly clearance. Calibration is
-  resolved fresh per call and never reused across evaluations.
+  resolved fresh per call and never reused across evaluations; omitted
+  context fields default from the evaluation-scoped shared printing context
+  while explicit allowances (including zero) win.
 - `diagnostics` — `'auto'` (default), `'warn'` or `'silent'` for automatic
   conflict findings.
 

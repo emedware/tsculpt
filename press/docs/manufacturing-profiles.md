@@ -50,9 +50,112 @@ Export only the concerns you use — `printerParameters()`,
 that uses only `materialMassGrams` exports `materialParameters()` and gets
 the material selection with its density, without unrelated fit controls.
 Reachability still applies: controls for a package no export reaches stay
-hidden. Values persist in parameter files under
+hidden, and known manufacturing operations (mating, joints, threads, fastener
+seats, split keys, mass and compensation) contribute per-export reachability
+for the controls they consume, so unrelated compensation/validation controls
+stay absent. Using a material-dependent operation without exporting a
+descriptor is enough to publish the standard manufacturing controls: the
+viewer infers the descriptor from reachability and the CLI validates saved
+manufacturing selections against the same inferred controls. When a
+relationship fixes its own defined `fit` (for example
+`matingPair(profile, { fit: 'sliding' })`, including through a simple local
+`const` binding), the shared `Fit` control is omitted because it cannot change
+that relationship; with no relationship fit it is exposed, and when the value
+could be `undefined` shared `Fit` remains available as conditional. Values persist in parameter files under
 `libraries: { "tsculpt/manufacturing": { … } }` and resolve back with
 `manufacturingSelectionFromValues(values)` (bare or namespaced labels).
+
+## Shared printing context
+
+The viewer and CLI expose one shared printer/material selection per model
+evaluation. Evaluation installs the selected library bucket as an
+evaluation-scoped printing context; exports that don't declare `lib:` labels
+or map library keys by hand consume it through the manufacturing operations:
+
+```ts
+import { ContourBase, v2 } from 'tsculpt'
+import { currentPrintingSelection, materialMassGrams, matingPair } from 'tsculpt/manufacturing'
+
+// No `lib:tsculpt/manufacturing:*` labels in the export signature.
+export default function part({ 'Pin diameter': pinDiameter = 10 }) {
+	const profile = ContourBase.from(
+		Array.from({ length: 64 }, (_, i) => {
+			const a = (2 * Math.PI * i) / 64
+			return v2((pinDiameter / 2) * Math.cos(a), (pinDiameter / 2) * Math.sin(a))
+		})
+	)
+	// Relationship fit intent stays on the relationship; shared printer,
+	// material, orientation, feature class and allowance defaults come from
+	// the active evaluation.
+	const joint = matingPair(profile, { fit: 'sliding' })
+	const selection = currentPrintingSelection() // printer, material, fit, compensation, validation
+	const massGrams = materialMassGrams(1000)
+	void selection
+	void massGrams
+	return joint.socket
+}
+```
+
+Publish `calibrationRecords` as a module export (an array of version-1
+records from `createCalibrationRecord` / `calibrationRecordFromCoupon`, or a
+function returning that array) to let the viewer and CLI attach fixture or
+configuration calibrations to every evaluation. Function exports that read
+`currentPrintingSelection()` or other context state are invoked inside the
+host-managed printing context in both CLI and viewer worker paths. Records can
+also be supplied explicitly with
+`withPrintingContext({ values, calibrationRecords, selection }, fn)` (the
+`(fn, context)` order is also accepted).
+
+Evaluation ownership is host-managed: use `withPrintingEvaluation(context, fn)`
+(also accepts `(fn, context)`) as the root/queue entry point for independent
+host evaluations, including empty selections. Within a host-managed
+evaluation, manufacturing operations observe that evaluation's printing
+context across awaited work. Hosts with native async context isolate
+independent evaluations per async execution, so concurrent partial selections
+never inherit another in-flight evaluation's values. A host may serialize
+independent evaluations to provide this guarantee; root evaluations do not
+inherit fields from an outer or previous context, and the context is released
+in `finally` on success or failure before the next evaluation is admitted. In
+fallback hosts without a native async-context primitive, root evaluations
+serialize on a turn — including roots launched while another turn is held —
+and hold their context across awaits; unwrapped reads during that held turn
+may observe the active fallback context (ambient) and are not promised
+isolation. `withPrintingContext` handles nested and top-level requests:
+same-context nested requests overlay consistently across awaits; a nested
+request for a different context runs isolated without outer-field inheritance
+where native async context exists, and in fallback hosts is rejected explicitly
+before invoking its callback or changing the active context.
+
+Every manufacturing operation that depends on the shared selection consumes
+it: `matingPair`/`printJoint`/`printThread`/`threadPair`/`fastenerSeat`/split
+keys resolve fit, printer, material, orientation and calibrations from the
+active context even without local allowance options (thread operations keep
+their own `featureClass: 'thread'` default unless explicitly overridden);
+`analyzePrintFeatures` uses the context's minimum-wall and minimum-feature
+guidance when profile options are omitted; `drainCavities` uses the shared
+minimum-wall guidance when `minWallMm`/`materialId` are omitted; and
+`correctedHoleSizeMm`, `boreFrameMesh`, `applyManufacturingCompensation` and
+`compensateMesh` fall back to the shared compensation profile when their
+compensation argument is omitted (`compensateMesh` resolves the shared profile
+when the computed mesh resolves inside the evaluation, not at construction
+time). Static reachability advertises only the controls each operation actually
+reads.
+
+Allowance precedence is unchanged: an explicit per-side allowance (including
+an explicit `clearance: 0`) wins over calibration independently of automatic
+selection, then the relationship's calibrated fit, then the bucket default,
+then zero. A relationship's `fit` remains per-relationship and overrides the
+shared `Fit` default. The shared allowance control has distinct
+**Input allowance mode** (`automatic` or `explicit`) and numeric
+**Input allowance per side** states: selecting `explicit` with `0` requests a
+zero allowance through saved settings, while `automatic` resolves the
+relationship fit/default. For compatibility, legacy saved values that omit
+the mode still interpret `0` as automatic and a non-zero value as explicit. A
+missing calibration is diagnosed on the report and never synthesizes or reuses
+a record; nominal stock dimensions stay unchanged (for example a fixed-share
+male stays at its nominal diameter). Legacy parameter files without a
+`libraries` bucket keep loading and evaluating as before, and process
+compensation remains opt-in and applied once per evaluation.
 
 Defaults: printer `generic-fdm-220` (0.4 mm nozzle, 0.2 mm layer, 220x220x250
 mm), material `pla` (1.24 g/cm3), fit `sliding`, orientation `vertical`,

@@ -3,6 +3,7 @@ import {
 	type Computable,
 	type Computed,
 	computedRegistry,
+	createComputation,
 	createDerivedComputation,
 	isComputation,
 	isPromiseLike,
@@ -18,6 +19,7 @@ import { box as boxBase } from './geometries'
 import { analyzeGeometry } from './geometry-utils'
 import { type NamedCollection, normalizeNamedCollection } from './named-collections'
 import { type LibraryParameterDescriptor, libraryParameterDescriptor } from './parameter-workspace'
+import { Semaphore } from './ts/semaphore'
 import { Vector2, Vector3, v2, v3 } from './types'
 import { AContour, Contour, Polygon } from './types/contour'
 import { AMesh, Mesh } from './types/mesh'
@@ -229,7 +231,18 @@ export function editableMaterialCopy(
 }
 
 /** Mass in grams for a volume in mm3: `volumeMm3 / 1000 * densityGPerCm3`. */
-export function materialMassGrams(volumeMm3: number, material: MaterialProfile | string): number {
+export function materialMassGrams(
+	volumeMm3: number,
+	material?: MaterialProfile | string
+): number {
+	if (material === undefined) {
+		const selection = currentPrintingSelection()
+		if (!selection)
+			throw new Error(
+				'materialMassGrams requires a material argument when no printing context is active'
+			)
+		material = selection.material
+	}
 	assertFinite('volumeMm3', volumeMm3)
 	if (volumeMm3 < 0) throw new Error('volumeMm3 must not be negative')
 	const m = typeof material === 'string' ? getMaterial(material) : material
@@ -394,6 +407,319 @@ export function resolveCalibration(
 // Input allowance resolution (independent of process compensation)
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Evaluation-scoped printing context
+// ---------------------------------------------------------------------------
+
+/** Printing selection supplied to an evaluation (viewer/CLI or explicit scope). */
+export interface PrintingContext {
+	/** Library/model values, keyed by bare or `lib:tsculpt/manufacturing:*` labels. */
+	values?: Record<string, unknown>
+	/** Pre-resolved selection (mostly for explicit fixtures). */
+	selection?: ManufacturingSelection
+	/** Calibration records available to calibrated fits in this evaluation. */
+	calibrationRecords?: readonly CalibrationRecord[]
+}
+
+interface ResolvedPrintingContext {
+	values?: Record<string, unknown>
+	selection?: ManufacturingSelection
+	resolvedSelection?: ManufacturingSelection
+	calibrationRecords: readonly CalibrationRecord[]
+}
+
+interface AsyncContextStore<T> {
+	run<R>(store: T, callback: () => R): R
+}
+
+let printingContextStore: AsyncContextStore<ResolvedPrintingContext> | null | undefined
+let printingContextStorePromise: Promise<AsyncContextStore<ResolvedPrintingContext> | null> | undefined
+let fallbackPrintingContext: ResolvedPrintingContext | undefined
+let fallbackActiveRoot: symbol | undefined
+const fallbackPrintingSemaphore = new Semaphore()
+
+async function loadPrintingContextStore(): Promise<AsyncContextStore<ResolvedPrintingContext> | null> {
+	if (printingContextStore !== undefined) return printingContextStore
+	printingContextStorePromise ??= (async () => {
+		const host = globalThis as { __TSCULPT_FORCE_PRINTING_CONTEXT_FALLBACK__?: boolean }
+		if (host.__TSCULPT_FORCE_PRINTING_CONTEXT_FALLBACK__) return null
+		try {
+			const asyncHooks = (await import(/* @vite-ignore */ 'node:async_hooks')) as {
+				AsyncLocalStorage: new () => AsyncContextStore<ResolvedPrintingContext>
+			}
+			return new asyncHooks.AsyncLocalStorage()
+		} catch {
+			return null
+		}
+	})()
+	printingContextStore = await printingContextStorePromise
+	return printingContextStore
+}
+
+function resolvePrintingContext(
+	input: PrintingContext,
+	outer: ResolvedPrintingContext | undefined
+): ResolvedPrintingContext {
+	const values =
+		input.values !== undefined
+			? { ...(outer?.values ?? {}), ...input.values }
+			: outer?.values !== undefined
+				? { ...outer.values }
+				: undefined
+	const selection =
+		input.selection ??
+		(input.values !== undefined ? undefined : (outer?.resolvedSelection ?? outer?.selection))
+	return {
+		values,
+		selection,
+		calibrationRecords: input.calibrationRecords ?? outer?.calibrationRecords ?? [],
+	}
+}
+
+function activeStoredPrintingContext(
+	store: AsyncContextStore<ResolvedPrintingContext>
+): ResolvedPrintingContext | undefined {
+	return (store as { getStore?: () => ResolvedPrintingContext | undefined }).getStore?.()
+}
+
+function activePrintingContext(): ResolvedPrintingContext | undefined {
+	// With AsyncLocalStorage available, only the per-async-execution store is
+	// authoritative. Never fall back to another evaluation's global slot when
+	// getStore() is undefined (e.g. a concurrent top-level evaluation).
+	if (printingContextStore) return activeStoredPrintingContext(printingContextStore)
+	return fallbackPrintingContext
+}
+
+function selectionOfPrintingContext(
+	context: ResolvedPrintingContext | undefined
+): ManufacturingSelection | undefined {
+	if (!context) return undefined
+	if (context.selection) return context.selection
+	if (context.resolvedSelection) return context.resolvedSelection
+	if (context.values === undefined) return undefined
+	context.resolvedSelection = manufacturingSelectionFromValues(context.values)
+	return context.resolvedSelection
+}
+
+function valuesEqual(
+	a: Record<string, unknown> | undefined,
+	b: Record<string, unknown> | undefined
+): boolean {
+	if (a === b) return true
+	if (a === undefined || b === undefined) return false
+	const aKeys = Object.keys(a).sort()
+	const bKeys = Object.keys(b).sort()
+	if (aKeys.length !== bKeys.length) return false
+	for (let i = 0; i < aKeys.length; i++) {
+		const key = aKeys[i]!
+		if (key !== bKeys[i] || !Object.is(a[key], b[key])) return false
+	}
+	return true
+}
+
+function sameResolvedPrintingContext(
+	a: ResolvedPrintingContext,
+	b: ResolvedPrintingContext
+): boolean {
+	if (a === b) return true
+	if (!valuesEqual(a.values, b.values)) return false
+	if (JSON.stringify(a.calibrationRecords) !== JSON.stringify(b.calibrationRecords)) return false
+	if (a.selection !== b.selection) {
+		const sa = selectionOfPrintingContext(a)
+		const sb = selectionOfPrintingContext(b)
+		if (sa !== sb && JSON.stringify(sa) !== JSON.stringify(sb)) return false
+	}
+	return true
+}
+
+const NESTED_DIFFERENT_CONTEXT_ERROR =
+	'printing-context: nested request for a different context is not supported in a host without async context support and was rejected before changing the active context'
+
+function parsePrintingContextArgs<T>(
+	first: PrintingContext | (() => T | Promise<T>),
+	second: PrintingContext | (() => T | Promise<T>)
+): { input: PrintingContext; fn: () => T | Promise<T> } {
+	return {
+		fn: (typeof first === 'function' ? first : second) as () => T | Promise<T>,
+		input: (typeof first === 'function' ? second : first) as PrintingContext,
+	}
+}
+
+async function runWithPrintingContext<T>(
+	input: PrintingContext,
+	fn: () => T | Promise<T>,
+	root: boolean
+): Promise<T> {
+	// Capture fallback ownership synchronously before any await so sibling root
+	// calls made in the same tick are recognized as independent roots and queue.
+	const fallbackEntry = fallbackPrintingContext
+	const store =
+		printingContextStore !== undefined ? printingContextStore : await loadPrintingContextStore()
+	if (store) {
+		const outer = root ? undefined : activeStoredPrintingContext(store)
+		if (!outer) {
+			const context = resolvePrintingContext(input, undefined)
+			return await store.run(context, fn)
+		}
+		const overlay = resolvePrintingContext(input, outer)
+		// Same-context nested requests overlay; different-context nested requests
+		// run isolated without inheriting outer fields.
+		const context = sameResolvedPrintingContext(overlay, outer)
+			? overlay
+			: resolvePrintingContext(input, undefined)
+		return await store.run(context, fn)
+	}
+	if (!root && fallbackEntry !== undefined) {
+		const previous = fallbackEntry
+		const overlay = resolvePrintingContext(input, previous)
+		if (!sameResolvedPrintingContext(overlay, previous))
+			throw new Error(NESTED_DIFFERENT_CONTEXT_ERROR)
+		const owningRoot = fallbackActiveRoot
+		fallbackPrintingContext = overlay
+		try {
+			return await fn()
+		} finally {
+			// Only restore the overlay if its owning root is still active and the
+			// slot still holds this overlay. An abandoned nested callback must not
+			// overwrite a later serialized root's context.
+			if (
+				owningRoot !== undefined &&
+				fallbackActiveRoot === owningRoot &&
+				fallbackPrintingContext === overlay
+			) {
+				fallbackPrintingContext = previous
+			}
+		}
+	}
+	await fallbackPrintingSemaphore.acquire()
+	const rootToken = Symbol('printing-context-root')
+	const previous = fallbackPrintingContext
+	try {
+		fallbackActiveRoot = rootToken
+		fallbackPrintingContext = resolvePrintingContext(input, undefined)
+		return await fn()
+	} finally {
+		if (fallbackActiveRoot === rootToken) {
+			fallbackActiveRoot = undefined
+			fallbackPrintingContext = previous
+		}
+		fallbackPrintingSemaphore.release()
+	}
+}
+
+/**
+ * Run `fn` as an independent host-managed printing evaluation. This is the
+ * explicit root/queue entry point for hosts (CLI/worker and fallback hosts):
+ * within the evaluation, manufacturing operations observe the context across
+ * awaited work, and the context is released in `finally` on success or failure
+ * before the next root is admitted. Hosts without async context serialize root
+ * evaluations on a semaphore even when another root is active; hosts with
+ * async context run each root in its own async store. Root evaluations do not
+ * inherit fields from an outer context.
+ *
+ * Both `(context, fn)` and `(fn, context)` argument orders are accepted.
+ */
+export async function withPrintingEvaluation<T>(
+	context: PrintingContext,
+	fn: () => T | Promise<T>
+): Promise<T>
+export async function withPrintingEvaluation<T>(
+	fn: () => T | Promise<T>,
+	context: PrintingContext
+): Promise<T>
+export async function withPrintingEvaluation<T>(
+	first: PrintingContext | (() => T | Promise<T>),
+	second: PrintingContext | (() => T | Promise<T>)
+): Promise<T> {
+	const { input, fn } = parsePrintingContextArgs(first, second)
+	return await runWithPrintingContext(input, fn, true)
+}
+
+/**
+ * Run `fn` with a nested or top-level printing context. At top level (no
+ * active context) it acts as a root evaluation. With an active context:
+ * hosts with native async context run a same-context request as an overlay and
+ * a different-context request in isolation without inheriting outer fields;
+ * fallback hosts overlay same-context requests (including across awaits) and
+ * reject different-context requests explicitly before invoking `fn` or
+ * changing the active context. Unwrapped reads in fallback hosts may observe
+ * the active fallback context while a root turn is held and are not promised
+ * isolation; use `withPrintingEvaluation` for independent host evaluations.
+ *
+ * Both `(context, fn)` and `(fn, context)` argument orders are accepted.
+ */
+export async function withPrintingContext<T>(
+	context: PrintingContext,
+	fn: () => T | Promise<T>
+): Promise<T>
+export async function withPrintingContext<T>(
+	fn: () => T | Promise<T>,
+	context: PrintingContext
+): Promise<T>
+export async function withPrintingContext<T>(
+	first: PrintingContext | (() => T | Promise<T>),
+	second: PrintingContext | (() => T | Promise<T>)
+): Promise<T> {
+	const { input, fn } = parsePrintingContextArgs(first, second)
+	return await runWithPrintingContext(input, fn, false)
+}
+
+/** Active printing selection for this evaluation, or undefined outside context. */
+export function currentPrintingSelection(): ManufacturingSelection | undefined {
+	return selectionOfPrintingContext(activePrintingContext())
+}
+
+/** Calibration records attached to the active printing context. */
+export function currentPrintingCalibrationRecords(): readonly CalibrationRecord[] {
+	return activePrintingContext()?.calibrationRecords ?? []
+}
+
+/** Whether a value record contains any manufacturing library-bucket entries. */
+export function printingValuesFromValues(
+	values: Record<string, unknown>
+): Record<string, unknown> {
+	const prefix = `lib:${MANUFACTURING_PACKAGE}:`
+	const out: Record<string, unknown> = {}
+	for (const [key, value] of Object.entries(values))
+		if (key.startsWith(prefix)) out[key] = value
+	return out
+}
+
+/** Validate and read the optional `calibrationRecords` module export. */
+export function calibrationRecordsFromModule(
+	module: Record<string, unknown>
+): CalibrationRecord[] {
+	const raw = module.calibrationRecords
+	if (raw === undefined) return []
+	const list = typeof raw === 'function' ? (raw as () => unknown)() : raw
+	if (!Array.isArray(list))
+		throw new Error('calibrationRecords export must be an array of calibration records')
+	return list.map((entry, index) => validateCalibrationRecord(entry, index))
+}
+
+function validateCalibrationRecord(value: unknown, index: number): CalibrationRecord {
+	const at = `calibrationRecords[${index}]`
+	if (typeof value !== 'object' || value === null || Array.isArray(value))
+		throw new Error(`${at} must be an object`)
+	const record = value as Partial<CalibrationRecord>
+	if (record.version !== 1) throw new Error(`${at}.version must be 1`)
+	for (const field of ['id', 'printerId', 'materialId', 'process'] as const)
+		if (typeof record[field] !== 'string') throw new Error(`${at}.${field} must be a string`)
+	if (typeof record.orientation !== 'string')
+		throw new Error(`${at}.orientation must be a string`)
+	assertOrientation(record.orientation)
+	if (typeof record.fit !== 'string') throw new Error(`${at}.fit must be a string`)
+	assertFitKind(record.fit)
+	if (typeof record.featureClass !== 'string')
+		throw new Error(`${at}.featureClass must be a string`)
+	for (const field of ['nominalGapMm', 'correctionPerSideMm'] as const)
+		if (typeof record[field] !== 'number' || !Number.isFinite(record[field]))
+			throw new Error(`${at}.${field} must be a finite number`)
+	if (!Array.isArray(record.userMeasurements))
+		throw new Error(`${at}.userMeasurements must be an array`)
+	return record as CalibrationRecord
+}
+
 export interface InputAllowanceRequest extends Partial<CalibrationRequest> {
 	/** Explicit signed per-side allowance from the mating operation. Wins first. */
 	explicitPerSideMm?: number
@@ -410,12 +736,50 @@ export interface InputAllowance {
 	calibrationKey?: string
 }
 
+function explicitAllowanceFromSelection(
+	selection: ManufacturingSelection | undefined
+): number | undefined {
+	if (!selection) return undefined
+	if (selection.inputAllowanceMode !== undefined)
+		return selection.inputAllowanceMode === 'explicit'
+			? selection.inputAllowancePerSideMm
+			: undefined
+	// Legacy snapshots used zero to mean automatic; non-zero values were
+	// explicit overrides. Preserve that reading when no mode was recorded.
+	return selection.inputAllowancePerSideMm !== 0 ? selection.inputAllowancePerSideMm : undefined
+}
+
 /**
  * Resolve the input allowance for a mating feature. Precedence: explicit
  * operation allowance, then a requested calibrated fit, then the bucket
  * default, then zero. Process compensation plays no part here.
  */
 export function resolveInputAllowance(request: InputAllowanceRequest): InputAllowance {
+	const context = activePrintingContext()
+	const selection = selectionOfPrintingContext(context)
+	const selectedExplicit = explicitAllowanceFromSelection(selection)
+	if (context) {
+		const fit = request.fit ?? selection?.fit
+		if (fit !== undefined) assertFitKind(fit)
+		let explicitPerSideMm = request.explicitPerSideMm
+		if (explicitPerSideMm === undefined && selectedExplicit !== undefined) {
+			// Process compensation (including hole correction) plays no part in
+			// input allowance resolution; hole correction is applied when sizing
+			// holes/bores at feature construction.
+			explicitPerSideMm = selectedExplicit
+		}
+		request = {
+			...request,
+			fit,
+			explicitPerSideMm,
+			calibrationRecords: request.calibrationRecords ?? context.calibrationRecords,
+			printerId: request.printerId ?? selection?.printer.id,
+			materialId: request.materialId ?? selection?.material.id,
+			process: request.process ?? selection?.printer.process,
+			orientation: request.orientation ?? selection?.orientation,
+			featureClass: request.featureClass ?? selection?.featureClass,
+		}
+	}
 	// An unknown requested fit fails even when an explicit allowance would
 	// otherwise win: precedence picks the value, never silently accepts a
 	// misspelled/unsupported fit kind.
@@ -710,14 +1074,15 @@ export function holeCorrectionPerSideMmOf(
  */
 export function correctedHoleSizeMm(
 	nominalSizeMm: number,
-	compensation: Pick<ManufacturingCompensation, 'holeCorrectionPerSideMm'> | number
+	compensation?: Pick<ManufacturingCompensation, 'holeCorrectionPerSideMm'> | number
 ): number {
 	assertFinite('nominalSizeMm', nominalSizeMm)
 	if (nominalSizeMm <= 0) throw new Error('nominalSizeMm must be positive')
-	const corrected = nominalSizeMm + 2 * holeCorrectionPerSideMmOf(compensation)
+	const effective = compensation ?? currentPrintingSelection()?.compensation ?? {}
+	const corrected = nominalSizeMm + 2 * holeCorrectionPerSideMmOf(effective)
 	if (corrected <= 0)
 		throw new Error(
-			`corrected hole size must be positive (nominal ${nominalSizeMm}mm with hole correction ${holeCorrectionPerSideMmOf(compensation)}mm per side)`
+			`corrected hole size must be positive (nominal ${nominalSizeMm}mm with hole correction ${holeCorrectionPerSideMmOf(effective)}mm per side)`
 		)
 	return corrected
 }
@@ -747,7 +1112,11 @@ export function boreFrameMesh(options: BoreFrameOptions): Mesh {
 	const orientation = options.orientation ?? 'vertical'
 	const lengthMm = options.lengthMm ?? 12
 	const wallMm = options.wallMm ?? 3
-	const hole = options.holeCorrectionPerSideMm ?? options.compensation?.holeCorrectionPerSideMm ?? 0
+	const hole =
+		options.holeCorrectionPerSideMm ??
+		options.compensation?.holeCorrectionPerSideMm ??
+		currentPrintingSelection()?.compensation.holeCorrectionPerSideMm ??
+		0
 	assertFinite('holeCorrectionPerSideMm', hole)
 	assertFinite('lengthMm', lengthMm)
 	assertFinite('wallMm', wallMm)
@@ -894,17 +1263,18 @@ function cloneReport(report: CompensationReport, alreadyApplied: boolean): Compe
  */
 export function applyManufacturingCompensation(
 	mesh: AMesh,
-	compensation: ManufacturingCompensation,
+	compensation?: ManufacturingCompensation,
 	options: CompensationOptions = {}
 ): { mesh: Mesh; report: CompensationReport } {
 	if (!options || typeof options !== 'object')
 		throw new Error('manufacturing compensation: options must be an object')
+	const effective = compensation ?? currentPrintingSelection()?.compensation ?? {}
 	const diagnosticsMode = normalizeDiagnosticMode(options.diagnostics)
-	const xy = compensation.xyShrinkage ?? 0
-	const z = compensation.zShrinkage ?? 0
-	const hole = compensation.holeCorrectionPerSideMm ?? 0
-	const relief = compensation.firstLayerReliefMm ?? 0
-	const band = compensation.firstLayerHeightMm ?? 0.2
+	const xy = effective.xyShrinkage ?? 0
+	const z = effective.zShrinkage ?? 0
+	const hole = effective.holeCorrectionPerSideMm ?? 0
+	const relief = effective.firstLayerReliefMm ?? 0
+	const band = effective.firstLayerHeightMm ?? 0.2
 	for (const [name, v] of [
 		['xyShrinkage', xy],
 		['zShrinkage', z],
@@ -917,7 +1287,7 @@ export function applyManufacturingCompensation(
 	if (z <= -1 || z >= 1) throw new Error('zShrinkage must be a fraction in (-1, 1)')
 	if (band < 0) throw new Error('firstLayerHeightMm must not be negative')
 
-	const signature = compensationSignature(xy, z, hole, relief, band, compensation.slicerDeclared)
+	const signature = compensationSignature(xy, z, hole, relief, band, effective.slicerDeclared)
 	const hasCorrection = xy !== 0 || z !== 0 || hole !== 0 || relief !== 0
 
 	// Reused compensated output (preview -> export): the same profile is a
@@ -944,7 +1314,7 @@ export function applyManufacturingCompensation(
 	const nominal = { sizeMm: sizeMmOf(source) }
 
 	const warnings: CompensationWarning[] = []
-	const slicer = compensation.slicerDeclared
+	const slicer = effective.slicerDeclared
 	if (slicer?.xyCompensationMm) {
 		if (xy !== 0)
 			warnings.push({
@@ -1025,16 +1395,49 @@ export function applyManufacturingCompensation(
  */
 export function compensateMesh(
 	mesh: Computable<AMesh>,
-	compensation: ManufacturingCompensation,
+	compensation?: ManufacturingCompensation,
 	options: CompensationOptions = {}
 ): Computed<AMesh> {
+	// A constant export can outlive its printing evaluation. Make the effective
+	// profile a lazy, fingerprinted input so even cached parents notice changes
+	// when generation globals and the source mesh are unchanged.
+	const profile = () => compensation ?? currentPrintingSelection()?.compensation ?? {}
+	const effective = createComputation(profile, [], {
+		previewEligible: true,
+		previewInputKey: () => JSON.stringify(profile()),
+	})
 	return computedRegistry.wrap(
 		createDerivedComputation(
-			[mesh],
-			([resolved]) => applyManufacturingCompensation(resolved as AMesh, compensation, options).mesh,
+			[mesh, effective, options],
+			([resolved, selected]) =>
+				applyManufacturingCompensation(
+					resolved as AMesh,
+					selected as ManufacturingCompensation,
+					options
+				).mesh,
 			{ previewEligible: true }
 		)
 	) as Computed<AMesh>
+}
+
+/** Infer the standard manufacturing descriptor for reachable library operations. */
+export function implicitManufacturingParameters(
+	reachability:
+		| Record<
+				string,
+				{
+					libraryLabels?: Record<string, 'active' | 'conditional'>
+					sources?: string[]
+				}
+		  >
+		| undefined
+): LibraryParameterDescriptor | undefined {
+	if (!reachability) return undefined
+	const prefix = `lib:${MANUFACTURING_PACKAGE}:`
+	const reachable = Object.values(reachability).some((entry) =>
+		Object.keys(entry?.libraryLabels ?? {}).some((key) => key.startsWith(prefix))
+	)
+	return reachable ? manufacturingParameters() : undefined
 }
 
 /** Human-readable compensation summary (nominal vs compensated, warnings). */
@@ -1124,6 +1527,8 @@ function materialConfig(): MensConfig {
 	}
 }
 
+export type InputAllowanceMode = 'automatic' | 'explicit'
+
 function fitConfig(): MensConfig {
 	return {
 		Fit: {
@@ -1132,11 +1537,18 @@ function fitConfig(): MensConfig {
 			args: [...FIT_KINDS],
 			group: 'Fit',
 		},
+		'Input allowance mode': {
+			default: 'automatic',
+			type: 'Union',
+			args: ['automatic', 'explicit'],
+			group: 'Fit',
+		},
 		'Input allowance per side': dec({
 			default: 0,
 			args: [-2, 2],
 			unit: 'mm',
 			group: 'Fit',
+			visibleWhen: { label: 'Input allowance mode', equals: 'explicit' },
 		}),
 		Orientation: {
 			default: 'vertical',
@@ -1246,6 +1658,8 @@ export function manufacturingParameters(): LibraryParameterDescriptor {
 export const libraryParameters: LibraryParameterDescriptor = manufacturingParameters()
 
 export interface ManufacturingSelection {
+	/** Automatic resolution or an explicit per-side value (including zero). */
+	inputAllowanceMode?: InputAllowanceMode
 	printer: PrinterProfile
 	material: MaterialProfile
 	fit: FitKind
@@ -1319,6 +1733,18 @@ export function manufacturingSelectionFromValues(
 			: {}),
 	})
 	const fitRaw = typeof read('Fit') === 'string' ? (read('Fit') as string) : 'sliding'
+	const modeRaw = read('Input allowance mode')
+	if (modeRaw !== undefined && modeRaw !== 'automatic' && modeRaw !== 'explicit')
+		throw new Error(
+			`unknown input allowance mode ${JSON.stringify(modeRaw)} (expected "automatic" or "explicit")`
+		)
+	const inputAllowancePerSideMm = num('Input allowance per side') ?? 0
+	const inputAllowanceMode: InputAllowanceMode =
+		modeRaw === 'automatic' || modeRaw === 'explicit'
+			? modeRaw
+			: inputAllowancePerSideMm !== 0
+				? 'explicit'
+				: 'automatic'
 	const enabled = read('Compensation enabled') === true
 	const compensation: ManufacturingCompensation = enabled
 		? {
@@ -1339,7 +1765,8 @@ export function manufacturingSelectionFromValues(
 			? (read('Feature class') as string)
 			: 'bore') as ManufacturingFeatureClass,
 		compensation,
-		inputAllowancePerSideMm: num('Input allowance per side') ?? 0,
+		inputAllowancePerSideMm,
+		inputAllowanceMode,
 		validation: {
 			minWallMm: num('Minimum wall') ?? material.minWallMm,
 			minFeatureSizeMm: num('Minimum feature size') ?? 0.4,
@@ -1358,10 +1785,11 @@ export function matingOptionsFromSelection(
 	selection: ManufacturingSelection,
 	calibrationRecords: readonly CalibrationRecord[] = []
 ): MatingPairOptions {
+	const explicitAllowance = explicitAllowanceFromSelection(selection)
 	const holeCorrection = selection.compensation.holeCorrectionPerSideMm ?? 0
 	return {
-		...(selection.inputAllowancePerSideMm !== 0
-			? { clearance: selection.inputAllowancePerSideMm + holeCorrection }
+		...(explicitAllowance !== undefined
+			? { clearance: explicitAllowance + holeCorrection }
 			: {}),
 		fit: selection.fit,
 		calibrationRecords,

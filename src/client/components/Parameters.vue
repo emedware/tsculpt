@@ -964,11 +964,11 @@ const sections = computed(() => {
 		if (d) discovery[e.key] = d
 	}
 	for (const e of libraryEntries) {
-		// Library controls are classified by package source (reachability.sources),
-		// not by label: an export that never references the package hides them.
+		// Library controls use per-operation label reachability when available,
+		// falling back to package-source reachability for opaque/legacy modules.
 		const pkg = e.namespace ?? e.key.split(':')[1]
 		const d = pkg
-			? libraryReachabilityDiscovery(props.reachability, pkg)
+			? libraryReachabilityDiscovery(props.reachability, pkg, e.key)
 			: discoveryFor(e.label, 'label')
 		if (d) discovery[e.key] = d
 	}

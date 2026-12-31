@@ -14,7 +14,10 @@ import {
 	GeometryStats,
 	ModelDiagnostic,
 	ParametersConfig,
+	calibrationRecordsFromModule,
+	printingValuesFromValues,
 	reconstructParameterArguments,
+	withPrintingEvaluation,
 } from '@tsculpt'
 import { invalidateComputationsForParameters, invalidatePreviewCache } from '@tsculpt/computed'
 import {
@@ -207,12 +210,23 @@ expose<SourceFiles>({
 		try {
 			outcome = await withDiagnostics(async (scope) => {
 				return scope.withGlobalsRoot(async (ownedScope) => {
-					const module = await readModule(path, ownedScope)
+					const modelValues = model ?? parameters
+					const printingValues = printingValuesFromValues(modelValues)
+					const hasPrintingValues = Object.keys(printingValues).length > 0
+					const { module, calibrationRecords } = await withPrintingEvaluation(
+						hasPrintingValues ? { values: printingValues } : {},
+						async () => {
+							const loaded = await readModule(path, ownedScope)
+							const calibrationRecords = calibrationRecordsFromModule(
+								loaded as unknown as Record<string, unknown>
+							)
+							return { module: loaded, calibrationRecords }
+						}
+					)
 					entry ??= 'default'
 					if (!module[entry]) throw new Error(`Entry ${entry} not found in module ${path}`)
 					const generate = module[entry] as RenderableEntry
 					const renderKey = `${path}#${entry}`
-					const modelValues = model ?? parameters
 					const sortedEntries = (values: Record<string, unknown>) =>
 						Object.keys(values)
 							.sort()
@@ -239,16 +253,27 @@ expose<SourceFiles>({
 					// Real per-evaluation read set: generation keys actually read while
 					// constructing *and* resolving this render (constructors may read
 					// generation eagerly), not static/config dependencies.
-					const tracked = await trackGenerationReads(() =>
-						resolveComputable(
-							typeof generate === 'function'
-								? bindings && bindings.length > 0
-									? generate(
-											reconstructParameterArguments(bindings, modelValues) as GenerationParameters
-										)
-									: generate({ ...parameters, ...model })
-								: generate
+					const evaluateRender = () =>
+						trackGenerationReads(() =>
+							resolveComputable(
+								typeof generate === 'function'
+									? bindings && bindings.length > 0
+										? generate(
+												reconstructParameterArguments(
+													bindings,
+													modelValues
+												) as GenerationParameters
+											)
+										: generate({ ...parameters, ...model })
+									: generate
+							)
 						)
+					const tracked = await withPrintingEvaluation(
+						{
+							...(hasPrintingValues ? { values: printingValues } : {}),
+							...(calibrationRecords.length > 0 ? { calibrationRecords } : {}),
+						},
+						evaluateRender
 					)
 					const { mesh, generationReads } = {
 						mesh: tracked.value,

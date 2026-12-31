@@ -1,3 +1,4 @@
+import { implicitManufacturingParameters } from './core/manufacturing'
 import type { ParameterBinding, ParametersConfig } from './core/types/parameters'
 import type { ExportReachability } from './vite/paramMetadata'
 
@@ -136,6 +137,9 @@ export function libraryDescriptorsFromModule(module: Module): {
 		if (key === metaKey) continue
 		consider(value)
 	}
+	const implicit = implicitManufacturingParameters(moduleReachability(module))
+	if (implicit && !descriptors.some((d) => d.package === implicit.package))
+		descriptors.push(implicit)
 	const config: ParametersConfig = {}
 	for (const d of descriptors) Object.assign(config, d.config)
 	return { descriptors, config }

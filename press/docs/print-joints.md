@@ -76,7 +76,10 @@ keyed arm profile and reject a custom `profile`.
 Calibrated offsets move only the mating surfaces: outer socket walls stay on
 the nominal profile plus `wall`, and allowance, lead-in and root relief never
 move them. Calibration resolution is scoped to the call; later evaluations
-never reuse earlier calibration records.
+never reuse earlier calibration records. During a viewer/CLI evaluation,
+omitted printer/material/orientation/feature-class/calibration fields come
+from the shared printing context while the joint's own `fit` intent still
+takes precedence.
 
 ## Report
 

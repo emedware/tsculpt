@@ -34,9 +34,14 @@ const { male, socket, report } = matingPair(ContourBase.from(points), {
 - **Allowance resolution** follows the fitting precedence: explicit
   `clearance` first, then a calibrated `fit` (`press`/`snug`/`sliding`/
   `loose` from `calibrationRecords`), then `defaultClearance`, then zero.
-  An unknown fit name throws; a missing calibration record falls back to
-  the default and carries the diagnostic on the report. Sampling settings
-  (`generation.grain`, `segments`, …) never change the nominal clearance.
+  During a viewer/CLI evaluation, missing printer/material/orientation/
+  feature-class/calibration fields default from the evaluation-scoped
+  printing context; a relationship's explicit `fit` still takes precedence
+  over the shared `Fit` default, and an explicit `clearance: 0` resolves to
+  zero independently of calibration. An unknown fit name throws; a missing
+  calibration record falls back to the default and carries the diagnostic on
+  the report. Sampling settings (`generation.grain`, `segments`, …) never
+  change the nominal clearance.
 - **Distribution:** for signed allowance `g`, the socket offset is
   `femaleShare * g` and the male offset is `-(1 - femaleShare) * g`
   (`femaleShare` in `[0, 1]`, default 1 = male fixed at nominal). With

@@ -14,3 +14,5 @@ translationPending: true
 <Demo name="mating-fits" />
 
 英文版见 [Mating fits](../../docs/mating-fits.md)。
+
+评估期间，`resolveMatingAllowance` / `matingPair` 的打印机、材料、方向、特征类别与校准记录默认来自当前评估的共享打印上下文；关系自身传入的 `fit` 优先于共享默认值，显式 `clearance: 0` 独立于自动选择与校准并解析为零。缺失校准只报告诊断，不合成或复用记录。

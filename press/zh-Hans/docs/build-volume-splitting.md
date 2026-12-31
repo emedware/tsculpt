@@ -11,4 +11,6 @@ translationPending: true
 
 <Demo name="split" />
 
-英文版见 [Build-volume splitting](../../docs/build-volume-splitting.md)。每次评估独立解析坐标系与校准，测量以零件坐标系和构建坐标系同时报告，因此在旋转后的构建坐标系中仍可比较；校准不会跨调用泄漏。
+评估期间，未显式提供的上下文字段来自共享打印上下文，显式余量（含零）优先；校准每次调用独立解析。每次评估独立解析坐标系与校准，测量以零件坐标系和构建坐标系同时报告，因此在旋转后的构建坐标系中仍可比较；校准不会跨调用泄漏。
+
+英文版见 [Build-volume splitting](../../docs/build-volume-splitting.md)。

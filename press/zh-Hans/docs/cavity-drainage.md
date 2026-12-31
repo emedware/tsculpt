@@ -11,4 +11,6 @@ translationPending: true
 
 <Demo name="drainage" />
 
-英文版见 [Cavity drainage](../../docs/cavity-drainage.md)。每次评估独立解析构建/零件坐标系、壁厚限制与材料配置；`buildFrame`（别名 `frame`）映射输入网格到构建坐标，`partFrame` 用于报告零件坐标测量。反向构建朝向会重新计算排液与排气口位置。支持 `drainDiameterMm`、`ventDiameterMm`、`openingDiameterMm`、`segments`、`minWallMm`、`maxWallMm`、`materialId`、`forbiddenFaces`、`forbiddenSurfaces` 与 `diagnostics`。结果为 `{ ok, status, mesh, report }`，`status` 为 `'drained'`、`'clear'` 或 `'trapped'`；被困时记录 `cavity-trapped` 警告并保留源几何。
+英文版见 [Cavity drainage](../../docs/cavity-drainage.md)。
+
+`minWallMm` 默认 `0.8`，活动打印上下文存在时采用共享验证/材料壁厚指引，显式 `materialId` 使用其目录指引；显式 `minWallMm` 优先。每次评估独立解析构建/零件坐标系、壁厚限制与材料配置；`buildFrame`（别名 `frame`）映射输入网格到构建坐标，`partFrame` 用于报告零件坐标测量。反向构建朝向会重新计算排液与排气口位置。支持 `drainDiameterMm`、`ventDiameterMm`、`openingDiameterMm`、`segments`、`minWallMm`、`maxWallMm`、`materialId`、`forbiddenFaces`、`forbiddenSurfaces` 与 `diagnostics`。结果为 `{ ok, status, mesh, report }`，`status` 为 `'drained'`、`'clear'` 或 `'trapped'`；被困时记录 `cavity-trapped` 警告并保留源几何。

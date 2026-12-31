@@ -12,3 +12,5 @@ translationPending: true
 <Demo name="fasteners" />
 
 英文版见 [Fastener seats](../../docs/fastener-seats.md)。
+
+评估期间，未显式提供的余量上下文字段来自共享打印上下文；显式余量覆盖（含零）独立于自动选择与校准。

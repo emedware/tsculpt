@@ -10,6 +10,10 @@ import {
 	parseParameterPresetDocumentText,
 } from '../core/configuration-presets'
 import {
+	MANUFACTURING_PACKAGE,
+	implicitManufacturingParameters,
+} from '../core/manufacturing'
+import {
 	type ParameterSnapshot,
 	decodeParameterDocument,
 	parseParameterDocumentText,
@@ -391,8 +395,17 @@ export async function runBatch(filePath: string, options: BatchRunOptions): Prom
 		}
 	}
 	let preflightLibConfig = staticPreflightLibConfig
-	if (libraryIncomplete && runtimeModule)
-		preflightLibConfig = libraryDescriptorsFromModule(runtimeModule).config
+	if (libraryIncomplete && runtimeModule) {
+		const runtimeDescriptors = libraryDescriptorsFromModule(runtimeModule)
+		const implicit = runtimeDescriptors.descriptors.some(
+			(descriptor) => descriptor.package === MANUFACTURING_PACKAGE
+		)
+			? undefined
+			: implicitManufacturingParameters(extracted.reachability)
+		preflightLibConfig = implicit
+			? { ...implicit.config, ...runtimeDescriptors.config }
+			: runtimeDescriptors.config
+	}
 
 	const baseOptions: CompileOptions = {
 		format,

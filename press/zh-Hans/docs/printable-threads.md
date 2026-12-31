@@ -12,3 +12,5 @@ translationPending: true
 <Demo name="threads" />
 
 英文版见 [Printable threads](../../docs/printable-threads.md)。
+
+评估期间，未显式提供的打印机、材料、方向与校准字段来自共享打印上下文；`featureClass` 默认使用 `'thread'`（或显式选项），不使用共享 Feature class 控件。螺纹自身的 `fit` 意图覆盖共享默认值，且共享上下文提供 fit 时无需本地 fit/校准参数即可解析。

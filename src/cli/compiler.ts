@@ -26,6 +26,12 @@ import {
 	withModuleInitialization,
 } from '../core/diagnostics'
 import {
+	calibrationRecordsFromModule,
+	implicitManufacturingParameters,
+	printingValuesFromValues,
+	withPrintingEvaluation,
+} from '../core/manufacturing'
+import {
 	decodeParameterDocument,
 	encodeParameterDocument,
 	normalizeParameterSnapshot,
@@ -199,6 +205,12 @@ export function preflightLibraryConfig(
 		if (descriptor.config === undefined) return undefined
 		Object.assign(config, descriptor.config)
 	}
+	const implicit = implicitManufacturingParameters(extracted.reachability)
+	if (
+		implicit &&
+		!extracted.libraryDescriptors.some((descriptor) => descriptor.package === implicit.package)
+	)
+		Object.assign(config, implicit.config)
 	return config
 }
 
@@ -569,6 +581,24 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 	// supplied by reconstruction; project/profile/document/inline layers
 	// merge in order and each label keeps its winning source).
 	const resolved = resolveCompileParameters(compileOptions, unionConfig, parameterDocument)
+	const printingValuesFor = (snapshot: typeof resolved) => {
+		const values: Record<string, unknown> = { ...snapshot.model }
+		for (const [pkg, bucket] of Object.entries(snapshot.libraries))
+			for (const [label, value] of Object.entries(bucket))
+				values[`lib:${pkg}:${label}`] = value
+		return printingValuesFromValues(values)
+	}
+	const runWithPrintingContext = async <T>(
+		values: Record<string, unknown>,
+		fn: () => Promise<T>,
+		calibrationRecords: ReturnType<typeof calibrationRecordsFromModule> = []
+	): Promise<T> => {
+		const context = {
+			...(Object.keys(values).length > 0 ? { values } : {}),
+			...(calibrationRecords.length > 0 ? { calibrationRecords } : {}),
+		}
+		return await withPrintingEvaluation(context, fn)
+	}
 
 	// `--save-params` text and library-bucket semantic validation are
 	// finalized after the sculpt module is imported below, once its exported
@@ -595,8 +625,20 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 		let evaluationDiagnostics: Awaited<ReturnType<typeof withDiagnostics>>['diagnostics']
 		try {
 			const outcome = await withDiagnostics(async (scope) => {
-				const module = await scope.withGlobals(
-					async () => await withModuleInitialization(async () => await import(moduleUrl)),
+				// Lock order: globals (G) -> printing root (P), matching scene
+				// evaluation below. P -> G here would invert locks against another
+				// concurrent compile and deadlock in fallback hosts.
+				const { module, calibrationRecords } = await scope.withGlobals(
+					() =>
+						runWithPrintingContext(printingValuesFor(resolved), async () => {
+							const imported = await withModuleInitialization(
+								async () => await import(moduleUrl)
+							)
+							const calibrationRecords = calibrationRecordsFromModule(
+								imported as unknown as Record<string, unknown>
+							)
+							return { module: imported, calibrationRecords }
+						}),
 					{}
 				)
 
@@ -618,7 +660,18 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 					presetSnapshots?.length ||
 					options.saveParams !== undefined
 				) {
-					const libraryConfig = options.libraryConfig ?? libraryDescriptorsFromModule(module).config
+					const runtimeDescriptors = libraryDescriptorsFromModule(module)
+					const implicit = runtimeDescriptors.descriptors.some(
+						(descriptor) => descriptor.package === 'tsculpt/manufacturing'
+					)
+						? undefined
+						: implicitManufacturingParameters(extracted.reachability)
+					const libraryConfig =
+						compileOptions.libraryConfig ??
+						options.libraryConfig ??
+						(implicit
+							? { ...implicit.config, ...runtimeDescriptors.config }
+							: runtimeDescriptors.config)
 					const validated = normalizeParameterSnapshot(
 						{
 							model: resolved.model,
@@ -704,7 +757,17 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 					)
 					return resolveComputable(raw)
 				}
-				const evaluatedMesh = await scope.withGlobals(evaluateScene, generationOverrides as never)
+				// Lock order: globals (G) -> printing root (P), matching module
+				// import above.
+				const evaluatedMesh = await scope.withGlobals(
+					() =>
+						runWithPrintingContext(
+							printingValuesFor(resolved),
+							evaluateScene,
+							calibrationRecords
+						),
+					generationOverrides as never
+				)
 				return evaluatedMesh
 			})
 			mesh = outcome.value

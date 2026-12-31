@@ -740,6 +740,20 @@ export function normalizeParameterSnapshot(
 				: perPackageLibraryConfig['*']
 		}
 		const copy: Record<string, unknown> = {}
+		if (pkg === 'tsculpt/manufacturing' && !hasOwn(bucket, 'Input allowance mode')) {
+			const allowance = bucket['Input allowance per side']
+			const modeDeclared =
+				pkgConfig !== undefined && declaredConfig(pkgConfig, 'Input allowance mode') !== undefined
+			if (
+				typeof allowance === 'number' &&
+				Number.isFinite(allowance) &&
+				(pkgConfig === undefined || modeDeclared)
+			) {
+				// Legacy saved printing settings used zero for automatic and
+				// non-zero values for explicit overrides.
+				setOwn(copy, 'Input allowance mode', allowance === 0 ? 'automatic' : 'explicit')
+			}
+		}
 		for (const [key, value] of Object.entries(bucket)) {
 			if (UNSAFE_KEYS.has(key)) throw documentError(path, `unsafe key "${key}" in library "${pkg}"`)
 			if (pkgConfig !== undefined) {

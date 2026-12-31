@@ -79,7 +79,12 @@ of `female`. `threadPair` is an alias of `printThread`.
   `flankClearance` is omitted. The resolved per-side allowance becomes a total
   flank gap of `2 * perSideMm`; `featureClass` defaults to `'thread'`.
   Explicit `flankClearance` wins. Calibration is scoped to the current
-  evaluation and never reused later.
+  evaluation and never reused later. Omitted printer/material/orientation/
+  calibration fields default from the shared printing context; `featureClass`
+  defaults to `'thread'` (or an explicit option) rather than the shared
+  Feature class control. The thread's `fit` intent overrides the shared
+  default, and when an active shared context supplies a fit, `printThread`/
+  `threadPair` resolve it even without local fit/calibration options.
 - `segments` — angular samples around the circumference. Default
   `max(32, 12 * starts)`.
 - `pitchSegments` — axial slices per pitch. Default `6`.

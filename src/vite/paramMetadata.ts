@@ -725,8 +725,65 @@ export interface ExportReachability {
 	sources: string[]
 	/** Derived expression labels declared by this export -> labels they read. */
 	derived: Record<string, string[]>
+	/** Namespaced library controls reached by calls to known library operations. */
+	libraryLabels?: Record<string, 'active' | 'conditional'>
 	/** True when opaque/dynamic calls prevent certainty — uncertain paths stay conditional. */
 	uncertain: boolean
+}
+
+const MANUFACTURING_LIBRARY_PREFIX = 'lib:tsculpt/manufacturing:'
+const FIT_SHARED_CONTROLS = [
+	'Printer',
+	'Material',
+	'Fit',
+	'Input allowance mode',
+	'Input allowance per side',
+	'Orientation',
+	'Feature class',
+] as const
+// printThread/threadPair always default featureClass to 'thread' (or an
+// explicit option), so shared Feature class is not consumed and must not be
+// advertised as active reachability for them.
+const THREAD_SHARED_CONTROLS = [
+	'Printer',
+	'Material',
+	'Fit',
+	'Input allowance mode',
+	'Input allowance per side',
+	'Orientation',
+] as const
+const COMPENSATION_CONTROLS = [
+	'Compensation enabled',
+	'XY shrinkage',
+	'Z shrinkage',
+	'Hole correction per side',
+	'First-layer relief',
+] as const
+const MANUFACTURING_OPERATION_CONTROLS: Record<string, readonly string[]> = {
+	matingPair: FIT_SHARED_CONTROLS,
+	matingSocketCutter: FIT_SHARED_CONTROLS,
+	resolveMatingAllowance: FIT_SHARED_CONTROLS,
+	resolveInputAllowance: FIT_SHARED_CONTROLS,
+	printJoint: FIT_SHARED_CONTROLS,
+	printThread: THREAD_SHARED_CONTROLS,
+	threadPair: THREAD_SHARED_CONTROLS,
+	fastenerSeat: FIT_SHARED_CONTROLS,
+	captiveMechanism: FIT_SHARED_CONTROLS,
+	splitToBuildVolume: FIT_SHARED_CONTROLS,
+	splitBuildVolume: FIT_SHARED_CONTROLS,
+	buildVolumeSplit: FIT_SHARED_CONTROLS,
+	materialMassGrams: ['Material', 'Material density'],
+	applyManufacturingCompensation: COMPENSATION_CONTROLS,
+	compensateMesh: COMPENSATION_CONTROLS,
+	correctedHoleSizeMm: ['Compensation enabled', 'Hole correction per side'],
+	boreFrameMesh: ['Compensation enabled', 'Hole correction per side'],
+	analyzePrintFeatures: [
+		'Material',
+		'Minimum wall',
+		'Minimum wall guidance',
+		'Minimum feature size',
+	],
+	drainCavities: ['Material', 'Minimum wall', 'Minimum wall guidance'],
 }
 
 const CURVED_BUILTINS = new Set([
@@ -778,16 +835,183 @@ function computeReachability(
 		}
 	}
 	const importByLocal = new Map<string, string>()
+	const namedExports = new Map<string, string>()
+	const namespaces = new Set<string>()
 	for (const decl of sourceFile.getImportDeclarations()) {
 		const mod = decl.getModuleSpecifierValue()
-		for (const named of decl.getNamedImports())
-			importByLocal.set(named.getAliasNode()?.getText() ?? named.getName(), mod)
-		for (const ns of decl.getNamespaceImport() ? [decl.getNamespaceImport()!] : [])
-			importByLocal.set(ns.getText(), mod)
+		for (const named of decl.getNamedImports()) {
+			const local = named.getAliasNode()?.getText() ?? named.getName()
+			importByLocal.set(local, mod)
+			namedExports.set(local, named.getName())
+		}
+		const namespace = decl.getNamespaceImport()?.getText()
+		if (namespace) {
+			importByLocal.set(namespace, mod)
+			namespaces.add(namespace)
+		}
 		for (const def of decl.getDefaultImport() ? [decl.getDefaultImport()!] : [])
 			importByLocal.set(def.getText(), mod)
 	}
 
+	type FitDisposition = 'fixed' | 'maybe' | 'none'
+	const optionArgIndex: Record<string, number[]> = {
+		matingPair: [1],
+		matingSocketCutter: [1],
+		splitToBuildVolume: [0, 1],
+		splitBuildVolume: [0, 1],
+		buildVolumeSplit: [0, 1],
+	}
+	const unwrapExpression = (node: Node): Node => {
+		let current = node
+		for (let depth = 0; depth < 16; depth++) {
+			if (
+				Node.isParenthesizedExpression(current) ||
+				Node.isAsExpression(current) ||
+				Node.isSatisfiesExpression(current) ||
+				Node.isTypeAssertion(current) ||
+				Node.isNonNullExpression(current)
+			) {
+				current = current.getExpression()
+				continue
+			}
+			break
+		}
+		return current
+	}
+	const constInitializer = (identifier: Node, seen: Set<Node>): Node | undefined => {
+		if (!Node.isIdentifier(identifier)) return undefined
+		const name = identifier.getText()
+		let scope: Node | undefined = identifier.getParent()
+		while (scope) {
+			if (Node.isBlock(scope) || Node.isSourceFile(scope)) {
+				for (const statement of scope.getStatements()) {
+					if (
+						!Node.isVariableStatement(statement) ||
+						statement.getDeclarationKind() !== 'const'
+					)
+						continue
+					for (const declaration of statement.getDeclarations()) {
+						if (declaration.getName() !== name) continue
+						if (seen.has(declaration)) return undefined
+						const initializer = declaration.getInitializer()
+						if (!initializer) return undefined
+						seen.add(declaration)
+						return initializer
+					}
+				}
+			}
+			scope = scope.getParent()
+		}
+		return undefined
+	}
+	const resolveConstValue = (node: Node, seen: Set<Node>): Node => {
+		const current = unwrapExpression(node)
+		if (Node.isIdentifier(current)) {
+			const initializer = constInitializer(current, seen)
+			if (initializer) return resolveConstValue(initializer, seen)
+		}
+		return current
+	}
+	const definitelyDefined = (node: Node, seen: Set<Node>): boolean => {
+		const current = resolveConstValue(node, seen)
+		if (Node.isIdentifier(current)) {
+			const name = current.getText()
+			if (name === 'undefined') return false
+			if (name in GLOBAL_CONSTANTS) return true
+			return false
+		}
+		if (
+			Node.isStringLiteral(current) ||
+			Node.isNoSubstitutionTemplateLiteral(current) ||
+			Node.isNumericLiteral(current) ||
+			Node.isTemplateExpression(current) ||
+			Node.isObjectLiteralExpression(current) ||
+			Node.isArrayLiteralExpression(current) ||
+			Node.isArrowFunction(current) ||
+			Node.isFunctionExpression(current) ||
+			Node.isClassExpression(current)
+		)
+			return true
+		const kind = current.getKind()
+		if (
+			kind === SyntaxKind.TrueKeyword ||
+			kind === SyntaxKind.FalseKeyword ||
+			kind === SyntaxKind.RegularExpressionLiteral
+		)
+			return true
+		if (kind === SyntaxKind.NullKeyword) return false
+		if (Node.isConditionalExpression(current))
+			return (
+				definitelyDefined(current.getWhenTrue(), new Set(seen)) &&
+				definitelyDefined(current.getWhenFalse(), new Set(seen))
+			)
+		if (Node.isBinaryExpression(current)) {
+			const operator = current.getOperatorToken().getKind()
+			if (operator === SyntaxKind.QuestionQuestionToken)
+				return definitelyDefined(current.getRight(), new Set(seen))
+			if (operator === SyntaxKind.BarBarToken)
+				return definitelyDefined(current.getRight(), new Set(seen))
+			return false
+		}
+		if (Node.isPrefixUnaryExpression(current)) {
+			return (current.getOperatorToken() as number) !== SyntaxKind.VoidKeyword
+		}
+		return false
+	}
+	const spreadDisposition = (node: Node, seen: Set<Node>): FitDisposition => {
+		const current = resolveConstValue(node, seen)
+		if (Node.isObjectLiteralExpression(current)) return inspectOptionsObject(current, seen)
+		if (Node.isConditionalExpression(current)) {
+			const a = spreadDisposition(current.getWhenTrue(), new Set(seen))
+			const b = spreadDisposition(current.getWhenFalse(), new Set(seen))
+			if (a === 'none' && b === 'none') return 'none'
+			if (a === 'fixed' && b === 'fixed') return 'fixed'
+			return 'maybe'
+		}
+		return 'maybe'
+	}
+	const inspectOptionsObject = (obj: Node, seen: Set<Node>): FitDisposition => {
+		if (!Node.isObjectLiteralExpression(obj) || seen.has(obj)) return 'none'
+		seen.add(obj)
+		let disposition: FitDisposition = 'none'
+		for (const prop of obj.getProperties()) {
+			if (Node.isSpreadAssignment(prop)) {
+				const inner = spreadDisposition(prop.getExpression(), new Set(seen))
+				if (inner !== 'none') disposition = inner
+				continue
+			}
+			if (!Node.isPropertyAssignment(prop) && !Node.isShorthandPropertyAssignment(prop))
+				continue
+			const name = prop.getNameNode().getText().replace(/^['"`]|['"`]$/g, '')
+			if (name !== 'fit') continue
+			const value = Node.isPropertyAssignment(prop)
+				? prop.getInitializer()!
+				: prop.getNameNode()
+			disposition = definitelyDefined(value, new Set()) ? 'fixed' : 'maybe'
+		}
+		return disposition
+	}
+	const fitDispositionForCall = (call: Node, operation: string): FitDisposition => {
+		if (!Node.isCallExpression(call)) return 'none'
+		const args = call.getArguments()
+		const indexes = optionArgIndex[operation] ?? [0]
+		let maybe = false
+		let sawArgument = false
+		for (const index of indexes) {
+			if (args.length <= index) continue
+			sawArgument = true
+			const resolved = resolveConstValue(args[index]!, new Set())
+			if (Node.isObjectLiteralExpression(resolved)) {
+				const disposition = inspectOptionsObject(resolved, new Set())
+				if (disposition !== 'none') return disposition
+				continue
+			}
+			if (resolved.getKind() === SyntaxKind.NullKeyword) continue
+			if (Node.isIdentifier(resolved) && resolved.getText() === 'undefined') continue
+			maybe = true
+		}
+		return sawArgument && maybe ? 'maybe' : 'none'
+	}
 	const result: Record<string, ExportReachability> = {}
 	for (const [exportName, fn] of Object.entries(exportedFns)) {
 		const bindingByLocal = new Map((bindings[exportName] ?? []).map((b) => [b.binding, b.label]))
@@ -805,6 +1029,7 @@ function computeReachability(
 			imports: [],
 			sources: [],
 			derived,
+			libraryLabels: {},
 			uncertain: false,
 		}
 		const visited = new Set<string>()
@@ -813,6 +1038,30 @@ function computeReachability(
 			if (!label) return
 			const status = conditional ? 'conditional' : 'active'
 			if (reach.labels[label] !== 'active') reach.labels[label] = status
+		}
+		const markManufacturing = (
+			mod: string,
+			operation: string,
+			conditional: boolean,
+			call?: Node
+		) => {
+			if (mod !== 'tsculpt' && mod !== '@tsculpt' && !mod.endsWith('/manufacturing')) return
+			const controls = MANUFACTURING_OPERATION_CONTROLS[operation]
+			if (!Array.isArray(controls)) return
+			const localFit =
+				call !== undefined ? fitDispositionForCall(call, operation) : ('none' as const)
+			for (const label of controls) {
+				const key = MANUFACTURING_LIBRARY_PREFIX + label
+				if (label === 'Fit') {
+					if (localFit === 'fixed') continue
+					const status =
+						conditional || localFit === 'maybe' ? 'conditional' : 'active'
+					if (reach.libraryLabels![key] !== 'active') reach.libraryLabels![key] = status
+					continue
+				}
+				if (reach.libraryLabels![key] !== 'active')
+					reach.libraryLabels![key] = conditional ? 'conditional' : 'active'
+			}
 		}
 		const markGlobal = (name: string, conditional: boolean) => {
 			if (!ALL_GLOBALS.includes(name)) return
@@ -900,6 +1149,8 @@ function computeReachability(
 						if (CURVED_BUILTINS.has(name)) for (const g of ALL_GLOBALS) markGlobal(g, conditional)
 						// Opaque library calls: retain as conditional/uncertain rather than dropping.
 						if (mod !== 'tsculpt' && mod !== '@tsculpt') reach.uncertain = true
+						const operation = namedExports.get(name)
+						if (operation) markManufacturing(mod, operation, conditional, node)
 					} else if (CURVED_BUILTINS.has(name)) {
 						for (const g of ALL_GLOBALS) markGlobal(g, conditional)
 					} else if (
@@ -917,6 +1168,7 @@ function computeReachability(
 					const obj = callee.getExpression()
 					if (Node.isIdentifier(obj) && importByLocal.has(obj.getText())) {
 						const mod = importByLocal.get(obj.getText())!
+						if (namespaces.has(obj.getText())) markManufacturing(mod, method, conditional, node)
 						if (!reach.sources.includes(mod)) reach.sources.push(mod)
 						reach.uncertain = true
 					}
@@ -1206,6 +1458,7 @@ export default function paramMetadataInjector(): Plugin {
 			if (conflicts.length > 0) throw new Error(formatParameterConflicts(conflicts))
 			if (
 				Object.keys(functions).length > 0 ||
+				Object.keys(reachability).length > 0 ||
 				notes.length > 0 ||
 				Object.keys(exportNotes).length > 0
 			) {

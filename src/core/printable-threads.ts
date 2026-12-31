@@ -5,7 +5,12 @@ import {
 } from './diagnostics'
 import { analyzeGeometry } from './geometry-utils'
 import { type FrameOptions, LocalFrameBase, frameBase } from './local-coordinate-frames'
-import { type MatingPairOptions, assertFitKind, resolveMatingAllowance } from './manufacturing'
+import {
+	type MatingPairOptions,
+	assertFitKind,
+	currentPrintingSelection,
+	resolveMatingAllowance,
+} from './manufacturing'
 import { Vector3, v3 } from './types'
 import type { AMesh } from './types/mesh'
 import { Mesh } from './types/mesh'
@@ -701,9 +706,12 @@ export function printThread(options: PrintThreadOptions = {}): PrintThreadResult
 	// resolveInputAllowance/fastenerSeat behavior.
 	if (options.fit !== undefined) assertFitKind(options.fit)
 
+	const contextSelection = currentPrintingSelection()
+
 	let clearance: number
 	let allowanceSource: ThreadAllowanceReport['source']
 	let allowanceDiagnostic: string | undefined
+	let allowanceFit = options.fit
 	if (options.flankClearance !== undefined) {
 		clearance = options.flankClearance
 		assertFinite('flankClearance', clearance)
@@ -711,8 +719,10 @@ export function printThread(options: PrintThreadOptions = {}): PrintThreadResult
 	} else if (
 		options.fit !== undefined ||
 		options.calibrationRecords !== undefined ||
-		options.defaultClearance !== undefined
+		options.defaultClearance !== undefined ||
+		contextSelection !== undefined
 	) {
+		allowanceFit = options.fit ?? contextSelection?.fit
 		const resolved = resolveMatingAllowance({
 			...options,
 			featureClass: options.featureClass ?? 'thread',
@@ -800,14 +810,14 @@ export function printThread(options: PrintThreadOptions = {}): PrintThreadResult
 	}
 	const message = `print thread (${handedness}-handed, ${starts}-start): pitch ${pitch.toFixed(3)} mm, lead ${leadMm.toFixed(3)} mm (one turn advances ${leadMm.toFixed(3)} mm), measured flank gap ${measuredFlankGapMm.toFixed(3)} mm (requested ${clearance.toFixed(3)} mm), engagement ${engagement.toFixed(3)} mm, lead-in ${leadIn.toFixed(3)} mm, profile Ø${profile.majorDiameter.toFixed(3)}/${profile.minorDiameter.toFixed(3)} mm`
 
-	if (allowanceDiagnostic && options.fit !== undefined) {
+	if (allowanceDiagnostic && allowanceFit !== undefined) {
 		recordAutomaticDiagnostic(diagnostics, {
 			severity: 'warning',
 			code: 'thread-calibration-missing',
 			source: 'printable-threads',
 			message,
 			details: {
-				fit: options.fit,
+				fit: allowanceFit,
 				handedness,
 				starts,
 				pitchMm: pitch,

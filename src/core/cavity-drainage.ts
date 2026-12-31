@@ -11,7 +11,7 @@ import {
 	type Vec3Input,
 	frameBase,
 } from './local-coordinate-frames'
-import { getMaterial } from './manufacturing'
+import { currentPrintingSelection, getMaterial } from './manufacturing'
 import { type AMesh, MeshBase } from './types/mesh'
 
 /**
@@ -376,7 +376,7 @@ function resolveOptions(options: CavityDrainageOptions): ResolvedOptions {
 	assertFinite('segments', segments)
 	if (!Number.isInteger(segments) || segments < 3)
 		throw new Error(`cavity drainage: segments must be an integer >= 3, got ${segments}`)
-	let defaultMinWall = DEFAULT_MIN_WALL_MM
+	let defaultMinWall = currentPrintingSelection()?.validation.minWallMm ?? DEFAULT_MIN_WALL_MM
 	if (options.materialId !== undefined) {
 		const material = getMaterial(options.materialId)
 		defaultMinWall = material.minWallMm

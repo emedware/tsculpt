@@ -97,7 +97,9 @@ pocket open at the entry face and an optional lateral entry slot.
   findings.
 
 All clearance, calibration and sampling state is scoped to the call; later
-evaluations never reuse earlier calibration records.
+evaluations never reuse earlier calibration records. Omitted allowance
+context fields default from the evaluation-scoped shared printing context,
+whereas explicit allowance overrides (including zero) win independently.
 
 ## Report
 

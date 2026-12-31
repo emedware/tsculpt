@@ -5,6 +5,7 @@ import {
 } from './diagnostics'
 import { analyzeGeometry, planeFrame } from './geometry-utils'
 import { type FrameOptions, LocalFrameBase, frameBase } from './local-coordinate-frames'
+import { currentPrintingSelection } from './manufacturing'
 import type { AMesh } from './types/mesh'
 
 /**
@@ -290,13 +291,19 @@ function resolveProfile(
 	}
 	const merged: PrintFeatureProfile = { ...source, ...options }
 	const detail = pickNumber(merged.minDetailMm)
+	const validation = currentPrintingSelection()?.validation
+	const sharedFeatureMin = validation?.minFeatureSizeMm
 	const thresholds: Thresholds = {
-		minWallMm: pickNumber(merged.minWallMm) ?? DEFAULT_PRINT_FEATURE_PROFILE.minWallMm,
+		minWallMm:
+			pickNumber(merged.minWallMm) ??
+			validation?.minWallMm ??
+			DEFAULT_PRINT_FEATURE_PROFILE.minWallMm,
 		minPinMm:
 			pickNumber(merged.minPinMm, merged.minPinSectionMm, merged.minPinDiameterMm) ??
 			DEFAULT_PRINT_FEATURE_PROFILE.minPinMm,
 		minSlotMm:
 			pickNumber(merged.minSlotMm, merged.minSlotWidthMm) ??
+			sharedFeatureMin ??
 			DEFAULT_PRINT_FEATURE_PROFILE.minSlotMm,
 		minEmbossMm:
 			pickNumber(
@@ -305,7 +312,9 @@ function resolveProfile(
 				merged.minEmbossedDetailMm,
 				merged.minRaisedMm,
 				detail
-			) ?? DEFAULT_PRINT_FEATURE_PROFILE.minEmbossMm,
+			) ??
+			sharedFeatureMin ??
+			DEFAULT_PRINT_FEATURE_PROFILE.minEmbossMm,
 		minEngraveMm:
 			pickNumber(
 				merged.minEngraveMm,
@@ -313,7 +322,9 @@ function resolveProfile(
 				merged.minEngravedDetailMm,
 				merged.minRecessedMm,
 				detail
-			) ?? DEFAULT_PRINT_FEATURE_PROFILE.minEngraveMm,
+			) ??
+			sharedFeatureMin ??
+			DEFAULT_PRINT_FEATURE_PROFILE.minEngraveMm,
 	}
 	assertNonNegativeOption('minWallMm', thresholds.minWallMm)
 	assertNonNegativeOption('minPinMm', thresholds.minPinMm)

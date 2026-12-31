@@ -53,8 +53,9 @@ both cases.
   each. `openingDiameterMm` sets both when the specific option is omitted.
 - `segments` — opening cylinder segments. Default `24`.
 - `minWallMm` — minimum wall thickness required along the opening axis and
-  around its rim. Default `0.8`, or the catalog `minWallMm` when `materialId` is
-  supplied.
+  around its rim. Default `0.8`, the shared printing-context validation/material
+  guidance when active, or the catalog `minWallMm` when `materialId` is
+  supplied (an explicit `minWallMm` still wins).
 - `maxWallMm` — maximum allowed wall thickness along the opening axis. Default
   unbounded; must not be less than `minWallMm`.
 - `materialId` — optional material catalog id used to resolve the default

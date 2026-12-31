@@ -52,8 +52,11 @@ resolution.
   `minEmbossedDetailMm`, `minRaisedMm`), `minEngraveMm` (aliases
   `minEngravedMm`, `minEngravedDetailMm`, `minRecessedMm`) and `minDetailMm`
   as a fallback for both mark kinds. Thresholds may also be passed directly on
-  the options object, and override the selected profile. Defaults are wall and
-  pin `0.8` mm, slot `0.4` mm and embossed/engraved details `0.4` mm.
+  the options object, and override the selected profile. Under an active
+  viewer/CLI printing context, omitted wall and slot/detail minima default to
+  the shared validation guidance (`Minimum wall`/material guidance and
+  `Minimum feature size`) before the built-in defaults apply. Defaults are wall
+  and pin `0.8` mm, slot `0.4` mm and embossed/engraved details `0.4` mm.
 - `partFrame` (or `frame`) — frame mapping part coordinates into the build
   coordinates of `mesh`. Measurements and bounds are reported in the part
   frame, with `locationBuildFrame` alongside. Default identity.

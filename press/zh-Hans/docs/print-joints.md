@@ -12,3 +12,5 @@ translationPending: true
 <Demo name="joints" />
 
 英文版见 [Print joints](../../docs/print-joints.md)。
+
+评估期间，未显式提供的打印机、材料、方向、特征类别与校准字段来自当前共享打印上下文；连接自身的 `fit` 意图仍优先，显式余量（含零）独立于自动选择。

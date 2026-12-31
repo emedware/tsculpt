@@ -577,6 +577,8 @@ export function reachabilityDiscovery(
 
 export interface ReachabilityWithSources extends ReachabilityLike {
 	sources?: string[]
+	/** Namespaced library controls reached by known library operations. */
+	libraryLabels?: Record<string, 'active' | 'conditional'>
 }
 
 /** Does a static import specifier denote package `pkg` (`gear-lib`, `./gear-lib`, `@scope/gear-lib`)? */
@@ -709,20 +711,32 @@ export function derivedReadsForExport(
  */
 export function libraryReachabilityDiscovery(
 	reachability: Record<string, ReachabilityWithSources> | undefined,
-	pkg: string
+	pkg: string,
+	key?: string
 ): ParameterDiscoveryInfo | undefined {
 	if (!reachability) return undefined
+	const prefix = `lib:${pkg}:`
 	const perExport: NonNullable<ParameterDiscoveryInfo['perExport']> = {}
 	let uncertain = false
 	for (const [exp, r] of Object.entries(reachability)) {
 		if (r.uncertain) uncertain = true
-		if ((r.sources ?? []).some((s) => sourceMatchesPackage(s, pkg)))
-			perExport[exp] = { status: 'conditional', uncertain: Boolean(r.uncertain) }
+		let status: 'active' | 'conditional' | undefined
+		if (key) {
+			status = r.labels?.[key] ?? r.libraryLabels?.[key]
+			const hasPackageLabels = [
+				...Object.keys(r.labels ?? {}),
+				...Object.keys(r.libraryLabels ?? {}),
+			].some((labelKey) => labelKey.startsWith(prefix))
+			if (!status && hasPackageLabels) continue
+		}
+		if (!status && (r.sources ?? []).some((s) => sourceMatchesPackage(s, pkg)))
+			status = 'conditional'
+		if (status) perExport[exp] = { status, uncertain: Boolean(r.uncertain) }
 	}
 	const exports_ = Object.keys(perExport)
 	return {
 		exports: exports_,
-		conditional: exports_.length > 0,
+		conditional: Object.values(perExport).some((info) => info.status === 'conditional'),
 		uncertain,
 		reachable: exports_.length > 0,
 		perExport,
