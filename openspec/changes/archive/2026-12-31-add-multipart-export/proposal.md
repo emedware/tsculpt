@@ -21,4 +21,4 @@ None.
 
 ## Impact
 
-Affects src/io, CLI and viewer export. Builds on add-local-coordinate-frames. See [modeling and workflow backlog](../../../openspec/missing.md) for examples.
+Affects src/io, CLI and viewer export. Builds on add-local-coordinate-frames. See [modeling and workflow backlog](../../../../openspec/missing.md) for examples.

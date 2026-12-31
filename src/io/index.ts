@@ -66,6 +66,8 @@ registerHandler(jscadGen('x3d', x3dSerialize, x3dDeserialize))
 // which can collapse thin triangles — see binary-stl.ts). Reading keeps
 // using the JSCAD deserializer above.
 import { type StlPoint, type StlTriangle, serializeBinaryStl } from './binary-stl.js'
+import { exportMultipart } from './multipart-export'
+import { readMultipart3mf } from './multipart-reader'
 
 const stlJscadHandler = getHandler('stl')!
 registerHandler({
@@ -87,5 +89,28 @@ registerHandler({
 	},
 })
 
+// Multi-part export/readback
+registerHandler({
+	extension: '3mf',
+	read: (data) => {
+		const readback = readMultipart3mf(
+			typeof data === 'string' ? new TextEncoder().encode(data) : data
+		)
+		const object = readback.objects[0]
+		if (!object) return { faces: [] }
+		return { vertices: object.vertices, faces: object.triangles }
+	},
+	write: (meshData) =>
+		exportMultipart({
+			parts: [{ id: 'model', name: 'model', mesh: meshData }],
+			placements: [{ id: 'model', partId: 'model' }],
+			format: '3mf',
+		}).package!,
+})
+
+export * from './multipart-export'
+export * from './multipart-reader'
+
 // Export generator functions
+
 export * from './generator.js'

@@ -1,4 +1,6 @@
 export * from './types'
+export * from '../io/multipart-export'
+export * from '../io/multipart-reader'
 export * from './named-collections'
 export * from './computed'
 export * from './parameter-workspace'

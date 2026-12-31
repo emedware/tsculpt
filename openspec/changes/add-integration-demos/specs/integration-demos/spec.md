@@ -15,6 +15,13 @@ Each example SHALL provide an assembly preview, individually callable printable 
 - **WHEN** `coat-rack.sculpt.ts` is evaluated at default and extreme socket depths and foot angles with rods hidden and visible
 - **THEN** hangerHub, foot, centerHooks and sideHooks retain their public entry points, respond to one Rod diameter label and match the frozen default-diameter geometry and performance criteria in press/docs/benchmarks.md
 
+#### Scenario: LEGO brick and plate
+
+- **WHEN** `lego.sculpt.ts` builds the default `brick` at Height 9.6 or 3.2 mm
+- **THEN** it SHALL match `brickStandard` or `plate` respectively, with a 31.8 × 15.8 mm footprint and total height of 11.4 or 5.0 mm including studs
+- **AND** eight studs and three underside tubes SHALL follow the same 8 mm pitch, with tubes centered between adjacent groups of four studs
+- **AND** the assembly preview SHALL seat the plate on the brick with the lower studs inside the upper cavity and no unintended solid overlap
+
 #### Scenario: Electronics enclosure
 
 - **WHEN** the PCB footprint, fit or fastening choice changes in `electronics-enclosure.sculpt.ts`

@@ -19,5 +19,3 @@ The [feature demo specification](specs/feature-demos/spec.md) records shipped fe
 
 | Demo artifact | OpenSpec change | What to demonstrate and verify |
 |---|---|---|
-
-| `manufacturing/multipart.sculpt.ts` | `add-multipart-export` | Export a repeated part and a second body to 3MF and separate files. Read back names, units, instances and print and assembly transforms. |

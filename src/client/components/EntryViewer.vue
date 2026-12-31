@@ -9,7 +9,7 @@ import {
 	resolveNamedPresetForExport,
 } from '@client/lib/configuration-presets'
 import { useMenuItems } from '@client/lib/menu'
-import { meshToMeshData } from '@client/lib/mesh-export'
+import { meshTo3mf, meshToMeshData } from '@client/lib/mesh-export'
 import { type MeshPack, unpackMesh } from '@client/lib/pack'
 import {
 	DelayedIndicator,
@@ -464,7 +464,7 @@ function revertRepair() {
 
 // --- Export functionality ---
 
-const exportFormats = ['stl', 'obj', 'amf', 'x3d'] as const
+const exportFormats = ['stl', 'obj', 'amf', 'x3d', '3mf'] as const
 type ExportFormat = (typeof exportFormats)[number]
 
 const exportFormat = ref<ExportFormat>('stl')
@@ -573,6 +573,13 @@ async function doExport() {
 		}
 	}
 	if (!mesh) return
+
+	if (exportFormat.value === '3mf') {
+		const data = meshTo3mf(mesh, props.entry || 'model')
+		triggerDownload(data, '3mf')
+		showExportDialog.value = false
+		return
+	}
 
 	const handler = getHandler(exportFormat.value)
 	if (!handler) {

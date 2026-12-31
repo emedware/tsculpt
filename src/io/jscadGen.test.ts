@@ -275,7 +275,48 @@ describe('other registered 3D serializers', () => {
 		expect(new Set(index)).toEqual(new Set([0, 1, 2, 3, 4, 5, 6, 7]))
 	})
 
-	it('registers exactly the six JSCAD format handlers', () => {
-		expect(getSupportedExtensions().sort()).toEqual(['amf', 'dxf', 'obj', 'stl', 'svg', 'x3d'])
+	it('registers exactly the six JSCAD format handlers plus 3mf', () => {
+		expect(getSupportedExtensions().sort()).toEqual([
+			'3mf',
+			'amf',
+			'dxf',
+			'obj',
+			'stl',
+			'svg',
+			'x3d',
+		])
+	})
+
+	it('exports and reads a cube via the 3mf handler', () => {
+		const handler = getHandler('3mf')!
+		const data = handler.write(box([2, 3, 4], [10, 20, 30]))
+		expect(data).toBeInstanceOf(ArrayBuffer)
+		const readback = handler.read(data)
+		expect(readback.faces).toHaveLength(12)
+		expect(readback.vertices).toHaveLength(8)
+		const xs = (readback.vertices ?? []).map((vertex) => (vertex as number[])[0])
+		expect(Math.min(...xs)).toBeCloseTo(10, 5)
+		expect(Math.max(...xs)).toBeCloseTo(12, 5)
+	})
+
+	it('writes coordinate-only MeshData faces via the 3mf handler', () => {
+		const handler = getHandler('3mf')!
+		const data = handler.write({
+			faces: [
+				[
+					[0, 0, 0],
+					[1, 0, 0],
+					[0, 1, 0],
+				],
+			],
+		})
+		expect(data).toBeInstanceOf(ArrayBuffer)
+		const readback = handler.read(data)
+		expect(readback.vertices).toEqual([
+			[0, 0, 0],
+			[1, 0, 0],
+			[0, 1, 0],
+		])
+		expect(readback.faces).toEqual([[0, 1, 2]])
 	})
 })

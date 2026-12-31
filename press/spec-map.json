@@ -607,5 +607,14 @@
       "docs/model-notes.md"
     ],
     "demos": []
+  },
+  "multipart-export": {
+    "title": "multipart-export",
+    "pages": [
+      "docs/multipart-export.md"
+    ],
+    "demos": [
+      "multipart"
+    ]
   }
 }

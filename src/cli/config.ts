@@ -18,7 +18,7 @@ export interface TsculptConfig {
 	/** Default export name to use */
 	defaultExport?: string
 	/** Default output format */
-	defaultFormat?: 'stl' | 'obj' | 'amf' | 'dxf' | 'svg' | 'x3d'
+	defaultFormat?: 'stl' | 'obj' | 'amf' | 'dxf' | 'svg' | 'x3d' | '3mf' | 'separate'
 	/** Default output directory */
 	outputDir?: string
 	/** Sculpt files directory */
@@ -51,7 +51,7 @@ const DISCOVERY_FILES = [
 
 const SUPPORTED_EXTENSIONS = new Set(['.js', '.cjs', '.mjs', '.json', '.ts', '.mts', '.cts'])
 const CONFIG_STRING_KEYS = ['defaultExport', 'outputDir', 'sculptDir', 'port', 'host'] as const
-const CONFIG_FORMATS = new Set(['stl', 'obj', 'amf', 'dxf', 'svg', 'x3d'])
+const CONFIG_FORMATS = new Set(['stl', 'obj', 'amf', 'dxf', 'svg', 'x3d', '3mf', 'separate'])
 
 interface CacheEntry {
 	mtimeMs: number

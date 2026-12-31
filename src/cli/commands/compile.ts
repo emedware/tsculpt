@@ -24,7 +24,7 @@ export function createCompileCommand(): Command {
 		.description('Compile a sculpt file to a mesh')
 		.argument('<file>', 'Path to the sculpt file')
 		.option('-o, --output <file>', 'Output file path (default: stdout)')
-		.option('-f, --format <format>', 'Output format (stl, obj, amf, dxf, svg, x3d)')
+		.option('-f, --format <format>', 'Output format (stl, obj, amf, dxf, svg, x3d, 3mf, separate)')
 		.option(
 			'-e, --export <name>',
 			'Export name to use (default: default export; repeatable with --batch)',
@@ -131,7 +131,15 @@ export function createCompileCommand(): Command {
 						outDir: options.outDir,
 						manifest: options.manifest,
 						outputPattern: options.outputPattern,
-						format: merged.format as 'stl' | 'obj' | 'amf' | 'dxf' | 'svg' | 'x3d',
+						format: merged.format as
+							| 'stl'
+							| 'obj'
+							| 'amf'
+							| 'dxf'
+							| 'svg'
+							| 'x3d'
+							| '3mf'
+							| 'separate',
 						exports: options.export,
 						defaultExport: batchFallbackExport,
 						variants: options.variant,
@@ -146,7 +154,15 @@ export function createCompileCommand(): Command {
 
 				await compileMesh(file, {
 					output: merged.output,
-					format: merged.format as 'stl' | 'obj' | 'amf' | 'dxf' | 'svg' | 'x3d',
+					format: merged.format as
+						| 'stl'
+						| 'obj'
+						| 'amf'
+						| 'dxf'
+						| 'svg'
+						| 'x3d'
+						| '3mf'
+						| 'separate',
 					exportName: merged.exportName,
 					params: projectParams,
 					inlineParams,

@@ -11,6 +11,7 @@
 - [ ] 2.2 Add example/electronics-enclosure.sculpt.ts with the six specified exports, PCB keep-outs, bosses, insert and snap variants, ventilation, button clearance, optional gasket, engraved label and exploded view. Check registration and multipart output without the reference board.
 - [ ] 2.3 Add example/articulated-arm.sculpt.ts with assembly, base, individual links and pin exports. Compare end positions to forward kinematics and verify clear and obstructed travel including intermediate poses.
 - [ ] 2.4 Add example/duct-manifold.sculpt.ts with complete duct and inspection exports. Verify both flow paths by interior connectivity, wall measurements at ports and branch sections, and closed mesh topology.
+- [ ] 2.5 Rewrite example/lego.sculpt.ts around a shared shell and patterned studs and tubes. Remove the winding workaround and hard-coded Boolean offsets. Preserve the Height control and all three existing exports. Test both heights, feature positions, tube attachment and seating in the stacked preview.
 
 ## 3. Acceptance
 

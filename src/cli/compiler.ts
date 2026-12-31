@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { dirname, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { serialize as serializeAMF } from '@jscad/amf-serializer'
 import { serialize as serializeDXF } from '@jscad/dxf-serializer'
@@ -40,6 +40,7 @@ import {
 	reconstructParameterArguments,
 } from '../core/types/parameters'
 import { serializeBinaryStl } from '../io/binary-stl'
+import { type MultipartExportOptions, exportMultipart } from '../io/multipart-export'
 import { libraryDescriptorsFromModule } from '../meta'
 import { extractParameterMetadata } from '../vite/paramMetadata'
 
@@ -75,7 +76,7 @@ interface TsModule {
 
 export interface CompileOptions {
 	output?: string
-	format: 'stl' | 'obj' | 'amf' | 'dxf' | 'svg' | 'x3d'
+	format: 'stl' | 'obj' | 'amf' | 'dxf' | 'svg' | 'x3d' | '3mf' | 'separate'
 	exportName?: string
 	params?: Record<string, unknown>
 	/** Explicit inline `--params` values (highest layer; separate from project `params` defaults). */
@@ -687,26 +688,55 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 		if (errorCount > 0)
 			throw new Error(`Model reported ${errorCount} error diagnostic(s); output was not written`)
 
-		if (!isMeshLike(mesh)) {
+		const multipartScene = !isMeshLike(mesh) && isMultipartExportOptions(mesh) ? mesh : null
+		if (!isMeshLike(mesh) && !multipartScene) {
 			throw new Error('Scene function must return a Mesh')
 		}
 
-		// Binary STL is written verbatim at exact vertex coordinates (no
-		// epsilon-grid snapping, which could collapse thin triangles and
-		// break shared-edge identity — see fix-boolean-mesh-quality). Other
-		// formats go through the JSCAD serializers as before.
-		let outputBuffer: Buffer
-		if (options.format === 'stl') {
+		const wants3mf = options.format === '3mf'
+		const wantsSeparate = options.format === 'separate'
+		if (multipartScene && !wants3mf && !wantsSeparate)
+			throw new Error('A multipart scene requires format "3mf" or "separate"')
+
+		let outputBuffer: Buffer | null = null
+		let separateFiles: { name: string; data: ArrayBuffer | string }[] | null = null
+		if (multipartScene || wants3mf || wantsSeparate) {
+			const exportOptions: MultipartExportOptions = multipartScene
+				? { ...multipartScene, format: wantsSeparate ? 'separate' : '3mf' }
+				: {
+						parts: [
+							{
+								id: 'model',
+								name: 'model',
+								mesh: mesh as unknown as import('../io/multipart-export').MeshLikeInput,
+							},
+						],
+						placements: [{ id: 'model', partId: 'model' }],
+						format: wantsSeparate ? 'separate' : '3mf',
+					}
+			// Validation and serialization complete before any file is created or written.
+			const exported = exportMultipart(exportOptions)
+			if (wantsSeparate) {
+				separateFiles = [...exported.partFiles, exported.manifestFile]
+			} else {
+				if (!exported.package) throw new Error('Multipart export did not produce a 3MF package')
+				outputBuffer = Buffer.from(exported.package)
+			}
+		} else if (options.format === 'stl') {
+			// Binary STL is written verbatim at exact vertex coordinates (no
+			// epsilon-grid snapping, which could collapse thin triangles and
+			// break shared-edge identity — see fix-boolean-mesh-quality). Other
+			// formats go through the JSCAD serializers as before.
 			const meshLike = mesh as unknown as {
 				verticed: readonly (readonly [JSCADVertex, JSCADVertex, JSCADVertex])[]
 			}
 			outputBuffer = Buffer.from(serializeBinaryStl(meshLike.verticed))
 		} else {
 			// Convert mesh to JSCAD format
-			const jscadMesh = meshToJSCAD(mesh)
+			const jscadMesh = meshToJSCAD(mesh as MeshType)
 
 			// Serialize to the requested format
-			const serializer = serializers[options.format]
+			const serializer = serializers[options.format as keyof typeof serializers]
 			if (!serializer) {
 				throw new Error(`Unsupported format: ${options.format}`)
 			}
@@ -726,13 +756,23 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 		// Output the result. Geometry and settings use separate paths and
 		// both writes are atomic (unique temp sibling + rename), so a
 		// failure never replaces prior output with partial content.
-		if (options.output) {
-			await writeAtomicFile(options.output, outputBuffer)
+		if (separateFiles) {
+			if (!options.output)
+				throw new Error('Separate multipart export requires --output <directory>')
+			await mkdir(options.output, { recursive: true })
+			for (const file of separateFiles) {
+				const data =
+					typeof file.data === 'string' ? file.data : Buffer.from(new Uint8Array(file.data))
+				await writeAtomicFile(join(options.output, file.name), data)
+			}
+			console.error(`Successfully compiled ${separateFiles.length} files to ${options.output}`)
+		} else if (options.output) {
+			await writeAtomicFile(options.output, outputBuffer!)
 			// Status text goes to stderr so stdout stays pure geometry when
 			// no output path is given and the binary is streamed.
 			console.error(`Successfully compiled to ${options.output}`)
 		} else {
-			process.stdout.write(outputBuffer)
+			process.stdout.write(outputBuffer!)
 		}
 		if (options.saveParams) {
 			// The text was normalized and encoded before the geometry write
@@ -812,6 +852,14 @@ export function rewriteTsculptImports(code: string, selfPath: string, ts: TsModu
 
 function isMeshLike(value: unknown): value is MeshType {
 	return typeof value === 'object' && value !== null && 'faces' in value && 'vectors' in value
+}
+
+function isMultipartExportOptions(value: unknown): value is MultipartExportOptions {
+	if (typeof value !== 'object' || value === null) return false
+	const record = value as Record<string, unknown>
+	const parts = record.parts ?? record.bodies ?? record.definitions
+	const placements = record.placements ?? record.instances
+	return Array.isArray(parts) && Array.isArray(placements)
 }
 
 function meshToJSCAD(mesh: MeshType): unknown {

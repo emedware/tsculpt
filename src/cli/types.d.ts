@@ -1,8 +1,8 @@
 export interface CompileOptions {
 	/** Output file path (default: stdout) */
 	output?: string
-	/** Output format (stl, obj, amf, dxf, svg, x3d) */
-	format: 'stl' | 'obj' | 'amf' | 'dxf' | 'svg' | 'x3d'
+	/** Output format (stl, obj, amf, dxf, svg, x3d, 3mf, separate) */
+	format: 'stl' | 'obj' | 'amf' | 'dxf' | 'svg' | 'x3d' | '3mf' | 'separate'
 	/** Export name to use (default: default export) */
 	exportName?: string
 	/** Parameters as JSON string */

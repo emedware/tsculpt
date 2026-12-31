@@ -293,6 +293,10 @@ async function resolveStaticStarExports(
  */
 export async function runBatch(filePath: string, options: BatchRunOptions): Promise<BatchManifest> {
 	const format = options.format ?? 'stl'
+	if (format === 'separate')
+		throw new Error(
+			'batch compilation does not support the "separate" multipart format; compile each export separately or use "3mf"'
+		)
 	const sculptPath = resolve(filePath)
 	const fileContent = await readFile(sculptPath, 'utf-8').catch((error: unknown) => {
 		throw new Error(`${filePath}: failed to read sculpt file: ${errorMessage(error)}`)
