@@ -39,7 +39,7 @@ libraries:
 查看器中点 **Save…** 下载当前配置（YAML 或 JSON），**Load…** 打开文档；旁边的范围选择可保存/应用完整文档或单个桶（`model`/`generation`/`libraries`）；加载要么完全生效，要么报告错误并保留上次有效值。重命名标签可通过配置中的 `paramAliases` 或命令行 `--param-alias old=new` 迁移（按层在合并前应用）。命令行：
 
 ```sh
-tsculpt compile example/coat-rack.sculpt.ts --params-file rack.yaml -o hub.stl
+tsculpt compile example/coat-rack.sculpt.ts -e hub --params-file rack.yaml -o hub.stl
 ```
 
 ## 试一试

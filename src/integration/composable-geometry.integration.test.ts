@@ -139,11 +139,11 @@ it('composes a deferred brick and plate that match the reference fixtures', asyn
 	expect(brickStats.boundingBox.max[2]).toBeCloseTo(reference.bounds.max[2], 4)
 	const fixtureBrick = await standardBrickFixture().brick.compute()
 	expectCloseStats('brick vs fixture', brickStats, fixtureBrick.analyze())
-	const exampleBrick = await brickStandard()
+		const exampleBrick = await brickStandard().compute()
 	expectCloseStats('brick vs example', brickStats, exampleBrick.analyze())
 
 	const plateStats = expectClosedPrintable('composed plate', await plate().compute())
-	const examplePlateStats = expectClosedPrintable('example plate', await examplePlate())
+	const examplePlateStats = expectClosedPrintable('example plate', await examplePlate().compute())
 	expect(plateStats.boundingBox.max[2]).toBeCloseTo(COMPOSED_PLATE_HEIGHT + 1.8, 4)
 	expect(plateStats.boundingBox.min[2]).toBeCloseTo(0, 4)
 	expectCloseStats('plate vs example', plateStats, examplePlateStats)

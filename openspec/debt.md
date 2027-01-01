@@ -1,0 +1,4 @@
+- example/integration-*.mjs helpers | low | Relative `.mjs` helpers load `tsculpt` from `example/node_modules` under the CLI; keep them on stable exports or pure formatting so they do not depend on unpublished package updates.
+- example model controls | low | Enclosure board-like model controls remain repeated across export signatures; shared declaration mechanism not justified yet (see add-integration-demos design review).
+- manufacturing print-feature analysis | low | `analyzePrintFeatures` consumes an already-evaluated mesh, so examples await one boundary resolution before analysis; accepting composed geometry directly would remove that boundary await.
+- src/core/manufacturing.ts | med | `matingOptionsFromSelection` adds `compensation.holeCorrectionPerSideMm` to an explicit input allowance, leaking hole correction into allowance resolution contrary to the manufacturing-profiles spec; examples no longer call it, but it remains public.

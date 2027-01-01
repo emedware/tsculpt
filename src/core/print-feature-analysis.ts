@@ -1893,6 +1893,78 @@ export function analyzePrintFeatures(
 	}
 }
 
+/** Explicit sculpt declaration opting a model control into host print-feature analysis. */
+export interface StandardPrintFeatureDeclaration {
+	/** Label of the model parameter selecting a print-feature process profile. */
+	processProfile: string
+}
+
+/** Resolved host analysis request carried from a render to deferred analysis. */
+export interface StandardPrintFeatureHostRequest {
+	profile: string
+	label?: string
+}
+
+/** Host-managed standard print-feature report driven by a declared model control. */
+export interface StandardPrintFeatureHostReport {
+	profileName: string
+	report: PrintFeatureAnalysisReport
+	message: string
+	details: Record<string, unknown>
+}
+
+/** Module export name (`export const printFeatureAnalysis = { processProfile: '...' }`). */
+export const STANDARD_PRINT_FEATURE_DECLARATION = 'printFeatureAnalysis'
+
+export function standardPrintFeatureDeclarationFromModule(
+	module: Record<string, unknown> | undefined
+): StandardPrintFeatureDeclaration | undefined {
+	const declaration = module?.[STANDARD_PRINT_FEATURE_DECLARATION]
+	if (!declaration || typeof declaration !== 'object') return undefined
+	const processProfile = (declaration as { processProfile?: unknown }).processProfile
+	if (typeof processProfile !== 'string' || processProfile.trim().length === 0) return undefined
+	return { processProfile }
+}
+
+export function standardPrintFeatureHostRequest(
+	declaration: StandardPrintFeatureDeclaration | undefined,
+	modelValues: Record<string, unknown> | undefined,
+	label?: string
+): StandardPrintFeatureHostRequest | undefined {
+	if (!declaration) return undefined
+	const selected = modelValues?.[declaration.processProfile]
+	if (typeof selected !== 'string' || selected.trim().length === 0) return undefined
+	return { profile: selected, label }
+}
+
+export function standardPrintFeatureHostReport(
+	mesh: AMesh,
+	request: StandardPrintFeatureHostRequest | undefined
+): StandardPrintFeatureHostReport | undefined {
+	if (!request || request.profile.trim().length === 0) return undefined
+	if (
+		!mesh ||
+		typeof mesh !== 'object' ||
+		!Array.isArray(mesh.vectors) ||
+		!Array.isArray(mesh.faces)
+	)
+		return undefined
+	const report = analyzePrintFeatures(mesh, { profile: request.profile, diagnostics: 'silent' })
+	const label = request.label ?? 'model'
+	return {
+		profileName: report.profileName,
+		report,
+		message: `${label} print features (${report.profileName}): min wall ${report.profile.minWallMm} mm, min pin ${report.profile.minPinMm} mm, status ${report.status}`,
+		details: {
+			check: 'print-feature',
+			label,
+			profile: report.profileName,
+			minWallMm: report.profile.minWallMm,
+			report,
+		},
+	}
+}
+
 /** Alias of `analyzePrintFeatures`. */
 export const analyzePrintFeature = analyzePrintFeatures
 /** Alias of `analyzePrintFeatures`. */

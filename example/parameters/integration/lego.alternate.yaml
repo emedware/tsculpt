@@ -1,4 +1,4 @@
 version: 1
 model:
   Height: 3.2
-  Process profile: fdm-fine
+  Process profile: sla

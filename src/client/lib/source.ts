@@ -18,8 +18,8 @@ export function module(path: string) {
 }
 */
 
-import { type MeshPack } from '@client/lib/pack'
-import type { GenerationParameters, GeometryStats, ParametersConfig } from '@tsculpt'
+import type { AnalyzedGeometryStats, MeshPack } from '@client/lib/pack'
+import type { GenerationParameters, ParametersConfig } from '@tsculpt'
 import ViteWorker from '../../worker/vite.worker?worker'
 import { WorkerCancelledError, WorkerManager } from './worker-manager'
 
@@ -55,7 +55,7 @@ export type SourceFiles = {
 		parameters: GenerationParameters,
 		model?: Record<string, unknown>
 	): Promise<MeshPack>
-	analyzePack(pack: MeshPack): Promise<GeometryStats>
+	analyzePack(pack: MeshPack): Promise<AnalyzedGeometryStats>
 }
 export type ModulesChangedEvent = {
 	type: 'add' | 'unlink'
@@ -90,9 +90,13 @@ let analyzeWorker: WorkerManager<SourceFiles> | null = null
 export function cancelAnalyze(): void {
 	analyzeWorker?.restart(new WorkerCancelledError('Preview analysis cancelled', 'analyzePack'))
 }
-export function analyzePackRemote(pack: MeshPack): Promise<GeometryStats> {
+export function analyzePackRemote(pack: MeshPack): Promise<AnalyzedGeometryStats> {
 	analyzeWorker ??= new WorkerManager<SourceFiles>(() => new ViteWorker())
-	const copy: MeshPack = { vertices: pack.vertices.slice(), indices: pack.indices.slice() }
+	const copy: MeshPack = {
+		vertices: pack.vertices.slice(),
+		indices: pack.indices.slice(),
+		...(pack.hostAnalysis ? { hostAnalysis: pack.hostAnalysis } : {}),
+	}
 	return analyzeWorker.call.analyzePack(copy)
 }
 export const onModuleChanged = (path: string, cb: () => void) =>

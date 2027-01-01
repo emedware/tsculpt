@@ -2,7 +2,9 @@
 
 [Target authoring experience for printable models](manufacturing-authoring.md)
 
-3. [add-integration-demos](changes/add-integration-demos/proposal.md)
+- Archived: [Integration demos as authoring examples](changes/archive/2026-12-31-add-integration-demos/proposal.md) — implementation, benchmark comparison and current rack edit-to-frame measurements are recorded ([tasks](changes/archive/2026-12-31-add-integration-demos/tasks.md)).
+
+
 
 ## Modules extensibility
 

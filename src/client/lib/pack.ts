@@ -15,8 +15,13 @@ export interface MeshPack {
 	/** Generation keys actually read during this render (per-evaluation read set for discovery). */
 	reads?: string[]
 	/** Model diagnostics reported during this render. */
-	/** Model diagnostics reported during this render. */
 	diagnostics?: ModelDiagnostic[]
+	/** Deferred host print-feature analysis request resolved from the render model values. */
+	hostAnalysis?: { profile: string; label?: string }
+}
+
+export type AnalyzedGeometryStats = GeometryStats & {
+	hostDiagnostics?: ModelDiagnostic[]
 }
 
 export function isMeshPack(value: unknown): value is MeshPack {
@@ -59,7 +64,7 @@ export function packMeshForTransfer(
 	// canonical stats are computed afterwards on a separate analysis worker
 	// (see analyzePack / source.ts), so analysis never delays the first frame
 	// and a failed analysis cannot fail the render. Default (analyze: true)
-	// keeps the historical synchronous-stats behavior for other callers.
+	// keeps the existing synchronous-stats behavior for other callers.
 	if (options.analyze !== false) {
 		try {
 			pack.stats = analyzePack(pack)

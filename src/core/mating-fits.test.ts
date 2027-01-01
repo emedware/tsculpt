@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { analyzeGeometry } from './geometry-utils'
 import { withGlobals } from './globals'
-import { matingPair, matingSocketCutter, resolveMatingAllowance } from './manufacturing'
+import {
+	matingPair,
+	matingProfiles,
+	matingSocketCutter,
+	resolveMatingAllowance,
+} from './manufacturing'
 import { circle, rect, regularPolygon } from './shapes'
 import { v2 } from './types'
 import { AContour, Contour, Polygon, Shape } from './types/contour'
@@ -70,6 +75,31 @@ function keyedProfile(keyWidth = 1.2, bodyHalf = 3): Contour {
 }
 
 describe('mating allowance resolution (task 1.1/2.1)', () => {
+	it('resolves the same male, female and cutter profiles without building solids', () => {
+		const profile = circle({ radius: 5, segments: 32 })
+		const pair = matingPair(profile, { clearance: 0.2, femaleShare: 0.5, length: 8 })
+		const profiles = matingProfiles(profile, {
+			clearance: 0.2,
+			femaleShare: 0.5,
+			length: 8,
+		})
+		expect(ringOf(profiles.maleProfile)).toEqual(ringOf(pair.maleProfile))
+		expect(ringOf(profiles.femaleProfile)).toEqual(ringOf(pair.femaleProfile))
+		expect(ringOf(profiles.cutterProfile)).toEqual(ringOf(pair.cutterProfile))
+		expect(profiles.report).toEqual(pair.report)
+		expect(profiles.dimensions).toEqual(pair.dimensions)
+		expect(profiles.dimensions.male.diameterMm).toBeCloseTo(profiles.report.sampledPinDiameterMm, 6)
+		expect(profiles.dimensions.female.diameterMm).toBeCloseTo(
+			profiles.report.sampledBoreDiameterMm,
+			6
+		)
+		expect(profiles.dimensions.male.xExtentMm).toBeCloseTo(profiles.dimensions.male.diameterMm, 6)
+		expect(profiles.dimensions.female.xExtentMm).toBeCloseTo(
+			profiles.dimensions.female.diameterMm,
+			6
+		)
+	})
+
 	it('a fixed 10 mm pin at +0.15 then -0.05 per side gives 10.30 and 9.90 bores', () => {
 		const profile = circle({ radius: 5, segments: 72 })
 		const loose = matingPair(profile, { clearance: 0.15, length: 10 })

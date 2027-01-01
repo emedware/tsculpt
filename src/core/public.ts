@@ -146,6 +146,50 @@ import {
 } from './wall-draft'
 export type { ComputableWallDraftOptions } from './wall-draft'
 import type { AMesh, ContourBase, MeshBase, Vector3 } from './types'
+import { Mesh as ConcreteMesh } from './types/mesh'
+
+/**
+ * Combine composed meshes into one preview mesh by concatenating their
+ * closed shells without a boolean operation. Intended for assemblies whose
+ * members remain independently printable; geometry stays exact.
+ */
+export function combine(...meshes: Computable<AMesh>[]): Computed<AMesh> {
+	if (meshes.length === 0) throw new Error('combine: at least one mesh is required')
+	return computedRegistry.wrap(
+		createDerivedComputation(meshes, (resolved) => {
+			const concrete = resolved.map((mesh) => mesh as AMesh)
+			if (concrete.length === 1) return concrete[0]!
+			const vectors = concrete.flatMap((mesh) => mesh.vectors)
+			const faces: [number, number, number][] = []
+			let offset = 0
+			for (const mesh of concrete) {
+				for (const face of mesh.faces)
+					faces.push([face[0] + offset, face[1] + offset, face[2] + offset])
+				offset += mesh.vectors.length
+			}
+			return ConcreteMesh.preservingTopology(faces, vectors)
+		})
+	)
+}
+
+/**
+ * Observe resolved meshes of composed geometry without leaving the composable
+ * graph. The callback receives concrete meshes at evaluation time (for public
+ * analysis or reporting) and the first geometry is returned unchanged.
+ */
+export function inspect(
+	geometries: readonly Computable<AMesh>[],
+	observe: (meshes: readonly AMesh[]) => void | Promise<void>
+): Computed<AMesh> {
+	if (geometries.length === 0) throw new Error('inspect: at least one geometry is required')
+	return computedRegistry.wrap(
+		createDerivedComputation(geometries, async (resolved) => {
+			const meshes = resolved.map((mesh) => mesh as AMesh)
+			await observe(meshes)
+			return meshes[0]!
+		})
+	)
+}
 
 export const rect = lift(rectBase, { name: 'rect', previewEligible: true })
 export const square = lift(squareBase, { name: 'square', previewEligible: true })

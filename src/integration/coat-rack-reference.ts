@@ -6,12 +6,12 @@ import { Mesh } from '../core/types/mesh'
 
 export { generalSubtractStats }
 
-// Frozen pre-direct construction (task 1.1 of construct-coat-rack-sole-directly):
+// Reference pre-direct construction (task 1.1 of construct-coat-rack-sole-directly):
 // the original pointed hub plus the explicit oversized-box ts-csg subtraction
 // at the sole plane. Kept in test support so the direct example can be
 // compared against the exact original Boolean workload — volume, bounds,
 // socket sections and topology — without the example retaining a Boolean call.
-// Do not "improve" this copy; its value is being the frozen baseline.
+// Do not "improve" this copy; its value is being the reference baseline.
 
 export interface CoatRackParams {
 	'Socket depth'?: number
@@ -179,7 +179,7 @@ export function coatRackBlindStops(
  * Bound deliberately to the raw general kernel (`generalSubtract3` from
  * the ts-csg adapter), NOT to `Mesh.subtract()`/`subtract3` dispatch: if a
  * future change accelerates verified planar box cuts inside that dispatch
- * (accelerate-planar-boolean-cuts), this frozen baseline must keep running
+ * (accelerate-planar-boolean-cuts), this reference baseline must keep running
  * the general BSP subtraction so it cannot mask the original workload.
  * `generalSubtractStats.calls` increments per invocation; tests assert it.
  */

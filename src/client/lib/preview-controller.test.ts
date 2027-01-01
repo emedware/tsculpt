@@ -838,6 +838,7 @@ interface TestStats {
 	for: string
 	printability: 'printable' | 'not-watertight'
 	issues: string[]
+	hostDiagnostics?: TestPack['diagnostics']
 }
 
 function makeSession() {
@@ -888,6 +889,38 @@ function makeSession() {
 }
 
 describe('PreviewSession deferred statistics / export / repair', () => {
+	it('attaches deferred host diagnostics only to the matching displayed render', async () => {
+		const { session, renderGates, analysisGates, flush } = makeSession()
+		const packA: TestPack = { id: 'A', diagnostics: [] }
+		const packB: TestPack = { id: 'B', diagnostics: [] }
+		session.submit('A')
+		renderGates.get('A')!.resolve(packA)
+		await flush()
+		session.submit('B')
+		renderGates.get('B')!.resolve(packB)
+		await flush()
+		analysisGates.get('A')!.resolve({
+			for: 'A',
+			printability: 'printable',
+			issues: [],
+			hostDiagnostics: [
+				{ severity: 'info', code: 'print-feature-report', source: 'host', message: 'A' },
+			],
+		})
+		await flush()
+		expect(packA.diagnostics).toEqual([])
+		analysisGates.get('B')!.resolve({
+			for: 'B',
+			printability: 'printable',
+			issues: [],
+			hostDiagnostics: [
+				{ severity: 'info', code: 'print-feature-report', source: 'host', message: 'B' },
+			],
+		})
+		await flush()
+		expect(packB.diagnostics?.map((entry) => entry.message)).toEqual(['B'])
+	})
+
 	it('analysis of A finishing after B appeared stays hidden; B gets its own stats + dialog warning', async () => {
 		const { session, renderGates, analysisGates, seen, flush } = makeSession()
 		const packA: TestPack = { id: 'A' }

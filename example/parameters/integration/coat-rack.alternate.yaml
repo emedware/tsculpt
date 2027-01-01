@@ -4,5 +4,12 @@ model:
   Socket depth: 28
   Foot angle from vertical: 34
   Show rods: false
-  Fit: loose
-  Clearance per side: 0.8
+libraries:
+  tsculpt/manufacturing:
+    Printer: generic-fdm-220
+    Material: petg
+    Fit: loose
+    Input allowance mode: automatic
+    Input allowance per side: 0
+    Orientation: vertical
+    Feature class: bore

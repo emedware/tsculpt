@@ -16,4 +16,4 @@ Use the five sculpts as consumer acceptance examples for geometry composition an
 
 ## Impact
 
-Depends on improve-geometry-composability and add-shared-printing-context. Preserve public exports, saved configurations, part checks, and the paired rack benchmark. Review the sculpts and their helpers using the repository modeling skill.
+Depends on improve-geometry-composability and add-shared-printing-context. Preserve public exports, saved configurations, part checks, and the current rack viewer responsiveness check. Review the sculpts and their helpers using the repository modeling skill.

@@ -4,5 +4,12 @@ model:
   Socket depth: 25
   Foot angle from vertical: 32
   Show rods: false
-  Fit: sliding
-  Clearance per side: 0
+libraries:
+  tsculpt/manufacturing:
+    Printer: generic-fdm-220
+    Material: pla
+    Fit: sliding
+    Input allowance mode: automatic
+    Input allowance per side: 0
+    Orientation: vertical
+    Feature class: bore

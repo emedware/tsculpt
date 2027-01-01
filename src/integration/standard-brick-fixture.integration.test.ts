@@ -20,7 +20,7 @@ import {
 it('matches the example brick operand meshes and ordered computation boundaries', async () => {
 	const fixture = standardBrickFixture()
 	const expectedStats = expectPrintableMesh('fixture brick', await fixture.brick.compute())
-	const example = await brickStandard()
+		const example = await brickStandard().compute()
 	const actualStats = expectPrintableMesh('example brick', example)
 	expectReferenceGeometry('example brick', actualStats, standardBrickReference().brick)
 	expect(actualStats.boundingBox).toEqual(expectedStats.boundingBox)
@@ -346,19 +346,19 @@ it('builds the complete brick within 5,000 printable triangles with the referenc
 	})
 
 	// The example's own entry points use the same public pipeline.
-	const example = await brickStandard()
+		const example = await brickStandard().compute()
 	const exampleStats = expectPrintableMesh('example brick', example)
 	expect(exampleStats.faceCount).toBeLessThanOrEqual(5000)
 	expectReferenceGeometry('example brick', exampleStats, reference.brick)
 	expectCavityAndBores(example)
-	const repeat = (await brickStandard()).analyze()
+	const repeat = (await brickStandard().compute()).analyze()
 	expect(repeat.faceCount).toBe(exampleStats.faceCount)
 	expect(repeat.signedVolume).toBe(exampleStats.signedVolume)
 	expect(repeat.surfaceArea).toBe(exampleStats.surfaceArea)
 	expect(repeat.boundingBox).toEqual(exampleStats.boundingBox)
 
 	// Plate regression: same body dimensions at 3.2 mm height (1/3 brick).
-	const plateMesh = await plate()
+		const plateMesh = await plate().compute()
 	const plateStats = expectPrintableMesh('plate', plateMesh)
 	expect(plateStats.faceCount).toBeLessThanOrEqual(5000)
 	const plateCheck = checkMeshStl(plateMesh)

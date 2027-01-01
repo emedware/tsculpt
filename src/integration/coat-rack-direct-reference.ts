@@ -1,5 +1,5 @@
 /**
- * Frozen direct coat-rack implementation captured before the public-operation
+ * Direct coat-rack reference implementation captured before the public-operation
  * rewrite. Used by the paired rack benchmark and compatibility tests to keep the
  * default-diameter geometry and performance baseline stable.
  */

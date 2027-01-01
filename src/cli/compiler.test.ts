@@ -199,6 +199,39 @@ describe('compileMesh temporary module handling', () => {
 		return readFile(output)
 	}
 
+	it('does not treat an unrelated Process profile choice as a manufacturing preset', async () => {
+		const dir = await scratch()
+		const file = join(dir, 'draft.sculpt.ts')
+		await writeFile(
+			file,
+			[
+				"import { box } from 'tsculpt'",
+				'export default function draft({ "Process profile": profile = "draft" } = {}) {',
+				'  if (profile !== "draft") throw new Error("unexpected draft profile")',
+				'  return box({ radius: 1 })',
+				'}',
+			].join('\n')
+		)
+		const out = join(dir, 'draft.stl')
+		const messages: string[] = []
+		const spy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+			messages.push(args.map(String).join(' '))
+		})
+		try {
+			await compileMesh(file, {
+				format: 'stl',
+				output: out,
+				inlineParams: { 'Process profile': 'draft' },
+				verbose: 'info',
+			})
+		} finally {
+			spy.mockRestore()
+		}
+		expect((await readFile(out)).length).toBeGreaterThan(0)
+		expect(messages.join('\n')).not.toContain('print features')
+		expect(messages.join('\n')).not.toContain('unknown process profile')
+	})
+
 	it('collects deferred lazy Computed findings before gating writes and drains pending work on rejection', async () => {
 		const dir = await scratch()
 		const file = join(process.cwd(), 'example/deferred-diagnostics-fixture.sculpt.ts')

@@ -459,6 +459,22 @@ export class PreviewSession<
 			{
 				onResult: (stats, meta) => {
 					if (meta.input.revision !== this.displayedRevision) return // late stats stay hidden
+					const hostDiagnostics = (
+						stats as TStats & {
+							hostDiagnostics?: {
+								severity: string
+								code: string
+								source: string
+								message: string
+							}[]
+						}
+					).hostDiagnostics
+					if (hostDiagnostics?.length) {
+						const pack = meta.input.pack as TPack & {
+							diagnostics?: { severity: string; code: string; source: string; message: string }[]
+						}
+						pack.diagnostics = [...(pack.diagnostics ?? []), ...hostDiagnostics]
+					}
 					this.displayedStats = stats
 					if (this.lastCompletedPack === meta.input.pack) this.lastCompletedStats = stats
 					meta.input.pack.stats = stats

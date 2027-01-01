@@ -1,16 +1,22 @@
 import { describe, expect, it, vi } from 'vitest'
-import hangerHub from '../../example/coat-rack.sculpt'
+import { hub as hangerHub } from '../../example/coat-rack.sculpt'
+import { calibrationRecords as fixtureCalibrations } from '../../example/integration-calibrations.mjs'
 import jscad from '../algorithms/jscad'
 import tsCsg from '../algorithms/ts-csg'
 import { box, cylinder } from '../core/geometries'
+import { withPrintingEvaluation } from '../core/manufacturing'
 import type { AMesh } from '../core/types'
 import { v3 } from '../core/types/builders'
 import { AMesh as AMeshClass, Mesh } from '../core/types/mesh'
-import {
-	generalSubtractStats,
-	referenceCoatRackHub,
-} from './coat-rack-reference'
+import { generalSubtractStats, referenceCoatRackHub } from './coat-rack-reference'
 import { bounds, distanceToSurface, signedVolume } from './helpers'
+
+function hubWithPrinting(params: Parameters<typeof hangerHub>[0]) {
+	return withPrintingEvaluation(
+		{ values: {}, calibrationRecords: fixtureCalibrations },
+		async () => await hangerHub(params).compute()
+	)
+}
 
 // Analytic fixtures: two unit boxes (half-extent 1) offset by 1 along X.
 // A=[-1,1]³, B=[0,2]×[-1,1]². Union x∈[-1,2] (vol 12), intersect x∈[0,1]
@@ -235,7 +241,7 @@ describe('real ts-csg WASM booleans (fake op3.tester must not serve)', () => {
 		}
 	})
 
-	// fix-solid-cut-closure / construct-coat-rack-sole-directly: the frozen
+	// fix-solid-cut-closure / construct-coat-rack-sole-directly: the reference
 	// reference hub (coat-rack-reference.ts) is still built pointed and
 	// flattened by subtracting one oversized box whose top face is the sole
 	// plane. That original ts-csg regression must keep running a real
@@ -336,7 +342,7 @@ describe('real ts-csg WASM booleans (fake op3.tester must not serve)', () => {
 	// construct-coat-rack-public-construction: the printable hub still builds
 	// its sole directly from public frames (no Boolean calls) and remains a
 	// closed printable solid. Geometry is validated against manufacturing
-	// resolution in integration-demos; the frozen reference stays benchmark-only.
+	// resolution in integration-demos; the reference stays benchmark-only.
 	it.each([
 		['default', {}],
 		['min angle/depth', { 'Foot angle from vertical': 25, 'Socket depth': 20 }],
@@ -348,7 +354,7 @@ describe('real ts-csg WASM booleans (fake op3.tester must not serve)', () => {
 		let direct: AMesh
 		let booleanCalls: number[] = []
 		try {
-			direct = (await hangerHub(params as Parameters<typeof hangerHub>[0])) as AMesh
+			direct = await hubWithPrinting(params as Parameters<typeof hangerHub>[0])
 			booleanCalls = spies.map((spy) => spy.mock.calls.length)
 			for (const count of booleanCalls) expect(count).toBe(0)
 		} finally {
@@ -453,7 +459,7 @@ describe('real ts-csg WASM booleans (fake op3.tester must not serve)', () => {
 
 	it('hub intersected with box clipping the upper section is closed', async () => {
 		const cutZ = 12
-		const mesh = (await hangerHub({})) as AMesh
+		const mesh = await hubWithPrinting({})
 		const keep = box([v3(-100, -100, -100), v3(100, 100, cutZ)])
 		const result = await tsCsg.intersect3!(mesh, keep)
 		expect(result.constructor.name).toBe('CsgResultMesh')
@@ -481,9 +487,9 @@ describe('real ts-csg WASM booleans (fake op3.tester must not serve)', () => {
 	})
 
 	it('hub with showRods preview transform is closed', async () => {
-		const mesh = (await hangerHub({
+		const mesh = await hubWithPrinting({
 			'Show rods': true,
-		} as Parameters<typeof hangerHub>[0])) as AMesh
+		} as Parameters<typeof hangerHub>[0])
 		expectClosedHull(mesh)
 		const volume = signedVolume(mesh)
 		expect(volume).toBeGreaterThan(0)

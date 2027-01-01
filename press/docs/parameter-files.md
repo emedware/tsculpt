@@ -53,8 +53,8 @@ Both hosts share one strict data-only decoder:
 In the viewer, **Save…** downloads the current store as YAML or JSON and **Load…** opens a document; the scope selectors beside them choose the full document or a single bucket (`model` / `generation` / `libraries`) to save or apply. A load either applies completely or reports the error and keeps the last valid values. On the CLI:
 
 ```sh
-tsculpt compile example/coat-rack.sculpt.ts --params-file rack.yaml -o hub.stl
-tsculpt compile example/coat-rack.sculpt.ts --params-file rack.json --params '{"Rod diameter":20}' --save-params effective.yaml -o hub.stl
+tsculpt compile example/coat-rack.sculpt.ts -e hub --params-file rack.yaml -o hub.stl
+tsculpt compile example/coat-rack.sculpt.ts -e hub --params-file rack.json --params '{"Rod diameter":20}' --save-params effective.yaml -o hub.stl
 ```
 
 ## Presets and batches

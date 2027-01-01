@@ -592,7 +592,7 @@ async function intersect3(mesh1: AMesh, ...meshes: AMesh[]): Promise<AMesh> {
 
 /**
  * Invocation counter for the raw general subtraction path below. Test
- * support (the frozen coat-rack reference) asserts this increments so the
+ * support (the coat-rack reference test) asserts this increments so the
  * recorded baseline provably runs general CSG, never a future shortcut.
  */
 export const generalSubtractStats = { calls: 0 }

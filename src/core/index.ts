@@ -34,6 +34,8 @@ export {
 	loftSolid,
 	guidedSweep,
 	planarFace,
+	combine,
+	inspect,
 	sewSurfaces,
 	surfacePatch,
 	ruledSurface,

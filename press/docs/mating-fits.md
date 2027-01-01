@@ -59,6 +59,11 @@ Both rings are offset along adjacent edge normals in a common frame, so
 corresponding vertices stay aligned and unaffected surfaces are preserved.
 `matingSocketCutter(profile, options)` returns just the offset bore ring
 and its prism cutter for subtracting from your own socket block.
+`matingProfiles(profile, options)` resolves the same male, female and cutter
+rings, report and shared `dimensions` modeling result without building solids,
+for models that use the resolved profiles directly or size downstream features
+from `dimensions.male`/`dimensions.female` extents and diameters. `matingPair`
+returns the same `dimensions` result alongside its members.
 
 ## Reading the report
 

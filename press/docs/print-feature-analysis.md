@@ -43,6 +43,16 @@ export of the demo gauge sweeps wall, pin, slot and lettering sizes across the
 profile minima and can make the narrow slot unresolved by raising the sample
 resolution.
 
+## Host-managed reporting
+
+A sculpt can explicitly opt a model control into host analysis with
+`export const printFeatureAnalysis = { processProfile: 'Process profile' }`.
+The selected value is resolved from that declared control in the chosen
+export; an unrelated model parameter that happens to be named `Process profile`
+does not trigger preset lookup. The CLI waits for the report, while the viewer
+delivers geometry first and attaches the report to the matching render from its
+deferred analysis worker.
+
 ### Options
 
 - `profile` (or `processProfile`) — a preset id (`'fdm'`, `'fdm-fine'`,

@@ -11,12 +11,14 @@ import {
 import {
 	AMesh,
 	GenerationParameters,
-	GeometryStats,
 	ModelDiagnostic,
 	ParametersConfig,
 	calibrationRecordsFromModule,
 	printingValuesFromValues,
 	reconstructParameterArguments,
+	standardPrintFeatureDeclarationFromModule,
+	standardPrintFeatureHostReport,
+	standardPrintFeatureHostRequest,
 	withPrintingEvaluation,
 } from '@tsculpt'
 import { invalidateComputationsForParameters, invalidatePreviewCache } from '@tsculpt/computed'
@@ -33,9 +35,10 @@ import { registerRuntimeAlgorithms } from '@tsculpt/ts/algorithmOrder'
 import { MaybeComputable, isComputation, resolveComputable } from '@tsculpt/ts/async'
 import { algorithmModules } from '../algorithms/registry'
 import {
+	type AnalyzedGeometryStats,
 	MeshPack,
-	analyzePack as analyzePackCanonical,
 	packMeshForTransfer,
+	unpackMesh,
 } from '../client/lib/pack'
 import { SCULPT_SUFFIXES, isSculptFileName, stripSculptSuffix } from '../sculptFile'
 import expose, { transferResult } from './workerRef'
@@ -259,10 +262,7 @@ expose<SourceFiles>({
 								typeof generate === 'function'
 									? bindings && bindings.length > 0
 										? generate(
-												reconstructParameterArguments(
-													bindings,
-													modelValues
-												) as GenerationParameters
+												reconstructParameterArguments(bindings, modelValues) as GenerationParameters
 											)
 										: generate({ ...parameters, ...model })
 									: generate
@@ -279,13 +279,23 @@ expose<SourceFiles>({
 						mesh: tracked.value,
 						generationReads: [...tracked.reads.keys()],
 					}
+					const declaration = standardPrintFeatureDeclarationFromModule(
+						module as unknown as Record<string, unknown>
+					)
+					const declaredInExport =
+						declaration !== undefined &&
+						(bindings ?? []).some((binding) => binding.label === declaration.processProfile)
+					const hostRequest = declaredInExport
+						? standardPrintFeatureHostRequest(declaration, modelValues, entry ?? 'default')
+						: undefined
 					// Worker-owned copies, transferred zero-copy; source mesh/cache
 					// buffers are never detached, so consecutive renders/export stay
-					// correct. Geometry first: no synchronous analysis on the render
-					// path. Stats are computed later by analyzePack below (separate
-					// worker instance).
+					// correct. Geometry first: canonical stats and the optional host
+					// print-feature report are computed later by analyzePack below
+					// (separate worker instance) so analysis never delays the first frame.
 					const { pack, transfer } = packMeshForTransfer(mesh, { analyze: false })
 					pack.reads = generationReads
+					if (hostRequest) pack.hostAnalysis = hostRequest
 					return { pack, transfer }
 				}, parameters)
 			})
@@ -297,10 +307,26 @@ expose<SourceFiles>({
 		pack.diagnostics = [...(pendingInit ?? []), ...outcome.diagnostics]
 		return transferResult(pack, transfer) as unknown as MeshPack
 	},
-	async analyzePack(pack: MeshPack): Promise<GeometryStats> {
+	async analyzePack(pack: MeshPack): Promise<AnalyzedGeometryStats> {
 		// Canonical stats of the unpacked/exported form. The pack arrives as a
 		// structured-clone copy, so analyzing it cannot detach viewer buffers.
-		return analyzePackCanonical(pack)
+		const mesh = unpackMesh(pack)
+		const stats = mesh.analyze({ diagnostics: 'silent' }) as AnalyzedGeometryStats
+		if (!pack.hostAnalysis) return stats
+		const report = standardPrintFeatureHostReport(mesh as AMesh, pack.hostAnalysis)
+		if (!report) return stats
+		return {
+			...stats,
+			hostDiagnostics: [
+				{
+					severity: 'info',
+					code: 'print-feature-report',
+					source: 'host-standard-analysis',
+					message: report.message,
+					details: report.details,
+				},
+			],
+		}
 	},
 })
 

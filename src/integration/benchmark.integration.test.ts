@@ -2,14 +2,15 @@ import { writeFileSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import hangerHub from '../../example/coat-rack.sculpt'
-import { COAT_RACK_DIRECT_BASELINE, directHangerHub } from './coat-rack-direct-reference'
+import { hub as hangerHub } from '../../example/coat-rack.sculpt'
+import { calibrationRecords as fixtureCalibrations } from '../../example/integration-calibrations.mjs'
 import tsCsg, { planarSubtractStats } from '../algorithms/ts-csg'
 import { summarize, summarizeStages } from '../benchmarks/stats'
 import { box, cylinder, tube } from '../core/geometries'
 import { analyzeGeometry } from '../core/geometry-utils'
 import { holesMesh } from '../core/holes'
 import { frameBase } from '../core/local-coordinate-frames'
+import { withPrintingEvaluation } from '../core/manufacturing'
 import {
 	type SelectionResult,
 	nameSelectionBase,
@@ -46,6 +47,7 @@ import { Contour, Polygon } from '../core/types/contour'
 import { Mesh, MeshBase } from '../core/types/mesh'
 import { type StlTriangle, serializeBinaryStl } from '../io/binary-stl'
 import { checkBinaryStl } from './boolean-quality-support'
+import { COAT_RACK_DIRECT_BASELINE, directHangerHub } from './coat-rack-direct-reference'
 import {
 	coatRackBlindStops,
 	coatRackFlatZ,
@@ -306,18 +308,18 @@ async function runHubSequence(
 	}
 }
 
-const frozenDirectHubBuilder: HubBuilder = (params) => directHangerHub(params)
+const directReferenceHubBuilder: HubBuilder = (params) => directHangerHub(params)
 const referenceHubBuilder: HubBuilder = (params) => referenceCoatRackHub(params)
 
-/** Original workload: frozen pointed hub + raw general ts-csg box subtraction. */
+/** Original workload: reference pointed hub + raw general ts-csg box subtraction. */
 const runReferenceHubSequence = (): Promise<Sample> =>
-	runHubSequence(referenceHubBuilder, 'ts-csg-wasm', frozenDirectHubBuilder)
+	runHubSequence(referenceHubBuilder, 'ts-csg-wasm', directReferenceHubBuilder)
 
 /**
  * Direct workload: the recast public construction in
  * example/coat-rack.sculpt.ts, paired on every parameter state with a timed
- * run of the frozen direct baseline. Geometry gates are independent because
- * the recast mating-fit hub intentionally differs; the frozen baseline is
+ * run of the reference direct hub. Geometry gates are independent because
+ * the recast mating-fit hub intentionally differs; the reference baseline is
  * additionally verified against its recorded COAT_RACK_DIRECT_BASELINE
  * metrics so the pairing remains meaningful rather than self-referential.
  */
@@ -327,7 +329,10 @@ async function runDirectHubSequence(): Promise<Sample> {
 	const baselineKeys = ['min', 'default', 'max'] as const
 	for (const [index, params] of HUB_PARAMETER_SEQUENCE.entries()) {
 		const t0 = performance.now()
-		const mesh = await materialiseHub(hangerHub(params as Parameters<typeof hangerHub>[0]))
+		const mesh = await withPrintingEvaluation(
+			{ values: {}, calibrationRecords: fixtureCalibrations },
+			() => materialiseHub(hangerHub(params as Parameters<typeof hangerHub>[0]))
+		)
 		stages.evaluateMs = (stages.evaluateMs ?? 0) + (performance.now() - t0)
 		await timed(stages, 'packMs', () => packStage(mesh))
 		geometry = await timed(stages, 'analyzeMs', () => metrics(mesh))
@@ -343,29 +348,27 @@ async function runDirectHubSequence(): Promise<Sample> {
 		expect(b.maxY, `${where} body maxY`).toBeCloseTo(24, 2)
 		expect(b.minY, `${where} body minY`).toBeCloseTo(-24, 2)
 
-		// Paired frozen direct baseline timing and recorded-metric validation.
+		// Paired reference direct hub timing and recorded-metric validation.
 		const tb = performance.now()
 		const baselineMesh = await materialiseHub(directHangerHub(params))
-		stages.frozenEvaluateMs = (stages.frozenEvaluateMs ?? 0) + (performance.now() - tb)
-		await timed(stages, 'frozenPackMs', () => packStage(baselineMesh))
-		const baselineGeometry = await timed(stages, 'frozenAnalyzeMs', () =>
-			metrics(baselineMesh)
-		)
+		stages.baselineEvaluateMs = (stages.baselineEvaluateMs ?? 0) + (performance.now() - tb)
+		await timed(stages, 'baselinePackMs', () => packStage(baselineMesh))
+		const baselineGeometry = await timed(stages, 'baselineAnalyzeMs', () => metrics(baselineMesh))
 		const expected = COAT_RACK_DIRECT_BASELINE.hub[baselineKeys[index]!]
-		expect(baselineGeometry.boundaryEdges, `${where} frozen boundary`).toBe(0)
-		expect(baselineGeometry.nonManifoldEdges, `${where} frozen non-manifold`).toBe(0)
-		expect(baselineGeometry.printability, `${where} frozen printability`).toBe('printable')
+		expect(baselineGeometry.boundaryEdges, `${where} reference boundary`).toBe(0)
+		expect(baselineGeometry.nonManifoldEdges, `${where} reference non-manifold`).toBe(0)
+		expect(baselineGeometry.printability, `${where} reference printability`).toBe('printable')
 		expect(
 			Math.abs(baselineGeometry.volume - expected.volume) / expected.volume,
-			`${where} frozen baseline volume`
+			`${where} reference baseline volume`
 		).toBeLessThan(1e-4)
 		const fb = meshBounds(baselineMesh)
-		expect(fb.minX, `${where} frozen minX`).toBeCloseTo(expected.bounds[0][0], 2)
-		expect(fb.maxX, `${where} frozen maxX`).toBeCloseTo(expected.bounds[1][0], 2)
-		expect(fb.minY, `${where} frozen minY`).toBeCloseTo(expected.bounds[0][1], 2)
-		expect(fb.maxY, `${where} frozen maxY`).toBeCloseTo(expected.bounds[1][1], 2)
-		expect(fb.minZ, `${where} frozen minZ`).toBeCloseTo(expected.bounds[0][2], 2)
-		expect(fb.maxZ, `${where} frozen maxZ`).toBeCloseTo(expected.bounds[1][2], 2)
+		expect(fb.minX, `${where} reference minX`).toBeCloseTo(expected.bounds[0][0], 2)
+		expect(fb.maxX, `${where} reference maxX`).toBeCloseTo(expected.bounds[1][0], 2)
+		expect(fb.minY, `${where} reference minY`).toBeCloseTo(expected.bounds[0][1], 2)
+		expect(fb.maxY, `${where} reference maxY`).toBeCloseTo(expected.bounds[1][1], 2)
+		expect(fb.minZ, `${where} reference minZ`).toBeCloseTo(expected.bounds[0][2], 2)
+		expect(fb.maxZ, `${where} reference maxZ`).toBeCloseTo(expected.bounds[1][2], 2)
 	}
 	return {
 		stagesMs: stages,
@@ -3346,7 +3349,7 @@ const ALL_FIXTURES: {
 	{
 		id: 'coat-rack-hub-parameter-sequence',
 		description:
-			'Reference (original) hub workload: frozen pointed hub from src/integration/coat-rack-reference.ts ' +
+			'Reference (original) hub workload: reference pointed hub from src/integration/coat-rack-reference.ts ' +
 			'minus the explicit ts-csg box subtraction at the sole plane, at the fixed parameter sequence; ' +
 			'evaluate = construct + compute (incl. the box subtraction), pack = materialise vertex/face arrays, ' +
 			'analyze = geometry statistics. One sample runs the whole sequence. Kept under the original ID so ' +
@@ -3361,7 +3364,7 @@ const ALL_FIXTURES: {
 			'Direct hub workload: the recast public construction in example/coat-rack.sculpt.ts ' +
 			'(public primitives/frames + shared mating-fit resolution) at the same fixed parameter sequence ' +
 			'as the reference fixture; evaluate/pack/analyze times the recast build, while ' +
-			'frozenEvaluateMs/frozenPackMs/frozenAnalyzeMs time the paired frozen direct baseline ' +
+			'baselineEvaluateMs/baselinePackMs/baselineAnalyzeMs time the paired reference direct hub ' +
 			'(verified against COAT_RACK_DIRECT_BASELINE metrics) on the same states. One sample runs ' +
 			'the whole paired sequence.',
 		parameters: { sequence: HUB_PARAMETER_SEQUENCE },
@@ -3765,18 +3768,11 @@ describe('geometry benchmarks', () => {
 				}
 			}
 		}
-		// Cross-fixture equivalence at report level when both hub fixtures
-		// ran in this process (diagnostic single-process mode): same final
-		// parameter state, volume within the documented 0.1%. In the
-		// per-fixture processes used by `npm run benchmark` this is covered
-		// per-parameter-state by the comparator gate in runHubSequence.
-		const refFixture = fixtures.find((f) => f.id === 'coat-rack-hub-parameter-sequence')
-		const directFixture = fixtures.find((f) => f.id === 'coat-rack-hub-direct-parameter-sequence')
-		if (refFixture && directFixture) {
-			const rv = refFixture.groups[1].geometry.volume
-			const dv = directFixture.groups[1].geometry.volume
-			expect(Math.abs(dv - rv) / rv, 'cross-fixture report volume relError').toBeLessThan(0.001)
-		}
+		// The coat-rack recast mating-fit hub intentionally differs from the
+		// reference pointed reference hub, so their report volumes are not
+		// compared. Both sequences are gated independently above (the reference
+		// baseline against COAT_RACK_DIRECT_BASELINE, the recast fixture against
+		// its closed/printable/volume/bounds assertions) and paired by timing.
 		// Same report-level cross-check for the paired bracket fixtures
 		// when both ran in this process (the per-fixture processes used by
 		// `npm run benchmark` instead cross-compare geometries directly

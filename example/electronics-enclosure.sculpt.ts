@@ -2,28 +2,24 @@
  * ## Electronics enclosure
  *
  * Shared controls define the case, board keep-outs, mounting seats, button
- * clearance, ventilation, label, optional gasket and lid fastening. Fit,
- * compensation and validation limits come from the manufacturing descriptors;
- * mating fits, fastener seats, print joints and print-feature analysis supply
- * the resolved allowances and reports. Print coordinates stay separate from
- * assembly placements.
+ * clearance, ventilation, label, optional gasket and lid fastening. Fit and
+ * compensation limits come from the manufacturing descriptors; mating
+ * profiles, fastener seats and print joints supply the resolved geometry.
+ * Member definitions carry one role and one assembly/print placement for both
+ * preview and multipart output.
  */
 import {
 	type AMesh,
+	type Computed,
 	ContourBase,
 	type Decimal,
+	type FrameOptions,
 	type Integer,
-	type ParametersConfig,
-	MeshBase,
 	box,
-	cylinder,
-	exportMultipart,
-	frameBase,
-	holesMesh,
-	info,
-	libraryParameterDescriptor,
+	combine,
+	frame,
 	linearExtrude,
-	readMultipart3mf,
+	resolveComputable,
 	subtract,
 	textContour,
 	union,
@@ -31,79 +27,24 @@ import {
 	v3,
 } from 'tsculpt'
 import {
-	type FitKind,
-	type ManufacturingCompensation,
-	type ManufacturingFeatureClass,
-	type ManufacturingOrientation,
-	type MatingPairOptions,
-	type MatingReport,
-	analyzePrintFeatures,
-	applyManufacturingCompensation,
+	compensateMesh,
 	correctedHoleSizeMm,
 	fastenerSeat,
 	manufacturingParameters,
-	manufacturingSelectionFromValues,
-	matingOptionsFromSelection,
-	matingPair,
+	matingProfiles,
 	printJoint,
 	resolveMatingAllowance,
 } from 'tsculpt/manufacturing'
-import { integrationCalibrationRecords } from './integration-calibrations.mjs'
 import fontBase64 from './features/font.mjs'
 
-type Fit = FitKind
+export { calibrationRecords } from './integration-calibrations.mjs'
+export const libraryParameters = manufacturingParameters()
+
 type Fastening = 'insert' | 'snap'
-
-const MANUFACTURING_LABELS = [
-	'Printer',
-	'Material',
-	'Fit',
-	'Input allowance per side',
-	'Orientation',
-	'Feature class',
-	'Compensation enabled',
-	'XY shrinkage',
-	'Z shrinkage',
-	'Hole correction per side',
-	'First-layer relief',
-	'Minimum wall',
-	'Minimum feature size',
-] as const
-
-function manufacturingSubsetDescriptor() {
-	const source = manufacturingParameters()
-	const config: ParametersConfig = {}
-	for (const label of MANUFACTURING_LABELS) {
-		const key = `lib:tsculpt/manufacturing:${label}`
-		const entry = source.config[key]
-		if (entry) config[label] = entry
-	}
-	return libraryParameterDescriptor('tsculpt/manufacturing', config)
-}
-
-/** Only the manufacturing descriptor controls this example actually wires. */
-export const libraryParameters = manufacturingSubsetDescriptor()
 
 const FONT: Uint8Array = Uint8Array.from(atob(fontBase64), (c) => c.charCodeAt(0))
 
-interface FitParams {
-	printer: 'generic-fdm-220' | 'bambu-a1' | 'prusa-mk4'
-	material: 'pla' | 'petg' | 'abs' | 'asa'
-	fit: Fit
-	orientation: ManufacturingOrientation
-	featureClass: ManufacturingFeatureClass
-	inputAllowance: number
-}
-
-interface CompensationParams {
-	compensationEnabled: boolean
-	xyShrinkage: number
-	zShrinkage: number
-	holeCorrection: number
-	firstLayerRelief: number
-}
-
-interface Params extends FitParams, CompensationParams {
+interface Params {
 	boardLength: number
 	boardWidth: number
 	boardThickness: number
@@ -121,11 +62,9 @@ interface Params extends FitParams, CompensationParams {
 	gasketThickness: number
 	engraveDepth: number
 	exploded: number
-	minWall: number
-	minFeatureSize: number
 }
 
-type BoardParams = Pick<Params, 'boardLength' | 'boardWidth' | 'wall'> & FitParams
+type BoardParams = Pick<Params, 'boardLength' | 'boardWidth' | 'wall'>
 type BaseParams = Pick<
 	Params,
 	| 'boardLength'
@@ -136,9 +75,7 @@ type BaseParams = Pick<
 	| 'mountingHoleDiameter'
 	| 'mountingInset'
 	| 'fastening'
-> &
-	FitParams &
-	CompensationParams
+>
 type LidParams = Pick<
 	Params,
 	| 'boardLength'
@@ -153,11 +90,7 @@ type LidParams = Pick<
 	| 'ventDiameter'
 	| 'label'
 	| 'engraveDepth'
-	| 'minWall'
-	| 'minFeatureSize'
-> &
-	FitParams &
-	CompensationParams
+>
 type PcbParams = Pick<
 	Params,
 	'boardLength' | 'boardWidth' | 'boardThickness' | 'mountingHoleDiameter' | 'mountingInset'
@@ -165,83 +98,8 @@ type PcbParams = Pick<
 type ButtonParams = Pick<
 	Params,
 	'boardLength' | 'boardWidth' | 'wall' | 'lidThickness' | 'buttonDiameter'
-> &
-	FitParams &
-	CompensationParams
-type GasketParams = Pick<Params, 'boardLength' | 'boardWidth' | 'wall' | 'gasketThickness'> &
-	FitParams &
-	CompensationParams
-
-interface ManufacturingContext {
-	selection: ReturnType<typeof manufacturingSelectionFromValues>
-	records: ReturnType<typeof integrationCalibrationRecords>
-	mating: MatingPairOptions
-}
-
-const contextCache = new Map<string, ManufacturingContext>()
-
-/** Wire the manufacturing descriptor controls through one selection workflow. */
-function manufacturingContext(
-	p: FitParams & Partial<CompensationParams> & Partial<Pick<Params, 'minWall' | 'minFeatureSize'>>
-): ManufacturingContext {
-	const key = JSON.stringify([
-		p.printer,
-		p.material,
-		p.fit,
-		p.orientation,
-		p.featureClass,
-		p.inputAllowance,
-		p.compensationEnabled,
-		p.xyShrinkage,
-		p.zShrinkage,
-		p.holeCorrection,
-		p.firstLayerRelief,
-		p.minWall,
-		p.minFeatureSize,
-	])
-	const cached = contextCache.get(key)
-	if (cached) return cached
-	const selection = manufacturingSelectionFromValues({
-		'lib:tsculpt/manufacturing:Printer': p.printer,
-		'lib:tsculpt/manufacturing:Material': p.material,
-		'lib:tsculpt/manufacturing:Fit': p.fit,
-		'lib:tsculpt/manufacturing:Input allowance per side': p.inputAllowance,
-		'lib:tsculpt/manufacturing:Orientation': p.orientation,
-		'lib:tsculpt/manufacturing:Feature class': p.featureClass,
-		'lib:tsculpt/manufacturing:Compensation enabled': p.compensationEnabled,
-		'lib:tsculpt/manufacturing:XY shrinkage': p.xyShrinkage,
-		'lib:tsculpt/manufacturing:Z shrinkage': p.zShrinkage,
-		'lib:tsculpt/manufacturing:Hole correction per side': p.holeCorrection,
-		'lib:tsculpt/manufacturing:First-layer relief': p.firstLayerRelief,
-		'lib:tsculpt/manufacturing:Minimum wall': p.minWall,
-		'lib:tsculpt/manufacturing:Minimum feature size': p.minFeatureSize,
-	})
-	const records = integrationCalibrationRecords(selection)
-	const mating = matingOptionsFromSelection(selection, records)
-	const context = { selection, records, mating }
-	contextCache.set(key, context)
-	return context
-}
-
-function matingOptionsFor(p: Parameters<typeof manufacturingContext>[0]): MatingPairOptions {
-	return manufacturingContext(p).mating
-}
-
-function compensationOf(p: Parameters<typeof manufacturingContext>[0]): ManufacturingCompensation {
-	return manufacturingContext(p).selection.compensation
-}
-
-function compensatedPart(
-	mesh: AMesh,
-	p: Parameters<typeof manufacturingContext>[0]
-): AMesh {
-	const result = applyManufacturingCompensation(mesh, compensationOf(p), {
-		diagnostics: 'silent',
-	})
-	if (result.report.applied)
-		info`enclosure compensation: applied ${result.report.applied}, xy ${result.report.corrections.xyShrinkage}, z ${result.report.corrections.zShrinkage}, hole correction ${result.report.corrections.holeCorrectionPerSideMm} mm per side, first-layer relief ${result.report.corrections.firstLayerReliefMm} mm`
-	return result.mesh as unknown as AMesh
-}
+>
+type GasketParams = Pick<Params, 'boardLength' | 'boardWidth' | 'wall' | 'gasketThickness'>
 
 function rectangleProfile(length: number, width: number) {
 	return ContourBase.from([
@@ -262,56 +120,55 @@ function circleProfile(diameter: number, segments = 32) {
 }
 
 interface ButtonMating {
+	pinProfile: ContourBase
+	holeProfile: ContourBase
 	pinDiameter: number
 	holeDiameter: number
-	report: MatingReport
+	correctedHoleDiameter: number
 }
 
-function buttonMating(p: { buttonDiameter: number } & FitParams): ButtonMating {
-	const pair = matingPair(circleProfile(p.buttonDiameter, 32), {
-		...matingOptionsFor(p),
-		length: 1,
-		wall: 1,
+function buttonMating(p: { buttonDiameter: number }): ButtonMating {
+	const resolved = matingProfiles(circleProfile(p.buttonDiameter, 32), {
 		femaleShare: 0.5,
 	})
+	const pinDiameter = resolved.dimensions.male.diameterMm
+	const holeDiameter = resolved.dimensions.female.diameterMm
 	return {
-		pinDiameter: pair.report.nominalPinDiameterMm,
-		holeDiameter: pair.report.nominalBoreDiameterMm,
-		report: pair.report,
+		pinProfile: resolved.maleProfile as ContourBase,
+		holeProfile: resolved.femaleProfile as ContourBase,
+		pinDiameter,
+		holeDiameter,
+		correctedHoleDiameter: correctedHoleSizeMm(holeDiameter),
 	}
 }
 
 function footprint(p: BoardParams) {
-	const pair = matingPair(rectangleProfile(p.boardLength, p.boardWidth), {
-		...matingOptionsFor(p),
-		length: 1,
-		wall: 1,
-	})
-	const ring = pair.femaleProfile[0]!.polygon.array
-	const xs = ring.map((pt) => pt.x)
-	const ys = ring.map((pt) => pt.y)
-	const innerLength = Math.max(...xs) - Math.min(...xs)
-	const innerWidth = Math.max(...ys) - Math.min(...ys)
+	const resolved = matingProfiles(rectangleProfile(p.boardLength, p.boardWidth))
+	const innerLength = resolved.dimensions.female.xExtentMm
+	const innerWidth = resolved.dimensions.female.yExtentMm
 	return {
 		innerLength,
 		innerWidth,
 		outerLength: innerLength + 2 * p.wall,
 		outerWidth: innerWidth + 2 * p.wall,
-		report: pair.report,
+		allowance: (innerLength - p.boardLength) / 2,
 	}
 }
 
 function baseGeometry(p: BaseParams) {
 	const fp = footprint(p)
-	const { innerLength, innerWidth, outerLength, outerWidth, report } = fp
+	const { innerLength, innerWidth, outerLength, outerWidth, allowance } = fp
 	const standoff = Math.max(p.wall + 2, 5)
-	const interiorHeight =
-		standoff + p.boardThickness + p.componentHeight + report.requestedClearancePerSideMm
+	const interiorHeight = standoff + p.boardThickness + p.componentHeight + allowance
 	const baseHeight = p.wall + interiorHeight
 	const boardZ = p.wall + standoff
-	const fitAllowance = Math.abs(report.requestedClearancePerSideMm)
+	const fitAllowance = Math.abs(allowance)
+	const correctedMountHole = correctedHoleSizeMm(Math.max(1.2, p.mountingHoleDiameter))
 	const bossDiameter = Math.min(
-		p.mountingHoleDiameter + 2 * Math.max(1, p.wall * 0.5) + 2 * fitAllowance,
+		Math.max(
+			p.mountingHoleDiameter + 2 * Math.max(1, p.wall * 0.5) + 2 * fitAllowance,
+			correctedMountHole + 2 * Math.max(0.8, p.wall * 0.5)
+		),
 		p.mountingInset * 2 - 0.2
 	)
 	const mountX = p.boardLength / 2 - p.mountingInset
@@ -328,35 +185,38 @@ function baseGeometry(p: BaseParams) {
 		bossDiameter,
 		mountX,
 		mountY,
-		fitReport: report,
+		fitAllowance,
 	}
 }
 
 function lidGeometry(p: LidParams) {
 	const fp = footprint(p)
-	const { outerLength, outerWidth, report: fitReport } = fp
+	const { outerLength, outerWidth } = fp
 	const buttons = buttonMating(p)
 	const holeDiameter = buttons.holeDiameter
+	const correctedHoleDiameter = buttons.correctedHoleDiameter
+	const correctedVentDiameter = correctedHoleSizeMm(p.ventDiameter)
 	const mountX = p.boardLength / 2 - p.mountingInset
 	const mountY = p.boardWidth / 2 - p.mountingInset
 	const buttonRadius = buttons.pinDiameter / 2
-	const buttonY = outerWidth / 2 - p.wall - Math.max(buttonRadius, holeDiameter / 2) - 0.5
+	const buttonY = outerWidth / 2 - p.wall - Math.max(buttonRadius, correctedHoleDiameter / 2) - 0.5
 	const buttonX = p.boardLength / 4
 	const ventY = -p.boardWidth / 4
-	const ventSpan = Math.max(0, outerLength - 2 * (p.wall + 1) - p.ventDiameter)
+	const ventSpan = Math.max(0, outerLength - 2 * (p.wall + 1) - correctedVentDiameter)
 	return {
 		outerLength,
 		outerWidth,
 		holeDiameter,
+		correctedHoleDiameter,
+		correctedVentDiameter,
 		mountX,
 		mountY,
 		buttonY,
 		buttonX,
 		buttonDiameter: buttons.pinDiameter,
+		pinProfile: buttons.pinProfile,
 		ventY,
 		ventSpan,
-		fitReport,
-		buttonReport: buttons.report,
 	}
 }
 
@@ -365,9 +225,15 @@ function buttonGeometry(p: ButtonParams) {
 	const buttons = buttonMating(p)
 	const buttonRadius = buttons.pinDiameter / 2
 	const buttonY =
-		outerWidth / 2 - p.wall - Math.max(buttonRadius, buttons.holeDiameter / 2) - 0.5
+		outerWidth / 2 - p.wall - Math.max(buttonRadius, buttons.correctedHoleDiameter / 2) - 0.5
 	const buttonX = p.boardLength / 4
-	return { buttonY, buttonX, buttonDiameter: buttons.pinDiameter, buttonReport: buttons.report }
+	return {
+		buttonY,
+		buttonX,
+		buttonDiameter: buttons.pinDiameter,
+		pinProfile: buttons.pinProfile,
+		correctedHoleDiameter: buttons.correctedHoleDiameter,
+	}
 }
 
 function geometry(p: Params) {
@@ -382,7 +248,6 @@ interface SnapJoint {
 	side: number
 	male: AMesh
 	female: AMesh
-	report: ReturnType<typeof printJoint>['report']
 }
 
 const SNAP_WIDTH = 6
@@ -391,8 +256,8 @@ const SNAP_CLEARANCE = 0.5
 const SNAP_LEAD_IN = 0.5
 const SNAP_WALL_MARGIN = 0.2
 
-function snapClearance(p: FitParams) {
-	return Math.max(0, resolveMatingAllowance(matingOptionsFor(p)).perSideMm)
+function snapClearance() {
+	return Math.max(0, resolveMatingAllowance({}).perSideMm)
 }
 
 function snapSocketWall(clearance: number) {
@@ -405,10 +270,9 @@ function snapJointX(g: { outerLength: number }, clearance: number) {
 	return g.outerLength / 2 + SNAP_WIDTH / 2 + Math.max(SNAP_CLEARANCE, clearance)
 }
 
-function snapJointOptions(p: FitParams & { wall: number }, clearance: number) {
+function snapJointOptions(p: { wall: number }, clearance: number) {
 	return {
 		kind: 'snap' as const,
-		...matingOptionsFor(p),
 		engagement: 8,
 		stopAllowance: 0.2,
 		leadIn: SNAP_LEAD_IN,
@@ -427,7 +291,7 @@ function snapJointOptions(p: FitParams & { wall: number }, clearance: number) {
 
 function baseSnapJoints(p: BaseParams, g: ReturnType<typeof baseGeometry>): SnapJoint[] {
 	if (p.fastening !== 'snap') return []
-	const clearance = snapClearance(p)
+	const clearance = snapClearance()
 	const x = snapJointX(g, clearance)
 	const options = snapJointOptions(p, clearance)
 	return [-1, 1].map((side) => {
@@ -441,16 +305,15 @@ function baseSnapJoints(p: BaseParams, g: ReturnType<typeof baseGeometry>): Snap
 		})
 		return {
 			side,
-			male: result.male as unknown as AMesh,
-			female: result.female as unknown as AMesh,
-			report: result.report,
+			male: result.male,
+			female: result.female,
 		}
 	})
 }
 
 function lidSnapJoints(p: LidParams, g: ReturnType<typeof lidGeometry>): SnapJoint[] {
 	if (p.fastening !== 'snap') return []
-	const clearance = snapClearance(p)
+	const clearance = snapClearance()
 	const x = snapJointX(g, clearance)
 	const options = snapJointOptions(p, clearance)
 	return [-1, 1].map((side) => {
@@ -464,105 +327,98 @@ function lidSnapJoints(p: LidParams, g: ReturnType<typeof lidGeometry>): SnapJoi
 		})
 		return {
 			side,
-			male: result.male as unknown as AMesh,
-			female: result.female as unknown as AMesh,
-			report: result.report,
+			male: result.male,
+			female: result.female,
 		}
 	})
 }
 
-async function buildBase(p: BaseParams, g: ReturnType<typeof baseGeometry>): Promise<AMesh> {
+function buildBase(p: BaseParams, g: ReturnType<typeof baseGeometry>): Computed<AMesh> {
 	const outer = box({
 		radius: v3(g.outerLength / 2, g.outerWidth / 2, g.baseHeight / 2),
 		center: v3(0, 0, g.baseHeight / 2),
 	})
 	const shelled = outer.shell(p.wall)
 	const opening = box({
-		radius: v3(
-			(g.outerLength - 2 * p.wall) / 2,
-			(g.outerWidth - 2 * p.wall) / 2,
-			g.baseHeight / 2
-		),
+		radius: v3((g.outerLength - 2 * p.wall) / 2, (g.outerWidth - 2 * p.wall) / 2, g.baseHeight / 2),
 		center: v3(0, 0, p.wall + g.baseHeight / 2),
 	})
-	let base = (await subtract(shelled, opening).compute()) as AMesh
+	const base = subtract(shelled, opening)
 
 	// Four board mounting seats use the public fastener-seat operation. The
 	// seat extends from the board plane to the print bed so no insertion margin
-	// is guessed locally.
+	// is guessed locally. Hole correction is applied once to the seat bore
+	// diameters here at feature construction; fastenerSeat adds the resolved
+	// fit allowance independently.
 	const seatHeight = g.boardZ
 	const insertDepth = Math.max(1, Math.min(4, g.standoff * 0.6))
-	// fastenerSeat applies the resolved mating allowance (which already includes
-	// the descriptor hole correction) to the passed diameters, so size the raw
-	// diameters to leave a positive seat wall inside the boss.
-	const seatAllowance = Math.abs(g.fitReport.requestedClearancePerSideMm)
-	const seatLimit = Math.max(0.5, g.bossDiameter - 1 - 2 * seatAllowance)
-	const insertDiameter = Math.min(
-		Math.min(g.bossDiameter - 1, p.mountingHoleDiameter + 1),
-		seatLimit
-	)
-	const pilotDiameter = Math.max(
+	const seatAllowance = g.fitAllowance
+	const minSeatWall = 0.3
+	const maxSeatDiameter = Math.max(0.5, g.bossDiameter - 2 * minSeatWall - 2 * seatAllowance)
+	const insertNominal = Math.min(Math.max(1, p.mountingHoleDiameter + 1), g.bossDiameter - 1)
+	const insertDiameter = Math.min(correctedHoleSizeMm(insertNominal), maxSeatDiameter)
+	const pilotNominal = Math.max(1, p.mountingHoleDiameter * 0.6)
+	const boundedPilot = Math.max(
 		0.5,
-		Math.min(Math.max(1, p.mountingHoleDiameter * 0.6), insertDiameter - 0.5, seatLimit)
+		Math.min(correctedHoleSizeMm(pilotNominal), insertDiameter - 0.5)
 	)
-	const boundedPilot = Math.min(pilotDiameter, insertDiameter - 0.5)
 	const snapPilotDiameter = Math.max(
 		0.5,
-		Math.min(p.mountingHoleDiameter, g.bossDiameter - 1 - 2 * seatAllowance)
+		Math.min(
+			correctedHoleSizeMm(Math.min(p.mountingHoleDiameter, g.bossDiameter - 1)),
+			maxSeatDiameter
+		)
 	)
 	const seats: AMesh[] = []
 	for (const sx of [-1, 1])
 		for (const sy of [-1, 1]) {
-			const frame = frameBase({
+			const seatFrame: FrameOptions = {
 				origin: v3(sx * g.mountX, sy * g.mountY, g.boardZ),
 				z: v3(0, 0, -1),
 				xHint: v3(1, 0, 0),
-			})
+			}
 			const seat =
 				p.fastening === 'insert'
 					? fastenerSeat({
-							...matingOptionsFor(p),
 							kind: 'heat-set-insert',
 							id: `board-seat-${sx}-${sy}`,
-							frame,
+							frame: seatFrame,
 							outerDiameter: g.bossDiameter,
 							height: seatHeight,
 							pilotDiameter: boundedPilot,
 							pilotDepth: Math.max(0.5, insertDepth * 0.5),
 							insertDiameter,
 							insertDepth,
-							minWall: 0.3,
+							minWall: minSeatWall,
 							diagnostics: 'silent',
 							segments: 24,
 						})
 					: fastenerSeat({
-							...matingOptionsFor(p),
 							kind: 'pilot',
 							id: `board-seat-${sx}-${sy}`,
-							frame,
+							frame: seatFrame,
 							outerDiameter: g.bossDiameter,
 							height: seatHeight,
 							pilotDiameter: snapPilotDiameter,
 							pilotDepth: Math.max(0.5, seatHeight - p.wall),
-							minWall: 0.3,
+							minWall: minSeatWall,
 							diagnostics: 'silent',
 							segments: 24,
 						})
-			seats.push(seat.part as AMesh)
+			seats.push(seat.part)
 		}
-	let built = (await union(base, ...seats).compute()) as AMesh
+	let built = union(base, ...seats)
 	const joints = baseSnapJoints(p, g)
-	if (joints.length > 0) built = (await union(built, ...joints.map((j) => j.female)).compute()) as AMesh
-	info`enclosure base: ${p.fastening} seats, footprint fit ${g.fitReport.allowanceSource} ${g.fitReport.requestedClearancePerSideMm.toFixed(3)} mm per side (${g.fitReport.measuredClearancePerSideMm.toFixed(3)} mm measured), ${joints.length} snap sockets`
-	return compensatedPart(built, p)
+	if (joints.length > 0) built = union(built, ...joints.map((j) => j.female))
+	return compensateMesh(built, undefined, { diagnostics: 'silent' })
 }
 
-async function buildLid(p: LidParams, g: ReturnType<typeof lidGeometry>): Promise<AMesh> {
+function buildLid(p: LidParams, g: ReturnType<typeof lidGeometry>): Computed<AMesh> {
 	const lidBlock = box({
 		radius: v3(g.outerLength / 2, g.outerWidth / 2, p.lidThickness / 2),
 		center: v3(0, 0, p.lidThickness / 2),
 	})
-	const compensation = compensationOf(p)
+	const buttonHoleDiameter = g.correctedHoleDiameter
 	const holeSpecs: {
 		origin: ReturnType<typeof v3>
 		z: ReturnType<typeof v3>
@@ -574,9 +430,9 @@ async function buildLid(p: LidParams, g: ReturnType<typeof lidGeometry>): Promis
 		holeSpecs.push({
 			origin: v3(sx * g.buttonX, g.buttonY, p.lidThickness),
 			z: v3(0, 0, -1),
-			// Mating-fit calibration/coupon resolution already includes the
-			// descriptor hole correction; apply it once here.
-			diameter: g.holeDiameter,
+			// Fit resolution supplies the nominal bore; hole correction is
+			// applied once here at construction.
+			diameter: buttonHoleDiameter,
 			through: true,
 			segments: 32,
 		})
@@ -586,26 +442,22 @@ async function buildLid(p: LidParams, g: ReturnType<typeof lidGeometry>): Promis
 				holeSpecs.push({
 					origin: v3(sx * g.mountX, sy * g.mountY, p.lidThickness),
 					z: v3(0, 0, -1),
-					diameter: correctedHoleSizeMm(
-						Math.max(1.2, p.mountingHoleDiameter),
-						compensation
-					),
+					diameter: correctedHoleSizeMm(Math.max(1.2, p.mountingHoleDiameter)),
 					through: true,
 					segments: 24,
 				})
 	}
 	for (let i = 0; i < p.ventCount; i++) {
-		const x =
-			p.ventCount === 1 ? 0 : -g.ventSpan / 2 + (i * g.ventSpan) / (p.ventCount - 1)
+		const x = p.ventCount === 1 ? 0 : -g.ventSpan / 2 + (i * g.ventSpan) / (p.ventCount - 1)
 		holeSpecs.push({
 			origin: v3(x, g.ventY, p.lidThickness),
 			z: v3(0, 0, -1),
-			diameter: correctedHoleSizeMm(p.ventDiameter, compensation),
+			diameter: g.correctedVentDiameter,
 			through: true,
 			segments: 24,
 		})
 	}
-	let lid = (await holesMesh(await lidBlock.compute(), holeSpecs)) as AMesh
+	const holedLid = lidBlock.holes(holeSpecs)
 
 	const safeLabel =
 		[...p.label]
@@ -613,60 +465,35 @@ async function buildLid(p: LidParams, g: ReturnType<typeof lidGeometry>): Promis
 			.join('')
 			.trim() || 'BO'
 	const labelSize = Math.min(p.lidThickness * 3.2, g.outerWidth * 0.28)
-	const labelContour = await textContour(safeLabel, {
+	const labelContour = textContour(safeLabel, {
 		font: FONT,
 		size: labelSize,
 		align: 'center',
-	}).compute()
-	const labelPrism = await linearExtrude(labelContour, {
+	})
+	const labelPrism = linearExtrude(labelContour, {
 		height: p.engraveDepth + p.lidThickness * 0.1,
-	}).compute()
-	const positioned = labelPrism.translate(
-		v3(0, -labelSize * 0.35, p.lidThickness - p.engraveDepth)
-	)
-	lid = (await subtract(lid, positioned).compute()) as AMesh
+	})
+	const positioned = labelPrism.translate(v3(0, -labelSize * 0.35, p.lidThickness - p.engraveDepth))
+	let lid = subtract(holedLid, positioned)
 
 	const joints = lidSnapJoints(p, g)
 	if (joints.length > 0) {
-		const tabs = (await Promise.all(
-			joints.map(async (joint) =>
-				(await box({
-					radius: v3(2.5, 4, p.lidThickness / 2),
-					center: v3(joint.side * (g.outerLength / 2 + 1.5), 0, p.lidThickness / 2),
-				}).compute()) as AMesh
-			)
-		)) as AMesh[]
-		lid = (await union(lid, ...tabs, ...joints.map((j) => j.male)).compute()) as AMesh
-		const joint = joints[0]!
-		const m = joint.report.measurements
-		info`enclosure lid snap joints: ${joints.length} prongs, ${joint.report.accessibility}, stop gap ${m.stopGapMm.toFixed(3)} mm, socket depth ${m.socketDepthMm.toFixed(3)} mm, allowance ${joint.report.mating.requestedClearancePerSideMm.toFixed(3)} mm per side (${joint.report.mating.allowanceSource})`
+		const tabs = joints.map((joint) =>
+			box({
+				radius: v3(2.5, 4, p.lidThickness / 2),
+				center: v3(joint.side * (g.outerLength / 2 + 1.5), 0, p.lidThickness / 2),
+			})
+		)
+		lid = union(lid, ...tabs, ...joints.map((j) => j.male))
 	}
-	lid = compensatedPart(lid, p)
-
-	const context = manufacturingContext(p)
-	const featureProfile = {
-		name: 'manufacturing-descriptor',
-		minWallMm: context.selection.validation.minWallMm,
-		minPinMm: context.selection.validation.minFeatureSizeMm,
-		minSlotMm: context.selection.validation.minFeatureSizeMm,
-		minEmbossMm: context.selection.validation.minFeatureSizeMm,
-		minEngraveMm: context.selection.validation.minFeatureSizeMm,
-	}
-	const featureReport = analyzePrintFeatures(lid, {
-		profile: featureProfile,
-		diagnostics: 'warn',
-	})
-	info`enclosure print features: profile ${featureReport.profileName}, status ${featureReport.status}, min wall ${featureReport.profile.minWallMm} mm, min feature ${featureReport.profile.minEngraveMm} mm, walls ${featureReport.counts.wall}, engraved ${featureReport.counts.engraved}, findings ${featureReport.findings.length}`
-	const lidContext = manufacturingContext(p)
-	info`enclosure lid fit: printer ${lidContext.selection.printer.id} (${lidContext.selection.printer.model}), material ${lidContext.selection.material.id}, orientation ${lidContext.selection.orientation}, feature ${lidContext.selection.featureClass}; button ${g.buttonReport.allowanceSource} ${g.buttonReport.requestedClearancePerSideMm.toFixed(3)} mm per side (${g.buttonReport.measuredClearancePerSideMm.toFixed(3)} mm measured), bore Ø${g.buttonReport.nominalBoreDiameterMm.toFixed(3)} mm`
-	return lid
+	return compensateMesh(lid, undefined, { diagnostics: 'silent' })
 }
 
-async function buildPcb(p: PcbParams): Promise<AMesh> {
-	const board = await box({
+function buildPcb(p: PcbParams): Computed<AMesh> {
+	const board = box({
 		radius: v3(p.boardLength / 2, p.boardWidth / 2, p.boardThickness / 2),
 		center: v3(0, 0, p.boardThickness / 2),
-	}).compute()
+	})
 	const mx = p.boardLength / 2 - p.mountingInset
 	const my = p.boardWidth / 2 - p.mountingInset
 	const specs = []
@@ -679,26 +506,19 @@ async function buildPcb(p: PcbParams): Promise<AMesh> {
 				through: true,
 				segments: 24,
 			})
-	return (await holesMesh(board, specs)) as AMesh
+	return board.holes(specs)
 }
 
-async function buildButtons(p: ButtonParams, g: ReturnType<typeof buttonGeometry>): Promise<AMesh> {
+function buildButtons(p: ButtonParams, g: ReturnType<typeof buttonGeometry>): Computed<AMesh> {
 	const length = p.lidThickness + 6
-	const buttons: AMesh[] = []
-	for (const sx of [-1, 1]) {
-		const button = await cylinder({
-			radius: g.buttonDiameter / 2,
-			height: length,
-			center: v3(sx * g.buttonX, g.buttonY, length / 2),
-			segments: 32,
-		}).compute()
-		buttons.push(button)
-	}
-	const united = (await union(buttons[0]!, ...buttons.slice(1)).compute()) as AMesh
-	return compensatedPart(united, p)
+	const buttons = [-1, 1].map((sx) =>
+		linearExtrude(g.pinProfile, { height: length }).translate(v3(sx * g.buttonX, g.buttonY, 0))
+	)
+	const united = union(buttons[0]!, ...buttons.slice(1))
+	return compensateMesh(united, undefined, { diagnostics: 'silent' })
 }
 
-async function buildGasket(p: GasketParams): Promise<AMesh> {
+function buildGasket(p: GasketParams): Computed<AMesh> {
 	const width = Math.max(1.2, p.wall * 1.5)
 	const { outerLength, outerWidth } = footprint(p)
 	const outer = box({
@@ -709,117 +529,102 @@ async function buildGasket(p: GasketParams): Promise<AMesh> {
 		radius: v3(outerLength / 2 - width, outerWidth / 2 - width, p.gasketThickness / 2 + 0.2),
 		center: v3(0, 0, p.gasketThickness / 2),
 	})
-	const plate = (await subtract(outer, inner).compute()) as AMesh
-	return compensatedPart(plate, p)
+	const plate = subtract(outer, inner)
+	return compensateMesh(plate, undefined, { diagnostics: 'silent' })
 }
 
 interface Parts {
-	base: AMesh
-	lid: AMesh
-	pcb: AMesh
-	buttons: AMesh
-	gasket: AMesh
+	base: Computed<AMesh>
+	lid: Computed<AMesh>
+	pcb: Computed<AMesh>
+	buttons: Computed<AMesh>
+	gasket: Computed<AMesh>
 	g: ReturnType<typeof geometry>
 	p: Params
 }
 
-async function buildAll(p: Params): Promise<Parts> {
+function buildAll(p: Params): Parts {
 	const g = geometry(p)
-	const [base, lid, pcb, buttons, gasket] = await Promise.all([
-		buildBase(p, g),
-		buildLid(p, g),
-		buildPcb(p),
-		buildButtons(p, g),
-		buildGasket(p),
-	])
-	return { base, lid, pcb, buttons, gasket, g, p }
+	return {
+		base: buildBase(p, g),
+		lid: buildLid(p, g),
+		pcb: buildPcb(p),
+		buttons: buildButtons(p, g),
+		gasket: buildGasket(p),
+		g,
+		p,
+	}
 }
 
-function placements(parts: Parts, exploded: number) {
+interface EnclosureMember {
+	id: string
+	name: string
+	role: 'printable' | 'reference'
+	geometry: Computed<AMesh>
+	assemblyTransform: FrameOptions
+	printTransform: FrameOptions
+}
+
+function memberDefinitions(parts: Parts, exploded: number): EnclosureMember[] {
 	const { g, p } = parts
 	const lift = exploded
 	return [
 		{
 			id: 'base',
 			name: 'Enclosure base',
-			partId: 'base',
-			assemblyTransform: frameBase({ origin: v3(0, 0, 0) }),
-			printTransform: frameBase({ origin: v3(0, 0, 0) }),
+			role: 'printable',
+			geometry: parts.base,
+			assemblyTransform: {},
+			printTransform: {},
 		},
 		...(p.gasket
 			? [
 					{
 						id: 'gasket',
 						name: 'Enclosure gasket',
-						partId: 'gasket',
-						assemblyTransform: frameBase({ origin: v3(0, 0, g.baseHeight + lift) }),
-						printTransform: frameBase({ origin: v3(g.outerLength + 20, 0, 0) }),
+						role: 'printable' as const,
+						geometry: parts.gasket,
+						assemblyTransform: { origin: v3(0, 0, g.baseHeight + lift) },
+						printTransform: { origin: v3(g.outerLength + 20, 0, 0) },
 					},
 				]
 			: []),
 		{
 			id: 'lid',
 			name: 'Enclosure lid',
-			partId: 'lid',
-			assemblyTransform: frameBase({ origin: v3(0, 0, g.lidBottom + lift * 2) }),
-			printTransform: frameBase({ origin: v3(0, g.outerWidth + 20, 0) }),
+			role: 'printable',
+			geometry: parts.lid,
+			assemblyTransform: { origin: v3(0, 0, g.lidBottom + lift * 2) },
+			printTransform: { origin: v3(0, g.outerWidth + 20, 0) },
+		},
+		{
+			id: 'pcb',
+			name: 'Reference board',
+			role: 'reference',
+			geometry: parts.pcb,
+			assemblyTransform: { origin: v3(0, 0, g.boardZ + lift) },
+			printTransform: {},
 		},
 		{
 			id: 'buttons',
 			name: 'Enclosure buttons',
-			partId: 'buttons',
-			assemblyTransform: frameBase({
+			role: 'printable',
+			geometry: parts.buttons,
+			assemblyTransform: {
 				origin: v3(0, 0, g.lidBottom + p.lidThickness / 2 - 3 + lift * 2),
-			}),
-			printTransform: frameBase({ origin: v3(g.outerLength + 20, g.outerWidth + 20, 0) }),
+			},
+			printTransform: { origin: v3(g.outerLength + 20, g.outerWidth + 20, 0) },
 		},
 	]
 }
 
-function assembleParts(parts: Parts, exploded: number): AMesh {
-	const { g, p } = parts
-	const meshes: AMesh[] = []
-	meshes.push(parts.base)
-	if (p.gasket) meshes.push(parts.gasket.translate(v3(0, 0, g.baseHeight + exploded)))
-	meshes.push(parts.lid.translate(v3(0, 0, g.lidBottom + exploded * 2)))
-	meshes.push(parts.pcb.translate(v3(0, 0, g.boardZ + exploded)))
-	meshes.push(
-		parts.buttons.translate(
-			v3(0, 0, g.lidBottom + p.lidThickness / 2 - 3 + exploded * 2)
-		)
-	)
-	const vectors = meshes.flatMap((mesh) => mesh.vectors)
-	const faces: [number, number, number][] = []
-	let offset = 0
-	for (const mesh of meshes) {
-		for (const face of mesh.faces) faces.push([face[0] + offset, face[1] + offset, face[2] + offset])
-		offset += mesh.vectors.length
-	}
-	return MeshBase.preservingTopology(faces, vectors) as unknown as AMesh
+function buildEnclosure(p: Params): Computed<AMesh> {
+	const parts = buildAll(p)
+	const members = memberDefinitions(parts, p.exploded)
+	return combine(...members.map((member) => frame(member.assemblyTransform).place(member.geometry)))
 }
 
-async function buildEnclosure(p: Params): Promise<AMesh> {
-	const parts = await buildAll(p)
-	const pls = placements(parts, p.exploded)
-	const exported = exportMultipart({
-		parts: [
-			{ id: 'base', name: 'Enclosure base', mesh: parts.base },
-			{ id: 'lid', name: 'Enclosure lid', mesh: parts.lid },
-			{ id: 'buttons', name: 'Enclosure buttons', mesh: parts.buttons },
-			...(p.gasket ? [{ id: 'gasket', name: 'Enclosure gasket', mesh: parts.gasket }] : []),
-		],
-		placements: pls,
-		format: 'both',
-	})
-	const readback = readMultipart3mf(exported.package!)
-	info`enclosure export: ${exported.manifest.definitions.length} printable definitions (PCB excluded), ${exported.manifest.placements.length} placements, units ${readback.units}, 3MF entries ${readback.entries.length}, separate files ${exported.partFiles.length}`
-	const context = manufacturingContext(p)
-	info`enclosure manufacturing: printer ${context.selection.printer.id} (${context.selection.printer.model}), material ${context.selection.material.id}, orientation ${context.selection.orientation}, feature ${context.selection.featureClass}, fit ${context.selection.fit}, compensation ${p.compensationEnabled ? 'on' : 'off'}`
-	info`enclosure controls: fastening ${p.fastening}, button fit ${p.fit}, allowances ${p.inputAllowance === 0 ? 'calibrated fit' : 'explicit input'}, compensation ${p.compensationEnabled ? 'on' : 'off'}, vents ${p.ventCount}, gasket ${p.gasket ? 'on' : 'off'}, exploded ${p.exploded} mm`
-	return assembleParts(parts, p.exploded)
-}
-
-export async function assembly({
+export async function multipart({
 	'Board length': boardLength = 60 as Decimal<40, 100>,
 	'Board width': boardWidth = 40 as Decimal<25, 80>,
 	'Board thickness': boardThickness = 1.6 as Decimal<0.8, 3>,
@@ -828,29 +633,16 @@ export async function assembly({
 	'Component height': componentHeight = 8 as Decimal<3, 20>,
 	'Mounting hole diameter': mountingHoleDiameter = 3 as Decimal<2, 5>,
 	'Mounting inset': mountingInset = 6 as Decimal<4, 12>,
-	'Fastening': fastening = 'insert' as 'insert' | 'snap',
+	Fastening: fastening = 'insert' as 'insert' | 'snap',
 	'Button diameter': buttonDiameter = 8 as Decimal<3, 12>,
 	'Vent count': ventCount = 5 as Integer<1, 8>,
 	'Vent diameter': ventDiameter = 2.5 as Decimal<1.5, 4>,
-	'Label': label = 'BO' as 'BO' | 'BB' | 'OO' | 'BOB' | 'OBO',
-	'Gasket': gasket = true as boolean,
+	Label: label = 'BO' as 'BO' | 'BB' | 'OO' | 'BOB' | 'OBO',
+	Gasket: gasket = true as boolean,
 	'Gasket thickness': gasketThickness = 1.2 as Decimal<0.6, 2.5>,
 	'Engrave depth': engraveDepth = 0.4 as Decimal<0.1, 0.8>,
-	'Exploded': exploded = 0 as Decimal<0, 100>,
-		'lib:tsculpt/manufacturing:Printer': printer = 'generic-fdm-220' as 'generic-fdm-220' | 'bambu-a1' | 'prusa-mk4',
-	'lib:tsculpt/manufacturing:Material': material = 'pla' as 'pla' | 'petg' | 'abs' | 'asa',
-	'lib:tsculpt/manufacturing:Orientation': orientation = 'vertical' as 'horizontal' | 'vertical',
-	'lib:tsculpt/manufacturing:Feature class': featureClass = 'bore' as 'bore' | 'pin' | 'slot' | 'planar',
-	'lib:tsculpt/manufacturing:Fit': fit = 'sliding' as 'press' | 'snug' | 'sliding' | 'loose',
-	'lib:tsculpt/manufacturing:Input allowance per side': inputAllowance = 0 as Decimal<-2, 2>,
-	'lib:tsculpt/manufacturing:Compensation enabled': compensationEnabled = false as boolean,
-	'lib:tsculpt/manufacturing:XY shrinkage': xyShrinkage = 0.003 as Decimal<0, 0.1>,
-	'lib:tsculpt/manufacturing:Z shrinkage': zShrinkage = 0.002 as Decimal<0, 0.1>,
-	'lib:tsculpt/manufacturing:Hole correction per side': holeCorrection = 0 as Decimal<-2, 2>,
-	'lib:tsculpt/manufacturing:First-layer relief': firstLayerRelief = 0 as Decimal<0, 2>,
-	'lib:tsculpt/manufacturing:Minimum wall': minWall = 0.8 as Decimal<0, 50>,
-	'lib:tsculpt/manufacturing:Minimum feature size': minFeatureSize = 0.4 as Decimal<0, 50>,
-} = {}): Promise<AMesh> {
+	Exploded: exploded = 0 as Decimal<0, 100>,
+} = {}) {
 	const p: Params = {
 		boardLength,
 		boardWidth,
@@ -861,12 +653,6 @@ export async function assembly({
 		mountingHoleDiameter,
 		mountingInset,
 		fastening,
-		printer,
-		material,
-		fit,
-		orientation,
-		featureClass,
-		inputAllowance,
 		buttonDiameter,
 		ventCount,
 		ventDiameter,
@@ -875,19 +661,30 @@ export async function assembly({
 		gasketThickness,
 		engraveDepth,
 		exploded,
-		compensationEnabled,
-		xyShrinkage,
-		zShrinkage,
-		holeCorrection,
-		firstLayerRelief,
-		minWall,
-		minFeatureSize,
 	}
-	return buildEnclosure(p)
+	const parts = buildAll(p)
+	const printable = memberDefinitions(parts, p.exploded).filter(
+		(member) => member.role === 'printable'
+	)
+	const resolved = await Promise.all(
+		printable.map(async (member) => ({
+			...member,
+			mesh: await resolveComputable(member.geometry),
+		}))
+	)
+	return {
+		parts: resolved.map(({ id, name, mesh }) => ({ id, name, mesh })),
+		placements: resolved.map(({ id, name, assemblyTransform, printTransform }) => ({
+			id,
+			name,
+			partId: id,
+			assemblyTransform,
+			printTransform,
+		})),
+	}
 }
-export default assembly
 
-export async function exploded({
+export function assembly({
 	'Board length': boardLength = 60 as Decimal<40, 100>,
 	'Board width': boardWidth = 40 as Decimal<25, 80>,
 	'Board thickness': boardThickness = 1.6 as Decimal<0.8, 3>,
@@ -896,28 +693,16 @@ export async function exploded({
 	'Component height': componentHeight = 8 as Decimal<3, 20>,
 	'Mounting hole diameter': mountingHoleDiameter = 3 as Decimal<2, 5>,
 	'Mounting inset': mountingInset = 6 as Decimal<4, 12>,
-	'Fastening': fastening = 'insert' as 'insert' | 'snap',
+	Fastening: fastening = 'insert' as 'insert' | 'snap',
 	'Button diameter': buttonDiameter = 8 as Decimal<3, 12>,
 	'Vent count': ventCount = 5 as Integer<1, 8>,
 	'Vent diameter': ventDiameter = 2.5 as Decimal<1.5, 4>,
-	'Label': label = 'BO' as 'BO' | 'BB' | 'OO' | 'BOB' | 'OBO',
-	'Gasket': gasket = true as boolean,
+	Label: label = 'BO' as 'BO' | 'BB' | 'OO' | 'BOB' | 'OBO',
+	Gasket: gasket = true as boolean,
 	'Gasket thickness': gasketThickness = 1.2 as Decimal<0.6, 2.5>,
 	'Engrave depth': engraveDepth = 0.4 as Decimal<0.1, 0.8>,
-		'lib:tsculpt/manufacturing:Printer': printer = 'generic-fdm-220' as 'generic-fdm-220' | 'bambu-a1' | 'prusa-mk4',
-	'lib:tsculpt/manufacturing:Material': material = 'pla' as 'pla' | 'petg' | 'abs' | 'asa',
-	'lib:tsculpt/manufacturing:Orientation': orientation = 'vertical' as 'horizontal' | 'vertical',
-	'lib:tsculpt/manufacturing:Feature class': featureClass = 'bore' as 'bore' | 'pin' | 'slot' | 'planar',
-	'lib:tsculpt/manufacturing:Fit': fit = 'sliding' as 'press' | 'snug' | 'sliding' | 'loose',
-	'lib:tsculpt/manufacturing:Input allowance per side': inputAllowance = 0 as Decimal<-2, 2>,
-	'lib:tsculpt/manufacturing:Compensation enabled': compensationEnabled = false as boolean,
-	'lib:tsculpt/manufacturing:XY shrinkage': xyShrinkage = 0.003 as Decimal<0, 0.1>,
-	'lib:tsculpt/manufacturing:Z shrinkage': zShrinkage = 0.002 as Decimal<0, 0.1>,
-	'lib:tsculpt/manufacturing:Hole correction per side': holeCorrection = 0 as Decimal<-2, 2>,
-	'lib:tsculpt/manufacturing:First-layer relief': firstLayerRelief = 0 as Decimal<0, 2>,
-	'lib:tsculpt/manufacturing:Minimum wall': minWall = 0.8 as Decimal<0, 50>,
-	'lib:tsculpt/manufacturing:Minimum feature size': minFeatureSize = 0.4 as Decimal<0, 50>,
-} = {}): Promise<AMesh> {
+	Exploded: exploded = 0 as Decimal<0, 100>,
+} = {}): Computed<AMesh> {
 	const p: Params = {
 		boardLength,
 		boardWidth,
@@ -928,12 +713,47 @@ export async function exploded({
 		mountingHoleDiameter,
 		mountingInset,
 		fastening,
-		printer,
-		material,
-		fit,
-		orientation,
-		featureClass,
-		inputAllowance,
+		buttonDiameter,
+		ventCount,
+		ventDiameter,
+		label,
+		gasket,
+		gasketThickness,
+		engraveDepth,
+		exploded,
+	}
+	return buildEnclosure(p)
+}
+export default assembly
+
+export function exploded({
+	'Board length': boardLength = 60 as Decimal<40, 100>,
+	'Board width': boardWidth = 40 as Decimal<25, 80>,
+	'Board thickness': boardThickness = 1.6 as Decimal<0.8, 3>,
+	'Wall thickness': wall = 2 as Decimal<1.2, 4>,
+	'Lid thickness': lidThickness = 1.6 as Decimal<1, 3>,
+	'Component height': componentHeight = 8 as Decimal<3, 20>,
+	'Mounting hole diameter': mountingHoleDiameter = 3 as Decimal<2, 5>,
+	'Mounting inset': mountingInset = 6 as Decimal<4, 12>,
+	Fastening: fastening = 'insert' as 'insert' | 'snap',
+	'Button diameter': buttonDiameter = 8 as Decimal<3, 12>,
+	'Vent count': ventCount = 5 as Integer<1, 8>,
+	'Vent diameter': ventDiameter = 2.5 as Decimal<1.5, 4>,
+	Label: label = 'BO' as 'BO' | 'BB' | 'OO' | 'BOB' | 'OBO',
+	Gasket: gasket = true as boolean,
+	'Gasket thickness': gasketThickness = 1.2 as Decimal<0.6, 2.5>,
+	'Engrave depth': engraveDepth = 0.4 as Decimal<0.1, 0.8>,
+} = {}): Computed<AMesh> {
+	const p: Params = {
+		boardLength,
+		boardWidth,
+		boardThickness,
+		wall,
+		lidThickness,
+		componentHeight,
+		mountingHoleDiameter,
+		mountingInset,
+		fastening,
 		buttonDiameter,
 		ventCount,
 		ventDiameter,
@@ -942,18 +762,11 @@ export async function exploded({
 		gasketThickness,
 		engraveDepth,
 		exploded: 25,
-		compensationEnabled,
-		xyShrinkage,
-		zShrinkage,
-		holeCorrection,
-		firstLayerRelief,
-		minWall,
-		minFeatureSize,
 	}
 	return buildEnclosure(p)
 }
 
-export async function base({
+export function base({
 	'Board length': boardLength = 60 as Decimal<40, 100>,
 	'Board width': boardWidth = 40 as Decimal<25, 80>,
 	'Board thickness': boardThickness = 1.6 as Decimal<0.8, 3>,
@@ -961,19 +774,8 @@ export async function base({
 	'Component height': componentHeight = 8 as Decimal<3, 20>,
 	'Mounting hole diameter': mountingHoleDiameter = 3 as Decimal<2, 5>,
 	'Mounting inset': mountingInset = 6 as Decimal<4, 12>,
-	'Fastening': fastening = 'insert' as 'insert' | 'snap',
-		'lib:tsculpt/manufacturing:Printer': printer = 'generic-fdm-220' as 'generic-fdm-220' | 'bambu-a1' | 'prusa-mk4',
-	'lib:tsculpt/manufacturing:Material': material = 'pla' as 'pla' | 'petg' | 'abs' | 'asa',
-	'lib:tsculpt/manufacturing:Orientation': orientation = 'vertical' as 'horizontal' | 'vertical',
-	'lib:tsculpt/manufacturing:Feature class': featureClass = 'bore' as 'bore' | 'pin' | 'slot' | 'planar',
-	'lib:tsculpt/manufacturing:Fit': fit = 'sliding' as 'press' | 'snug' | 'sliding' | 'loose',
-	'lib:tsculpt/manufacturing:Input allowance per side': inputAllowance = 0 as Decimal<-2, 2>,
-	'lib:tsculpt/manufacturing:Compensation enabled': compensationEnabled = false as boolean,
-	'lib:tsculpt/manufacturing:XY shrinkage': xyShrinkage = 0.003 as Decimal<0, 0.1>,
-	'lib:tsculpt/manufacturing:Z shrinkage': zShrinkage = 0.002 as Decimal<0, 0.1>,
-	'lib:tsculpt/manufacturing:Hole correction per side': holeCorrection = 0 as Decimal<-2, 2>,
-	'lib:tsculpt/manufacturing:First-layer relief': firstLayerRelief = 0 as Decimal<0, 2>,
-} = {}): Promise<AMesh> {
+	Fastening: fastening = 'insert' as 'insert' | 'snap',
+} = {}): Computed<AMesh> {
 	const p: BaseParams = {
 		boardLength,
 		boardWidth,
@@ -983,48 +785,24 @@ export async function base({
 		mountingHoleDiameter,
 		mountingInset,
 		fastening,
-		printer,
-		material,
-		fit,
-		orientation,
-		featureClass,
-		inputAllowance,
-		compensationEnabled,
-		xyShrinkage,
-		zShrinkage,
-		holeCorrection,
-		firstLayerRelief,
 	}
 	return buildBase(p, baseGeometry(p))
 }
 
-export async function lid({
+export function lid({
 	'Board length': boardLength = 60 as Decimal<40, 100>,
 	'Board width': boardWidth = 40 as Decimal<25, 80>,
 	'Wall thickness': wall = 2 as Decimal<1.2, 4>,
 	'Lid thickness': lidThickness = 1.6 as Decimal<1, 3>,
 	'Mounting hole diameter': mountingHoleDiameter = 3 as Decimal<2, 5>,
 	'Mounting inset': mountingInset = 6 as Decimal<4, 12>,
-	'Fastening': fastening = 'insert' as 'insert' | 'snap',
+	Fastening: fastening = 'insert' as 'insert' | 'snap',
 	'Button diameter': buttonDiameter = 8 as Decimal<3, 12>,
 	'Vent count': ventCount = 5 as Integer<1, 8>,
 	'Vent diameter': ventDiameter = 2.5 as Decimal<1.5, 4>,
-	'Label': label = 'BO' as 'BO' | 'BB' | 'OO' | 'BOB' | 'OBO',
+	Label: label = 'BO' as 'BO' | 'BB' | 'OO' | 'BOB' | 'OBO',
 	'Engrave depth': engraveDepth = 0.4 as Decimal<0.1, 0.8>,
-		'lib:tsculpt/manufacturing:Printer': printer = 'generic-fdm-220' as 'generic-fdm-220' | 'bambu-a1' | 'prusa-mk4',
-	'lib:tsculpt/manufacturing:Material': material = 'pla' as 'pla' | 'petg' | 'abs' | 'asa',
-	'lib:tsculpt/manufacturing:Orientation': orientation = 'vertical' as 'horizontal' | 'vertical',
-	'lib:tsculpt/manufacturing:Feature class': featureClass = 'bore' as 'bore' | 'pin' | 'slot' | 'planar',
-	'lib:tsculpt/manufacturing:Fit': fit = 'sliding' as 'press' | 'snug' | 'sliding' | 'loose',
-	'lib:tsculpt/manufacturing:Input allowance per side': inputAllowance = 0 as Decimal<-2, 2>,
-	'lib:tsculpt/manufacturing:Compensation enabled': compensationEnabled = false as boolean,
-	'lib:tsculpt/manufacturing:XY shrinkage': xyShrinkage = 0.003 as Decimal<0, 0.1>,
-	'lib:tsculpt/manufacturing:Z shrinkage': zShrinkage = 0.002 as Decimal<0, 0.1>,
-	'lib:tsculpt/manufacturing:Hole correction per side': holeCorrection = 0 as Decimal<-2, 2>,
-	'lib:tsculpt/manufacturing:First-layer relief': firstLayerRelief = 0 as Decimal<0, 2>,
-	'lib:tsculpt/manufacturing:Minimum wall': minWall = 0.8 as Decimal<0, 50>,
-	'lib:tsculpt/manufacturing:Minimum feature size': minFeatureSize = 0.4 as Decimal<0, 50>,
-} = {}): Promise<AMesh> {
+} = {}): Computed<AMesh> {
 	const p: LidParams = {
 		boardLength,
 		boardWidth,
@@ -1038,30 +816,17 @@ export async function lid({
 		ventDiameter,
 		label,
 		engraveDepth,
-		printer,
-		material,
-		fit,
-		orientation,
-		featureClass,
-		inputAllowance,
-		compensationEnabled,
-		xyShrinkage,
-		zShrinkage,
-		holeCorrection,
-		firstLayerRelief,
-		minWall,
-		minFeatureSize,
 	}
 	return buildLid(p, lidGeometry(p))
 }
 
-export async function pcb({
+export function pcb({
 	'Board length': boardLength = 60 as Decimal<40, 100>,
 	'Board width': boardWidth = 40 as Decimal<25, 80>,
 	'Board thickness': boardThickness = 1.6 as Decimal<0.8, 3>,
 	'Mounting hole diameter': mountingHoleDiameter = 3 as Decimal<2, 5>,
 	'Mounting inset': mountingInset = 6 as Decimal<4, 12>,
-} = {}): Promise<AMesh> {
+} = {}): Computed<AMesh> {
 	const p: PcbParams = {
 		boardLength,
 		boardWidth,
@@ -1072,78 +837,34 @@ export async function pcb({
 	return buildPcb(p)
 }
 
-export async function buttons({
+export function buttons({
 	'Board length': boardLength = 60 as Decimal<40, 100>,
 	'Board width': boardWidth = 40 as Decimal<25, 80>,
 	'Wall thickness': wall = 2 as Decimal<1.2, 4>,
 	'Lid thickness': lidThickness = 1.6 as Decimal<1, 3>,
 	'Button diameter': buttonDiameter = 8 as Decimal<3, 12>,
-		'lib:tsculpt/manufacturing:Printer': printer = 'generic-fdm-220' as 'generic-fdm-220' | 'bambu-a1' | 'prusa-mk4',
-	'lib:tsculpt/manufacturing:Material': material = 'pla' as 'pla' | 'petg' | 'abs' | 'asa',
-	'lib:tsculpt/manufacturing:Orientation': orientation = 'vertical' as 'horizontal' | 'vertical',
-	'lib:tsculpt/manufacturing:Feature class': featureClass = 'bore' as 'bore' | 'pin' | 'slot' | 'planar',
-	'lib:tsculpt/manufacturing:Fit': fit = 'sliding' as 'press' | 'snug' | 'sliding' | 'loose',
-	'lib:tsculpt/manufacturing:Input allowance per side': inputAllowance = 0 as Decimal<-2, 2>,
-	'lib:tsculpt/manufacturing:Compensation enabled': compensationEnabled = false as boolean,
-	'lib:tsculpt/manufacturing:XY shrinkage': xyShrinkage = 0.003 as Decimal<0, 0.1>,
-	'lib:tsculpt/manufacturing:Z shrinkage': zShrinkage = 0.002 as Decimal<0, 0.1>,
-	'lib:tsculpt/manufacturing:Hole correction per side': holeCorrection = 0 as Decimal<-2, 2>,
-	'lib:tsculpt/manufacturing:First-layer relief': firstLayerRelief = 0 as Decimal<0, 2>,
-} = {}): Promise<AMesh> {
+} = {}): Computed<AMesh> {
 	const p: ButtonParams = {
 		boardLength,
 		boardWidth,
 		wall,
 		lidThickness,
 		buttonDiameter,
-		printer,
-		material,
-		fit,
-		orientation,
-		featureClass,
-		inputAllowance,
-		compensationEnabled,
-		xyShrinkage,
-		zShrinkage,
-		holeCorrection,
-		firstLayerRelief,
 	}
 	return buildButtons(p, buttonGeometry(p))
 }
 
-export async function gasket({
+export function gasket({
 	'Board length': boardLength = 60 as Decimal<40, 100>,
 	'Board width': boardWidth = 40 as Decimal<25, 80>,
 	'Wall thickness': wall = 2 as Decimal<1.2, 4>,
 	'Gasket thickness': gasketThickness = 1.2 as Decimal<0.6, 2.5>,
-		'lib:tsculpt/manufacturing:Printer': printer = 'generic-fdm-220' as 'generic-fdm-220' | 'bambu-a1' | 'prusa-mk4',
-	'lib:tsculpt/manufacturing:Material': material = 'pla' as 'pla' | 'petg' | 'abs' | 'asa',
-	'lib:tsculpt/manufacturing:Orientation': orientation = 'vertical' as 'horizontal' | 'vertical',
-	'lib:tsculpt/manufacturing:Feature class': featureClass = 'bore' as 'bore' | 'pin' | 'slot' | 'planar',
-	'lib:tsculpt/manufacturing:Fit': fit = 'sliding' as 'press' | 'snug' | 'sliding' | 'loose',
-	'lib:tsculpt/manufacturing:Input allowance per side': inputAllowance = 0 as Decimal<-2, 2>,
-	'lib:tsculpt/manufacturing:Compensation enabled': compensationEnabled = false as boolean,
-	'lib:tsculpt/manufacturing:XY shrinkage': xyShrinkage = 0.003 as Decimal<0, 0.1>,
-	'lib:tsculpt/manufacturing:Z shrinkage': zShrinkage = 0.002 as Decimal<0, 0.1>,
-	'lib:tsculpt/manufacturing:Hole correction per side': holeCorrection = 0 as Decimal<-2, 2>,
-	'lib:tsculpt/manufacturing:First-layer relief': firstLayerRelief = 0 as Decimal<0, 2>,
-} = {}): Promise<AMesh> {
+} = {}): Computed<AMesh> {
 	const p: GasketParams = {
 		boardLength,
 		boardWidth,
 		wall,
 		gasketThickness,
-		printer,
-		material,
-		fit,
-		orientation,
-		featureClass,
-		inputAllowance,
-		compensationEnabled,
-		xyShrinkage,
-		zShrinkage,
-		holeCorrection,
-		firstLayerRelief,
 	}
 	return buildGasket(p)
 }

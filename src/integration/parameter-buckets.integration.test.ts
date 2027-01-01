@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import coatRack from '../../example/coat-rack.sculpt'
-import { centerHooks, foot, sideHooks } from '../../example/coat-rack.sculpt'
+import { centerHooks, hub as coatRack, foot, sideHooks } from '../../example/coat-rack.sculpt'
+import { calibrationRecords as fixtureCalibrations } from '../../example/integration-calibrations.mjs'
 import { pin, socket } from '../../example/parameters/shared-parameters.sculpt'
-import { withDiagnostics } from '../core'
+import { ContourBase, matingProfiles, v2, withPrintingEvaluation } from '../core'
 import { resolveComputable } from '../core/ts/async'
 import { reconstructParameterArguments } from '../core/types/parameters'
 import { extractParameterMetadata } from '../vite/paramMetadata'
@@ -21,30 +21,22 @@ async function driven<T extends (args: any) => any>(
 		readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8')
 	)
 	if (conflicts.length > 0) throw new Error(JSON.stringify(conflicts))
-	return resolveComputable(
-		fn(reconstructParameterArguments(bindings[name] ?? [], values))
+	return withPrintingEvaluation({ values: {}, calibrationRecords: fixtureCalibrations }, () =>
+		resolveComputable(fn(reconstructParameterArguments(bindings[name] ?? [], values)))
 	) as Promise<Awaited<ReturnType<T>>>
 }
 
-async function drivenCaptured<T extends (args: any) => any>(
-	file: string,
-	name: string,
-	fn: T,
-	values: Record<string, unknown>
-): Promise<{ mesh: Awaited<ReturnType<T>>; messages: string[] }> {
-	const { bindings, conflicts } = extractParameterMetadata(
-		readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8')
+async function rackMatingReport(diameter: number) {
+	const profile = ContourBase.from(
+		Array.from({ length: 64 }, (_, i) => {
+			const a = (2 * Math.PI * i) / 64
+			return v2((diameter / 2) * Math.cos(a), (diameter / 2) * Math.sin(a))
+		})
 	)
-	if (conflicts.length > 0) throw new Error(JSON.stringify(conflicts))
-	const outcome = await withDiagnostics(async () =>
-		resolveComputable(fn(reconstructParameterArguments(bindings[name] ?? [], values)))
+	return withPrintingEvaluation(
+		{ values: {}, calibrationRecords: fixtureCalibrations },
+		() => matingProfiles(profile).report
 	)
-	return {
-		mesh: outcome.value as Awaited<ReturnType<T>>,
-		messages: outcome.diagnostics
-			.filter((d) => d.severity === 'info')
-			.map((d) => d.message),
-	}
 }
 
 const vol = (mesh: unknown) => signedVolume(mesh as Parameters<typeof signedVolume>[0])
@@ -75,16 +67,18 @@ describe('parameter-buckets (shared labels drive geometry)', () => {
 		const at19 = await driven('example/coat-rack.sculpt.ts', 'foot', foot, { 'Rod diameter': 19 })
 		expect(vol(at19)).not.toBeCloseTo(vol(at18), 3)
 		// Direct calls without arguments still work from declared defaults.
-		expect(vol(await resolveComputable(foot()))).toBeCloseTo(vol(at18), 3)
-		expect(vol(await resolveComputable(centerHooks()))).toBeGreaterThan(0)
-		expect(vol(await resolveComputable(sideHooks()))).toBeGreaterThan(0)
-		expect(vol(await resolveComputable(coatRack()))).toBeGreaterThan(0)
+		const direct = (fn: () => unknown) =>
+			withPrintingEvaluation({ values: {}, calibrationRecords: fixtureCalibrations }, () =>
+				resolveComputable(fn())
+			)
+		expect(vol(await direct(foot))).toBeCloseTo(vol(at18), 3)
+		expect(vol(await direct(centerHooks))).toBeGreaterThan(0)
+		expect(vol(await direct(sideHooks))).toBeGreaterThan(0)
+		expect(vol(await direct(coatRack))).toBeGreaterThan(0)
 	})
 
-	it('validates impossible walls at the range edge instead of building a broken socket', async () => {
-		await expect(foot({ 'Rod diameter': 44 })).rejects.toThrow(
-			/no wall around the foot socket neck/
-		)
+	it('validates impossible walls at the range edge instead of building a broken socket', () => {
+		expect(() => foot({ 'Rod diameter': 44 })).toThrow(/no wall around the foot socket neck/)
 	})
 
 	// --- Round-1 strengthening: every export measured at Ø19 and at range edges ---
@@ -103,44 +97,40 @@ describe('parameter-buckets (shared labels drive geometry)', () => {
 		return Math.max(0, ...byZ.values())
 	}
 
-	it('all four coat-rack exports report the resolved mating-fit allowance at Rod diameter 19', async () => {
+	it('all four coat-rack exports use the resolved mating-fit profiles at Rod diameter 19', async () => {
 		const allowance = 0.15
-		const fitLine = `requested ${allowance.toFixed(3)} mm per side`
-		const socketLine = 'socket Ø19.300 mm'
-		const hub = await drivenCaptured('example/coat-rack.sculpt.ts', 'default', coatRack, {
+		const fit = await rackMatingReport(19)
+		expect(fit.allowanceSource).toBe('calibration')
+		expect(fit.requestedClearancePerSideMm).toBeCloseTo(allowance, 6)
+		expect(fit.nominalBoreDiameterMm).toBeCloseTo(19.3, 6)
+		const hub = await driven('example/coat-rack.sculpt.ts', 'hub', coatRack, {
 			'Rod diameter': 19,
 		})
-		expect(hub.messages.some((m) => m.includes(fitLine) && m.includes(socketLine))).toBe(true)
-		expect(hubRingCount(hub.mesh, 9.5 + allowance)).toBeGreaterThanOrEqual(48)
-		const hubPreview = await drivenCaptured('example/coat-rack.sculpt.ts', 'default', coatRack, {
+		expect(hubRingCount(hub, 9.5 + allowance)).toBeGreaterThanOrEqual(48)
+		const hubPreview = await driven('example/coat-rack.sculpt.ts', 'hub', coatRack, {
 			'Rod diameter': 19,
 			'Show rods': true,
 		})
-		expect(hubPreview.messages.some((m) => m.includes(fitLine))).toBe(true)
-		expect(vol(hubPreview.mesh)).toBeGreaterThan(vol(hub.mesh))
+		expect(vol(hubPreview)).toBeGreaterThan(vol(hub))
 
 		for (const [name, fn] of [
 			['foot', foot],
 			['centerHooks', centerHooks],
 			['sideHooks', sideHooks],
 		] as const) {
-			const result = await drivenCaptured('example/coat-rack.sculpt.ts', name, fn, {
+			const mesh = await driven('example/coat-rack.sculpt.ts', name, fn, {
 				'Rod diameter': 19,
 			})
-			expect(vol(result.mesh)).toBeGreaterThan(0)
-			expect(
-				result.messages.some((m) => m.includes(fitLine) && m.includes(socketLine)),
-				`${name}: ${result.messages.join(' | ')}`
-			).toBe(true)
+			expect(vol(mesh)).toBeGreaterThan(0)
 		}
 	})
 
 	it('Show rods behaves hub-only: changes hub geometry, foot ignores it', async () => {
-		const hubOff = await driven('example/coat-rack.sculpt.ts', 'default', coatRack, {
+		const hubOff = await driven('example/coat-rack.sculpt.ts', 'hub', coatRack, {
 			'Rod diameter': 19,
 			'Show rods': false,
 		})
-		const hubOn = await driven('example/coat-rack.sculpt.ts', 'default', coatRack, {
+		const hubOn = await driven('example/coat-rack.sculpt.ts', 'hub', coatRack, {
 			'Rod diameter': 19,
 			'Show rods': true,
 		})
@@ -157,7 +147,7 @@ describe('parameter-buckets (shared labels drive geometry)', () => {
 
 	it('range edges Ø10 and Ø30 build valid geometry on every export', async () => {
 		const exports_ = [
-			['default', coatRack],
+			['hub', coatRack],
 			['foot', foot],
 			['centerHooks', centerHooks],
 			['sideHooks', sideHooks],
@@ -172,28 +162,20 @@ describe('parameter-buckets (shared labels drive geometry)', () => {
 				expect(Math.abs(volume), `${name} Ø${diameter} volume nonzero`).toBeGreaterThan(0)
 			}
 		}
-		// Edges report the scaled resolved bore: Ø10 -> 10.3, Ø30 -> 30.3.
+		// Edges resolve the scaled bore: Ø10 -> 10.3, Ø30 -> 30.3.
 		for (const diameter of [10, 30] as const) {
-			const { mesh: hookMesh, messages } = await drivenCaptured(
-				'example/coat-rack.sculpt.ts',
-				'sideHooks',
-				sideHooks,
-				{ 'Rod diameter': diameter }
-			)
+			const hookMesh = await driven('example/coat-rack.sculpt.ts', 'sideHooks', sideHooks, {
+				'Rod diameter': diameter,
+			})
 			expect(vol(hookMesh)).toBeGreaterThan(0)
-			expect(
-				messages.some((m) => m.includes(`socket Ø${(diameter + 0.3).toFixed(3)} mm`))
-			).toBe(true)
-			const footResult = await drivenCaptured(
-				'example/coat-rack.sculpt.ts',
-				'foot',
-				foot,
-				{ 'Rod diameter': diameter }
+			expect((await rackMatingReport(diameter)).nominalBoreDiameterMm).toBeCloseTo(
+				diameter + 0.3,
+				6
 			)
-			expect(vol(footResult.mesh)).toBeGreaterThan(0)
-			expect(
-				footResult.messages.some((m) => m.includes(`socket Ø${(diameter + 0.3).toFixed(3)} mm`))
-			).toBe(true)
+			const footMesh = await driven('example/coat-rack.sculpt.ts', 'foot', foot, {
+				'Rod diameter': diameter,
+			})
+			expect(vol(footMesh)).toBeGreaterThan(0)
 		}
 	})
 })

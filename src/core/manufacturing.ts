@@ -231,10 +231,7 @@ export function editableMaterialCopy(
 }
 
 /** Mass in grams for a volume in mm3: `volumeMm3 / 1000 * densityGPerCm3`. */
-export function materialMassGrams(
-	volumeMm3: number,
-	material?: MaterialProfile | string
-): number {
+export function materialMassGrams(volumeMm3: number, material?: MaterialProfile | string): number {
 	if (material === undefined) {
 		const selection = currentPrintingSelection()
 		if (!selection)
@@ -433,7 +430,9 @@ interface AsyncContextStore<T> {
 }
 
 let printingContextStore: AsyncContextStore<ResolvedPrintingContext> | null | undefined
-let printingContextStorePromise: Promise<AsyncContextStore<ResolvedPrintingContext> | null> | undefined
+let printingContextStorePromise:
+	| Promise<AsyncContextStore<ResolvedPrintingContext> | null>
+	| undefined
 let fallbackPrintingContext: ResolvedPrintingContext | undefined
 let fallbackActiveRoot: symbol | undefined
 const fallbackPrintingSemaphore = new Semaphore()
@@ -675,20 +674,15 @@ export function currentPrintingCalibrationRecords(): readonly CalibrationRecord[
 }
 
 /** Whether a value record contains any manufacturing library-bucket entries. */
-export function printingValuesFromValues(
-	values: Record<string, unknown>
-): Record<string, unknown> {
+export function printingValuesFromValues(values: Record<string, unknown>): Record<string, unknown> {
 	const prefix = `lib:${MANUFACTURING_PACKAGE}:`
 	const out: Record<string, unknown> = {}
-	for (const [key, value] of Object.entries(values))
-		if (key.startsWith(prefix)) out[key] = value
+	for (const [key, value] of Object.entries(values)) if (key.startsWith(prefix)) out[key] = value
 	return out
 }
 
 /** Validate and read the optional `calibrationRecords` module export. */
-export function calibrationRecordsFromModule(
-	module: Record<string, unknown>
-): CalibrationRecord[] {
+export function calibrationRecordsFromModule(module: Record<string, unknown>): CalibrationRecord[] {
 	const raw = module.calibrationRecords
 	if (raw === undefined) return []
 	const list = typeof raw === 'function' ? (raw as () => unknown)() : raw
@@ -705,8 +699,7 @@ function validateCalibrationRecord(value: unknown, index: number): CalibrationRe
 	if (record.version !== 1) throw new Error(`${at}.version must be 1`)
 	for (const field of ['id', 'printerId', 'materialId', 'process'] as const)
 		if (typeof record[field] !== 'string') throw new Error(`${at}.${field} must be a string`)
-	if (typeof record.orientation !== 'string')
-		throw new Error(`${at}.orientation must be a string`)
+	if (typeof record.orientation !== 'string') throw new Error(`${at}.orientation must be a string`)
 	assertOrientation(record.orientation)
 	if (typeof record.fit !== 'string') throw new Error(`${at}.fit must be a string`)
 	assertFitKind(record.fit)
@@ -1788,9 +1781,7 @@ export function matingOptionsFromSelection(
 	const explicitAllowance = explicitAllowanceFromSelection(selection)
 	const holeCorrection = selection.compensation.holeCorrectionPerSideMm ?? 0
 	return {
-		...(explicitAllowance !== undefined
-			? { clearance: explicitAllowance + holeCorrection }
-			: {}),
+		...(explicitAllowance !== undefined ? { clearance: explicitAllowance + holeCorrection } : {}),
 		fit: selection.fit,
 		calibrationRecords,
 		printerId: selection.printer.id,
@@ -1899,6 +1890,22 @@ export interface MatingReport {
 	pinTopRing?: readonly { x: number; y: number }[]
 }
 
+/** Axis extents of a resolved mating profile ring, in mm. */
+export interface MatingProfileDimensions {
+	/** Resolved X extent of the built profile. */
+	xExtentMm: number
+	/** Resolved Y extent of the built profile. */
+	yExtentMm: number
+	/** Largest axis extent (the diameter for a circular profile). */
+	diameterMm: number
+}
+
+/** Shared resolved profile dimensions for operations sizing features from a mating result. */
+export interface MatingDimensions {
+	male: MatingProfileDimensions
+	female: MatingProfileDimensions
+}
+
 export interface MatingPairResult {
 	/** Male (pin) solid, Z from 0 to `length`. */
 	male: Mesh
@@ -1912,6 +1919,21 @@ export interface MatingPairResult {
 	femaleProfile: Contour
 	/** The single cutter profile — identical ring to `femaleProfile`. */
 	cutterProfile: Contour
+	/** Resolved male and female profile extents for downstream feature sizing. */
+	dimensions: MatingDimensions
+	/** Seating measurement and offsets. */
+	report: MatingReport
+}
+
+export interface MatingProfilesResult {
+	/** Nominal male profile ring (offset by the male share). */
+	maleProfile: Contour
+	/** Nominal female profile ring (the bore, offset by the female share). */
+	femaleProfile: Contour
+	/** The single cutter profile — identical ring to `femaleProfile`. */
+	cutterProfile: Contour
+	/** Resolved male and female profile extents for downstream feature sizing. */
+	dimensions: MatingDimensions
 	/** Seating measurement and offsets. */
 	report: MatingReport
 }
@@ -1985,6 +2007,21 @@ function ringExtent(ring: readonly Pt[]): number {
 	const xs = ring.map((p) => p.x)
 	const ys = ring.map((p) => p.y)
 	return Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys))
+}
+
+function ringDimensions(ring: readonly Pt[]): MatingProfileDimensions {
+	const xs = ring.map((p) => p.x)
+	const ys = ring.map((p) => p.y)
+	const xExtentMm = Math.max(...xs) - Math.min(...xs)
+	const yExtentMm = Math.max(...ys) - Math.min(...ys)
+	return { xExtentMm, yExtentMm, diameterMm: Math.max(xExtentMm, yExtentMm) }
+}
+
+function matingDimensions(maleRing: readonly Pt[], femaleRing: readonly Pt[]): MatingDimensions {
+	return {
+		male: ringDimensions(maleRing),
+		female: ringDimensions(femaleRing),
+	}
 }
 
 function ringCentroid(ring: readonly Pt[]): Pt {
@@ -2848,6 +2885,66 @@ export type ComputableMatingPairOptions = {
  * or any option field may be computed; they resolve with the same semantics
  * as the concrete form. Concrete inputs stay synchronous.
  */
+export function matingProfiles(profile: AContour, options?: MatingPairOptions): MatingProfilesResult
+export function matingProfiles(
+	profile: Computable<AContour>,
+	options?: ComputableMatingPairOptions | Computable<MatingPairOptions>
+): Computed<MatingProfilesResult>
+export function matingProfiles(
+	profile: Computable<AContour>,
+	options: ComputableMatingPairOptions | Computable<MatingPairOptions> = {}
+): MatingProfilesResult | Computed<MatingProfilesResult> {
+	const optionsIsComputed = isComputation(options) || isPromiseLike(options)
+	const profileIsComputed = isComputation(profile) || isPromiseLike(profile)
+	const optFields = (optionsIsComputed ? null : options) as ComputableMatingPairOptions
+	const needsComputed =
+		profileIsComputed ||
+		optionsIsComputed ||
+		(optFields !== null &&
+			(Object.values(optFields).some((v) => isComputation(v) || isPromiseLike(v)) ||
+				isComputation(optFields.profileTop) ||
+				isPromiseLike(optFields.profileTop)))
+	if (needsComputed) {
+		const deps: unknown[] = [profile]
+		if (optionsIsComputed) deps.push(options)
+		else if (optFields)
+			for (const v of Object.values(optFields))
+				if (isComputation(v) || isPromiseLike(v)) deps.push(v)
+		return computedRegistry.wrap(
+			createDerivedComputation(deps, (resolved) => {
+				const resolvedProfile = resolved[0] as AContour
+				let resolvedOptions: MatingPairOptions
+				if (optionsIsComputed) {
+					resolvedOptions = resolved[1] as MatingPairOptions
+				} else {
+					resolvedOptions = {}
+					let cur = 1
+					for (const [k, v] of Object.entries(optFields ?? {})) {
+						;(resolvedOptions as Record<string, unknown>)[k] =
+							isComputation(v) || isPromiseLike(v) ? resolved[cur++] : v
+					}
+				}
+				return matingProfilesBase(resolvedProfile, resolvedOptions)
+			})
+		) as Computed<MatingProfilesResult>
+	}
+	return matingProfilesBase(profile as AContour, (options ?? {}) as MatingPairOptions)
+}
+
+function matingProfilesBase(
+	profile: AContour,
+	options: MatingPairOptions = {}
+): MatingProfilesResult {
+	const rings = matingRingsBase(profile, options, 'matingProfiles')
+	return {
+		maleProfile: ringToContour(rings.maleRing),
+		femaleProfile: ringToContour(rings.boreRing),
+		cutterProfile: ringToContour(rings.boreRing),
+		dimensions: matingDimensions(rings.maleRing, rings.boreRing),
+		report: rings.report,
+	}
+}
+
 export function matingPair(profile: AContour, options?: MatingPairOptions): MatingPairResult
 export function matingPair(
 	profile: Computable<AContour>,
@@ -2902,18 +2999,18 @@ export function matingPair(
 	return matingPairBase(profile as AContour, (options ?? {}) as MatingPairOptions)
 }
 
-function matingPairBase(profile: AContour, options: MatingPairOptions = {}): MatingPairResult {
+function matingRingsBase(profile: AContour, options: MatingPairOptions, label: string) {
 	const resolved = resolveMatingOptions(options)
-	const ring = ringOfSingleContour(profile, 'matingPair')
+	const ring = ringOfSingleContour(profile, label)
 	const top = options.profileTop
-		? ringOfSingleContour(options.profileTop, 'matingPair profileTop')
+		? ringOfSingleContour(options.profileTop, `${label} profileTop`)
 		: undefined
 	if (top && top.length !== ring.length)
 		throw new Error(
-			`matingPair: profileTop must have the same vertex count as profile (${ring.length}), got ${top.length}`
+			`${label}: profileTop must have the same vertex count as profile (${ring.length}), got ${top.length}`
 		)
 	if (top && Math.sign(signedArea(top)) !== Math.sign(signedArea(ring)))
-		throw new Error('matingPair: profileTop winding must match profile winding')
+		throw new Error(`${label}: profileTop winding must match profile winding`)
 	// Normalize a uniform CW pair to CCW (both rings reversed identically,
 	// preserving vertex correspondence) so profiles, offsets and meshes are
 	// all built in the CCW winding the mesh constructors assume.
@@ -2977,6 +3074,55 @@ function matingPairBase(profile: AContour, options: MatingPairOptions = {}): Mat
 		0
 	)
 
+	const report: MatingReport = {
+		requestedClearancePerSideMm: requested,
+		allowanceSource: resolved.allowance.source,
+		...(resolved.allowance.diagnostic
+			? { allowanceDiagnostic: resolved.allowance.diagnostic }
+			: {}),
+		femaleOffsetMm: resolved.femaleOffset,
+		maleOffsetMm: resolved.maleOffset,
+		nominalBoreDiameterMm: nominalBore,
+		sampledBoreDiameterMm: sampledBore,
+		nominalPinDiameterMm: nominalPin,
+		sampledPinDiameterMm: sampledPin,
+		measuredClearancePerSideMm: measured,
+		deviationFromRequestedMm: Math.max(deviation, sampleDeviation),
+		axialPlayMm: resolved.axialPlay,
+		seatingDepthMm: resolved.seatingDepth,
+		socketDepthMm: resolved.socketDepth,
+		pinRing: seatMale.map((p) => ({ x: p.x, y: p.y })),
+		boreRing: seatBore.map((p) => ({ x: p.x, y: p.y })),
+		...(socketBoreTop ? { boreTopRing: socketBoreTop.ring.map((p) => ({ x: p.x, y: p.y })) } : {}),
+		...(maleTop ? { pinTopRing: maleTop.map((p) => ({ x: p.x, y: p.y })) } : {}),
+	}
+	return {
+		resolved,
+		baseRing,
+		topRing,
+		maleRing,
+		boreRing,
+		maleTop,
+		boreTop,
+		socketBoreTop,
+		report,
+	}
+}
+
+function matingPairBase(profile: AContour, options: MatingPairOptions = {}): MatingPairResult {
+	const rings = matingRingsBase(profile, options, 'matingPair')
+	const {
+		resolved,
+		baseRing,
+		topRing,
+		maleRing,
+		boreRing,
+		maleTop,
+		boreTop,
+		socketBoreTop,
+		report,
+	} = rings
+
 	const maleMesh = prismMesh(maleRing, maleTop, resolved.length, false)
 	// Socket block: extent of every ring the bore occupies (nominal
 	// base/top plus the built bore rings, including the socket-top
@@ -3001,36 +3147,14 @@ function matingPairBase(profile: AContour, options: MatingPairOptions = {}): Mat
 	if (socketBoreTop?.mid) socketBoreSections.push(socketBoreTop.mid)
 	socketBoreSections.push({ z: resolved.socketDepth, ring: socketBoreTop?.ring ?? boreRing })
 	const female = socketMesh(minX, maxX, minY, maxY, resolved.socketDepth, socketBoreSections)
-	const cutterProfile = ringToContour(boreRing)
-	const report: MatingReport = {
-		requestedClearancePerSideMm: requested,
-		allowanceSource: resolved.allowance.source,
-		...(resolved.allowance.diagnostic
-			? { allowanceDiagnostic: resolved.allowance.diagnostic }
-			: {}),
-		femaleOffsetMm: resolved.femaleOffset,
-		maleOffsetMm: resolved.maleOffset,
-		nominalBoreDiameterMm: nominalBore,
-		sampledBoreDiameterMm: sampledBore,
-		nominalPinDiameterMm: nominalPin,
-		sampledPinDiameterMm: sampledPin,
-		measuredClearancePerSideMm: measured,
-		deviationFromRequestedMm: Math.max(deviation, sampleDeviation),
-		axialPlayMm: resolved.axialPlay,
-		seatingDepthMm: resolved.seatingDepth,
-		socketDepthMm: resolved.socketDepth,
-		pinRing: seatMale.map((p) => ({ x: p.x, y: p.y })),
-		boreRing: seatBore.map((p) => ({ x: p.x, y: p.y })),
-		...(socketBoreTop ? { boreTopRing: socketBoreTop.ring.map((p) => ({ x: p.x, y: p.y })) } : {}),
-		...(maleTop ? { pinTopRing: maleTop.map((p) => ({ x: p.x, y: p.y })) } : {}),
-	}
 	return {
 		male: maleMesh,
 		female,
 		socket: female,
 		maleProfile: ringToContour(maleRing),
 		femaleProfile: ringToContour(boreRing),
-		cutterProfile,
+		cutterProfile: ringToContour(boreRing),
+		dimensions: matingDimensions(maleRing, boreRing),
 		report,
 	}
 }

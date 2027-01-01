@@ -333,23 +333,23 @@ describe('shared printing context consumer fixture', () => {
 
 	it('decodes legacy parameter files and reader-produced library values identically', () => {
 		// Legacy parameter file without a libraries bucket still decodes.
-		const legacyCoatRack = readFileSync(
-			'example/parameters/integration/coat-rack.default.yaml',
+		const legacyDoc = readFileSync(
+			'example/parameters/integration/lego.default.yaml',
 			'utf8'
 		)
-		const coatRackMeta = extractParameterMetadata(
-			readFileSync('example/coat-rack.sculpt.ts', 'utf8')
+		const legacyMeta = extractParameterMetadata(
+			readFileSync('example/lego.sculpt.ts', 'utf8')
 		)
-		const coatRackModelConfig = Object.fromEntries(
-			Object.entries(coatRackMeta.functions.default ?? {}).filter(
+		const legacyModelConfig = Object.fromEntries(
+			Object.entries(legacyMeta.functions.default ?? {}).filter(
 				([label]) => !label.startsWith('lib:')
 			)
 		)
 		const legacyStore = decodeStoreParameters(
-			legacyCoatRack,
-			'coat-rack.default.yaml',
+			legacyDoc,
+			'lego.default.yaml',
 			{},
-			{ modelConfig: coatRackModelConfig, libraryConfig: {} }
+			{ modelConfig: legacyModelConfig, libraryConfig: {} }
 		)
 		expect(Object.keys(legacyStore).length).toBeGreaterThan(0)
 

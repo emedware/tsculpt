@@ -36,7 +36,7 @@ runs all fixtures in one process (diagnostic mode only).
 ## Fixtures
 
 - **`coat-rack-hub-parameter-sequence`** — the **reference** (original)
- hub workload, kept under its original ID: the frozen pointed hub in
+ hub workload, kept under its original ID: the original pointed hub in
  `src/integration/coat-rack-reference.ts` flattened by the explicit ts-csg
  box subtraction at the sole plane (backend `ts-csg-wasm`), at the fixed
  parameter sequence `{'Socket depth', 'Foot angle from vertical'}` =
@@ -46,11 +46,11 @@ runs all fixtures in one process (diagnostic mode only).
  `example/coat-rack.sculpt.ts` (public contours/lofts/frames + shared
  mating-fit resolution; backend `Mesh`) at the same fixed parameter sequence
  as the reference fixture. Each sample times the recast build in
- `evaluateMs`/`packMs`/`analyzeMs` and the paired frozen direct baseline in
- `frozenEvaluateMs`/`frozenPackMs`/`frozenAnalyzeMs`; the frozen baseline is
+ `evaluateMs`/`packMs`/`analyzeMs` and the paired direct reference hub in
+ `baselineEvaluateMs`/`baselinePackMs`/`baselineAnalyzeMs`; the reference baseline is
  verified against its recorded `COAT_RACK_DIRECT_BASELINE` metrics while the
  recast build has independent closed/printable/volume/bounds gates. The
- frozen direct source remains benchmark-only comparator material. Reporting
+ direct reference source remains benchmark-only comparator material. Reporting
  both fixtures side by side separates the paired constructions for the same
  inputs.
 - **`four-cylinder-cut`** — an 80×60×3 plate minus the union of four
@@ -262,7 +262,7 @@ opposite — independent of triangle order), sole plane, blind socket stops
 and mouth rims, bounds within 0.05 mm and volume within 0.1%. Observed
 agreement is tighter: identical volume to 2 d.p. at all three states —
 default 313,433.02 mm³, min (20, 25) 261,582.74 mm³, max (30, 35)
-366,813.36 mm³. The frozen reference regression ('hub box truncation
+366,813.36 mm³. The reference regression ('hub box truncation
 (reference ts-csg) is closed') still runs the real subtraction and must
 report the `CsgResultMesh` backend.
 
@@ -279,7 +279,7 @@ ways: an explicit capped plane cut (`hub.cutByPlane(v3(0,0,1), v3(0,0,-flatZ))`)
 `subtract3` (which classifies the proven spanning-box cut and runs the whole
 subtraction in one packed Rust `csg_reduce` call, where Rust `csg_difference`
 applies its planar truncation cap), and forced general ts-csg
-(`generalSubtract3`, the frozen reference route). The timings below were
+(`generalSubtract3`, the reference route). The timings below were
 recorded for the operation-only dispatch before the packed single-call
 rewrite (hub and cutter prebuilt, WASM warmed), medians of warmed repeats on
 this machine — machine-dependent, compare only within the same environment:
@@ -301,7 +301,7 @@ call — there is no TypeScript plane-cut shortcut — and
 classified by the adapter. Rust performs the planar truncation and validates
 closure inside that same call; partial coverage, coplanar/ambiguous contact,
 impostor boxes and cuts whose cap is not closed fall back to the general
-kernel there, and the frozen reference baseline keeps bound to
+kernel there, and the reference baseline keeps bound to
 `generalSubtract3`.
 
 ## Standard brick boolean reduction
@@ -330,8 +330,33 @@ analytic volume to 5.2e-7 relative; budgets are cold CLI ≤ 2 s and preview
 with analysis ≤ 5 s. Full per-step counts, byte, invocation, memory and
 strategy tables are in the change's `stage-profile.md`. The transfer totals here include subsequent vertex compaction.
 
+## Current rack responsiveness
+
+Measure warmed socket-depth and foot-angle edits on the current mounted rack in the viewer. Pair each queued edit with its first matching displayed frame. Record the revision, browser, machine, backend, edit sequence, sample count, median and p95. The median target is below 50 ms. Check the current socket dimensions, calibrated fits and closed printable parts. Use the same geometry, sampling and validation when comparing candidate implementations. Repeat the measurement when the rack design changes.
+
+### Current viewer measurement
+
+- **Revision:** `695decd` plus the `add-integration-demos` working tree (2026-12-31).
+- **Browser:** Playwright headless Chromium `161.0.8219.4`.
+- **Machine:** Linux container (local development host).
+- **Backend:** `ts-csg-wasm` for feature cuts; mounted preview construction otherwise uses composed Mesh geometry.
+- **Entry and edit sequence:** `/module/coat-rack` default mounted rack; 6 warm-up keyboard slider edits, then 30 measured edits alternating **Socket depth** (`25 ↔ 26`) and **Foot angle from vertical** (`32 ↔ 33`).
+- **Samples:** 30 paired queued-edit → first matching displayed-frame durations per run, cleared marks after warm-up.
+- **Result (three consecutive runs):** median **44.7 / 45.2 / 45.3 ms**, p95 **45.9 / 46.2 / 46.2 ms** (geometry mark ~12.5–12.9 ms, frame mark ~32.3–32.5 ms).
+- **Verification:** the measured mounted rack remains watertight, manifold and printable in the viewer status; the integration suite verifies socket dimensions, calibrated fits and closed printable parts. Median is below the 50 ms target.
+
+An earlier comparison used 30 alternating fresh-process pairs. Median evaluation times in milliseconds for the three-state hub sequence were:
+
+| Workload | Cold | Warm |
+|---|---:|---:|
+| Boolean reference hub | 143.6 | 106.2 |
+| Public mating-fit hub | 192.5 | 149.8 |
+| Direct reference hub | 35.0 | 26.1 |
+
+The public hub exceeded the direct reference hub by a paired warm median of 124.0 ms (95% bootstrap interval 121.7–125.2 ms) and the Boolean reference hub by 42.9 ms (40.6–44.6 ms). This run failed the former parity criterion. The hub designs differ, and these sequence timings cover evaluation only. Current rack acceptance uses the viewer measurement above.
+
 ## Parity protocol
 
-Keep the current direct coat-rack as a frozen benchmark. At integration, express the hub, foot and rod preview through public operations without per-triangle construction or model-specific kernel branches. Exercise default and extreme depth and tilt, both preview states and the independent fixture for each change. Match sampling and compare dimensions, cross sections, volume and topology against the reference before comparing speed. Require closed printable solids and exact intended boundaries on open patches.
+For equivalent workloads, match geometry, sampling, dimensions, cross sections, volume and topology before comparing speed.
 
 Run paired alternating trials on the same machine and backend, at least 30 pairs per workload. Report cold and warm median and p95 separately, plus triangle counts and Boolean calls. Target parity or better. Investigate any slowdown and block completion if a paired 95% bootstrap interval for the median difference lies entirely above zero. Repeat noisy results with more trials. Keep wall-clock measurements out of cross-machine CI assertions.

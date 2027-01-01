@@ -761,6 +761,7 @@ const COMPENSATION_CONTROLS = [
 ] as const
 const MANUFACTURING_OPERATION_CONTROLS: Record<string, readonly string[]> = {
 	matingPair: FIT_SHARED_CONTROLS,
+	matingProfiles: FIT_SHARED_CONTROLS,
 	matingSocketCutter: FIT_SHARED_CONTROLS,
 	resolveMatingAllowance: FIT_SHARED_CONTROLS,
 	resolveInputAllowance: FIT_SHARED_CONTROLS,
@@ -856,6 +857,7 @@ function computeReachability(
 	type FitDisposition = 'fixed' | 'maybe' | 'none'
 	const optionArgIndex: Record<string, number[]> = {
 		matingPair: [1],
+		matingProfiles: [1],
 		matingSocketCutter: [1],
 		splitToBuildVolume: [0, 1],
 		splitBuildVolume: [0, 1],
@@ -885,10 +887,7 @@ function computeReachability(
 		while (scope) {
 			if (Node.isBlock(scope) || Node.isSourceFile(scope)) {
 				for (const statement of scope.getStatements()) {
-					if (
-						!Node.isVariableStatement(statement) ||
-						statement.getDeclarationKind() !== 'const'
-					)
+					if (!Node.isVariableStatement(statement) || statement.getDeclarationKind() !== 'const')
 						continue
 					for (const declaration of statement.getDeclarations()) {
 						if (declaration.getName() !== name) continue
@@ -980,13 +979,13 @@ function computeReachability(
 				if (inner !== 'none') disposition = inner
 				continue
 			}
-			if (!Node.isPropertyAssignment(prop) && !Node.isShorthandPropertyAssignment(prop))
-				continue
-			const name = prop.getNameNode().getText().replace(/^['"`]|['"`]$/g, '')
+			if (!Node.isPropertyAssignment(prop) && !Node.isShorthandPropertyAssignment(prop)) continue
+			const name = prop
+				.getNameNode()
+				.getText()
+				.replace(/^['"`]|['"`]$/g, '')
 			if (name !== 'fit') continue
-			const value = Node.isPropertyAssignment(prop)
-				? prop.getInitializer()!
-				: prop.getNameNode()
+			const value = Node.isPropertyAssignment(prop) ? prop.getInitializer()! : prop.getNameNode()
 			disposition = definitelyDefined(value, new Set()) ? 'fixed' : 'maybe'
 		}
 		return disposition
@@ -1054,8 +1053,7 @@ function computeReachability(
 				const key = MANUFACTURING_LIBRARY_PREFIX + label
 				if (label === 'Fit') {
 					if (localFit === 'fixed') continue
-					const status =
-						conditional || localFit === 'maybe' ? 'conditional' : 'active'
+					const status = conditional || localFit === 'maybe' ? 'conditional' : 'active'
 					if (reach.libraryLabels![key] !== 'active') reach.libraryLabels![key] = status
 					continue
 				}

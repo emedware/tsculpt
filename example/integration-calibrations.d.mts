@@ -1,5 +1,5 @@
-import type { CalibrationRecord, ManufacturingSelection } from 'tsculpt/manufacturing'
+import type { CalibrationRecord } from 'tsculpt/manufacturing'
 
-export function integrationCalibrationRecords(
-	selection: ManufacturingSelection
-): CalibrationRecord[]
+export const plaCalibrationRecords: readonly CalibrationRecord[]
+export const petgCalibrationRecords: readonly CalibrationRecord[]
+export const calibrationRecords: readonly CalibrationRecord[]

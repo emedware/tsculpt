@@ -1,43 +1,128 @@
 import { execFile, execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { availableParallelism, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, beforeAll, expect, it } from 'vitest'
-import * as coatRack from '../../example/coat-rack.sculpt'
-import * as lego from '../../example/lego.sculpt'
-import * as enclosure from '../../example/electronics-enclosure.sculpt'
+import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 import * as arm from '../../example/articulated-arm.sculpt'
+import * as coatRack from '../../example/coat-rack.sculpt'
 import * as manifold from '../../example/duct-manifold.sculpt'
-import {
-	ContourBase,
-	v2,
-	v3,
-	withDiagnostics,
-	type AMesh,
-	matingSocketCutter,
-	resolveMatingAllowance,
-} from '../core'
-import {
-	type ParametersConfig,
-	reconstructParameterArguments,
-} from '../core/types/parameters'
+import * as enclosure from '../../example/electronics-enclosure.sculpt'
+import { calibrationRecords as fixtureCalibrations } from '../../example/integration-calibrations.mjs'
+import * as lego from '../../example/lego.sculpt'
+import { unpackMesh } from '../client/lib/pack'
 import {
 	applySnapshotToStore,
 	decodeStoreParameters,
 	snapshotFromStore,
 } from '../client/lib/parameter-files'
+import { splitDispatchParameters } from '../client/lib/preview-controller'
+import {
+	type AMesh,
+	ContourBase,
+	analyzePrintFeatures,
+	correctedHoleSizeMm,
+	drainCavities,
+	exportMultipart,
+	matingProfiles,
+	readMultipart3mf,
+	resolveMatingAllowance,
+	v2,
+	v3,
+	withDiagnostics,
+	withPrintingEvaluation,
+} from '../core'
+import type { GenerationParameters } from '../core'
+import { defaultGlobals } from '../core/globals'
+import { type ParametersConfig, reconstructParameterArguments } from '../core/types/parameters'
 import { extractParameterMetadata } from '../vite/paramMetadata'
 import { bounds } from './helpers'
 import { INTEGRATION_DEMO_FIXTURES } from './integration-demo-fixtures'
 import { standardBrickParameters } from './standard-brick-fixture'
 
+vi.mock('virtual:sculpt-modules', () => ({
+	modules: {
+		'/coat-rack.sculpt.ts': async () => await import('../../example/coat-rack.sculpt'),
+		'/lego.sculpt.ts': async () => await import('../../example/lego.sculpt'),
+		'/electronics-enclosure.sculpt.ts': async () =>
+			await import('../../example/electronics-enclosure.sculpt'),
+		'/articulated-arm.sculpt.ts': async () => await import('../../example/articulated-arm.sculpt'),
+		'/duct-manifold.sculpt.ts': async () => await import('../../example/duct-manifold.sculpt'),
+	},
+}))
+
 function infoMessages(diagnostics: readonly { severity: string; message: string }[]) {
 	return diagnostics.filter((d) => d.severity === 'info').map((d) => d.message)
 }
 
-async function capture(_name: string, fn: () => unknown) {
-	const outcome = await withDiagnostics(async () => resolveMesh(fn()))
-	return { mesh: outcome.value as AMesh, messages: infoMessages(outcome.diagnostics) }
+function infoDetails(
+	diagnostics: readonly {
+		severity: string
+		source?: string
+		details?: Record<string, unknown>
+	}[]
+) {
+	return diagnostics
+		.filter((d) => d.severity === 'info' && d.details)
+		.map((d) => d.details as Record<string, unknown>)
+}
+
+function detailFor<T = Record<string, unknown>>(
+	details: readonly Record<string, unknown>[],
+	check: string,
+	label?: string
+): T {
+	const found = details.find(
+		(detail) => detail.check === check && (label === undefined || detail.label === label)
+	)
+	if (!found) throw new Error(`missing diagnostic detail ${check}${label ? `:${label}` : ''}`)
+	return found as T
+}
+
+const MANUFACTURING_LIBRARY = {
+	Printer: 'generic-fdm-220',
+	Material: 'pla',
+	Fit: 'sliding',
+	'Input allowance mode': 'automatic',
+	'Input allowance per side': 0,
+	Orientation: 'vertical',
+	'Feature class': 'bore',
+	'Compensation enabled': false,
+	'XY shrinkage': 0.003,
+	'Z shrinkage': 0.002,
+	'Hole correction per side': 0,
+	'First-layer relief': 0,
+	'Minimum wall': 0.8,
+	'Minimum feature size': 0.4,
+}
+
+function printingValues(overrides: Record<string, unknown> = {}) {
+	const values: Record<string, unknown> = {}
+	for (const [label, value] of Object.entries({ ...MANUFACTURING_LIBRARY, ...overrides })) {
+		values[label.startsWith('lib:') ? label : `lib:tsculpt/manufacturing:${label}`] = value
+	}
+	return values
+}
+
+function withFixturePrinting<T>(fn: () => T | Promise<T>, overrides: Record<string, unknown> = {}) {
+	return withPrintingEvaluation(
+		{ values: printingValues(overrides), calibrationRecords: fixtureCalibrations },
+		fn
+	)
+}
+
+async function capture(_name: string, fn: () => unknown, overrides: Record<string, unknown> = {}) {
+	const outcome = await withDiagnostics(async () =>
+		withFixturePrinting(async () => resolveMesh(fn()), overrides)
+	)
+	return {
+		mesh: outcome.value as AMesh,
+		messages: infoMessages(outcome.diagnostics),
+		details: infoDetails(outcome.diagnostics),
+	}
+}
+
+async function runWithPrinting(fn: () => unknown, overrides: Record<string, unknown> = {}) {
+	return withFixturePrinting(() => resolveMesh(fn()), overrides)
 }
 
 async function resolveMesh(value: unknown): Promise<AMesh> {
@@ -139,8 +224,7 @@ function pointInMesh(mesh: AMesh, point: [number, number, number]): boolean {
 
 function minDistanceOnAxes(mesh: AMesh, point: { x: number; z: number }) {
 	let best = Number.POSITIVE_INFINITY
-	for (const v of mesh.vectors)
-		best = Math.min(best, Math.hypot(v.x - point.x, v.z - point.z))
+	for (const v of mesh.vectors) best = Math.min(best, Math.hypot(v.x - point.x, v.z - point.z))
 	return best
 }
 
@@ -157,93 +241,153 @@ function hubRingCount(mesh: unknown, radius: number): number {
 }
 
 it('resolves coat-rack sockets and hooks through one public mating fit', async () => {
-	const { mesh: hub, messages } = await capture('coat-rack default', () =>
-		coatRack.default({ 'Rod diameter': 19 } as never)
-	)
+	const hub = await runWithPrinting(() => coatRack.hub({ 'Rod diameter': 19 } as never))
 	expectClosedPrintable('coat-rack hub', hub)
-	expect(
-		messages.some(
-			(m) =>
-				m.includes('coat-rack fit: sliding (calibration)') &&
-				m.includes('requested 0.150 mm per side') &&
-				m.includes('socket Ø19.300 mm')
+	const profileFor = (diameter: number) =>
+		ContourBase.from(
+			Array.from({ length: 64 }, (_, i) => {
+				const a = (2 * Math.PI * i) / 64
+				return v2((diameter / 2) * Math.cos(a), (diameter / 2) * Math.sin(a))
+			})
 		)
-	).toBe(true)
+	const hubFit = await withFixturePrinting(() => matingProfiles(profileFor(19)).report)
+	expect(hubFit.allowanceSource).toBe('calibration')
+	expect(hubFit.requestedClearancePerSideMm).toBeCloseTo(0.15, 6)
+	expect(hubFit.nominalBoreDiameterMm).toBeCloseTo(19.3, 6)
 	// Hub central printed bore ring is at rodRadius + resolved per-side allowance.
 	expect(hubRingCount(hub, 9.5 + 0.15)).toBeGreaterThanOrEqual(48)
 
 	const fitCases = [
-		['clearance', { Fit: 'sliding', 'Clearance per side': 0.8 }, 'explicit', 0.8, 20.6],
+		[
+			'clearance',
+			{
+				Fit: 'sliding',
+				'Input allowance mode': 'explicit',
+				'Input allowance per side': 0.8,
+			},
+			'explicit',
+			0.8,
+			20.6,
+		],
 		['loose', { Fit: 'loose' }, 'calibration', 0.3, 19.6],
 		['snug', { Fit: 'snug' }, 'calibration', 0.05, 19.1],
 		['press', { Fit: 'press' }, 'calibration', 0, 19.0],
 	] as const
-	for (const [label, params, source, perSide, socketDiameter] of fitCases) {
-		const { mesh, messages: fitMessages } = await capture(`coat-rack ${label}`, () =>
-			coatRack.default({ 'Rod diameter': 19, ...params } as never)
+	for (const [label, overrides, source, perSide, socketDiameter] of fitCases) {
+		const mesh = await runWithPrinting(
+			() => coatRack.hub({ 'Rod diameter': 19 } as never),
+			overrides
 		)
 		expectClosedPrintable(`coat-rack ${label}`, mesh)
-		expect(
-			fitMessages.some(
-				(m) =>
-					m.includes(`(${source})`) &&
-					m.includes(`requested ${perSide.toFixed(3)} mm per side`) &&
-					m.includes(`socket Ø${socketDiameter.toFixed(3)} mm`)
-			),
-			`${label}: ${fitMessages.join(' | ')}`
-		).toBe(true)
-		const parts = await Promise.all([
-			resolveMesh(coatRack.foot({ 'Rod diameter': 19, ...params } as never)),
-			resolveMesh(coatRack.centerHooks({ 'Rod diameter': 19, ...params } as never)),
-			resolveMesh(coatRack.sideHooks({ 'Rod diameter': 19, ...params } as never)),
-		])
-		for (const part of parts) expectClosedPrintable(`coat-rack ${label} part`, part)
+		const fit = await withFixturePrinting(() => matingProfiles(profileFor(19)).report, overrides)
+		expect(fit.allowanceSource).toBe(source)
+		expect(fit.requestedClearancePerSideMm).toBeCloseTo(perSide, 6)
+		expect(fit.nominalBoreDiameterMm).toBeCloseTo(socketDiameter, 6)
+		expect(hubRingCount(mesh, 9.5 + perSide)).toBeGreaterThanOrEqual(48)
+		for (const [partLabel, fn] of [
+			['foot', () => coatRack.foot({ 'Rod diameter': 19 } as never)],
+			['centerHooks', () => coatRack.centerHooks({ 'Rod diameter': 19 } as never)],
+			['sideHooks', () => coatRack.sideHooks({ 'Rod diameter': 19 } as never)],
+		] as const) {
+			const partMesh = await runWithPrinting(fn, overrides)
+			expectClosedPrintable(`coat-rack ${label} part`, partMesh)
+			if (partLabel === 'centerHooks')
+				expect(hubRingCount(partMesh, 9.5 + perSide)).toBeGreaterThanOrEqual(32)
+		}
 	}
-	const loose = await resolveMesh(coatRack.default({ 'Rod diameter': 19, Fit: 'loose' } as never))
-	const press = await resolveMesh(
-		coatRack.default({ 'Rod diameter': 19, Fit: 'press' } as never)
-	)
+	const loose = await runWithPrinting(() => coatRack.hub({ 'Rod diameter': 19 } as never), {
+		Fit: 'loose',
+	})
+	const press = await runWithPrinting(() => coatRack.hub({ 'Rod diameter': 19 } as never), {
+		Fit: 'press',
+	})
 	expect(loose.analyze().signedVolume).toBeLessThan(press.analyze().signedVolume)
 
 	// Show rods remains hub-only, and range edges stay valid on every export.
-	const hubOn = await resolveMesh(
-		coatRack.default({ 'Rod diameter': 19, 'Show rods': true } as never)
+	const hubOn = await runWithPrinting(() =>
+		coatRack.hub({ 'Rod diameter': 19, 'Show rods': true } as never)
 	)
 	expectClosedPrintable('coat-rack rods', hubOn)
 	expect(hubOn.analyze().signedVolume).toBeGreaterThan(hub.analyze().signedVolume)
-	for (const fn of [coatRack.default, coatRack.foot, coatRack.centerHooks, coatRack.sideHooks])
+	for (const fn of [coatRack.hub, coatRack.foot, coatRack.centerHooks, coatRack.sideHooks])
 		for (const diameter of [10, 30]) {
-			const mesh = await resolveMesh(fn({ 'Rod diameter': diameter } as never))
+			const mesh = await runWithPrinting(() => fn({ 'Rod diameter': diameter } as never))
 			expectClosedPrintable(`coat-rack Ø${diameter}`, mesh)
 			expect(Math.abs(mesh.analyze().signedVolume)).toBeGreaterThan(0)
 		}
 })
 
+it('exposes the hub as one export, mounts the rack by default and lays out its printable pieces', async () => {
+	const hub = await runWithPrinting(() => coatRack.hub({ 'Rod diameter': 18 } as never))
+	const mounted = await runWithPrinting(() => coatRack.default({ 'Rod diameter': 18 } as never))
+	const hubStats = expectClosedPrintable('coat-rack hub export', hub)
+	const mountedStats = expectClosedPrintable('mounted coat-rack default', mounted)
+	expect(mountedStats.faces).toBeGreaterThan(hubStats.faces)
+	expect(mountedStats.bounds.max[2]).toBeGreaterThan(hubStats.bounds.max[2] + 60)
+	expect(mountedStats.bounds.min[2]).toBeCloseTo(hubStats.bounds.min[2], 3)
+	const scene = await withFixturePrinting(() => coatRack.multipart({ 'Rod diameter': 18 } as never))
+	const exported = exportMultipart({ ...scene, format: 'both' })
+	expect(exported.manifest.definitions.map((part) => part.id).sort()).toEqual([
+		'centerHooks',
+		'foot',
+		'hub',
+		'sideHooks',
+	])
+	expect(exported.manifest.placements).toHaveLength(7)
+	expect(exported.manifest.placements.some((placement) => placement.partId === 'rod')).toBe(false)
+	expect(exported.manifest.placements.map((placement) => placement.id)).toEqual([
+		'hub',
+		'center-hooks',
+		'side-hooks-1',
+		'side-hooks-2',
+		'foot-1',
+		'foot-2',
+		'foot-3',
+	])
+	const readback = readMultipart3mf(exported.package!)
+	expect(readback.units).toBe('millimeter')
+})
+
 it('reports LEGO wall, stud and tube features through print-feature analysis and seats the plate', async () => {
-	const { mesh: brick, messages: brickMessages } = await capture('brick', () =>
-		lego.brickStandard()
-	)
-	const { mesh: plate } = await capture('plate', () => lego.plate())
+	const brick = await runWithPrinting(() => lego.brickStandard())
+	const plate = await runWithPrinting(() => lego.plate())
 	const brickStats = expectClosedPrintable('brick', brick)
 	const plateStats = expectClosedPrintable('plate', plate)
 	expect(brickStats.bounds.max[2]).toBeCloseTo(11.4, 4)
 	expect(plateStats.bounds.max[2]).toBeCloseTo(5.0, 4)
 	expect(brickStats.volume).toBeGreaterThan(plateStats.volume)
-	expect(
-		brickMessages.some(
-			(m) => m.includes('lego print features: profile fdm') && m.includes('min wall 0.8 mm')
-		)
-	).toBe(true)
-	expect(brickMessages.some((m) => m.includes('min pin 0.8 mm'))).toBe(true)
+	const brickFeature = analyzePrintFeatures(brick, { profile: 'fdm', diagnostics: 'silent' })
+	expect(brickFeature.profileName).toBe('fdm')
+	expect(brickFeature.profile.minWallMm).toBeCloseTo(0.8, 6)
+	expect(brickFeature.profile.minPinMm).toBeCloseTo(0.8, 6)
+	const plateFeature = analyzePrintFeatures(plate, { profile: 'fdm', diagnostics: 'silent' })
+	expect(plateFeature.profileName).toBe('fdm')
 
-	// Profile selection reaches the public print-feature analysis.
-	const { mesh: slaBrick, messages: slaMessages } = await capture('sla brick', () =>
-		lego.default({ 'Process profile': 'sla' })
+	// Select SLA once in the saved alternate configuration, then drive both the
+	// sculpt evaluation and the host print-feature report from that selection.
+	const slaConfig = 'example/parameters/integration/lego.alternate.yaml'
+	const legoMeta = extractParameterMetadata(readFileSync('example/lego.sculpt.ts', 'utf8'))
+	const legoModelConfig = Object.fromEntries(
+		Object.entries(legoMeta.functions.default ?? {}).filter(([label]) => !label.startsWith('lib:'))
 	)
+	const slaStore = decodeStoreParameters(
+		readFileSync(slaConfig, 'utf8'),
+		slaConfig,
+		{},
+		{ modelConfig: legoModelConfig, libraryConfig: {} }
+	)
+	const slaSnapshot = snapshotFromStore(slaStore)
+	const selectedProfile = String(slaSnapshot.model['Process profile'])
+	expect(selectedProfile).toBe('sla')
+	const slaArgs = reconstructParameterArguments(legoMeta.bindings.default ?? [], slaSnapshot.model)
+	const slaBrick = await runWithPrinting(() => lego.default(slaArgs as never))
 	expectClosedPrintable('sla brick', slaBrick)
-	expect(slaMessages.some((m) => m.includes('profile sla') && m.includes('min wall 0.3 mm'))).toBe(
-		true
-	)
+	const slaFeature = analyzePrintFeatures(slaBrick, {
+		profile: selectedProfile,
+		diagnostics: 'silent',
+	})
+	expect(slaFeature.profileName).toBe('sla')
+	expect(slaFeature.profile.minWallMm).toBeCloseTo(0.3, 6)
 
 	// Both Height endpoints use the same public builder.
 	const low = await resolveMesh(lego.default({ Height: 3.2 }))
@@ -271,20 +415,30 @@ it('reports LEGO wall, stud and tube features through print-feature analysis and
 		expect(bore.length, `tube bore at ${x}`).toBeGreaterThan(0)
 	}
 
-	const { mesh: assembly, messages: assemblyMessages } = await capture('assembly', () =>
+	const { mesh: assembly, details: assemblyDetails } = await capture('assembly', () =>
 		lego.assembly()
 	)
 	const assemblyStats = expectClosedPrintable('stacked preview', assembly)
 	expect(assemblyStats.bounds.max[2]).toBeCloseTo(14.6, 2)
 	expect(assemblyStats.volume).toBeCloseTo(brickStats.volume + plateStats.volume, 2)
-	expect(
-		assemblyMessages.some(
-			(m) =>
-				m.includes('lego seating check: seated at 9.6 mm') &&
-				m.includes('overlap volume 0.000 mm³')
-		),
-		assemblyMessages.join(' | ')
-	).toBe(true)
+	const seating = detailFor<{
+		profile: string
+		seatedHeightMm: number
+		overlapVolumeMm3: number
+	}>(assemblyDetails, 'lego-seating', 'lego-assembly')
+	expect(seating.seatedHeightMm).toBeCloseTo(9.6, 6)
+	expect(seating.overlapVolumeMm3).toBeCloseTo(0, 2)
+	expect(seating.profile).toBe('fdm')
+	// The Process profile control is live on the assembly preview too.
+	const { details: slaAssemblyDetails } = await capture('sla assembly', () =>
+		lego.assembly({ 'Process profile': 'sla' })
+	)
+	const slaSeating = detailFor<{ profile: string }>(
+		slaAssemblyDetails,
+		'lego-seating',
+		'lego-assembly'
+	)
+	expect(slaSeating.profile).toBe('sla')
 	// Seated plate: lower studs sit inside the upper plate cavity with no solid
 	// overlap; verify the interface points directly against both meshes.
 	const seatedPlate = plate.translate(v3(0, 0, 9.6))
@@ -300,16 +454,41 @@ it('reports LEGO wall, stud and tube features through print-feature analysis and
 	expect(lego.stacked).toBe(lego.assembly)
 })
 
+it('keeps the five integrated sculpt sources on composed public values', () => {
+	for (const file of [
+		'coat-rack.sculpt.ts',
+		'lego.sculpt.ts',
+		'electronics-enclosure.sculpt.ts',
+		'articulated-arm.sculpt.ts',
+		'duct-manifold.sculpt.ts',
+	]) {
+		const source = readFileSync(new URL(`../../example/${file}`, import.meta.url), 'utf8')
+		expect(source, file).not.toMatch(/\.compute\(\)/)
+		expect(source, file).not.toMatch(/as\s+AMesh/)
+		expect(source, file).not.toContain('as unknown as AMesh')
+		expect(source, file).not.toContain('preservingTopology')
+		expect(source, file).not.toContain('holesMesh')
+		expect(source, file).not.toContain('MeshBase')
+		expect(source, file).not.toContain('createDerivedComputation')
+		expect(source, file).not.toContain('computedRegistry')
+		expect(source, file).not.toMatch(/info`/)
+		expect(source, file).not.toContain('exportMultipart')
+		expect(source, file).not.toContain('readMultipart3mf')
+		expect(source, file).not.toContain('analyzePrintFeatures')
+		expect(source, file).not.toContain('drainCavities')
+		expect(source, file).not.toMatch(/\.report\.nominal/)
+		expect(source, file).not.toMatch(/length:\s*1,\s*wall:\s*1/)
+	}
+})
+
 it('keeps enclosure parts aligned and reports manufacturing workflows across fastening variants', async () => {
-	const { mesh: assembly, messages: assemblyMessages } = await capture('assembly', () =>
-		enclosure.default()
-	)
-	const { mesh: base, messages: baseMessages } = await capture('base', () => enclosure.base())
-	const { mesh: lid, messages: lidMessages } = await capture('lid', () => enclosure.lid())
-	const { mesh: pcb } = await capture('pcb', () => enclosure.pcb())
-	const { mesh: buttons } = await capture('buttons', () => enclosure.buttons())
-	const { mesh: gasket } = await capture('gasket', () => enclosure.gasket())
-	const { mesh: exploded } = await capture('exploded', () => enclosure.exploded())
+	const assembly = await runWithPrinting(() => enclosure.default())
+	const base = await runWithPrinting(() => enclosure.base())
+	const lid = await runWithPrinting(() => enclosure.lid())
+	const pcb = await runWithPrinting(() => enclosure.pcb())
+	const buttons = await runWithPrinting(() => enclosure.buttons())
+	const gasket = await runWithPrinting(() => enclosure.gasket())
+	const exploded = await runWithPrinting(() => enclosure.exploded())
 	for (const [label, part] of [
 		['enclosure base', base],
 		['enclosure lid', lid],
@@ -326,19 +505,54 @@ it('keeps enclosure parts aligned and reports manufacturing workflows across fas
 	expect(pointInMesh(base, [24, 14, 1])).toBe(true)
 	expect(pointInMesh(base, [25.5, 14, 3])).toBe(true)
 	expect(meshComponentCount(base)).toBe(1)
-	expect(
-		lidMessages.some(
-			(m) =>
-				m.includes('enclosure print features: profile manufacturing-descriptor') &&
-				m.includes('min wall 0.8 mm') &&
-				m.includes('min feature 0.4 mm')
+	const lidFeature = analyzePrintFeatures(lid, {
+		profile: { name: 'manufacturing-descriptor' },
+		diagnostics: 'silent',
+	})
+	expect(lidFeature.profileName).toBe('manufacturing-descriptor')
+	expect(lidFeature.profile.minWallMm).toBeCloseTo(0.8, 6)
+	expect(lidFeature.profile.minEngraveMm).toBeCloseTo(0.4, 6)
+	const rectangleProfile = (length: number, width: number) =>
+		ContourBase.from([
+			v2(-length / 2, -width / 2),
+			v2(length / 2, -width / 2),
+			v2(length / 2, width / 2),
+			v2(-length / 2, width / 2),
+		])
+	const circleProfile = (diameter: number, segments = 32) =>
+		ContourBase.from(
+			Array.from({ length: segments }, (_, i) => {
+				const a = (2 * Math.PI * i) / segments
+				return v2((diameter / 2) * Math.cos(a), (diameter / 2) * Math.sin(a))
+			})
 		)
-	).toBe(true)
-	expect(
-		baseMessages.some((m) => m.includes('footprint fit calibration 0.150 mm per side'))
-	).toBe(true)
-	expect(lidMessages.some((m) => m.includes('button calibration 0.150 mm per side'))).toBe(true)
-	expect(assemblyMessages.some((m) => m.includes('printable definitions'))).toBe(true)
+	const baseFit = await withFixturePrinting(() => matingProfiles(rectangleProfile(60, 40)).report)
+	expect(baseFit.allowanceSource).toBe('calibration')
+	expect(baseFit.requestedClearancePerSideMm).toBeCloseTo(0.15, 6)
+	const lidFit = await withFixturePrinting(
+		() => matingProfiles(circleProfile(8), { femaleShare: 0.5 }).report
+	)
+	expect(lidFit.allowanceSource).toBe('calibration')
+	expect(lidFit.requestedClearancePerSideMm).toBeCloseTo(0.15, 6)
+	// Multipart export is exercised by the host/integration test, not preview.
+	const multipartScene = await withFixturePrinting(() => enclosure.multipart())
+	const exported = exportMultipart({ ...multipartScene, format: 'both' })
+	const readback = readMultipart3mf(exported.package!)
+	expect(exported.manifest.definitions.map((definition) => definition.id)).toEqual([
+		'base',
+		'gasket',
+		'lid',
+		'buttons',
+	])
+	expect(exported.manifest.placements.map((placement) => placement.partId)).toEqual([
+		'base',
+		'gasket',
+		'lid',
+		'buttons',
+	])
+	expect(readback.units).toBe('millimeter')
+	expect(readback.entries.length).toBe(4)
+	expect(exported.partFiles.length).toBe(4)
 
 	const pb = bounds(pcb)
 	expect(pb.maxX - pb.minX).toBeCloseTo(60, 4)
@@ -353,90 +567,99 @@ it('keeps enclosure parts aligned and reports manufacturing workflows across fas
 	const ex = bounds(exploded)
 	const as = bounds(assembly)
 	expect(ex.maxZ).toBeGreaterThan(as.maxZ + 30)
-	expect((await resolveMesh(enclosure.base())).analyze().signedVolume).toBeCloseTo(baseV, 4)
-	expect((await resolveMesh(enclosure.lid())).analyze().signedVolume).toBeCloseTo(lidV, 4)
+	expect(ex.minX).toBeCloseTo(as.minX, 3)
+	expect(ex.maxX).toBeCloseTo(as.maxX, 3)
+	expect(ex.minY).toBeCloseTo(as.minY, 3)
+	expect(ex.maxY).toBeCloseTo(as.maxY, 3)
+	expect(ex.minZ).toBeCloseTo(as.minZ, 3)
+	// The exploded pose moves the preview while multipart print coordinates
+	// stay at their printable definitions.
+	const explodedMultipart = await withFixturePrinting(() => enclosure.multipart({ Exploded: 50 }))
+	expect(explodedMultipart.placements).toHaveLength(4)
+	expect(explodedMultipart.placements.map((p) => JSON.stringify(p.printTransform))).toEqual(
+		multipartScene.placements.map((p) => JSON.stringify(p.printTransform))
+	)
+	for (let i = 0; i < multipartScene.parts.length; i++) {
+		const unposed = bounds(multipartScene.parts[i]!.mesh)
+		const posed = bounds(explodedMultipart.parts[i]!.mesh)
+		expect(posed.minX).toBeCloseTo(unposed.minX, 4)
+		expect(posed.maxX).toBeCloseTo(unposed.maxX, 4)
+		expect(posed.minY).toBeCloseTo(unposed.minY, 4)
+		expect(posed.maxY).toBeCloseTo(unposed.maxY, 4)
+		expect(posed.minZ).toBeCloseTo(unposed.minZ, 4)
+		expect(posed.maxZ).toBeCloseTo(unposed.maxZ, 4)
+	}
+	expect((await runWithPrinting(() => enclosure.base())).analyze().signedVolume).toBeCloseTo(
+		baseV,
+		4
+	)
+	expect((await runWithPrinting(() => enclosure.lid())).analyze().signedVolume).toBeCloseTo(lidV, 4)
 
-	// Fit selection and explicit allowance resolve through the manufacturing descriptors.
-	const looseLid = await resolveMesh(
-		enclosure.lid({ 'lib:tsculpt/manufacturing:Fit': 'loose' } as never)
-	)
-	const snugLid = await resolveMesh(
-		enclosure.lid({ 'lib:tsculpt/manufacturing:Fit': 'snug' } as never)
-	)
-	const pressLid = await resolveMesh(
-		enclosure.lid({ 'lib:tsculpt/manufacturing:Fit': 'press' } as never)
-	)
+	// Fit selection and explicit allowance resolve through the shared printing context.
+	const looseLid = await runWithPrinting(() => enclosure.lid(), { Fit: 'loose' })
+	const snugLid = await runWithPrinting(() => enclosure.lid(), { Fit: 'snug' })
+	const pressLid = await runWithPrinting(() => enclosure.lid(), { Fit: 'press' })
 	// Footprint clearance and reported bore allowance both grow with the fit.
 	const looseBounds = bounds(looseLid)
 	const snugBounds = bounds(snugLid)
 	const pressBounds = bounds(pressLid)
 	expect(looseBounds.maxX - looseBounds.minX).toBeGreaterThan(snugBounds.maxX - snugBounds.minX)
 	expect(snugBounds.maxX - snugBounds.minX).toBeGreaterThan(pressBounds.maxX - pressBounds.minX)
-	const { mesh: customLid, messages: customLidMessages } = await capture('custom allowance', () =>
-		enclosure.lid({ 'lib:tsculpt/manufacturing:Input allowance per side': 0.6 } as never)
-	)
+	const explicitAllowance = {
+		'Input allowance mode': 'explicit',
+		'Input allowance per side': 0.6,
+	}
+	const customLid = await runWithPrinting(() => enclosure.lid(), explicitAllowance)
 	expectClosedPrintable('explicit allowance lid', customLid)
 	const customBounds = bounds(customLid)
-	expect(customBounds.maxX - customBounds.minX).toBeGreaterThan(
-		(bounds(lid).maxX - bounds(lid).minX)
+	expect(customBounds.maxX - customBounds.minX).toBeGreaterThan(bounds(lid).maxX - bounds(lid).minX)
+	const customFit = await withFixturePrinting(
+		() => matingProfiles(circleProfile(8), { femaleShare: 0.5 }).report,
+		explicitAllowance
 	)
-	expect(customLidMessages.some((m) => m.includes('button explicit 0.600 mm per side'))).toBe(true)
+	expect(customFit.allowanceSource).toBe('explicit')
+	expect(customFit.requestedClearancePerSideMm).toBeCloseTo(0.6, 6)
 
 	// Compensation comes from the manufacturing descriptor.
-	const { mesh: compensatedLid, messages: compensationMessages } = await capture(
-		'compensated lid',
-		() =>
-			enclosure.lid({
-				'lib:tsculpt/manufacturing:Compensation enabled': true,
-			} as never)
-	)
+	const compensatedLid = await runWithPrinting(() => enclosure.lid(), {
+		'Compensation enabled': true,
+	})
 	expectClosedPrintable('compensated lid', compensatedLid)
-	expect(compensationMessages.some((m) => m.includes('enclosure compensation: applied true'))).toBe(
-		true
+	expect(bounds(compensatedLid).maxX - bounds(compensatedLid).minX).toBeGreaterThan(
+		bounds(lid).maxX - bounds(lid).minX
 	)
 
 	// Printer/material/orientation/feature-class descriptor controls are wired
 	// into the shared selection and calibration context.
-	const { mesh: contextLid, messages: contextMessages } = await capture('context lid', () =>
-		enclosure.lid({
-			'lib:tsculpt/manufacturing:Printer': 'bambu-a1',
-			'lib:tsculpt/manufacturing:Material': 'petg',
-			'lib:tsculpt/manufacturing:Orientation': 'horizontal',
-			'lib:tsculpt/manufacturing:Feature class': 'slot',
-		} as never)
-	)
+	const contextOverrides = {
+		Printer: 'bambu-a1',
+		Material: 'petg',
+		Orientation: 'horizontal',
+		'Feature class': 'slot',
+	}
+	const contextLid = await runWithPrinting(() => enclosure.lid(), contextOverrides)
 	expectClosedPrintable('descriptor-context lid', contextLid)
-	expect(
-		contextMessages.some(
-			(m) =>
-				m.includes('printer bambu-a1 (Bambu Lab A1)') &&
-				m.includes('material petg') &&
-				m.includes('orientation horizontal') &&
-				m.includes('feature slot')
-		),
-		contextMessages.join(' | ')
-	).toBe(true)
-	expect(contextMessages.some((m) => m.includes('button calibration 0.150 mm per side'))).toBe(true)
+	const contextFit = await withFixturePrinting(
+		() => matingProfiles(circleProfile(8), { femaleShare: 0.5 }).report,
+		contextOverrides
+	)
+	expect(contextFit.allowanceSource).toBe('none')
+	expect(contextFit.requestedClearancePerSideMm).toBe(0)
+	expect(contextFit.allowanceDiagnostic).toContain('missing calibration for sliding fit')
 
 	// Ventilation and engraving remain part of the same lid geometry.
-	const fewerVents = await resolveMesh(enclosure.lid({ 'Vent count': 2 }))
-	const deeperEngrave = await resolveMesh(enclosure.lid({ 'Engrave depth': 0.6 }))
+	const fewerVents = await runWithPrinting(() => enclosure.lid({ 'Vent count': 2 }))
+	const deeperEngrave = await runWithPrinting(() => enclosure.lid({ 'Engrave depth': 0.6 }))
 	expect(fewerVents.analyze().signedVolume).toBeGreaterThan(lidV)
 	expect(deeperEngrave.analyze().signedVolume).toBeLessThan(lidV)
 
 	// Snap variant keeps all features and adds print-joint prongs/sockets.
-	const { mesh: snapBase, messages: snapBaseMessages } = await capture('snap base', () =>
-		enclosure.base({ Fastening: 'snap' })
-	)
-	const { mesh: snapLid, messages: snapLidMessages } = await capture('snap lid', () =>
-		enclosure.lid({ Fastening: 'snap' })
-	)
+	const snapBase = await runWithPrinting(() => enclosure.base({ Fastening: 'snap' }))
+	const snapLid = await runWithPrinting(() => enclosure.lid({ Fastening: 'snap' }))
 	expectClosedPrintable('snap base', snapBase)
 	expectClosedPrintable('snap lid', snapLid)
 	expect(snapLid.analyze().signedVolume).not.toBeCloseTo(lid.analyze().signedVolume, 1)
 	expect(snapBase.analyze().vertexCount).not.toBe(base.analyze().vertexCount)
-	expect(snapBaseMessages.some((m) => m.includes('2 snap sockets'))).toBe(true)
-	expect(snapLidMessages.some((m) => m.includes('enclosure lid snap joints: 2 prongs'))).toBe(true)
 	// Snap prongs extend downward from the lid and sit on both sides; base
 	// sockets are hollow at the matching side-wall centres.
 	const snapLidBounds = bounds(snapLid)
@@ -454,11 +677,10 @@ it('keeps enclosure parts aligned and reports manufacturing workflows across fas
 	expect(pointInMesh(snapBase, [snapX, 0, snapBaseBounds.maxZ - 1])).toBe(false)
 	expect(pointInMesh(snapBase, [snapX, 0, snapBaseBounds.maxZ - 9])).toBe(false)
 	// Prongs are centred on the base socket boss X and extend down into it.
-	const socketDepth = Number(/socket depth ([0-9.]+) mm/.exec(snapLidMessages.join(' '))![1])
 	const lidBottom = baseBounds.maxZ + 1.2
 	const prongTipWorld = lidBottom + snapLidBounds.minZ
 	expect(prongTipWorld).toBeLessThan(baseBounds.maxZ)
-	expect(prongTipWorld).toBeGreaterThan(baseBounds.maxZ - socketDepth)
+	expect(prongTipWorld).toBeGreaterThan(baseBounds.maxZ - 9)
 	for (const side of [-1, 1] as const) {
 		const sideVerts = prongVertices.filter((v) => (side < 0 ? v.x < 0 : v.x > 0))
 		const meanX = sideVerts.reduce((sum, v) => sum + v.x, 0) / sideVerts.length
@@ -466,8 +688,10 @@ it('keeps enclosure parts aligned and reports manufacturing workflows across fas
 	}
 
 	// Optional gasket and multipart output exclude the reference board.
-	const noGasket = await resolveMesh(enclosure.default({ Gasket: false }))
-	expect(noGasket.analyze().signedVolume).toBeLessThan(assembly.analyze().signedVolume - gasketV + 1)
+	const noGasket = await runWithPrinting(() => enclosure.default({ Gasket: false }))
+	expect(noGasket.analyze().signedVolume).toBeLessThan(
+		assembly.analyze().signedVolume - gasketV + 1
+	)
 	expect(pcbV).toBeGreaterThan(0)
 	expect(buttonsV).toBeGreaterThan(0)
 })
@@ -477,19 +701,16 @@ it('keeps enclosure snap clearance across the wall range and handles compensatio
 		const params = {
 			'Wall thickness': wall,
 			Fastening: 'snap',
-			'lib:tsculpt/manufacturing:Fit': 'loose',
 		}
-		const { mesh: snapLid } = await capture('snap wall lid', () =>
-			enclosure.lid(params as never)
-		)
-		const { mesh: snapBase } = await capture('snap wall base', () =>
-			enclosure.base(params as never)
-		)
+		const snapLid = await runWithPrinting(() => enclosure.lid(params as never), { Fit: 'loose' })
+		const snapBase = await runWithPrinting(() => enclosure.base(params as never), { Fit: 'loose' })
 		expectClosedPrintable(`snap lid wall ${wall}`, snapLid)
 		expectClosedPrintable(`snap base wall ${wall}`, snapBase)
 		expect(meshComponentCount(snapBase), `snap base wall ${wall} components`).toBe(1)
 		expect(pointInMesh(snapBase, [0, 0, 0.5])).toBe(true)
-		const plainLid = await resolveMesh(enclosure.lid({ 'Wall thickness': wall }))
+		const plainLid = await runWithPrinting(() => enclosure.lid({ 'Wall thickness': wall }), {
+			Fit: 'loose',
+		})
 		const outerHalf = bounds(plainLid).maxX
 		const prongVertices = snapLid.vectors.filter((v) => v.z < -1)
 		expect(prongVertices.length, `wall ${wall} prongs`).toBeGreaterThan(0)
@@ -503,85 +724,168 @@ it('keeps enclosure snap clearance across the wall range and handles compensatio
 		expect(pointInMesh(snapBase, [outerHalf - 0.2, 0, baseTop - 1])).toBe(true)
 	}
 
-	// Compensation hole correction reaches button mating fit and button geometry.
+	// Hole correction is applied at feature construction while the resolved
+	// mating allowance stays independent of it.
 	const compensation = {
-		'lib:tsculpt/manufacturing:Compensation enabled': true,
-		'lib:tsculpt/manufacturing:XY shrinkage': 0,
-		'lib:tsculpt/manufacturing:Z shrinkage': 0,
-		'lib:tsculpt/manufacturing:Fit': 'sliding',
+		'Compensation enabled': true,
+		'XY shrinkage': 0,
+		'Z shrinkage': 0,
+		Fit: 'sliding',
 	}
-	const { mesh: lidHole0, messages: hole0Messages } = await capture('hole0 lid', () =>
-		enclosure.lid({ ...compensation, 'lib:tsculpt/manufacturing:Hole correction per side': 0 } as never)
-	)
-	const { mesh: lidHole2, messages: hole2Messages } = await capture('hole2 lid', () =>
-		enclosure.lid({ ...compensation, 'lib:tsculpt/manufacturing:Hole correction per side': 2 } as never)
-	)
+	const holeOverrides0 = { ...compensation, 'Hole correction per side': 0 }
+	const holeOverrides2 = { ...compensation, 'Hole correction per side': 2 }
+	const lidHole0 = await runWithPrinting(() => enclosure.lid(), holeOverrides0)
+	const lidHole2 = await runWithPrinting(() => enclosure.lid(), holeOverrides2)
 	expectClosedPrintable('hole correction 0 lid', lidHole0)
 	expectClosedPrintable('hole correction 2 lid', lidHole2)
-	expect(hole0Messages.some((m) => m.includes('button calibration 0.150 mm per side'))).toBe(true)
-	expect(hole2Messages.some((m) => m.includes('button calibration 2.150 mm per side'))).toBe(true)
-	const bore0 = Number(/bore Ø([0-9.]+) mm/.exec(hole0Messages.join(' '))![1])
-	const bore2 = Number(/bore Ø([0-9.]+) mm/.exec(hole2Messages.join(' '))![1])
-	expect(bore2).toBeGreaterThan(bore0 + 1.5)
-	const buttons0 = await resolveMesh(
-		enclosure.buttons({ ...compensation, 'lib:tsculpt/manufacturing:Hole correction per side': 0 } as never)
+	const fitHole0 = await withFixturePrinting(
+		() => matingProfiles(circleProfile(8), { femaleShare: 0.5 }).report,
+		holeOverrides0
 	)
-	const buttons2 = await resolveMesh(
-		enclosure.buttons({ ...compensation, 'lib:tsculpt/manufacturing:Hole correction per side': 2 } as never)
+	const fitHole2 = await withFixturePrinting(
+		() => matingProfiles(circleProfile(8), { femaleShare: 0.5 }).report,
+		holeOverrides2
 	)
+	expect(fitHole0.allowanceSource).toBe('calibration')
+	expect(fitHole2.allowanceSource).toBe('calibration')
+	expect(fitHole0.requestedClearancePerSideMm).toBeCloseTo(0.15, 6)
+	expect(fitHole2.requestedClearancePerSideMm).toBeCloseTo(0.15, 6)
+	expect(fitHole2.nominalBoreDiameterMm).toBeCloseTo(fitHole0.nominalBoreDiameterMm, 6)
+	const correctedHole0 = await withFixturePrinting(
+		() => correctedHoleSizeMm(fitHole0.nominalBoreDiameterMm),
+		holeOverrides0
+	)
+	const correctedHole2 = await withFixturePrinting(
+		() => correctedHoleSizeMm(fitHole0.nominalBoreDiameterMm),
+		holeOverrides2
+	)
+	expect(correctedHole2 - correctedHole0).toBeCloseTo(4, 6)
+	const buttons0 = await runWithPrinting(() => enclosure.buttons(), {
+		...compensation,
+		'Hole correction per side': 0,
+	})
+	const buttons2 = await runWithPrinting(() => enclosure.buttons(), {
+		...compensation,
+		'Hole correction per side': 2,
+	})
 	expectClosedPrintable('hole correction 0 buttons', buttons0)
 	expectClosedPrintable('hole correction 2 buttons', buttons2)
+	expect(buttons0.analyze().signedVolume).toBeCloseTo(buttons2.analyze().signedVolume, 4)
+
+	// A hole-only profile leaves outer/solid dimensions nominal: lid, base and
+	// gasket bounds stay identical while feature holes grow.
+	const baseHole0 = await runWithPrinting(() => enclosure.base(), holeOverrides0)
+	const baseHole2 = await runWithPrinting(() => enclosure.base(), holeOverrides2)
+	const gasketHole0 = await runWithPrinting(() => enclosure.gasket(), {
+		...compensation,
+		'Hole correction per side': 0,
+	})
+	const gasketHole2 = await runWithPrinting(() => enclosure.gasket(), {
+		...compensation,
+		'Hole correction per side': 2,
+	})
+	const b0 = bounds(baseHole0)
+	const b2 = bounds(baseHole2)
+	expect(b2.minX).toBeCloseTo(b0.minX, 4)
+	expect(b2.maxX).toBeCloseTo(b0.maxX, 4)
+	expect(b2.minY).toBeCloseTo(b0.minY, 4)
+	expect(b2.maxY).toBeCloseTo(b0.maxY, 4)
+	expect(b2.minZ).toBeCloseTo(b0.minZ, 4)
+	expect(b2.maxZ).toBeCloseTo(b0.maxZ, 4)
+	const l0 = bounds(lidHole0)
+	const l2 = bounds(lidHole2)
+	expect(l2.minX).toBeCloseTo(l0.minX, 4)
+	expect(l2.maxX).toBeCloseTo(l0.maxX, 4)
+	expect(l2.minY).toBeCloseTo(l0.minY, 4)
+	expect(l2.maxY).toBeCloseTo(l0.maxY, 4)
+	expect(l2.minZ).toBeCloseTo(l0.minZ, 4)
+	expect(l2.maxZ).toBeCloseTo(l0.maxZ, 4)
+	const g0 = bounds(gasketHole0)
+	const g2 = bounds(gasketHole2)
+	expect(g2.minX).toBeCloseTo(g0.minX, 4)
+	expect(g2.maxX).toBeCloseTo(g0.maxX, 4)
+	expect(g2.minY).toBeCloseTo(g0.minY, 4)
+	expect(g2.maxY).toBeCloseTo(g0.maxY, 4)
+	expect(g2.maxZ).toBeCloseTo(g0.maxZ, 4)
+	expect(gasketHole0.analyze().signedVolume).toBeCloseTo(gasketHole2.analyze().signedVolume, 4)
+	// Base mounting-seat bores receive the same feature-level correction as lid
+	// mounting holes: a point that is solid inside the nominal seat wall falls
+	// inside the corrected bore.
+	const mountX = 60 / 2 - 6
+	const mountY = 40 / 2 - 6
+	expect(pointInMesh(baseHole0, [mountX + 2.4, mountY, 6])).toBe(true)
+	expect(pointInMesh(baseHole2, [mountX + 2.4, mountY, 6])).toBe(false)
 	expect(
-		Math.abs(buttons0.analyze().signedVolume - buttons2.analyze().signedVolume)
-	).toBeGreaterThan(10)
+		Math.abs(baseHole2.analyze().signedVolume - baseHole0.analyze().signedVolume)
+	).toBeGreaterThan(0.1)
 
 	// Declared boundary seat combinations build cleanly instead of throwing.
 	const seatCombos = [
 		{
-			Fastening: 'insert',
-			'lib:tsculpt/manufacturing:Fit': 'loose',
-			'lib:tsculpt/manufacturing:Compensation enabled': true,
-			'lib:tsculpt/manufacturing:Hole correction per side': 2,
-			'Mounting hole diameter': 2,
-			'Wall thickness': 1.2,
-			'Mounting inset': 4,
+			model: {
+				Fastening: 'insert',
+				'Mounting hole diameter': 2,
+				'Wall thickness': 1.2,
+				'Mounting inset': 4,
+			},
+			printing: {
+				Fit: 'loose',
+				'Compensation enabled': true,
+				'Hole correction per side': 2,
+			},
 		},
 		{
-			Fastening: 'snap',
-			'lib:tsculpt/manufacturing:Fit': 'loose',
-			'lib:tsculpt/manufacturing:Compensation enabled': true,
-			'lib:tsculpt/manufacturing:Hole correction per side': 2,
-			'Mounting hole diameter': 2,
-			'Wall thickness': 1.2,
-			'Mounting inset': 4,
+			model: {
+				Fastening: 'snap',
+				'Mounting hole diameter': 2,
+				'Wall thickness': 1.2,
+				'Mounting inset': 4,
+			},
+			printing: {
+				Fit: 'loose',
+				'Compensation enabled': true,
+				'Hole correction per side': 2,
+			},
 		},
 		{
-			Fastening: 'insert',
-			'lib:tsculpt/manufacturing:Fit': 'press',
-			'lib:tsculpt/manufacturing:Compensation enabled': true,
-			'lib:tsculpt/manufacturing:Hole correction per side': 2,
-			'Mounting hole diameter': 5,
-			'Wall thickness': 4,
-			'Mounting inset': 4,
+			model: {
+				Fastening: 'insert',
+				'Mounting hole diameter': 5,
+				'Wall thickness': 4,
+				'Mounting inset': 4,
+			},
+			printing: {
+				Fit: 'press',
+				'Compensation enabled': true,
+				'Hole correction per side': 2,
+			},
 		},
 		{
-			Fastening: 'snap',
-			'lib:tsculpt/manufacturing:Fit': 'press',
-			'lib:tsculpt/manufacturing:Compensation enabled': true,
-			'lib:tsculpt/manufacturing:Hole correction per side': 2,
-			'Mounting hole diameter': 2,
-			'Wall thickness': 1.2,
-			'Mounting inset': 12,
+			model: {
+				Fastening: 'snap',
+				'Mounting hole diameter': 2,
+				'Wall thickness': 1.2,
+				'Mounting inset': 12,
+			},
+			printing: {
+				Fit: 'press',
+				'Compensation enabled': true,
+				'Hole correction per side': 2,
+			},
 		},
 	] as const
 	for (const [index, combo] of seatCombos.entries()) {
-		const { mesh: comboBase } = await capture(`seat combo ${index}`, () =>
-			enclosure.base(combo as never)
+		const { mesh: comboBase } = await capture(
+			`seat combo ${index}`,
+			() => enclosure.base(combo.model as never),
+			combo.printing
 		)
 		expectClosedPrintable(`seat combo ${index} base`, comboBase)
 	}
-	const { mesh: comboFull } = await capture('seat combo full', () =>
-		enclosure.default(seatCombos[0] as never)
+	const { mesh: comboFull } = await capture(
+		'seat combo full',
+		() => enclosure.default(seatCombos[0].model as never),
+		seatCombos[0].printing
 	)
 	expect(comboFull.analyze().faceCount).toBeGreaterThan(0)
 	expect(comboFull.analyze().boundaryEdges).toBe(0)
@@ -589,17 +893,21 @@ it('keeps enclosure snap clearance across the wall range and handles compensatio
 
 it('matches articulated-arm end positions to forward kinematics and reports intermediate collision', async () => {
 	const play = resolveMatingAllowance({ clearance: 0.2 })
-	const { mesh: defaultArm, messages: armMessages } = await capture('arm default', () =>
-		arm.default()
-	)
+	const defaultArm = await runWithPrinting(() => arm.default())
 	expectClosedPrintable('arm default', defaultArm)
-	expect(
-		armMessages.some(
-			(m) =>
-				m.includes(`allowance ${play.perSideMm.toFixed(3)} mm per side`) &&
-				m.includes(`hole Ø${(6 + 2 * play.perSideMm).toFixed(3)} mm`)
-		)
-	).toBe(true)
+	const armMating = matingProfiles(
+		ContourBase.from(
+			Array.from({ length: 32 }, (_, i) => {
+				const a = (2 * Math.PI * i) / 32
+				return v2(3 * Math.cos(a), 3 * Math.sin(a))
+			})
+		),
+		{ clearance: 0.2 }
+	).report
+	expect(armMating.nominalPinDiameterMm).toBeCloseTo(6, 6)
+	expect(armMating.nominalBoreDiameterMm).toBeCloseTo(6 + 2 * play.perSideMm, 6)
+	expect(armMating.requestedClearancePerSideMm).toBeCloseTo(play.perSideMm, 6)
+	expect(armMating.allowanceSource).toBe(play.source)
 	const cases = [
 		{ 'Shoulder angle': 30, 'Elbow angle': 60 },
 		{ 'Shoulder angle': -20, 'Elbow angle': 95 },
@@ -650,28 +958,32 @@ it('matches articulated-arm end positions to forward kinematics and reports inte
 
 	// Deliberately obstructed travel: the example runs the public assembly-path
 	// check and reports the intermediate collision and minimum gap.
-	const { mesh: obstructed, messages: collisionMessages } = await capture('obstructed', () =>
+	const { mesh: obstructed, details: collisionDetails } = await capture('obstructed', () =>
 		arm.obstructed()
 	)
 	expectClosedPrintable('obstructed arm', obstructed)
-	const pathMessage = collisionMessages.find((m) => m.includes('arm path check:'))
-	expect(pathMessage).toBeDefined()
-	expect(pathMessage).toContain('collision')
-	expect(pathMessage).toContain('collisions')
+	const path = detailFor<{
+		path: { fromAngleDeg: number; toAngleDeg: number; originXMm: number; originZMm: number }
+		report: {
+			status: string
+			minimumGapMm: number | null
+			collisions: { poseT: number; measuredGapMm: number }[]
+		}
+	}>(collisionDetails, 'assembly-path', 'arm')
+	expect(path.report.status).toBe('collision')
+	expect(path.report.collisions.length).toBeGreaterThan(0)
 	const shoulder = (30 * Math.PI) / 180
 	const elbow = (60 * Math.PI) / 180
 	const elbowX = 60 * Math.sin(shoulder)
 	const elbowZ = 22 + 60 * Math.cos(shoulder)
-	expect(pathMessage).toContain(
-		`elbow joint 0..60° about pivot [${elbowX.toFixed(2)}, ${elbowZ.toFixed(2)}]`
-	)
-	const poseMatch = /first pose t=([0-9.]+) gap (-?[0-9.]+) mm/.exec(pathMessage!)
-	expect(poseMatch, pathMessage).not.toBeNull()
-	const poseT = Number(poseMatch![1])
-	const gap = Number(poseMatch![2])
-	expect(poseT).toBeGreaterThan(0.15)
-	expect(poseT).toBeLessThan(0.45)
-	expect(gap).toBeLessThan(0)
+	expect(path.path.fromAngleDeg).toBe(0)
+	expect(path.path.toAngleDeg).toBe(60)
+	expect(path.path.originXMm).toBeCloseTo(elbowX, 6)
+	expect(path.path.originZMm).toBeCloseTo(elbowZ, 6)
+	const firstCollision = path.report.collisions[0]!
+	expect(firstCollision.poseT).toBeGreaterThan(0.15)
+	expect(firstCollision.poseT).toBeLessThan(0.45)
+	expect(firstCollision.measuredGapMm).toBeLessThan(0)
 	// The obstacle is placed on the actual elbow-sweep centreline.
 	const obstacleCenter = bounds(await resolveMesh(arm.obstacle()))
 	const midAngle = shoulder + elbow / 2
@@ -682,9 +994,7 @@ it('matches articulated-arm end positions to forward kinematics and reports inte
 })
 
 it('builds a closed branching duct and reports wall, drainage and probe clearance', async () => {
-	const { mesh: duct, messages: ductMessages } = await capture('manifold', () =>
-		manifold.default()
-	)
+	const duct = await runWithPrinting(() => manifold.default())
 	const inspect = await resolveMesh(manifold.inspection())
 	const stats = expectClosedPrintable('manifold', duct)
 	expectClosedPrintable('manifold inspection', inspect)
@@ -693,35 +1003,31 @@ it('builds a closed branching duct and reports wall, drainage and probe clearanc
 	expect(manifold.duct).toBe(manifold.default)
 	expect(manifold.complete).toBe(manifold.default)
 	expect(manifold.section).toBe(manifold.inspection)
-	expect(
-		ductMessages.some(
-			(m) => m.includes('duct print features: profile duct-wall') && m.includes('limit wall 3 mm')
-		)
-	).toBe(true)
-	const drainMessage = ductMessages.find((m) => m.includes('duct drainage:'))
-	expect(drainMessage, ductMessages.join(' | ')).toMatch(
-		/duct drainage: clear, cavities 0, trapped 0, connected true, source retained true/
-	)
-	expect(
-		ductMessages.some(
-			(m) =>
-				m.includes('duct branch fit: bore Ø18.000 mm, spacing 2.000 mm') &&
-				m.includes('wall allowance -3.000 mm per side (explicit)')
-		)
-	).toBe(true)
-
 	const section = 24
 	const wall = 3
-	const cutter = matingSocketCutter(
-		ContourBase.from([
-			v2(-section / 2, -section / 2),
-			v2(section / 2, -section / 2),
-			v2(section / 2, section / 2),
-			v2(-section / 2, section / 2),
-		]),
-		{ clearance: -wall, length: 1, wall: 1 }
-	)
-	const bore = cutter.diameterMm
+	const bore = section - 2 * wall
+	const featureReport = analyzePrintFeatures(duct, {
+		profile: {
+			name: 'duct-wall',
+			minWallMm: wall,
+			minPinMm: wall,
+			minSlotMm: wall,
+			minEmbossMm: wall,
+			minEngraveMm: wall,
+		},
+		diagnostics: 'silent',
+	})
+	expect(featureReport.profileName).toBe('duct-wall')
+	expect(featureReport.profile.minWallMm).toBeCloseTo(3, 6)
+	const walls = featureReport.measurements.filter((m) => m.kind === 'wall')
+	expect(walls.length).toBeGreaterThan(0)
+	expect(walls.every((m) => m.measuredMm > 0)).toBe(true)
+	const drain = await drainCavities(duct, { diagnostics: 'silent' })
+	expect(drain.status).toBe('clear')
+	expect(drain.report.measurements.cavityCount).toBe(0)
+	expect(drain.report.measurements.trappedCavityCount).toBe(0)
+	expect(drain.report.verification.connected).toBe(true)
+	expect(drain.report.sourceRetained).toBe(true)
 	const halfSep = stats.bounds.max[0] - section / 2
 	const zOutlet = stats.bounds.max[2]
 	// Inlet passage and both branches are connected voids.
@@ -755,6 +1061,60 @@ it('builds a closed branching duct and reports wall, drainage and probe clearanc
 	}
 })
 
+it('resolves fixture-backed fits per material across rack and enclosure parts', async () => {
+	const materialCases = [
+		{ material: 'pla', perSide: 0.15 },
+		{ material: 'petg', perSide: 0.27 },
+	] as const
+	const rackParts: Record<string, AMesh[]> = { pla: [], petg: [] }
+	const enclosureParts: Record<string, AMesh[]> = { pla: [], petg: [] }
+	const fitProfile = ContourBase.from(
+		Array.from({ length: 32 }, (_, i) => {
+			const a = (2 * Math.PI * i) / 32
+			return v2(4 * Math.cos(a), 4 * Math.sin(a))
+		})
+	)
+	for (const { material, perSide } of materialCases) {
+		const overrides = { Material: material, Fit: 'sliding' }
+		const fit = await withFixturePrinting(() => matingProfiles(fitProfile).report, overrides)
+		expect(fit.allowanceSource).toBe('calibration')
+		expect(fit.requestedClearancePerSideMm).toBeCloseTo(perSide, 6)
+		for (const [label, fn] of [
+			['hub', () => coatRack.hub({ 'Rod diameter': 19 } as never)],
+			['foot', () => coatRack.foot({ 'Rod diameter': 19 } as never)],
+			['centerHooks', () => coatRack.centerHooks({ 'Rod diameter': 19 } as never)],
+			['sideHooks', () => coatRack.sideHooks({ 'Rod diameter': 19 } as never)],
+		] as const) {
+			const mesh = await runWithPrinting(fn, overrides)
+			expectClosedPrintable(`rack ${material} ${label}`, mesh)
+			rackParts[material]!.push(mesh)
+		}
+		for (const [label, fn] of [
+			['base', () => enclosure.base()],
+			['lid', () => enclosure.lid()],
+			['buttons', () => enclosure.buttons()],
+			['gasket', () => enclosure.gasket()],
+		] as const) {
+			const mesh = await runWithPrinting(fn, overrides)
+			expectClosedPrintable(`enclosure ${material} ${label}`, mesh)
+			enclosureParts[material]!.push(mesh)
+		}
+	}
+	for (let i = 0; i < rackParts.pla!.length; i++)
+		expect(
+			Math.abs(
+				rackParts.pla![i]!.analyze().signedVolume - rackParts.petg![i]!.analyze().signedVolume
+			)
+		).toBeGreaterThan(0.001)
+	for (let i = 0; i < enclosureParts.pla!.length; i++)
+		expect(
+			Math.abs(
+				enclosureParts.pla![i]!.analyze().signedVolume -
+					enclosureParts.petg![i]!.analyze().signedVolume
+			)
+		).toBeGreaterThan(0.0001)
+})
+
 it('compiles every fixture export at defaults and default export at valid limits', async () => {
 	const modules = {
 		'coat-rack': coatRack,
@@ -768,14 +1128,20 @@ it('compiles every fixture export at defaults and default export at valid limits
 		for (const exportName of fixture.exports) {
 			const fn = mod[exportName]
 			expect(fn, `${fixture.id} export ${exportName}`).toBeTypeOf('function')
-			const mesh = await resolveMesh((fn as (o: unknown) => unknown)(fixture.default))
+			const mesh = await runWithPrinting(
+				() => (fn as (o: unknown) => unknown)(fixture.default),
+				fixture.defaultPrinting
+			)
 			expect(mesh.analyze().faceCount, `${fixture.id}#${exportName}`).toBeGreaterThan(0)
 		}
 		const defaultFn = mod.default as (o: Record<string, unknown>) => unknown
 		for (const [label, range] of Object.entries(fixture.limits)) {
 			if (typeof range[0] !== 'number') continue
 			for (const value of range as readonly [number, number]) {
-				const mesh = await resolveMesh(defaultFn({ [label]: value }))
+				const mesh = await runWithPrinting(
+					() => defaultFn({ [label]: value }),
+					fixture.defaultPrinting
+				)
 				expect(mesh.analyze().faceCount, `${fixture.id} ${label}=${value}`).toBeGreaterThan(0)
 			}
 		}
@@ -783,7 +1149,10 @@ it('compiles every fixture export at defaults and default export at valid limits
 			expect(existsSync(path), path).toBe(true)
 			expect(readFileSync(path, 'utf8')).toContain('version: 1')
 		}
-		const alternate = await resolveMesh(defaultFn(fixture.alternate))
+		const alternate = await runWithPrinting(
+			() => defaultFn(fixture.alternate),
+			fixture.alternatePrinting
+		)
 		expect(alternate.analyze().faceCount).toBeGreaterThan(0)
 	}
 })
@@ -804,59 +1173,162 @@ function compileCli(args: string[]): Promise<{ stdout: string; stderr: string }>
 	})
 }
 
-it('compiles alternate parameter configs with the CLI and matches direct dimensions/volume', async () => {
-	const modules = {
-		'coat-rack': { mod: coatRack, key: 'default', params: INTEGRATION_DEMO_FIXTURES[0]!.alternate },
-		lego: { mod: lego, key: 'default', params: INTEGRATION_DEMO_FIXTURES[1]!.alternate },
-		'electronics-enclosure': {
-			mod: enclosure,
-			key: 'default',
-			params: INTEGRATION_DEMO_FIXTURES[2]!.alternate,
-		},
-		'articulated-arm': {
-			mod: arm,
-			key: 'default',
-			params: INTEGRATION_DEMO_FIXTURES[3]!.alternate,
-		},
-		'duct-manifold': {
-			mod: manifold,
-			key: 'default',
-			params: INTEGRATION_DEMO_FIXTURES[4]!.alternate,
-		},
-	} as const
-	const configPaths = Object.fromEntries(
-		INTEGRATION_DEMO_FIXTURES.map((f) => [f.id, f.alternateConfig[0]!])
+function rackSocketDiameterFromPoints(points: readonly { x: number; y: number; z: number }[]) {
+	const maxZ = Math.max(...points.map((p) => p.z))
+	let radius = Number.POSITIVE_INFINITY
+	for (const point of points)
+		if (Math.abs(point.z - maxZ) < 1e-3) radius = Math.min(radius, Math.hypot(point.x, point.y))
+	return 2 * radius
+}
+
+function circleProfile(diameter: number, segments = 32) {
+	return ContourBase.from(
+		Array.from({ length: segments }, (_, i) => {
+			const a = (2 * Math.PI * i) / segments
+			return v2((diameter / 2) * Math.cos(a), (diameter / 2) * Math.sin(a))
+		})
 	)
+}
+
+function rectangleProfile(length: number, width: number) {
+	return ContourBase.from([
+		v2(-length / 2, -width / 2),
+		v2(length / 2, -width / 2),
+		v2(length / 2, width / 2),
+		v2(-length / 2, width / 2),
+	])
+}
+
+it('compiles default and alternate parameter configs with the CLI and matches direct dimensions/volume', async () => {
+	const modules = {
+		'coat-rack': { mod: coatRack, key: 'hub' },
+		lego: { mod: lego, key: 'default' },
+		'electronics-enclosure': { mod: enclosure, key: 'default' },
+		'articulated-arm': { mod: arm, key: 'default' },
+		'duct-manifold': { mod: manifold, key: 'default' },
+	} as const
+	const cases = INTEGRATION_DEMO_FIXTURES.flatMap((fixture) => [
+		{
+			id: fixture.id,
+			label: `${fixture.id}-default`,
+			mod: modules[fixture.id as keyof typeof modules]!,
+			params: fixture.default,
+			printing: fixture.defaultPrinting,
+			config: fixture.defaultConfig[0]!,
+		},
+		{
+			id: fixture.id,
+			label: `${fixture.id}-alternate`,
+			mod: modules[fixture.id as keyof typeof modules]!,
+			params: fixture.alternate,
+			printing: fixture.alternatePrinting,
+			config: fixture.alternateConfig[0]!,
+		},
+	])
+	const viewerMessages: Array<{ message: any; transfer?: Transferable[] }> = []
+	const previousSelf = (globalThis as { self?: unknown }).self
+	const fakeSelf: any = {
+		addEventListener() {},
+		postMessage(message: unknown, transfer?: Transferable[]) {
+			viewerMessages.push({ message, transfer })
+		},
+	}
+	;(globalThis as { self?: unknown }).self = fakeSelf
+	await import('../worker/vite.worker')
+	const renderViewer = async (
+		id: string,
+		entry: string,
+		generation: GenerationParameters,
+		model: Record<string, unknown>,
+		requestId: string
+	): Promise<{ mesh: AMesh; pack: Record<string, unknown> }> => {
+		await fakeSelf.onmessage({
+			data: {
+				requestId,
+				type: 'render',
+				args: [`/${id}`, entry, generation, model],
+			},
+		})
+		const response = viewerMessages.find((entry) => entry.message?.requestId === requestId)
+		if (!response) throw new Error(`viewer did not answer ${requestId}`)
+		if (response.message.error) throw new Error(response.message.error)
+		const pack = response.message.result
+		return { mesh: unpackMesh(pack), pack }
+	}
+	const analyzeViewer = async (pack: Record<string, unknown>, requestId: string) => {
+		const copy = {
+			vertices: (pack.vertices as Float32Array).slice(),
+			indices: (pack.indices as Uint32Array).slice(),
+			...(pack.hostAnalysis ? { hostAnalysis: pack.hostAnalysis } : {}),
+		}
+		await fakeSelf.onmessage({
+			data: { requestId, type: 'analyzePack', args: [copy] },
+		})
+		const response = viewerMessages.find((entry) => entry.message?.requestId === requestId)
+		if (!response) throw new Error(`viewer did not answer ${requestId}`)
+		if (response.message.error) throw new Error(response.message.error)
+		return response.message.result as Record<string, unknown>
+	}
+	const workerArgsFor = (id: string, mod: Record<string, unknown>, config: string) => {
+		const meta = extractParameterMetadata(readFileSync(`example/${id}.sculpt.ts`, 'utf8'))
+		const modelConfig = Object.fromEntries(
+			Object.entries(meta.functions.default ?? {}).filter(([label]) => !label.startsWith('lib:'))
+		)
+		const libraryConfig = (mod.libraryParameters as { config?: ParametersConfig } | undefined)
+			?.config
+		const store = decodeStoreParameters(
+			readFileSync(config, 'utf8'),
+			config,
+			{},
+			{
+				modelConfig,
+				libraryConfig,
+			}
+		)
+		const snapshot = snapshotFromStore(store)
+		const flat: GenerationParameters = { ...defaultGlobals }
+		for (const [label, value] of Object.entries(snapshot.model)) flat[`model:${label}`] = value
+		for (const [pkg, bucket] of Object.entries(snapshot.libraries))
+			for (const [label, value] of Object.entries(bucket)) flat[`lib:${pkg}:${label}`] = value
+		return splitDispatchParameters(flat)
+	}
 	const limit = Math.max(2, Math.min(4, availableParallelism()))
-	const entries = Object.entries(modules)
-	const results = new Map<string, { out: string; error?: string }>()
+	const results = new Map<string, { out: string; stderr?: string; error?: string }>()
 	let next = 0
 	async function worker() {
 		while (true) {
 			const index = next++
-			if (index >= entries.length) return
-			const [id] = entries[index]!
-			const out = join(cliDir, `${id}-${cliSequence++}.stl`)
+			if (index >= cases.length) return
+			const item = cases[index]!
+			const out = join(cliDir, `${item.label}-${cliSequence++}.stl`)
 			try {
-				await compileCli([
+				const compiled = await compileCli([
 					'bin/tsculpt.cjs',
 					'compile',
-					`example/${id === 'lego' ? 'lego' : id}.sculpt.ts`,
+					`example/${item.id}.sculpt.ts`,
 					'--params-file',
-					configPaths[id]!,
+					item.config,
+					'-e',
+					item.mod.key,
+					'--verbose',
+					'info',
 					'-o',
 					out,
 				])
-				results.set(id, { out })
+				results.set(item.label, { out, stderr: compiled.stderr })
 			} catch (error) {
-				results.set(id, { out, error: error instanceof Error ? error.message : String(error) })
+				results.set(item.label, {
+					out,
+					error: error instanceof Error ? error.message : String(error),
+				})
 			}
 		}
 	}
 	await Promise.all(Array.from({ length: limit }, () => worker()))
-	for (const [id, item] of entries) {
-		const result = results.get(id)!
-		expect(result.error, `${id} CLI compile`).toBeUndefined()
+	for (const item of cases) {
+		const { label } = item
+		const result = results.get(label)!
+		expect(result.error, `${label} CLI compile`).toBeUndefined()
 		const bytes = readFileSync(result.out)
 		const count = bytes.readUInt32LE(80)
 		expect(count).toBeGreaterThan(0)
@@ -871,23 +1343,34 @@ it('compiles alternate parameter configs with the CLI and matches direct dimensi
 				)
 			}
 		}
-		const min = [Infinity, Infinity, Infinity]
-		const max = [-Infinity, -Infinity, -Infinity]
+		const min = [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY]
+		const max = [Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY]
 		for (let i = 0; i < positions.length; i += 3)
 			for (let axis = 0; axis < 3; axis++) {
 				min[axis] = Math.min(min[axis]!, positions[i + axis]!)
 				max[axis] = Math.max(max[axis]!, positions[i + axis]!)
 			}
-		const direct = await resolveMesh(
-			(item.mod as Record<string, (o: unknown) => unknown>)[item.key]!(item.params)
+		if (label === 'coat-rack-default') {
+			// The nearest top rim to the origin is the centre socket. Losing the
+			// PLA sliding calibration changes its diameter but not the hub bounds.
+			let radius = Number.POSITIVE_INFINITY
+			for (let i = 0; i < positions.length; i += 3) {
+				if (positions[i + 2] === max[2])
+					radius = Math.min(radius, Math.hypot(positions[i]!, positions[i + 1]!))
+			}
+			expect(2 * radius, 'CLI centre socket diameter (mm)').toBeCloseTo(18.3, 2)
+		}
+		const direct = await runWithPrinting(
+			() => (item.mod.mod as Record<string, (o: unknown) => unknown>)[item.mod.key]!(item.params),
+			item.printing
 		)
 		const db = bounds(direct)
-		expect(Math.abs(min[0]! - db.minX), `${id} minX`).toBeLessThan(0.05)
-		expect(Math.abs(max[0]! - db.maxX), `${id} maxX`).toBeLessThan(0.05)
-		expect(Math.abs(min[1]! - db.minY), `${id} minY`).toBeLessThan(0.05)
-		expect(Math.abs(max[1]! - db.maxY), `${id} maxY`).toBeLessThan(0.05)
-		expect(Math.abs(min[2]! - db.minZ), `${id} minZ`).toBeLessThan(0.05)
-		expect(Math.abs(max[2]! - db.maxZ), `${id} maxZ`).toBeLessThan(0.05)
+		expect(Math.abs(min[0]! - db.minX), `${label} minX`).toBeLessThan(0.05)
+		expect(Math.abs(max[0]! - db.maxX), `${label} maxX`).toBeLessThan(0.05)
+		expect(Math.abs(min[1]! - db.minY), `${label} minY`).toBeLessThan(0.05)
+		expect(Math.abs(max[1]! - db.maxY), `${label} maxY`).toBeLessThan(0.05)
+		expect(Math.abs(min[2]! - db.minZ), `${label} minZ`).toBeLessThan(0.05)
+		expect(Math.abs(max[2]! - db.maxZ), `${label} maxZ`).toBeLessThan(0.05)
 		let stlVolume = 0
 		for (let i = 0; i < positions.length; i += 9) {
 			const [x0, y0, z0, x1, y1, z1, x2, y2, z2] = positions.slice(i, i + 9) as [
@@ -902,17 +1385,79 @@ it('compiles alternate parameter configs with the CLI and matches direct dimensi
 				number,
 			]
 			stlVolume +=
-				(x0 * (y1 * z2 - z1 * y2) -
-					y0 * (x1 * z2 - z1 * x2) +
-					z0 * (x1 * y2 - y1 * x2)) /
-				6
+				(x0 * (y1 * z2 - z1 * y2) - y0 * (x1 * z2 - z1 * x2) + z0 * (x1 * y2 - y1 * x2)) / 6
 		}
 		const directVolume = Math.abs(direct.analyze().signedVolume)
 		expect(
 			Math.abs(Math.abs(stlVolume) - directVolume) / Math.max(directVolume, 1),
-			`${id} volume`
+			`${label} volume`
 		).toBeLessThan(0.005)
+		// The viewer worker resolves the saved configuration independently of
+		// the CLI and direct calls; compare bounds and a material-sensitive rack
+		// socket measurement.
+		const workerArgs = workerArgsFor(item.id, item.mod.mod as Record<string, unknown>, item.config)
+		const viewerResult = await renderViewer(
+			item.id,
+			item.mod.key,
+			workerArgs.generation,
+			workerArgs.model,
+			`integration-${label}`
+		)
+		const viewer = viewerResult.mesh
+		if (item.id === 'lego' && label.endsWith('alternate')) {
+			// Selecting SLA once in the saved config must produce host reports with
+			// the 0.3 mm wall threshold through both CLI and viewer worker paths.
+			expect(result.stderr, `${label} CLI host report`).toContain('sla')
+			expect(result.stderr, `${label} CLI wall threshold`).toContain('0.3')
+			// Render delivers geometry first with only a deferred analysis request;
+			// the report arrives with the matching analysis result.
+			const renderDiagnostics =
+				(
+					viewerResult.pack as {
+						diagnostics?: { details?: { check?: string } }[]
+					}
+				).diagnostics ?? []
+			expect(renderDiagnostics.some((entry) => entry.details?.check === 'print-feature')).toBe(
+				false
+			)
+			expect((viewerResult.pack as { hostAnalysis?: unknown }).hostAnalysis).toEqual({
+				profile: 'sla',
+				label: 'default',
+			})
+			const analysis = await analyzeViewer(viewerResult.pack, `analysis-${label}`)
+			const hostDiagnostics = analysis.hostDiagnostics as
+				| {
+						message?: string
+						details?: { check?: string; profile?: string; minWallMm?: number }
+				  }[]
+				| undefined
+			const hostReport = hostDiagnostics?.find((entry) => entry.details?.check === 'print-feature')
+			expect(hostReport, `${label} viewer host report`).toBeDefined()
+			expect(hostReport!.details!.profile).toBe('sla')
+			expect(hostReport!.details!.minWallMm).toBeCloseTo(0.3, 6)
+			expect(hostReport!.message).toContain('0.3')
+		}
+		const vb = bounds(viewer)
+		expect(Math.abs(vb.minX - min[0]!), `${label} viewer minX`).toBeLessThan(0.05)
+		expect(Math.abs(vb.maxX - max[0]!), `${label} viewer maxX`).toBeLessThan(0.05)
+		expect(Math.abs(vb.minY - min[1]!), `${label} viewer minY`).toBeLessThan(0.05)
+		expect(Math.abs(vb.maxY - max[1]!), `${label} viewer maxY`).toBeLessThan(0.05)
+		expect(Math.abs(vb.minZ - min[2]!), `${label} viewer minZ`).toBeLessThan(0.05)
+		expect(Math.abs(vb.maxZ - max[2]!), `${label} viewer maxZ`).toBeLessThan(0.05)
+		if (item.id === 'coat-rack') {
+			const cliPoints: { x: number; y: number; z: number }[] = []
+			for (let i = 0; i < positions.length; i += 3)
+				cliPoints.push({ x: positions[i]!, y: positions[i + 1]!, z: positions[i + 2]! })
+			const viewerSocket = rackSocketDiameterFromPoints(viewer.vectors)
+			const cliSocket = rackSocketDiameterFromPoints(cliPoints)
+			expect(viewerSocket, `${label} viewer socket`).toBeCloseTo(cliSocket, 2)
+			expect(viewerSocket, `${label} calibrated socket`).toBeCloseTo(
+				label.endsWith('default') ? 18.3 : 22.9,
+				2
+			)
+		}
 	}
+	;(globalThis as { self?: unknown }).self = previousSelf
 }, 180_000)
 
 it('loads provided parameter files through the viewer decoder and applies control edits', async () => {
@@ -932,9 +1477,8 @@ it('loads provided parameter files through the viewer decoder and applies contro
 		const modelConfig = Object.fromEntries(
 			Object.entries(meta.functions.default ?? {}).filter(([label]) => !label.startsWith('lib:'))
 		)
-		const libraryConfig = (
-			mod.libraryParameters as { config?: ParametersConfig } | undefined
-		)?.config
+		const libraryConfig = (mod.libraryParameters as { config?: ParametersConfig } | undefined)
+			?.config
 		for (const file of [...fixture.defaultConfig, ...fixture.alternateConfig]) {
 			const store = decodeStoreParameters(
 				readFileSync(file, 'utf8'),
@@ -957,10 +1501,15 @@ it('loads provided parameter files through the viewer decoder and applies contro
 		'example/parameters/integration/electronics-enclosure.default.yaml',
 		'example/parameters/integration/electronics-enclosure.alternate.yaml',
 	]) {
-		const store = decodeStoreParameters(readFileSync(file, 'utf8'), file, {}, {
-			modelConfig,
-			libraryConfig,
-		})
+		const store = decodeStoreParameters(
+			readFileSync(file, 'utf8'),
+			file,
+			{},
+			{
+				modelConfig,
+				libraryConfig,
+			}
+		)
 		const snapshot = snapshotFromStore(store)
 		expect(snapshot.libraries['tsculpt/manufacturing']).toBeDefined()
 		expect(snapshot.libraries['tsculpt/manufacturing']!.Fit).toBeTypeOf('string')
@@ -982,33 +1531,30 @@ it('loads provided parameter files through the viewer decoder and applies contro
 		for (const [pkg, bucket] of Object.entries(snapshotFromStore(editedStore).libraries))
 			for (const [label, value] of Object.entries(bucket)) flat[`lib:${pkg}:${label}`] = value
 		const args = reconstructParameterArguments(meta.bindings.default!, flat)
-		const outcome = await withDiagnostics(async () => resolveMesh(enclosure.default(args)))
-		expect((outcome.value as AMesh).analyze().faceCount).toBeGreaterThan(0)
-		const messages = infoMessages(outcome.diagnostics)
-		expect(messages.some((m) => m.includes('fit press'))).toBe(true)
-		const holeCorrection = Number(
-			(editedSnapshot.libraries['tsculpt/manufacturing'] as Record<string, unknown>)[
-				'Hole correction per side'
-			] ?? 0
+		const libraryOverrides = {
+			...(editedSnapshot.libraries['tsculpt/manufacturing'] as Record<string, unknown>),
+		}
+		const editedMesh = await runWithPrinting(() => enclosure.default(args), libraryOverrides)
+		expectClosedPrintable('viewer edited enclosure', editedMesh)
+		const baseFit = await withFixturePrinting(
+			() => matingProfiles(rectangleProfile(60, 40)).report,
+			libraryOverrides
 		)
-		expect(
-			messages.some(
-				(m) =>
-					m.includes(
-						`footprint fit calibration ${holeCorrection.toFixed(3)} mm per side`
-					)
-			),
-			messages.join(' | ')
-		).toBe(true)
-		expect(messages.some((m) => m.includes('vents 2'))).toBe(true)
+		expect(baseFit.allowanceSource).toBe('calibration')
+		expect(baseFit.requestedClearancePerSideMm).toBeCloseTo(0, 6)
+		const moreVents = await runWithPrinting(
+			() => enclosure.default({ ...(args as Record<string, unknown>), 'Vent count': 5 } as never),
+			libraryOverrides
+		)
+		expectClosedPrintable('five-vent enclosure', moreVents)
+		expect(moreVents.analyze().signedVolume).toBeLessThan(editedMesh.analyze().signedVolume)
 		const expectedPlacements = (editedModel as Record<string, unknown>).Gasket ? 4 : 3
-		expect(
-			messages.some(
-				(m) =>
-					m.includes('printable definitions (PCB excluded)') &&
-					m.includes(`${expectedPlacements} placements`)
-			),
-			messages.join(' | ')
-		).toBe(true)
+		const scene = await withFixturePrinting(
+			() => enclosure.multipart(args as never),
+			libraryOverrides
+		)
+		expect(scene.parts).toHaveLength(expectedPlacements)
+		expect(scene.placements).toHaveLength(expectedPlacements)
+		expect(scene.parts.map((part) => part.id)).not.toContain('pcb')
 	}
 })

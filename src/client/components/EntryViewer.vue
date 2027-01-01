@@ -306,8 +306,9 @@ const session = new PreviewSession<RenderSnapshot, MeshPack, GeometryStats, AMes
 				viewerRef.value?.resetCamera()
 			}
 		},
-		onStats: (stats) => {
+		onStats: (stats, pack) => {
 			displayedStats.value = stats
+			if (pack?.diagnostics) diagnostics.value = pack.diagnostics
 			if (showExportDialog.value && currentMesh.value) {
 				currentStats.value = stats
 				exportWarning.value = printabilityWarning(stats)

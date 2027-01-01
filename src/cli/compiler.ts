@@ -22,6 +22,7 @@ import {
 import {
 	errorDiagnostics,
 	formatDiagnostics,
+	recordDiagnostic,
 	withDiagnostics,
 	withModuleInitialization,
 } from '../core/diagnostics'
@@ -29,6 +30,9 @@ import {
 	calibrationRecordsFromModule,
 	implicitManufacturingParameters,
 	printingValuesFromValues,
+	standardPrintFeatureDeclarationFromModule,
+	standardPrintFeatureHostReport,
+	standardPrintFeatureHostRequest,
 	withPrintingEvaluation,
 } from '../core/manufacturing'
 import {
@@ -584,8 +588,7 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 	const printingValuesFor = (snapshot: typeof resolved) => {
 		const values: Record<string, unknown> = { ...snapshot.model }
 		for (const [pkg, bucket] of Object.entries(snapshot.libraries))
-			for (const [label, value] of Object.entries(bucket))
-				values[`lib:${pkg}:${label}`] = value
+			for (const [label, value] of Object.entries(bucket)) values[`lib:${pkg}:${label}`] = value
 		return printingValuesFromValues(values)
 	}
 	const runWithPrintingContext = async <T>(
@@ -631,9 +634,7 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 				const { module, calibrationRecords } = await scope.withGlobals(
 					() =>
 						runWithPrintingContext(printingValuesFor(resolved), async () => {
-							const imported = await withModuleInitialization(
-								async () => await import(moduleUrl)
-							)
+							const imported = await withModuleInitialization(async () => await import(moduleUrl))
 							const calibrationRecords = calibrationRecordsFromModule(
 								imported as unknown as Record<string, unknown>
 							)
@@ -761,13 +762,31 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 				// import above.
 				const evaluatedMesh = await scope.withGlobals(
 					() =>
-						runWithPrintingContext(
-							printingValuesFor(resolved),
-							evaluateScene,
-							calibrationRecords
-						),
+						runWithPrintingContext(printingValuesFor(resolved), evaluateScene, calibrationRecords),
 					generationOverrides as never
 				)
+				const declaration = standardPrintFeatureDeclarationFromModule(
+					module as unknown as Record<string, unknown>
+				)
+				const declaredInExport =
+					declaration !== undefined &&
+					(bindings ?? []).some((binding) => binding.label === declaration.processProfile)
+				const hostRequest = declaredInExport
+					? standardPrintFeatureHostRequest(declaration, resolved.params, exportKey ?? 'default')
+					: undefined
+				const hostReport = standardPrintFeatureHostReport(
+					evaluatedMesh as import('../core').AMesh,
+					hostRequest
+				)
+				if (hostReport) {
+					recordDiagnostic({
+						severity: 'info',
+						code: 'print-feature-report',
+						source: 'host-standard-analysis',
+						message: hostReport.message,
+						details: hostReport.details,
+					})
+				}
 				return evaluatedMesh
 			})
 			mesh = outcome.value
