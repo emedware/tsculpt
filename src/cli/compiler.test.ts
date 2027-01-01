@@ -4,7 +4,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { lastUsedParameterStorageKey } from '../core/configuration-presets'
-import { decodeParameterDocument, parseParameterDocumentText } from '../core/parameter-files'
+import {
+	decodeParameterDocument,
+	normalizeParameterSnapshot,
+	parseParameterDocumentText,
+} from '../core/parameter-files'
 import { runBatch } from './batch'
 import {
 	compileMesh,
@@ -502,17 +506,17 @@ describe('compileMesh temporary module handling', () => {
 		expect(signedVolume(tris)).toBeCloseTo(24, 3)
 	})
 
-	it('reconstructs nested arguments from a flat Rod diameter label (shared-label buckets)', async () => {
+	it('reconstructs nested arguments from nested property paths', async () => {
 		const dir = await scratch()
 		const file = join(dir, 'nested.sculpt.ts')
 		await writeFile(
 			file,
 			`import { box, v3 } from 'tsculpt'\n` +
-				`export default ({ Pin: { 'Rod diameter': d = 18 as import('tsculpt').Decimal<10, 30> } = {} } = {}) => box({ radius: v3(d / 2, d / 2, 1) })\n` +
-				`export function other({ Socket: { 'Rod diameter': e = 18 as import('tsculpt').Decimal<10, 30> } = {} } = {}) { return box({ radius: e }) }\n`
+				`export default ({ Pin: { rodDiameter: d = 18 as import('tsculpt').Decimal<10, 30> } = {} } = {}) => box({ radius: v3(d / 2, d / 2, 1) })\n` +
+				`export function other({ Socket: { rodDiameter: e = 18 as import('tsculpt').Decimal<10, 30> } = {} } = {}) { return box({ radius: e }) }\n`
 		)
 		const output = join(dir, 'out.stl')
-		await compileMesh(file, { format: 'stl', output, params: { 'Rod diameter': 19 } })
+		await compileMesh(file, { format: 'stl', output, params: { Pin: { rodDiameter: 19 } } })
 		// Default export selected: pin radius is 19/2 = 9.5, so extent is 19.
 		expect(stlExtent(await readFile(output))).toBeCloseTo(19, 3)
 	})
@@ -668,17 +672,6 @@ describe('compileMesh parameter files (add-parameter-files)', () => {
 		const dir = await mkdtemp(join(tmpdir(), prefix))
 		scratchDirs.push(dir)
 		return dir
-	}
-
-	async function runCompileCli(args: string[], cwd: string): Promise<void> {
-		const { createCompileCommand } = await import('./commands/compile')
-		const previousCwd = process.cwd()
-		try {
-			process.chdir(cwd)
-			await createCompileCommand().parseAsync(args, { from: 'user' })
-		} finally {
-			process.chdir(previousCwd)
-		}
 	}
 
 	afterEach(async () => {
@@ -871,50 +864,138 @@ describe('compileMesh parameter files (add-parameter-files)', () => {
 		expect(await readFile(same, 'utf-8')).toBe('prior-content')
 	})
 
-	it('applies aliases per layer: document old spelling wins and sources stay canonical', async () => {
-		const dir = await scratch()
-		const file = join(dir, 'rack.sculpt.ts')
-		await writeFile(file, rackSculpt())
-		const yamlPath = join(dir, 'rack.yaml')
-		await writeFile(yamlPath, 'version: 1\nmodel:\n  Rod dia: 18\n')
-
+	it('keeps nested snapshot and reusable params when no parameter document is supplied', async () => {
+		const source = `
+import { type Decimal } from 'tsculpt'
+export default function nested({
+  x = 1 as Decimal<0, 10>,
+  target: { y = 5 as Decimal<0, 10> } = {},
+} = {}) {}
+`
 		const { extractParameterMetadata } = await import('../vite/paramMetadata')
-		const { functions } = extractParameterMetadata(rackSculpt())
-		const union: Record<string, (typeof functions)[string][string]> = {}
-		for (const fn of Object.values(functions))
-			for (const [label, cfg] of Object.entries(fn)) union[label] ??= cfg
-		const document = decodeParameterDocument(
-			parseParameterDocumentText(await readFile(yamlPath, 'utf-8'), yamlPath),
-			yamlPath
-		)
+		const config = extractParameterMetadata(source).functions.default!
 		const resolved = resolveCompileParameters(
-			{
-				format: 'stl',
-				params: { 'Rod diameter': 17 },
-				paramsFile: yamlPath,
-				paramAliases: { 'Rod dia': 'Rod diameter' },
-			},
-			union,
-			document
+			{ format: 'stl', params: { target: { y: 7 } } },
+			config,
+			null
 		)
-		expect(resolved.params['Rod diameter']).toBe(18)
-		expect(resolved.model).toEqual({ 'Rod diameter': 18 })
-		expect(resolved.sources['Rod diameter']).toBe(`params-file:${yamlPath}`)
-		expect('Rod dia' in resolved.sources).toBe(false)
+		expect(resolved.model).toEqual({ target: { y: 7 } })
+		expect(resolved.snapshot.model).toEqual({ target: { y: 7 } })
+		expect(resolved.params).toEqual({ 'target.y': 7 })
+		expect(
+			normalizeParameterSnapshot(
+				{
+					model: resolved.model,
+					generation: resolved.generation,
+					libraries: resolved.libraries,
+				},
+				config
+			).model
+		).toEqual({ target: { y: 7 } })
+	})
 
-		const out = join(dir, 'alias.stl')
+	it('--save-params accepts nested inline params without a document and writes nested YAML', async () => {
+		const dir = await scratch()
+		const file = join(dir, 'nested.sculpt.ts')
+		await writeFile(
+			file,
+			`import { box, type Decimal } from 'tsculpt'\n` +
+				`export default function nested({\n` +
+				`  x = 1 as Decimal<0, 10>,\n` +
+				`  target: { y = 5 as Decimal<0, 10> } = {},\n` +
+				`} = {}) { return box({ radius: x + y }) }\n`
+		)
+		const out = join(dir, 'out.stl')
+		const saved = join(dir, 'saved.yaml')
 		await compileMesh(file, {
 			format: 'stl',
 			output: out,
-			exportName: 'foot',
-			params: { 'Rod diameter': 17 },
-			paramsFile: yamlPath,
-			paramAliases: { 'Rod dia': 'Rod diameter' },
+			saveParams: saved,
+			params: { target: { y: 7 } },
 		})
-		expect(stlExtent(await readFile(out))).toBeCloseTo(18, 3)
+		const text = await readFile(saved, 'utf-8')
+		expect(text).toMatch(/model/)
+		expect(text).toMatch(/target/)
+		expect(text).toMatch(/y: 7/)
+		expect(text).not.toMatch(/target\.y/)
 	})
 
-	it('compile command plumbs config paramAliases and --param-alias into compilation', async () => {
+	it('rejects literal dotted keys in inline --params and documents instead of aliasing nested paths', async () => {
+		const config: Record<string, { default: number; type: string; args: number[] }> = {
+			'board.length': { default: 60, type: 'Decimal', args: [40, 100] },
+			'board.width': { default: 40, type: 'Decimal', args: [25, 80] },
+		}
+		expect(() =>
+			resolveCompileParameters(
+				{ format: 'stl', params: { 'board.length': 70 } },
+				config as never,
+				null
+			)
+		).toThrow(/board\.length/)
+		expect(() =>
+			decodeParameterDocument(
+				parseParameterDocumentText(
+					'version: 1\nmodel:\n  board:\n    length: 60\n    width: 40\n  board.length: 70\n',
+					'nested.yaml'
+				),
+				'nested.yaml'
+			)
+		).toThrow(/board\.length/)
+	})
+
+	it('resolves nested print-feature processProfile declarations by full property path', async () => {
+		const dir = await scratch()
+		const file = join(dir, 'profile.sculpt.ts')
+		await writeFile(
+			file,
+			`import { box, type Decimal } from 'tsculpt'\n` +
+				`export const printFeatureAnalysis = { processProfile: 'settings.processProfile' } as const\n` +
+				`export default function part({ settings: { processProfile = 'sla' as 'fdm' | 'sla' } = {} }: Record<string, any> = {}) {\n` +
+				`  void processProfile\n` +
+				`  return box({ radius: 3 as Decimal<1, 10> })\n` +
+				`}\n`
+		)
+		const out = join(dir, 'out.stl')
+		const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+		try {
+			await compileMesh(file, { format: 'stl', output: out, verbose: 'info' })
+		} finally {
+			const calls = error.mock.calls.flat().join('\n')
+			error.mockRestore()
+			expect(calls).toMatch(/print features/i)
+		}
+	})
+
+	it('prefers an exact property-path print-feature profile binding over earlier leaf matches', async () => {
+		const dir = await scratch()
+		const file = join(dir, 'profile-precedence.sculpt.ts')
+		await writeFile(
+			file,
+			`import { box } from 'tsculpt'\n` +
+				`export const printFeatureAnalysis = { processProfile: 'processProfile' } as const\n` +
+				`export default function part({\n` +
+				`  other: { processProfile: nestedProfile = 'sla' as 'fdm' | 'sla' } = {},\n` +
+				`  processProfile = 'fdm' as 'fdm' | 'sla',\n` +
+				`}: Record<string, any> = {}) {\n` +
+				`  void nestedProfile\n` +
+				`  void processProfile\n` +
+				`  return box({ radius: 4 })\n` +
+				`}\n`
+		)
+		const out = join(dir, 'out.stl')
+		const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+		let calls = ''
+		try {
+			await compileMesh(file, { format: 'stl', output: out, verbose: 'info' })
+		} finally {
+			calls = error.mock.calls.flat().join('\n')
+			error.mockRestore()
+		}
+		expect(calls).toMatch(/print features \(fdm\)/)
+		expect(calls).not.toMatch(/print features \(sla\)/)
+	})
+
+	it('rejects --param-alias and legacy config paramAliases (no model-label migration)', async () => {
 		const dir = await scratch()
 		const file = join(dir, 'rack.sculpt.ts')
 		await writeFile(file, rackSculpt())
@@ -922,110 +1003,25 @@ describe('compileMesh parameter files (add-parameter-files)', () => {
 		await writeFile(yamlPath, 'version: 1\nmodel:\n  Rod dia: 18\n')
 		await writeFile(
 			join(dir, 'tsculpt.config.json'),
-			JSON.stringify({
-				paramAliases: { 'Rod dia': 'Rod diameter' },
-				defaultParams: { 'Rod diameter': 17 },
-			})
+			JSON.stringify({ paramAliases: { 'Rod dia': 'Rod diameter' } })
 		)
-		const out = join(dir, 'cli-alias.stl')
+		const out = join(dir, 'alias.stl')
 		const { compileCommand } = await import('./commands/compile')
 		const previousCwd = process.cwd()
+		const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+		const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never)
 		try {
 			process.chdir(dir)
-			await compileCommand.parseAsync(
-				[
-					file,
-					'-e',
-					'foot',
-					'--params-file',
-					yamlPath,
-					'--param-alias',
-					'Rod dia=Rod diameter',
-					'-o',
-					out,
-				],
-				{ from: 'user' }
-			)
+			await compileCommand.parseAsync([file, '-e', 'foot', '--params-file', yamlPath, '-o', out], {
+				from: 'user',
+			})
 		} finally {
 			process.chdir(previousCwd)
 		}
-		expect(stlExtent(await readFile(out))).toBeCloseTo(18, 3)
-	})
-
-	it('CLI alias migration without --params-file: canonical project default + old-spelling inline override', async () => {
-		const dir = await scratch()
-		const file = join(dir, 'rack.sculpt.ts')
-		await writeFile(file, rackSculpt())
-		await writeFile(
-			join(dir, 'tsculpt.config.json'),
-			JSON.stringify({
-				defaultParams: { 'Rod diameter': 17 },
-				paramAliases: { 'Rod dia': 'Rod diameter' },
-			})
-		)
-		const out = join(dir, 'canonical-project-alias-inline.stl')
-		await runCompileCli([file, '-e', 'foot', '--params', '{"Rod dia":18}', '-o', out], dir)
-		expect(stlExtent(await readFile(out))).toBeCloseTo(18, 3)
-	})
-
-	it('CLI alias migration without --params-file: old-spelling project default + canonical inline override', async () => {
-		const dir = await scratch()
-		const file = join(dir, 'rack.sculpt.ts')
-		await writeFile(file, rackSculpt())
-		await writeFile(
-			join(dir, 'tsculpt.config.json'),
-			JSON.stringify({
-				defaultParams: { 'Rod dia': 17 },
-				paramAliases: { 'Rod dia': 'Rod diameter' },
-			})
-		)
-		const out = join(dir, 'alias-project-canonical-inline.stl')
-		await runCompileCli([file, '-e', 'foot', '--params', '{"Rod diameter":19}', '-o', out], dir)
-		expect(stlExtent(await readFile(out))).toBeCloseTo(19, 3)
-	})
-
-	it('CLI --param-alias accepts prototype-named and unsafe old labels as own keys', async () => {
-		for (const oldLabel of ['toString', 'constructor', '__proto__', 'prototype']) {
-			const dir = await scratch()
-			const file = join(dir, 'rack.sculpt.ts')
-			await writeFile(file, rackSculpt())
-			const out = join(dir, 'proto-alias.stl')
-			const paramsJson = JSON.stringify({ [oldLabel]: 18 })
-			await runCompileCli(
-				[
-					file,
-					'-e',
-					'foot',
-					'--params',
-					paramsJson,
-					'--param-alias',
-					`${oldLabel}=Rod diameter`,
-					'-o',
-					out,
-				],
-				dir
-			)
-			expect(stlExtent(await readFile(out))).toBeCloseTo(18, 3)
-		}
-		expect(Object.prototype.hasOwnProperty.call(Object.prototype, 'Rod diameter')).toBe(false)
-		expect(({} as Record<string, unknown>)['Rod diameter']).toBeUndefined()
-	})
-	it('compile command preserves config paramAliases with unsafe own keys', async () => {
-		const dir = await scratch()
-		const file = join(dir, 'rack.sculpt.ts')
-		await writeFile(file, rackSculpt())
-		await writeFile(
-			join(dir, 'tsculpt.config.json'),
-			'{"paramAliases":{"__proto__":"Rod diameter","prototype":"Rod diameter"}}'
-		)
-		for (const oldLabel of ['__proto__', 'prototype']) {
-			const out = join(dir, `config-proto-${oldLabel}.stl`)
-			await runCompileCli(
-				[file, '-e', 'foot', '--params', JSON.stringify({ [oldLabel]: 18 }), '-o', out],
-				dir
-			)
-			expect(stlExtent(await readFile(out))).toBeCloseTo(18, 3)
-		}
+		expect(exit).toHaveBeenCalledWith(1)
+		expect(await readdir(dir)).not.toContain('alias.stl')
+		error.mockRestore()
+		exit.mockRestore()
 	})
 	it('validates library buckets semantically: unknown labels, types, bounds and undeclared packages reject before output replacement', async () => {
 		const dir = await scratch()
@@ -1882,7 +1878,7 @@ describe('configuration presets & batch compile (add-configuration-presets tasks
 		expect(manifest.entries.map((e) => `${e.variant}:${e.export}`)).toEqual(['plain:pin'])
 	})
 
-	it('[P2 round2] single-compile preset preflight honours configured label aliases', async () => {
+	it('[P2 round2] single-compile preset preflight rejects old caption keys instead of aliasing them', async () => {
 		const dir = await scratch()
 		const file = join(dir, 'model.sculpt.ts')
 		await writeFile(file, presetSculpt())
@@ -1892,32 +1888,15 @@ describe('configuration presets & batch compile (add-configuration-presets tasks
 			'version: 1\npresets:\n  renamed:\n    model:\n      Old size: 12\n'
 		)
 		const output = join(dir, 'out.stl')
-		// Without alias-aware preflight this fails "unknown model parameter
-		// Old size" before layered migration can map it to `Part size`.
-		await compileMesh(file, {
-			format: 'stl',
-			output,
-			exportName: 'pin',
-			presetsFile: presetsPath,
-			presetNames: ['renamed'],
-			paramAliases: { 'Old size': 'Part size' },
-		})
-		expect((await readFile(output)).length).toBeGreaterThan(84)
-		expect(stlExtent(await readFile(output))).toBeCloseTo(2 * (12 / 2 + 0.2) * 1, 3)
-
-		// Round-3 regression: a lock on the canonical label blocks a preset
-		// written with the old spelling after alias migration.
-		const lockedOutput = join(dir, 'locked.stl')
-		await compileMesh(file, {
-			format: 'stl',
-			output: lockedOutput,
-			exportName: 'pin',
-			presetsFile: presetsPath,
-			presetNames: ['renamed'],
-			presetLocks: ['model:Part size'],
-			paramAliases: { 'Old size': 'Part size' },
-		})
-		expect(stlExtent(await readFile(lockedOutput))).toBeCloseTo(2 * (20 / 2 + 0.2) * 1, 3)
+		await expect(
+			compileMesh(file, {
+				format: 'stl',
+				output,
+				exportName: 'pin',
+				presetsFile: presetsPath,
+				presetNames: ['renamed'],
+			})
+		).rejects.toThrow(/Old size/)
 	})
 
 	it('[P2 round3] star-export static preflight does not expose a target default export', async () => {

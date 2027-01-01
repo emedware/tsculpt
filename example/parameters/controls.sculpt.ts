@@ -7,17 +7,15 @@ import { type Decimal, box, cylinder, union, v3 } from 'tsculpt'
  * mesh.
  */
 export function withCurve({
-	Dimensions: {
-		'Block size': blockSize = 20 as Decimal<8, 40>,
-		// @validate 'Curve radius' - 'Wall thickness' > 0 ;; Curve radius must exceed Wall thickness so Inner radius stays positive
-		// @visibleWhen 'Show curve'
-		'Curve radius': curveRadius = 12 as Decimal<4, 30>,
-		'Wall thickness': wall = 3 as Decimal<1, 10>,
-		// @derived 'Curve radius' - 'Wall thickness'
-		'Inner radius': innerRadius = 9 as Decimal<0, 30>,
-	} = {},
-	Assembly: { 'Show curve': showCurve = false as boolean } = {},
-} = {}) {
+	/** Block size */ blockSize = 20 as Decimal<8, 40>,
+	// @validate curveRadius - wall > 0 ;; Curve radius must exceed Wall thickness so Inner radius stays positive
+	// @visibleWhen showCurve
+	/** Curve radius */ curveRadius = 12 as Decimal<4, 30>,
+	/** Wall thickness */ wall = 3 as Decimal<1, 10>,
+	// @derived curveRadius - wall
+	/** Inner radius */ innerRadius = 9 as Decimal<0, 30>,
+	/** Show curve */ showCurve = false as boolean,
+}: Record<string, any> = {}) {
 	void innerRadius
 	const block = box({ radius: v3(blockSize / 2, blockSize / 2, blockSize / 2) })
 	if (showCurve) {
@@ -32,7 +30,7 @@ export function withCurve({
 
 /** The curve controls are disabled because the block uses only straight edges. */
 export function block({
-	Dimensions: { 'Block size': blockSize = 20 as Decimal<8, 40> } = {},
-} = {}) {
+	/** Block size */ blockSize = 20 as Decimal<8, 40>,
+}: Record<string, any> = {}) {
 	return box({ radius: v3(blockSize / 2, blockSize / 2, blockSize / 2) })
 }

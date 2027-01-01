@@ -8,6 +8,7 @@ import { analyzeGeometry, planeFrame } from './geometry-utils'
 import { type FrameOptions, LocalFrameBase, frameBase } from './local-coordinate-frames'
 import { currentPrintingSelection } from './manufacturing'
 import type { AMesh } from './types/mesh'
+import { flattenModelValues, getModelPathValue } from './types/parameters'
 
 /**
  * Print feature analysis (`tsculpt/manufacturing`): measure thin walls, weak
@@ -1949,8 +1950,27 @@ export function standardPrintFeatureHostRequest(
 	modelValues: Record<string, unknown> | undefined,
 	label?: string
 ): StandardPrintFeatureHostRequest | undefined {
-	if (!declaration) return undefined
-	const selected = modelValues?.[declaration.processProfile]
+	if (!declaration || !modelValues) return undefined
+	const processProfile = declaration.processProfile
+	let selected: unknown
+	if (Object.prototype.hasOwnProperty.call(modelValues, processProfile))
+		selected = modelValues[processProfile]
+	if (selected === undefined) {
+		const nested = getModelPathValue(modelValues, processProfile.split('.'))
+		if (nested !== undefined) selected = nested
+	}
+	if (selected === undefined) {
+		const flat = flattenModelValues(modelValues)
+		if (Object.prototype.hasOwnProperty.call(flat, processProfile)) selected = flat[processProfile]
+		else if (!processProfile.includes('.')) {
+			// Only a bare name can refer to a unique leaf. Dotted paths are absolute.
+			const matches = Object.entries(flat).filter(
+				([key, value]) =>
+					key.endsWith(`.${processProfile}`) && typeof value === 'string' && value.trim().length > 0
+			)
+			if (matches.length === 1) selected = matches[0]![1]
+		}
+	}
 	if (typeof selected !== 'string' || selected.trim().length === 0) return undefined
 	return { profile: selected, label }
 }

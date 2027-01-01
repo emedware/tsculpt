@@ -1,7 +1,7 @@
 {
   "version": 1,
   "model": {
-    "Rod diameter": 19,
-    "Show pin": true
+    "rodDiameter": 19,
+    "showPin": true
   }
 }

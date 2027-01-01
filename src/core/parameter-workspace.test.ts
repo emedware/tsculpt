@@ -899,6 +899,42 @@ describe('parameter-workspace review blockers', () => {
 		expect(libByKey['lib:gear-lib:Teeth']?.status).toBe('active')
 	})
 
+	it('uses JSDoc caption with property identifier fallback without leaking model: prefix', () => {
+		const classified = classifyParameters({
+			entries: [
+				{
+					key: 'model:rodDiameter',
+					label: 'rodDiameter',
+					config: cfg({ default: 18 }),
+					source: 'model',
+				},
+				{
+					key: 'model:target.x',
+					label: 'X position',
+					config: cfg({ caption: 'X position', help: 'Horizontal offset' }),
+					source: 'model',
+				},
+			],
+			selectedExport: 'part',
+		})
+		expect(classified[0]!.caption).toBe('rodDiameter')
+		expect(classified[0]!.config.caption).toBeUndefined()
+		expect(classified[1]!.caption).toBe('X position')
+		const searched = classifyParameters({
+			entries: [
+				{
+					key: 'model:target.x',
+					label: 'X position',
+					config: cfg({ caption: 'X position', help: 'Horizontal offset' }),
+					source: 'model',
+				},
+			],
+			selectedExport: 'part',
+			search: 'horizontal offset',
+		})
+		expect(searched.map((p) => p.key)).toEqual(['model:target.x'])
+	})
+
 	it('[P2] loop-body reads are conditional; init/iterator reads stay active', () => {
 		const { reachability } = extractParameterMetadata(`
 export function m({

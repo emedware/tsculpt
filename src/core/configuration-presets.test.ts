@@ -147,30 +147,50 @@ describe('configuration-presets composition (task 1.1/1.2)', () => {
 		expect(composed.provenance['model:Part size']).toBe('base')
 	})
 
-	it('aliases migrate preset labels before lock matching (round-3 regression)', () => {
-		const input = {
-			renamed: { model: { 'Old size': 12, 'Material density': 1.2 } },
+	it('merges nested model presets per leaf and reports nested lock skips with kept values', () => {
+		const current = {
+			model: { x: 1, target: { x: 9, y: 2 } },
+			generation: {},
+			libraries: {},
 		}
-		const aliases = { 'Old size': 'Part size' }
-		const canonicalLock = composeParameterPresets(['renamed'], input, {
-			locks: ['model:Part size'],
-			aliases,
-		})
-		expect(canonicalLock.snapshot.model).toEqual({ 'Material density': 1.2 })
-		expect(canonicalLock.skipped).toEqual([
+		const resolved = composeParameterPresets(
+			['position'],
+			{ position: { model: { x: 4, target: { x: 7, y: 8 } } } },
+			{ locks: ['model:target.x'] }
+		)
+		expect(resolved.snapshot.model).toEqual({ x: 4, target: { y: 8 } })
+		expect(resolved.skipped).toEqual([
+			expect.objectContaining({ id: 'model:target.x', label: 'target.x', attemptedValue: 7 }),
+		])
+		const applied = applyResolvedPreset(current, resolved)
+		expect(applied.snapshot.model).toEqual({ x: 4, target: { x: 9, y: 8 } })
+		const lockedApply = applyResolvedPreset(
+			current,
+			{
+				...resolved,
+				snapshot: { model: { x: 4, target: { x: 7, y: 8 } }, generation: {}, libraries: {} },
+			},
+			['model:target.x']
+		)
+		expect(lockedApply.skipped).toEqual([
 			expect.objectContaining({
-				id: 'model:Part size',
-				attemptedValue: 12,
-				preset: 'renamed',
+				id: 'model:target.x',
+				attemptedValue: 7,
+				keptValue: 9,
 			}),
 		])
-		// A lock written with the old spelling is canonicalized too.
-		const oldLock = composeParameterPresets(['renamed'], input, {
-			locks: ['Old size'],
-			aliases,
-		})
-		expect(oldLock.snapshot.model).toEqual({ 'Material density': 1.2 })
-		expect(oldLock.skipped.map((s) => s.id)).toEqual(['model:Part size'])
+	})
+
+	it('rejects literal dotted model keys instead of reinterpreting them as nested paths', () => {
+		expect(() => composeParameterPresets(['p'], { p: { model: { 'target.x': 7 } } })).toThrow(
+			/target\.x/
+		)
+		expect(() =>
+			parseParameterPresetDocumentText(
+				'version: 1\npresets:\n  p:\n    model:\n      target.x: 7\n',
+				'presets.yaml'
+			)
+		).toThrow(/presets\.yaml.*target\.x/)
 	})
 })
 

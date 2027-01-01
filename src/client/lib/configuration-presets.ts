@@ -9,8 +9,12 @@ import {
 	composeParameterPresets,
 	createLastUsedParameterState,
 	encodeParameterPresetDocument,
+	flattenModelValues,
 	flattenParameterSnapshot,
+	getModelPathValue,
 	lastUsedParameterStorageKey,
+	modelPathSegments,
+	nestModelValues,
 	normalizeParameterFieldId,
 	normalizeParameterSnapshot,
 	parameterPresetMap,
@@ -95,8 +99,6 @@ export interface ApplyPresetsToStoreOptions {
 	modelConfig?: ParametersConfig
 	libraryConfig?: Record<string, ParametersConfig> | ParametersConfig
 	generationConfig?: ParametersConfig
-	/** Alias migrations for renamed model labels (same map Load… applies). */
-	aliases?: Record<string, string>
 }
 
 export interface ApplyPresetsToStoreResult {
@@ -132,21 +134,17 @@ export function applyPresetNamesToStore(
 	options: ApplyPresetsToStoreOptions = {}
 ): ApplyPresetsToStoreResult {
 	const locks = [...(document.locks ?? []), ...(options.locks ?? [])]
-	const resolved = composeParameterPresets(names, parameterPresetMap(document), {
-		locks,
-		aliases: options.aliases,
-	})
+	const resolved = composeParameterPresets(names, parameterPresetMap(document), { locks })
 	const snapshotToApply =
-		options.modelConfig || options.generationConfig || options.libraryConfig || options.aliases
+		options.modelConfig || options.generationConfig || options.libraryConfig
 			? normalizeParameterSnapshot(resolved.snapshot, options.modelConfig ?? {}, {
 					path: `preset:${resolved.name}`,
 					libraryConfig: options.libraryConfig,
 					generationConfig: options.generationConfig,
-					aliases: options.aliases,
-					// Without any declared config, aliases alone still migrate
-					// labels (like Load… with `validateModel: false`) instead
-					// of rejecting every model value as unknown. When a config
-					// was supplied, model validation keeps its previous default.
+					// Without any declared config, model values pass through
+					// unvalidated (like Load… with `validateModel: false`).
+					// When a config was supplied, model validation keeps its
+					// previous default.
 					validateModel:
 						options.modelConfig !== undefined ||
 						options.generationConfig !== undefined ||
@@ -165,7 +163,9 @@ export function applyPresetNamesToStore(
 		const kept = parsed
 			? parsed.bucket === 'libraries'
 				? before.libraries[parsed.package!]?.[parsed.label]
-				: before[parsed.bucket][parsed.label]
+				: parsed.bucket === 'model'
+					? getModelPathValue(before.model, modelPathSegments(parsed.label))
+					: before[parsed.bucket][parsed.label]
 			: undefined
 		keptById.set(skipped.id, kept)
 	}
@@ -298,8 +298,10 @@ export function loadLastUsedParameters(
 	if (!restored) return undefined
 	if (known?.modelLabels) {
 		const labels = new Set(known.modelLabels)
-		for (const label of Object.keys(restored.model))
-			if (!labels.has(label)) delete restored.model[label]
+		const kept: Record<string, unknown> = {}
+		for (const [label, value] of Object.entries(flattenModelValues(restored.model)))
+			if (labels.has(label)) kept[label] = value
+		restored.model = nestModelValues(kept)
 	}
 	if (known?.libraryPackages) {
 		const packages = new Set(known.libraryPackages)

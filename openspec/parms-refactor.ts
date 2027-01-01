@@ -25,11 +25,13 @@ export async function multipart({
 // In our libraries
 
 function parameterBucket<T extends Record<string, unknown>>(defaults: T) {
-	return Object.assign((values: Partial<T> = {}) => {
-		for (const key in defaults)
-			values[key] ??= defaults[key]
-		return values as T
-	}, { defaults }) as {
+	return Object.assign(
+		(values: Partial<T> = {}) => {
+			for (const key in defaults) values[key] ??= defaults[key]
+			return values as T
+		},
+		{ defaults }
+	) as {
 		(values?: Partial<T>): T
 		readonly defaults: T
 		readonly Input: Partial<T>
@@ -39,9 +41,9 @@ function parameterBucket<T extends Record<string, unknown>>(defaults: T) {
 // In the sculpt file
 
 const positionBucket = parameterBucket({
-	/** X position */ x: 0 ,
+	/** X position */ x: 0,
 	/** Y position */ y: 0 as Decimal,
-	/** Steps */ steps: 1 as Integer<0, 10>
+	/** Steps */ steps: 1 as Integer<0, 10>,
 })
 
 //const materialBucket = ...
@@ -51,7 +53,7 @@ export function someExp({
 	/** Target position */ target = {} as typeof positionBucket.Input,
 	...buckets
 } = {}) {
-	const {x, y, steps} = positionBucket(buckets)
+	const { x, y, steps } = positionBucket(buckets)
 	positionBucket(target)
 	//const { ... } = materialBucket(buckets);
 	// We would here have `x` as well as `target.x`

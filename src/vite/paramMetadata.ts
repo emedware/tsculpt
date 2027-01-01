@@ -1,3 +1,5 @@
+import { existsSync, readFileSync, statSync } from 'node:fs'
+import { dirname, isAbsolute, resolve } from 'node:path'
 import { Node, Project, SyntaxKind } from 'ts-morph'
 import type {
 	ArrowFunction,
@@ -14,6 +16,7 @@ import { normalizeNoteMarkdown } from '../core/diagnostics'
 import { expressionDependencies } from '../core/parameter-workspace'
 import type {
 	ParameterBinding,
+	ParameterBucketDescriptor,
 	ParameterConfig,
 	ParameterConflict,
 	ParametersConfig,
@@ -22,6 +25,9 @@ import {
 	findParameterConflicts,
 	formatParameterConflicts,
 	isRawDefault,
+	isSafeModelSegment,
+	isSafeParameterKey,
+	modelPathKey,
 } from '../core/types/parameters'
 import { isSculptFileName } from '../sculptFile'
 
@@ -541,6 +547,10 @@ export interface ExtractedParameterMetadata {
 	notes: string[]
 	/** Per-export JSDoc description blocks keyed by runtime export name (`default` included). */
 	exportNotes: Record<string, string[]>
+	/** Bucket field descriptors keyed by local declaration name, carried with packaged buckets. */
+	buckets: Record<string, ParameterBucketDescriptor>
+	/** Actionable discovery diagnostics (unsupported dynamic mounts, invalid bucket keys, …). */
+	discoveryDiagnostics: string[]
 }
 
 /** Property label of a binding element: quoted/computed names resolve to their string; aliases keep the property name as label. */
@@ -563,7 +573,7 @@ function elementLabel(el: BindingElement, resolveConstant: (value: any) => any):
 }
 
 /** Apply a leading `// @group <path>` comment; empty segments inherit, bare `@group` pops one level. */
-function nextGroup(el: BindingElement, currentGroup: string): string {
+function nextGroup(el: Node, currentGroup: string): string {
 	const leadingComments = el.getLeadingCommentRanges()
 	if (!leadingComments) return currentGroup
 	for (const c of leadingComments) {
@@ -585,7 +595,7 @@ function nextGroup(el: BindingElement, currentGroup: string): string {
 }
 
 /** Leading `// @unit <name>` comment (e.g. `@unit mm`) — part of a shared declaration's identity. */
-function elementUnit(el: BindingElement): string | undefined {
+function elementUnit(el: Node): string | undefined {
 	for (const c of el.getLeadingCommentRanges() ?? []) {
 		const m = c.getText().match(/@unit\s+(\S+)/)
 		if (m) return m[1]
@@ -594,7 +604,7 @@ function elementUnit(el: BindingElement): string | undefined {
 }
 
 /** Workspace directives: `@derived <expr>`, `@visibleWhen <expr>`, `@validate <expr> ;; <message>`, `@readonly`. */
-function elementWorkspaceDirectives(el: BindingElement): {
+function elementWorkspaceDirectives(el: Node): {
 	derived?: string
 	visibleWhen?: string
 	validate?: { expression: string; message?: string }
@@ -622,41 +632,91 @@ function elementWorkspaceDirectives(el: BindingElement): {
 	return out
 }
 
+/** Field caption from the first JSDoc summary line and help from additional prose. */
+function fieldCaptionHelp(node: Node): { caption?: string; help?: string } {
+	const docs = docsForNode(node)
+	if (docs.length === 0) return {}
+	const [first, ...rest] = docs
+	const lines = first!.split('\n')
+	const caption = lines[0]?.trim()
+	const helpLines = [...lines.slice(1), ...rest].map((line) => line.trim())
+	const help = helpLines.join('\n').trim()
+	return {
+		...(caption ? { caption } : {}),
+		...(help ? { help } : {}),
+	}
+}
+
 function leafConfig(
 	initializer: Expression,
 	resolveConstant: (value: any) => any,
 	group: string | undefined,
 	unit?: string,
-	directives?: ReturnType<typeof elementWorkspaceDirectives>
+	directives?: ReturnType<typeof elementWorkspaceDirectives>,
+	captionHelp?: { caption?: string; help?: string },
+	inferPlain = false
 ): ParameterConfig | undefined {
-	if (initializer.getKind() === SyntaxKind.AsExpression) {
-		const asExpr = initializer.asKindOrThrow(SyntaxKind.AsExpression)
+	const base = (
+		config: ParameterConfig,
+		directivesArg?: ReturnType<typeof elementWorkspaceDirectives>,
+		captionHelpArg?: { caption?: string; help?: string }
+	): ParameterConfig => {
+		if (group) config.group = group
+		if (unit) config.unit = unit
+		if (captionHelpArg?.caption) config.caption = captionHelpArg.caption
+		if (captionHelpArg?.help) config.help = captionHelpArg.help
+		if (directivesArg?.derived) {
+			config.derived = { expression: directivesArg.derived }
+			config.readOnly = true
+		}
+		if (directivesArg?.visibleWhen) config.visibleWhen = directivesArg.visibleWhen
+		if (directivesArg?.validate) config.validate = directivesArg.validate
+		if (directivesArg?.readOnly) config.readOnly = true
+		return config
+	}
+	if (
+		initializer.getKind() === SyntaxKind.AsExpression ||
+		initializer.getKind() === SyntaxKind.SatisfiesExpression
+	) {
+		const asExpr = initializer.asKindOrThrow(
+			initializer.getKind() === SyntaxKind.AsExpression
+				? SyntaxKind.AsExpression
+				: SyntaxKind.SatisfiesExpression
+		)
 		const config: ParameterConfig = {
 			default: resolveConstant(asExpr.getExpression()),
 			type: 'Decimal',
 			args: [],
 		}
-		if (group) config.group = group
-		if (unit) config.unit = unit
-		if (directives?.derived) {
-			config.derived = { expression: directives.derived }
-			config.readOnly = true
-		}
-		if (directives?.visibleWhen) config.visibleWhen = directives.visibleWhen
-		if (directives?.validate) config.validate = directives.validate
-		if (directives?.readOnly) config.readOnly = true
+		const inner = base(config, directives, captionHelp)
 		const typeNode = asExpr.getTypeNode()
 		const typeRef = typeNode?.asKind(SyntaxKind.TypeReference)
 		if (typeRef && typeNode!.getKind() === SyntaxKind.TypeReference) {
-			config.type = typeRef.getTypeName().getText()
-			config.args = typeRef.getTypeArguments().map(resolveConstant)
+			inner.type = typeRef.getTypeName().getText()
+			inner.args = typeRef.getTypeArguments().map(resolveConstant)
 		} else if (typeNode?.getKind() === SyntaxKind.UnionType) {
-			config.type = 'Union'
-			config.args = typeNode.asKindOrThrow(SyntaxKind.UnionType).getTypeNodes().map(resolveConstant)
-		} else if (typeNode) config.type = typeNode.getText()
-		return config
+			inner.type = 'Union'
+			inner.args = typeNode.asKindOrThrow(SyntaxKind.UnionType).getTypeNodes().map(resolveConstant)
+		} else if (typeNode) inner.type = typeNode.getText()
+		return inner
 	}
-	return undefined
+	// Plain inline/bucket scalar without a type assertion: infer the type
+	// from the statically resolved default value (buckets always; inline
+	// declarations stay opt-in via assertions/historic behavior).
+	if (!inferPlain) return undefined
+	const defaultValue = resolveConstant(initializer)
+	if (isRawDefault(defaultValue)) return undefined
+	const config: ParameterConfig = { default: defaultValue, type: 'Decimal', args: [] }
+	if (typeof defaultValue === 'boolean') config.type = 'boolean'
+	else if (typeof defaultValue === 'string') {
+		config.type = 'Union'
+		config.args = [defaultValue]
+	} else if (Array.isArray(defaultValue)) {
+		config.type = defaultValue.length === 3 ? 'Vector3' : 'Vector2'
+	} else if (typeof defaultValue === 'number') {
+		config.type = 'Decimal'
+	} else if (defaultValue === null || typeof defaultValue !== 'number') return undefined
+	return base(config, directives, captionHelp)
 }
 
 function collectBindings(
@@ -665,7 +725,8 @@ function collectBindings(
 	path: string[],
 	resolveConstant: (value: any) => any,
 	out: ParameterBinding[],
-	inheritedGroup = ''
+	inheritedGroup = '',
+	diagnostics?: string[]
 ): void {
 	// Effective group threads down the recursion: a container's `@group`
 	// directive applies to its whole subtree (children no longer fall back to
@@ -676,6 +737,12 @@ function collectBindings(
 	for (const el of elements) {
 		if (el.getDotDotDotToken()) continue
 		const label = elementLabel(el, resolveConstant)
+		if (!isSafeModelSegment(label)) {
+			diagnostics?.push(
+				`${exportName}: unsafe parameter key "${label}" at ${[...path, label].join('.')} (property paths use safe identifier segments without dots)`
+			)
+			continue
+		}
 		const nameNode = el.getNameNode()
 		const nested = nameNode.asKind(SyntaxKind.ObjectBindingPattern) as
 			| ObjectBindingPattern
@@ -688,7 +755,8 @@ function collectBindings(
 				[...path, label],
 				resolveConstant,
 				out,
-				containerGroup
+				containerGroup,
+				diagnostics
 			)
 			continue
 		}
@@ -696,16 +764,20 @@ function collectBindings(
 		const initializer = el.getInitializer()
 		if (!initializer) continue
 		const group = currentGroup || (path.length > 0 ? path.join(' > ') : undefined)
+		const captionHelp = fieldCaptionHelp(el)
 		const config = leafConfig(
 			initializer,
 			resolveConstant,
 			group,
 			elementUnit(el),
-			elementWorkspaceDirectives(el)
+			elementWorkspaceDirectives(el),
+			captionHelp
 		)
 		if (!config) continue
+		const caption = captionHelp.caption ?? label
 		out.push({
-			label,
+			label: caption,
+			caption,
 			path: [...path, label],
 			binding: el.getName(),
 			exportName,
@@ -821,7 +893,8 @@ const ALL_GLOBALS = ['grain', 'tolerance', 'angleTolerance', 'maxEdgeLength', 'm
 function computeReachability(
 	sourceFile: SourceFile,
 	exportedFns: Record<string, FunctionExpression | ArrowFunction | FunctionDeclaration>,
-	bindings: Record<string, ParameterBinding[]>
+	bindings: Record<string, ParameterBinding[]>,
+	bucketHelpers: ReadonlySet<string> = new Set()
 ): Record<string, ExportReachability> {
 	// Local helper functions reachable through plain calls.
 	const localFns = new Map<string, FunctionExpression | ArrowFunction | FunctionDeclaration>()
@@ -1013,12 +1086,23 @@ function computeReachability(
 	}
 	const result: Record<string, ExportReachability> = {}
 	for (const [exportName, fn] of Object.entries(exportedFns)) {
-		const bindingByLocal = new Map((bindings[exportName] ?? []).map((b) => [b.binding, b.label]))
-		const knownLabels = (bindings[exportName] ?? []).map((b) => b.label)
+		const keyOfBinding = (b: ParameterBinding) => modelPathKey(b.path)
+		const bindingByLocal = new Map<string, string[]>()
+		for (const b of bindings[exportName] ?? []) {
+			const key = keyOfBinding(b)
+			for (const local of [b.binding, ...(b.localAliases ?? [])]) {
+				if (!local) continue
+				const list = bindingByLocal.get(local) ?? []
+				if (!list.includes(key)) list.push(key)
+				bindingByLocal.set(local, list)
+			}
+		}
+		const knownLabels = (bindings[exportName] ?? []).map(keyOfBinding)
 		const derived: Record<string, string[]> = {}
 		for (const b of bindings[exportName] ?? []) {
 			if (!b.config.derived) continue
-			derived[b.label] =
+			const key = keyOfBinding(b)
+			derived[key] =
 				b.config.derived.dependsOn ??
 				expressionDependencies(b.config.derived.expression, knownLabels)
 		}
@@ -1033,10 +1117,12 @@ function computeReachability(
 		}
 		const visited = new Set<string>()
 		const markLabel = (name: string, conditional: boolean) => {
-			const label = bindingByLocal.get(name)
-			if (!label) return
+			const labels = bindingByLocal.get(name)
+			if (!labels) return
 			const status = conditional ? 'conditional' : 'active'
-			if (reach.labels[label] !== 'active') reach.labels[label] = status
+			for (const label of labels) {
+				if (reach.labels[label] !== 'active') reach.labels[label] = status
+			}
 		}
 		const markManufacturing = (
 			mod: string,
@@ -1130,6 +1216,14 @@ function computeReachability(
 			}
 			if (Node.isCallExpression(node)) {
 				const callee = node.getExpression()
+				const isBucketCallee = (expr: Node): boolean => {
+					const current = unwrapExpression(expr)
+					if (Node.isIdentifier(current)) return bucketHelpers.has(current.getText())
+					if (Node.isPropertyAccessExpression(current) && current.getName() === 'pick')
+						return isBucketCallee(current.getExpression())
+					if (Node.isCallExpression(current)) return isBucketCallee(current.getExpression())
+					return false
+				}
 				if (Node.isIdentifier(callee)) {
 					const name = callee.getText()
 					const local = localFns.get(name)
@@ -1146,11 +1240,20 @@ function computeReachability(
 						if (!reach.sources.includes(mod)) reach.sources.push(mod)
 						if (CURVED_BUILTINS.has(name)) for (const g of ALL_GLOBALS) markGlobal(g, conditional)
 						// Opaque library calls: retain as conditional/uncertain rather than dropping.
-						if (mod !== 'tsculpt' && mod !== '@tsculpt') reach.uncertain = true
+						if (
+							mod !== 'tsculpt' &&
+							mod !== '@tsculpt' &&
+							!bucketHelpers.has(name) &&
+							!isBucketCallee(callee)
+						)
+							reach.uncertain = true
 						const operation = namedExports.get(name)
 						if (operation) markManufacturing(mod, operation, conditional, node)
 					} else if (CURVED_BUILTINS.has(name)) {
 						for (const g of ALL_GLOBALS) markGlobal(g, conditional)
+					} else if (bucketHelpers.has(name)) {
+						// Parameter bucket mount call: fields are tracked through
+						// their input bindings, not as an opaque call.
 					} else if (
 						!localFns.has(name) &&
 						!['Math', 'Number', 'Object', 'Array', 'parseFloat', 'parseInt', 'isFinite'].includes(
@@ -1168,9 +1271,9 @@ function computeReachability(
 						const mod = importByLocal.get(obj.getText())!
 						if (namespaces.has(obj.getText())) markManufacturing(mod, method, conditional, node)
 						if (!reach.sources.includes(mod)) reach.sources.push(mod)
-						reach.uncertain = true
+						if (!isBucketCallee(callee)) reach.uncertain = true
 					}
-				} else {
+				} else if (!isBucketCallee(callee)) {
 					reach.uncertain = true
 				}
 				// Still walk arguments (and a non-local callee expression).
@@ -1385,12 +1488,886 @@ function collectExportNotes(sourceFile: SourceFile): Record<string, string[]> {
 	return out
 }
 
-export function extractParameterMetadata(code: string): ExtractedParameterMetadata {
+interface BucketDefinition {
+	name: string
+	/** Fields keyed by property name; config carries default/type/args/unit/caption/help. */
+	fields: Map<string, ParameterConfig>
+}
+
+interface BucketModule {
+	local: Map<string, BucketDefinition>
+	exports: Map<string, BucketDefinition>
+	descriptors: Record<string, ParameterBucketDescriptor>
+}
+
+interface BucketExtractionContext {
+	filePath?: string
+	factoryLocals: Set<string>
+	localBuckets: Map<string, BucketDefinition>
+	imports: Map<string, { specifier: string; importedName: string; defaultImport?: boolean }>
+	diagnostics: string[]
+	loadModule: (specifier: string, fromFile?: string) => BucketModule | undefined
+}
+
+const bucketModuleCache = new Map<string, BucketModule>()
+
+function unwrapParameterExpression(node: Node): Node {
+	let current = node
+	for (let depth = 0; depth < 12; depth++) {
+		if (
+			Node.isParenthesizedExpression(current) ||
+			Node.isAsExpression(current) ||
+			Node.isSatisfiesExpression(current) ||
+			Node.isNonNullExpression(current) ||
+			Node.isTypeAssertion(current)
+		) {
+			current = current.getExpression()
+			continue
+		}
+		break
+	}
+	return current
+}
+
+function propertyNameText(
+	nameNode: Node,
+	resolveConstant: (value: any) => any
+): string | undefined {
+	if (Node.isIdentifier(nameNode)) return nameNode.getText()
+	if (Node.isStringLiteral(nameNode) || Node.isNoSubstitutionTemplateLiteral(nameNode))
+		return nameNode.getLiteralText()
+	if (Node.isComputedPropertyName(nameNode)) {
+		const evaluated = resolveConstant(nameNode.getExpression())
+		return typeof evaluated === 'string' ? evaluated : undefined
+	}
+	return undefined
+}
+
+function bucketFactoryLocalNames(sourceFile: SourceFile): Set<string> {
+	const names = new Set<string>(['parameterBucket'])
+	for (const decl of sourceFile.getImportDeclarations()) {
+		const moduleName = decl.getModuleSpecifierValue()
+		if (
+			moduleName !== 'tsculpt' &&
+			moduleName !== '@tsculpt' &&
+			moduleName !== 'tsculpt/core' &&
+			!moduleName.endsWith('/tsculpt')
+		)
+			continue
+		for (const named of decl.getNamedImports()) {
+			if (named.getName() === 'parameterBucket')
+				names.add(named.getAliasNode()?.getText() ?? named.getName())
+		}
+	}
+	return names
+}
+
+function parseBucketObjectLiteral(
+	obj: Node,
+	resolveConstant: (value: any) => any,
+	bucketName: string,
+	diagnostics: string[]
+): Map<string, ParameterConfig> {
+	const fields = new Map<string, ParameterConfig>()
+	if (!Node.isObjectLiteralExpression(obj)) {
+		diagnostics.push(
+			`${bucketName}: parameterBucket requires a statically written object literal of field defaults`
+		)
+		return fields
+	}
+	let currentGroup = ''
+	for (const prop of obj.getProperties()) {
+		if (!Node.isPropertyAssignment(prop)) {
+			diagnostics.push(
+				`${bucketName}: parameterBucket fields must be plain property assignments (no spread/shorthand/method)`
+			)
+			continue
+		}
+		const key = propertyNameText(prop.getNameNode(), resolveConstant)
+		if (key === undefined || !isSafeParameterKey(key)) {
+			diagnostics.push(
+				`${bucketName}: bucket key "${key ?? prop.getName()}" must be a safe identifier segment`
+			)
+			continue
+		}
+		const initializer = prop.getInitializer()
+		if (!initializer) continue
+		currentGroup = nextGroup(prop, currentGroup)
+		const captionHelp = fieldCaptionHelp(prop)
+		const config = leafConfig(
+			initializer,
+			resolveConstant,
+			currentGroup || undefined,
+			elementUnit(prop),
+			elementWorkspaceDirectives(prop),
+			captionHelp,
+			true
+		)
+		if (!config) {
+			diagnostics.push(`${bucketName}: cannot statically resolve default for field "${key}"`)
+			continue
+		}
+		if (fields.has(key)) diagnostics.push(`${bucketName}: duplicate bucket field "${key}"`)
+		fields.set(key, config)
+	}
+	return fields
+}
+
+function makeBucketModule(
+	sourceFile: SourceFile,
+	filePath: string | undefined,
+	loadModule: (specifier: string, fromFile?: string) => BucketModule | undefined,
+	diagnostics: string[]
+): BucketModule {
+	const resolveConstant = constantResolver(sourceFile)
+	const factoryLocals = bucketFactoryLocalNames(sourceFile)
+	const local = new Map<string, BucketDefinition>()
+	const imports = new Map<
+		string,
+		{ specifier: string; importedName: string; defaultImport?: boolean }
+	>()
+	for (const decl of sourceFile.getImportDeclarations()) {
+		const specifier = decl.getModuleSpecifierValue()
+		for (const named of decl.getNamedImports()) {
+			const localName = named.getAliasNode()?.getText() ?? named.getName()
+			imports.set(localName, { specifier, importedName: named.getName() })
+		}
+		const def = decl.getDefaultImport()
+		if (def) imports.set(def.getText(), { specifier, importedName: 'default', defaultImport: true })
+		const ns = decl.getNamespaceImport()
+		if (ns) imports.set(ns.getText(), { specifier, importedName: '*' })
+	}
+	const ctx: BucketExtractionContext = {
+		filePath,
+		factoryLocals,
+		localBuckets: local,
+		imports,
+		diagnostics,
+		loadModule,
+	}
+	const resolving = new Set<string>()
+
+	const resolveBucketDef = (expression: Node, seen: Set<Node>): BucketDefinition | undefined => {
+		const node = unwrapParameterExpression(expression)
+		if (seen.has(node)) return undefined
+		seen.add(node)
+		if (Node.isIdentifier(node)) {
+			const name = node.getText()
+			const cached = local.get(name)
+			if (cached) return cached
+			const imp = imports.get(name)
+			if (imp && !factoryLocals.has(name)) {
+				const mod = loadModule(imp.specifier, filePath)
+				if (mod) {
+					const imported =
+						imp.importedName === '*'
+							? undefined
+							: imp.defaultImport
+								? mod.exports.get('default')
+								: mod.exports.get(imp.importedName)
+					if (imported) {
+						local.set(name, imported)
+						return imported
+					}
+				}
+			}
+			const declaration = node.getSymbol()?.getValueDeclaration()
+			if (declaration && Node.isVariableDeclaration(declaration)) {
+				const initializer = declaration.getInitializer()
+				if (initializer) return resolveBucketDef(initializer, seen)
+			}
+			return undefined
+		}
+		if (Node.isPropertyAccessExpression(node) && node.getName() === 'pick') {
+			const target = resolveBucketDef(node.getExpression(), seen)
+			if (!target) return undefined
+			// handled by caller (pick is a call expression)
+			return target
+		}
+		if (Node.isCallExpression(node)) {
+			const callee = node.getExpression()
+			if (Node.isPropertyAccessExpression(callee) && callee.getName() === 'pick') {
+				const base = resolveBucketDef(callee.getExpression(), seen)
+				if (!base) return undefined
+				const picked = new Map<string, ParameterConfig>()
+				const args = node.getArguments()
+				if (args.length === 0) {
+					diagnostics.push(`${base.name}: projection pick(...) requires at least one key`)
+					return { name: base.name, fields: picked }
+				}
+				for (const arg of args) {
+					const value = resolveConstant(unwrapParameterExpression(arg))
+					if (typeof value !== 'string') {
+						diagnostics.push(`${base.name}: projection pick(...) keys must be string literals`)
+						continue
+					}
+					const field = base.fields.get(value)
+					if (!field) {
+						diagnostics.push(
+							`${base.name}: projection pick("${value}") references an unknown bucket field`
+						)
+						continue
+					}
+					picked.set(value, field)
+				}
+				return { name: `${base.name}.pick(${[...picked.keys()].join(',')})`, fields: picked }
+			}
+			if (Node.isIdentifier(callee)) {
+				const name = callee.getText()
+				if (ctx.factoryLocals.has(name)) {
+					const args = node.getArguments()
+					if (args[0]) {
+						return {
+							name,
+							fields: parseBucketObjectLiteral(
+								unwrapParameterExpression(args[0]),
+								resolveConstant,
+								name,
+								diagnostics
+							),
+						}
+					}
+				}
+			}
+			return undefined
+		}
+		return undefined
+	}
+
+	// Collect top-level const bucket declarations first so mutual references
+	// resolve regardless of order.
+	for (const stmt of sourceFile.getStatements()) {
+		if (!Node.isVariableStatement(stmt)) continue
+		for (const decl of stmt.getDeclarations()) {
+			const init = decl.getInitializer()
+			if (!init) continue
+			const name = decl.getName()
+			const unwrapped = unwrapParameterExpression(init)
+			if (
+				Node.isCallExpression(unwrapped) &&
+				Node.isIdentifier(unwrapped.getExpression()) &&
+				factoryLocals.has(unwrapped.getExpression().getText())
+			) {
+				if (resolving.has(name)) continue
+				resolving.add(name)
+				const def = resolveBucketDef(init, new Set())
+				if (def) local.set(name, { ...def, name })
+				resolving.delete(name)
+			}
+		}
+	}
+	// Resolve imported bucket bindings ahead of function mounts.
+	for (const [localName, imp] of imports) {
+		if (local.has(localName) || factoryLocals.has(localName)) continue
+		if (
+			imp.specifier === 'tsculpt' ||
+			imp.specifier === '@tsculpt' ||
+			imp.specifier.startsWith('node:')
+		)
+			continue
+		const mod = loadModule(imp.specifier, filePath)
+		if (!mod) continue
+		const imported =
+			imp.importedName === '*'
+				? undefined
+				: imp.defaultImport
+					? mod.exports.get('default')
+					: mod.exports.get(imp.importedName)
+		if (imported) local.set(localName, imported)
+	}
+	// Resolve aliases/projections assigned to top-level consts.
+	for (const stmt of sourceFile.getStatements()) {
+		if (!Node.isVariableStatement(stmt)) continue
+		for (const decl of stmt.getDeclarations()) {
+			const name = decl.getName()
+			if (local.has(name)) continue
+			const init = decl.getInitializer()
+			if (!init) continue
+			const def = resolveBucketDef(init, new Set())
+			if (def) local.set(name, def)
+		}
+	}
+
+	const exportsMap = new Map<string, BucketDefinition>()
+	for (const stmt of sourceFile.getStatements()) {
+		if (!Node.isVariableStatement(stmt)) continue
+		const exported = stmt
+			.getModifiers()
+			.some((modifier) => modifier.getKind() === SyntaxKind.ExportKeyword)
+		if (!exported) continue
+		for (const decl of stmt.getDeclarations()) {
+			const name = decl.getName()
+			const def = local.get(name)
+			if (def) exportsMap.set(name, def)
+		}
+	}
+	for (const [name, decls] of sourceFile.getExportedDeclarations()) {
+		for (const decl of decls) {
+			if (Node.isVariableDeclaration(decl)) {
+				const localName = decl.getName()
+				const def = local.get(localName)
+				if (def) exportsMap.set(name, def)
+				else {
+					const init = decl.getInitializer()
+					if (init) {
+						const resolved = resolveBucketDef(init, new Set())
+						if (resolved) exportsMap.set(name, resolved)
+					}
+				}
+			}
+		}
+	}
+	for (const stmt of sourceFile.getStatements()) {
+		if (Node.isExportDeclaration(stmt)) {
+			if (stmt.isTypeOnly()) continue
+			for (const named of stmt.getNamedExports()) {
+				if (named.isTypeOnly()) continue
+				const localName = named.getName()
+				const exportedName = named.getAliasNode()?.getText() ?? localName
+				const def = local.get(localName)
+				if (def) exportsMap.set(exportedName, def)
+			}
+		}
+		if (Node.isExportAssignment(stmt)) {
+			const expr = unwrapParameterExpression(stmt.getExpression())
+			if (Node.isIdentifier(expr)) {
+				const def = local.get(expr.getText())
+				if (def) exportsMap.set('default', def)
+			} else {
+				const def = resolveBucketDef(expr, new Set())
+				if (def) exportsMap.set('default', def)
+			}
+		}
+	}
+	// Pick up runtime-carried descriptors (e.g. transformed/packaged modules
+	// whose source type assertions and JSDoc are erased).
+	const parseDescriptorValue = (expr: Node): unknown => {
+		const node = unwrapParameterExpression(expr)
+		if (Node.isCallExpression(node)) {
+			const callee = node.getExpression()
+			if (
+				Node.isPropertyAccessExpression(callee) &&
+				callee.getExpression().getText() === 'JSON' &&
+				callee.getName() === 'parse'
+			) {
+				const arg = node.getArguments()[0]
+				if (arg && Node.isStringLiteral(arg)) {
+					try {
+						return JSON.parse(arg.getLiteralText())
+					} catch {
+						return undefined
+					}
+				}
+			}
+		}
+		if (Node.isObjectLiteralExpression(node) || Node.isArrayLiteralExpression(node)) {
+			const literalFromNode = (valueNode: Node): unknown => {
+				const current = unwrapParameterExpression(valueNode)
+				if (Node.isObjectLiteralExpression(current)) {
+					const out: Record<string, unknown> = {}
+					for (const prop of current.getProperties()) {
+						if (!Node.isPropertyAssignment(prop)) continue
+						const key = propertyNameText(prop.getNameNode(), resolveConstant)
+						if (key === undefined) continue
+						const init = prop.getInitializer()
+						if (init) out[key] = literalFromNode(init)
+					}
+					return out
+				}
+				if (Node.isArrayLiteralExpression(current))
+					return current.getElements().map((element) => literalFromNode(element))
+				if (Node.isStringLiteral(current)) return current.getLiteralText()
+				if (Node.isNumericLiteral(current)) return Number(current.getLiteralText())
+				if (current.getText() === 'true') return true
+				if (current.getText() === 'false') return false
+				if (current.getText() === 'null') return null
+				if (current.getText() === 'undefined') return undefined
+				if (
+					Node.isPrefixUnaryExpression(current) &&
+					current.getOperatorToken() === SyntaxKind.MinusToken
+				) {
+					const inner = literalFromNode(current.getOperand())
+					return typeof inner === 'number' ? -inner : undefined
+				}
+				const raw = resolveConstant(current)
+				return isRawDefault(raw) ? undefined : raw
+			}
+			return literalFromNode(node)
+		}
+		if (Node.isStringLiteral(node)) {
+			try {
+				return JSON.parse(node.getLiteralText())
+			} catch {
+				return node.getLiteralText()
+			}
+		}
+		return undefined
+	}
+	const applyDescriptor = (name: string, descriptor: unknown): void => {
+		if (!descriptor || typeof descriptor !== 'object') return
+		const fields = (descriptor as ParameterBucketDescriptor).fields
+		if (!fields || typeof fields !== 'object') return
+		const target = local.get(name)
+		if (!target) return
+		for (const [key, config] of Object.entries(fields)) {
+			if (config && typeof config === 'object') target.fields.set(key, { ...config })
+		}
+	}
+	for (const stmt of sourceFile.getStatements()) {
+		const visit = (node: Node): void => {
+			if (Node.isBinaryExpression(node)) {
+				const left = unwrapParameterExpression(node.getLeft())
+				if (
+					Node.isPropertyAccessExpression(left) &&
+					left.getName() === 'descriptor' &&
+					Node.isIdentifier(unwrapParameterExpression(left.getExpression()))
+				) {
+					const bucketName = unwrapParameterExpression(left.getExpression()).getText()
+					applyDescriptor(bucketName, parseDescriptorValue(node.getRight()))
+				}
+			}
+			if (Node.isCallExpression(node)) {
+				const callee = node.getExpression()
+				if (
+					Node.isPropertyAccessExpression(callee) &&
+					callee.getExpression().getText() === 'Object' &&
+					callee.getName() === 'defineProperty'
+				) {
+					const [targetArg, keyArg, optionsArg] = node.getArguments()
+					if (
+						targetArg &&
+						Node.isIdentifier(unwrapParameterExpression(targetArg)) &&
+						keyArg &&
+						Node.isStringLiteral(keyArg) &&
+						keyArg.getLiteralText() === 'descriptor' &&
+						optionsArg &&
+						Node.isObjectLiteralExpression(unwrapParameterExpression(optionsArg))
+					) {
+						const options = unwrapParameterExpression(optionsArg) as any
+						const valueProp = options.getProperty?.('value')
+						const initializer = valueProp?.getInitializer?.()
+						if (initializer) {
+							applyDescriptor(
+								unwrapParameterExpression(targetArg).getText(),
+								parseDescriptorValue(initializer)
+							)
+						}
+					}
+				}
+			}
+			node.forEachChild(visit)
+		}
+		visit(stmt)
+	}
+
+	const descriptors: Record<string, ParameterBucketDescriptor> = {}
+	for (const [name, def] of local) {
+		descriptors[name] = {
+			fields: Object.fromEntries([...def.fields.entries()].map(([key, cfg]) => [key, { ...cfg }])),
+		}
+	}
+	return { local, exports: exportsMap, descriptors }
+}
+
+function resolveBucketModuleFile(specifier: string, fromFile?: string): string | undefined {
+	const baseDir = fromFile ? dirname(fromFile) : process.cwd()
+	const candidates: string[] = []
+	const addCandidates = (base: string): void => {
+		candidates.push(
+			base,
+			`${base}.ts`,
+			`${base}.tsx`,
+			`${base}.mts`,
+			`${base}.js`,
+			`${base}.mjs`,
+			`${base}.cjs`,
+			resolve(base, 'index.ts'),
+			resolve(base, 'index.tsx'),
+			resolve(base, 'index.js'),
+			resolve(base, 'index.mjs')
+		)
+		if (base.endsWith('.js'))
+			candidates.push(
+				`${base.slice(0, -3)}.ts`,
+				`${base.slice(0, -3)}.tsx`,
+				`${base.slice(0, -3)}.mts`
+			)
+	}
+	if (specifier.startsWith('.') || isAbsolute(specifier)) {
+		addCandidates(resolve(baseDir, specifier))
+	} else {
+		let dir = baseDir
+		for (let depth = 0; depth < 12; depth++) {
+			addCandidates(resolve(dir, 'node_modules', specifier))
+			const parent = dirname(dir)
+			if (parent === dir) break
+			dir = parent
+		}
+	}
+	for (const candidate of candidates) {
+		try {
+			if (existsSync(candidate) && statSync(candidate).isFile()) return candidate
+		} catch {
+			// ignore
+		}
+	}
+	return undefined
+}
+
+function loadBucketModule(
+	specifier: string,
+	fromFile: string | undefined,
+	diagnostics: string[]
+): BucketModule | undefined {
+	const resolved = resolveBucketModuleFile(specifier, fromFile)
+	if (!resolved) return undefined
+	const cached = bucketModuleCache.get(resolved)
+	if (cached) return cached
+	let text: string
+	try {
+		text = readFileSync(resolved, 'utf-8')
+	} catch {
+		return undefined
+	}
+	const project = new Project()
+	const sourceFile = project.createSourceFile(resolved, text, { overwrite: true })
+	const mod = makeBucketModule(
+		sourceFile,
+		resolved,
+		(childSpecifier, childFrom) => loadBucketModule(childSpecifier, childFrom, diagnostics),
+		diagnostics
+	)
+	bucketModuleCache.set(resolved, mod)
+	return mod
+}
+
+function callArgumentPath(
+	argNode: Node,
+	localPathMap: Map<string, string[]>,
+	rootRestLocals: Set<string>
+): string[] | undefined {
+	const node = unwrapParameterExpression(argNode)
+	if (!Node.isIdentifier(node)) return undefined
+	const name = node.getText()
+	if (rootRestLocals.has(name)) return []
+	const path = localPathMap.get(name)
+	return path ? [...path] : undefined
+}
+
+function findDestructuredFieldLocals(callNode: Node): {
+	varName?: string
+	localsByField: Map<string, string>
+} {
+	const out: { varName?: string; localsByField: Map<string, string> } = {
+		localsByField: new Map<string, string>(),
+	}
+	let parent = callNode.getParent()
+	while (parent && (Node.isParenthesizedExpression(parent) || Node.isAsExpression(parent)))
+		parent = parent.getParent()
+	if (!parent || !Node.isVariableDeclaration(parent)) return out
+	const initializer = parent.getInitializer()
+	if (!initializer || unwrapParameterExpression(initializer) !== callNode) return out
+	const nameNode = parent.getNameNode()
+	if (Node.isIdentifier(nameNode)) {
+		out.varName = nameNode.getText()
+		return out
+	}
+	if (Node.isObjectBindingPattern(nameNode)) {
+		for (const el of nameNode.getElements()) {
+			if (el.getDotDotDotToken()) continue
+			const prop = el.getPropertyNameNode()
+			const key = prop
+				? Node.isIdentifier(prop)
+					? prop.getText()
+					: Node.isStringLiteral(prop)
+						? prop.getLiteralText()
+						: undefined
+				: el.getName()
+			if (!key) continue
+			const localName = Node.isIdentifier(el.getNameNode()) ? el.getName() : undefined
+			if (localName) out.localsByField.set(key, localName)
+		}
+	}
+	return out
+}
+
+function extractParameterBucketsForFunction(
+	fnName: string,
+	fn: FunctionExpression | ArrowFunction | FunctionDeclaration,
+	bindingPattern: ObjectBindingPattern,
+	bucketCtx: BucketExtractionContext,
+	leaves: ParameterBinding[],
+	diagnostics: string[]
+): void {
+	const resolveConstant = constantResolver(fn.getSourceFile())
+	const localPathMap = new Map<string, string[]>()
+	const rootRestLocals = new Set<string>()
+	const walkPattern = (elements: BindingElement[], prefix: string[]): void => {
+		for (const el of elements) {
+			if (el.getDotDotDotToken()) {
+				if (Node.isIdentifier(el.getNameNode())) rootRestLocals.add(el.getNameNode().getText())
+				continue
+			}
+			const key = elementLabel(el, resolveConstant)
+			const path = [...prefix, key]
+			const nameNode = el.getNameNode()
+			if (Node.isObjectBindingPattern(nameNode)) {
+				walkPattern(nameNode.getElements(), path)
+			} else if (Node.isIdentifier(nameNode)) {
+				localPathMap.set(nameNode.getText(), path)
+			}
+		}
+	}
+	walkPattern(bindingPattern.getElements(), [])
+
+	const resolveBucketCallee = (
+		expression: Node,
+		seen = new Set<Node>()
+	): BucketDefinition | undefined => {
+		const node = unwrapParameterExpression(expression)
+		if (seen.has(node)) return undefined
+		seen.add(node)
+		if (Node.isIdentifier(node)) {
+			const name = node.getText()
+			const top = bucketCtx.localBuckets.get(name)
+			if (top) return top
+			const imp = bucketCtx.imports.get(name)
+			if (imp && !bucketCtx.factoryLocals.has(name)) {
+				const mod = bucketCtx.loadModule(imp.specifier, bucketCtx.filePath)
+				if (mod) {
+					const imported =
+						imp.importedName === '*'
+							? undefined
+							: imp.defaultImport
+								? mod.exports.get('default')
+								: mod.exports.get(imp.importedName)
+					if (imported) {
+						bucketCtx.localBuckets.set(name, imported)
+						return imported
+					}
+				}
+			}
+			const declaration = node.getSymbol()?.getValueDeclaration()
+			if (declaration && Node.isVariableDeclaration(declaration)) {
+				const initializer = declaration.getInitializer()
+				if (initializer) return resolveBucketCallee(initializer, seen)
+			}
+			return undefined
+		}
+		if (Node.isCallExpression(node)) {
+			const callee = node.getExpression()
+			if (Node.isPropertyAccessExpression(callee) && callee.getName() === 'pick') {
+				const base = resolveBucketCallee(callee.getExpression(), seen)
+				if (!base) return undefined
+				const picked = new Map<string, ParameterConfig>()
+				const args = node.getArguments()
+				if (args.length === 0) {
+					diagnostics.push(
+						`${fnName}: parameter bucket projection pick(...) on "${base.name}" requires at least one key`
+					)
+					return { name: base.name, fields: picked }
+				}
+				for (const arg of args) {
+					const value = resolveConstant(unwrapParameterExpression(arg))
+					if (typeof value !== 'string') {
+						diagnostics.push(
+							`${fnName}: projection pick(...) on "${base.name}" must use string-literal keys`
+						)
+						continue
+					}
+					const field = base.fields.get(value)
+					if (!field) {
+						diagnostics.push(
+							`${fnName}: projection pick("${value}") on "${base.name}" references an unknown field`
+						)
+						continue
+					}
+					picked.set(value, field)
+				}
+				return { name: `${base.name}.pick(${[...picked.keys()].join(',')})`, fields: picked }
+			}
+			if (Node.isIdentifier(callee) && bucketCtx.factoryLocals.has(callee.getText())) {
+				const args = node.getArguments()
+				if (args[0]) {
+					return {
+						name: callee.getText(),
+						fields: parseBucketObjectLiteral(
+							unwrapParameterExpression(args[0]),
+							resolveConstant,
+							callee.getText(),
+							diagnostics
+						),
+					}
+				}
+			}
+			return undefined
+		}
+		if (Node.isPropertyAccessExpression(node)) {
+			const obj = unwrapParameterExpression(node.getExpression())
+			if (Node.isIdentifier(obj)) {
+				const imp = bucketCtx.imports.get(obj.getText())
+				if (imp?.importedName === '*') {
+					const mod = bucketCtx.loadModule(imp.specifier, bucketCtx.filePath)
+					const imported = mod?.exports.get(node.getName())
+					if (imported) return imported
+				}
+			}
+			return undefined
+		}
+		return undefined
+	}
+
+	const body = (fn as FunctionDeclaration).getBody
+		? (fn as FunctionDeclaration).getBody()
+		: (fn as ArrowFunction | FunctionExpression).getBody()
+	if (!body) return
+
+	const calls: Node[] = []
+	const collectCalls = (node: Node): void => {
+		if (Node.isCallExpression(node)) {
+			// Outer mount call `bucket(...)`, including `bucket.pick(...)(...)`.
+			const callee = node.getExpression()
+			const def = resolveBucketCallee(callee)
+			if (def) {
+				calls.push(node)
+				return
+			}
+		}
+		node.forEachChild(collectCalls)
+	}
+	collectCalls(body)
+
+	for (const callNode of calls) {
+		const call = callNode.asKindOrThrow(SyntaxKind.CallExpression)
+		const def = resolveBucketCallee(call.getExpression())
+		if (!def) continue
+		const args = call.getArguments()
+		if (args.length === 0) {
+			diagnostics.push(
+				`${fnName}: parameter bucket "${def.name}" call has no input binding argument; pass the root rest or a named input binding`
+			)
+			continue
+		}
+		const prefix = callArgumentPath(args[0]!, localPathMap, rootRestLocals)
+		if (!prefix) {
+			diagnostics.push(
+				`${fnName}: unsupported dynamic parameter bucket mount "${def.name}(${args[0]!.getText()})"; pass a root rest or named input binding`
+			)
+			continue
+		}
+		const { varName, localsByField } = findDestructuredFieldLocals(callNode)
+		const locals: string[] = []
+		if (varName) locals.push(varName)
+		for (const fieldKey of def.fields.keys()) {
+			const fieldConfig = def.fields.get(fieldKey)!
+			const config: ParameterConfig = { ...fieldConfig }
+			if (prefix.length > 0 && !config.group) config.group = prefix.join(' > ')
+			const caption = config.caption ?? fieldKey
+			const path = [...prefix, fieldKey]
+			const directLocal = localsByField.get(fieldKey)
+			const localAliases = [...locals]
+			if (directLocal) localAliases.push(directLocal)
+			leaves.push({
+				label: caption,
+				caption,
+				path,
+				binding: directLocal ?? varName ?? '',
+				exportName: fnName,
+				config,
+				...(localAliases.length ? { localAliases } : {}),
+			})
+		}
+	}
+
+	// Container/named-input aliases: reading a named input object or the root
+	// rest marks all fields beneath that path.
+	const namedInputPrefixes = [...localPathMap.values()]
+	for (const binding of leaves) {
+		const aliases = new Set<string>(binding.localAliases ?? [])
+		if (binding.binding) aliases.add(binding.binding)
+		let underNamedInput = false
+		for (const [localName, prefix] of localPathMap) {
+			if (
+				binding.path.length > prefix.length &&
+				prefix.every((segment, index) => binding.path[index] === segment)
+			) {
+				// Only container bindings (named inputs / nested objects) get here:
+				// scalar local names point at their own leaf path exactly.
+				if (binding.path.length !== prefix.length) {
+					aliases.add(localName)
+					underNamedInput = true
+				}
+			}
+		}
+		if (
+			!underNamedInput &&
+			!namedInputPrefixes.some(
+				(prefix) =>
+					prefix.length > 0 &&
+					prefix.length <= binding.path.length &&
+					prefixMatches(binding.path, prefix)
+			)
+		) {
+			for (const localName of rootRestLocals) aliases.add(localName)
+		}
+		if (aliasSetIsDifferent(binding.localAliases, aliases)) {
+			binding.localAliases = [...aliases]
+		}
+	}
+}
+
+function prefixMatches(path: string[], prefix: string[]): boolean {
+	return prefix.every((segment, index) => path[index] === segment)
+}
+
+function aliasSetIsDifferent(previous: string[] | undefined, next: Set<string>): boolean {
+	if (!previous) return next.size > 0
+	if (previous.length !== next.size) return true
+	return previous.some((entry) => !next.has(entry))
+}
+
+export function extractParameterMetadata(
+	code: string,
+	options: { filePath?: string } = {}
+): ExtractedParameterMetadata {
 	const project = new Project()
 	const sourceFile = project.createSourceFile('sculpt.ts', code, { overwrite: true })
 	const resolveConstant = constantResolver(sourceFile)
 	const notes = collectFileNotes(sourceFile)
 	const exportNotes = collectExportNotes(sourceFile)
+	const discoveryDiagnostics: string[] = []
+	bucketModuleCache.clear()
+	const bucketModule = makeBucketModule(
+		sourceFile,
+		options.filePath,
+		(specifier, fromFile) => loadBucketModule(specifier, fromFile, discoveryDiagnostics),
+		discoveryDiagnostics
+	)
+	const bucketCtx: BucketExtractionContext = {
+		filePath: options.filePath,
+		factoryLocals: bucketFactoryLocalNames(sourceFile),
+		localBuckets: bucketModule.local,
+		imports: new Map(),
+		diagnostics: discoveryDiagnostics,
+		loadModule: (specifier, fromFile) =>
+			loadBucketModule(specifier, fromFile, discoveryDiagnostics),
+	}
+	for (const decl of sourceFile.getImportDeclarations()) {
+		const specifier = decl.getModuleSpecifierValue()
+		for (const named of decl.getNamedImports()) {
+			const localName = named.getAliasNode()?.getText() ?? named.getName()
+			bucketCtx.imports.set(localName, { specifier, importedName: named.getName() })
+		}
+		const def = decl.getDefaultImport()
+		if (def)
+			bucketCtx.imports.set(def.getText(), {
+				specifier,
+				importedName: 'default',
+				defaultImport: true,
+			})
+		const ns = decl.getNamespaceImport()
+		if (ns) bucketCtx.imports.set(ns.getText(), { specifier, importedName: '*' })
+	}
 
 	const exportedFns = Object.fromEntries(
 		listExports(sourceFile)
@@ -1415,16 +2392,38 @@ export function extractParameterMetadata(code: string): ExtractedParameterMetada
 		if (!params.length) continue
 		const bindingPattern = params[0]!.getNameNode().asKind(SyntaxKind.ObjectBindingPattern)
 		if (!bindingPattern) continue
-		const leaves: ParameterBinding[] = []
-		collectBindings(bindingPattern.getElements(), fnName, [], resolveConstant, leaves)
+		const inlineLeaves: ParameterBinding[] = []
+		collectBindings(
+			bindingPattern.getElements(),
+			fnName,
+			[],
+			resolveConstant,
+			inlineLeaves,
+			'',
+			discoveryDiagnostics
+		)
+		const bucketLeaves: ParameterBinding[] = []
+		extractParameterBucketsForFunction(
+			fnName,
+			fn,
+			bindingPattern,
+			bucketCtx,
+			bucketLeaves,
+			discoveryDiagnostics
+		)
+		const leaves = [...inlineLeaves, ...bucketLeaves]
 		if (leaves.length === 0) continue
 		bindings[fnName] = leaves
 		allBindings.push(...leaves)
 		const flat: Record<string, ParameterConfig> = Object.create(null)
-		for (const leaf of leaves) flat[leaf.label] ??= leaf.config
+		for (const leaf of leaves) flat[modelPathKey(leaf.path)] ??= leaf.config
 		functions[fnName] = flat
 	}
-	const reachability = computeReachability(sourceFile, exportedFns, bindings)
+	const bucketHelpers = new Set<string>([
+		...bucketModule.local.keys(),
+		...bucketFactoryLocalNames(sourceFile),
+	])
+	const reachability = computeReachability(sourceFile, exportedFns, bindings, bucketHelpers)
 	const { names: exportsList, star, starSpecifiers } = listExportNames(sourceFile)
 	const { descriptors: libraryDescriptors, opaque } = extractLibraryDescriptors(
 		sourceFile,
@@ -1441,6 +2440,8 @@ export function extractParameterMetadata(code: string): ExtractedParameterMetada
 		libraryDescriptorsOpaque: opaque || star,
 		notes,
 		exportNotes,
+		buckets: bucketModule.descriptors,
+		discoveryDiagnostics,
 	}
 }
 
@@ -1451,17 +2452,45 @@ export default function paramMetadataInjector(): Plugin {
 		async transform(code, id) {
 			if (!isSculptFileName(id)) return
 
-			const { functions, bindings, conflicts, reachability, notes, exportNotes } =
-				extractParameterMetadata(code)
+			const {
+				functions,
+				bindings,
+				conflicts,
+				reachability,
+				notes,
+				exportNotes,
+				buckets,
+				discoveryDiagnostics,
+			} = extractParameterMetadata(code, { filePath: id })
 			if (conflicts.length > 0) throw new Error(formatParameterConflicts(conflicts))
+			if (discoveryDiagnostics.length > 0)
+				throw new Error(`Parameter discovery failed:\n${discoveryDiagnostics.join('\n')}`)
 			if (
 				Object.keys(functions).length > 0 ||
 				Object.keys(reachability).length > 0 ||
 				notes.length > 0 ||
-				Object.keys(exportNotes).length > 0
+				Object.keys(exportNotes).length > 0 ||
+				Object.keys(buckets).length > 0 ||
+				discoveryDiagnostics.length > 0
 			) {
-				const json = JSON.stringify({ functions, bindings, reachability, notes, exportNotes })
+				const json = JSON.stringify({
+					functions,
+					bindings,
+					reachability,
+					notes,
+					exportNotes,
+					buckets,
+					discoveryDiagnostics,
+				})
 				code += `\nexport const tsculptMetadata = JSON.parse(${JSON.stringify(json)});\n`
+				// Carry descriptors with exported bucket objects so compiled /
+				// packaged buckets keep metadata even when source type assertions
+				// and JSDoc are erased from the runtime module.
+				for (const [name, descriptor] of Object.entries(buckets)) {
+					if (!isSafeParameterKey(name)) continue
+					const descriptorJson = JSON.stringify(descriptor)
+					code += `\ntry {\n  if (typeof ${name} === 'function' || (typeof ${name} === 'object' && ${name} !== null)) Object.defineProperty(${name}, 'descriptor', { value: JSON.parse(${JSON.stringify(descriptorJson)}), enumerable: false, writable: true, configurable: true });\n} catch {}\n`
+				}
 			}
 
 			return code

@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import {
 	type ParameterBinding,
+	deleteModelPathValue,
 	findParameterConflicts,
+	flattenModelValues,
 	formatParameterConflicts,
 	hasUnresolvedMetadata,
+	nestModelValues,
+	parameterBucket,
 	reconstructParameterArguments,
+	setModelPathValue,
 } from './parameters'
 
 const rod = (over: Partial<ParameterBinding> = {}): ParameterBinding => ({
@@ -16,11 +21,66 @@ const rod = (over: Partial<ParameterBinding> = {}): ParameterBinding => ({
 	...over,
 })
 
+describe('parameterBucket runtime', () => {
+	const positionBucket = parameterBucket({
+		/** X position */ x: 0,
+		/** Y position */ y: 0,
+		/** Steps */ steps: 1,
+	})
+
+	it('fills absent/undefined fields in place while preserving provided falsy values and unrelated fields', () => {
+		const input: Record<string, unknown> = { x: 0, y: undefined, extra: 'keep' }
+		const resolved = positionBucket(input)
+		expect(resolved).toBe(input)
+		expect(resolved).toEqual({ x: 0, y: 0, steps: 1, extra: 'keep' })
+		expect(Object.keys(positionBucket()).sort()).toEqual(['steps', 'x', 'y'])
+		expect(positionBucket().x).toBe(0)
+		const second = positionBucket()
+		second.x = 5
+		expect(positionBucket().x).toBe(0)
+		expect(positionBucket.defaults).toEqual({ x: 0, y: 0, steps: 1 })
+	})
+
+	it('projects explicit fields with pick without filling unpicked fields', () => {
+		const footprint = positionBucket.pick('x', 'y')
+		expect(footprint.defaults).toEqual({ x: 0, y: 0 })
+		const target: Record<string, unknown> = {}
+		footprint(target)
+		expect(target).toEqual({ x: 0, y: 0 })
+		expect('steps' in target).toBe(false)
+	})
+
+	it('fills own fields even when inherited properties shadow bucket keys', () => {
+		const inheritedBucket = parameterBucket({ toString: 5, x: 1 })
+		const own = inheritedBucket()
+		expect(Object.prototype.hasOwnProperty.call(own, 'toString')).toBe(true)
+		expect(own.toString).toBe(5)
+		const supplied = Object.create({ x: 99 }) as Record<string, unknown>
+		const resolved = inheritedBucket(supplied as never)
+		expect(Object.prototype.hasOwnProperty.call(resolved, 'x')).toBe(true)
+		expect(resolved.x).toBe(1)
+	})
+
+	it('does not pollute Object.prototype through unsafe path segments', () => {
+		const raw = JSON.parse('{"__proto__":{"polluted":1}}') as Record<string, unknown>
+		const nested = nestModelValues(flattenModelValues(raw))
+		expect(({} as { polluted?: unknown }).polluted).toBeUndefined()
+		expect(Object.prototype.hasOwnProperty.call(nested, '__proto__')).toBe(true)
+		const target: Record<string, unknown> = {}
+		setModelPathValue(target, ['__proto__', 'polluted'], 1)
+		expect(({} as { polluted?: unknown }).polluted).toBeUndefined()
+		deleteModelPathValue(target, ['__proto__', 'polluted'])
+		expect(({} as { polluted?: unknown }).polluted).toBeUndefined()
+		expect(Object.prototype.hasOwnProperty.call(target, '__proto__')).toBe(false)
+		expect(target).toEqual({})
+	})
+})
+
 describe('shared parameter declarations (parameter-buckets)', () => {
 	it('creates ordinary argument objects and treats prototype names as own properties', () => {
 		const args = reconstructParameterArguments(
 			[rod({ label: 'constructor', path: ['__proto__', 'constructor'] })],
-			{ constructor: 19 }
+			{ '__proto__.constructor': 19 }
 		)
 		expect(Object.getPrototypeOf(args)).toBe(Object.prototype)
 		expect(Object.getPrototypeOf(args.__proto__)).toBe(Object.prototype)
@@ -28,7 +88,7 @@ describe('shared parameter declarations (parameter-buckets)', () => {
 		expect(args.toString()).toBe('[object Object]')
 	})
 
-	it('reconstructs nested arguments from one flat label value regardless of group, export order or binding name', () => {
+	it('reconstructs nested arguments from matching property paths regardless of export order or binding name', () => {
 		const bindings: ParameterBinding[] = [
 			rod({
 				exportName: 'hangerHub',
@@ -38,15 +98,13 @@ describe('shared parameter declarations (parameter-buckets)', () => {
 			rod({ exportName: 'foot', path: ['Socket', 'Rod diameter'], binding: 'rodDiameter' }),
 			rod(),
 		]
-		const values = { 'Rod diameter': 19 }
+		const values = { Dimensions: { 'Rod diameter': 19 }, Socket: { 'Rod diameter': 19 } }
 		expect(reconstructParameterArguments(bindings.slice(0, 1), values)).toEqual({
 			Dimensions: { 'Rod diameter': 19 },
 		})
 		expect(reconstructParameterArguments(bindings.slice(1, 2), values)).toEqual({
 			Socket: { 'Rod diameter': 19 },
 		})
-		// Radius derived from the shared label: 19 / 2 = 9.5 before allowances.
-		expect(19 / 2).toBe(9.5)
 	})
 
 	it('honours an already-nested value and falls back to concrete defaults', () => {
@@ -106,7 +164,7 @@ describe('shared parameter declarations (parameter-buckets)', () => {
 	it('reports both declaration paths for conflicting ranges and neither wins by order', () => {
 		const a = rod({
 			exportName: 'hangerHub',
-			path: ['Socket depth'],
+			path: ['Socket', 'Socket depth'],
 			label: 'Socket depth',
 			config: { default: 25, type: 'Decimal', args: [20, 30] },
 		})
@@ -124,10 +182,22 @@ describe('shared parameter declarations (parameter-buckets)', () => {
 			const conflicts = findParameterConflicts(order)
 			expect(conflicts).toHaveLength(1)
 			const text = formatParameterConflicts(conflicts)
-			expect(text).toContain('"Socket depth"')
-			expect(text).toContain('hangerHub > Socket depth')
-			expect(text).toContain('foot > Socket > Socket depth')
+			expect(text).toContain('"Socket.Socket depth"')
+			expect(text).toContain('hangerHub > Socket.Socket depth')
+			expect(text).toContain('foot > Socket.Socket depth')
 		}
+	})
+
+	it('keeps independent paths separate and reports scalar/group collisions', () => {
+		const root = rod({ path: ['x'] })
+		const nested = rod({ exportName: 'part', path: ['target', 'x'] })
+		expect(findParameterConflicts([root, nested])).toEqual([])
+		const collision = findParameterConflicts([
+			rod({ path: ['board'] }),
+			rod({ path: ['board', 'length'] }),
+		])
+		expect(collision).toHaveLength(1)
+		expect(collision[0]!.kind).toBe('collision')
 	})
 
 	it('treats conflicting defaults, types and unresolved shared defaults as conflicts', () => {

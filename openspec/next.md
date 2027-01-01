@@ -1,8 +1,7 @@
 ## Manufacture finishing
 
-[Target authoring experience for printable models](manufacturing-authoring.md)
+Not a task, a ref: [Target authoring experience for printable models](manufacturing-authoring.md)
 
-- refactor-parameter-buckets
 - compose-mechanical-relationships
 
 ## Modules extensibility

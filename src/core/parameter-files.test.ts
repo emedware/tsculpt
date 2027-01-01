@@ -4,7 +4,6 @@ import {
 	type ParameterDocument,
 	type ParameterFileEntry,
 	type ParameterSnapshot,
-	applyAliases,
 	decodeParameterDocument,
 	encodeParameterDocument,
 	formatParameterDocument,
@@ -221,12 +220,24 @@ describe('parameter-files atomic validation (task 2.3)', () => {
 		).toThrow(/Nope/)
 	})
 
-	it('alias migrations rename old labels and reject ambiguous old/new pairs', () => {
-		const aliases = { 'Rod dia': 'Rod diameter' }
-		expect(applyAliases({ 'Rod dia': 19 }, aliases)).toEqual({ 'Rod diameter': 19 })
-		expect(() => applyAliases({ 'Rod dia': 19, 'Rod diameter': 20 }, aliases)).toThrow(
-			/Rod diameter/
-		)
+	it('rejects literal dotted keys instead of reinterpreting them as nested paths', () => {
+		const config = { 'target.x': { default: 1, type: 'Decimal', args: [0, 10] } }
+		expect(() =>
+			normalizeParameterSnapshot(
+				{ model: { 'target.x': 5 }, generation: {}, libraries: {} },
+				config
+			)
+		).toThrow(/unsafe model key "target\.x"/)
+	})
+
+	it('rejects a caption used as a document key when the schema declares the property path', () => {
+		const config = { x: { default: 1, type: 'Decimal', args: [0, 10], caption: 'X position' } }
+		expect(() =>
+			normalizeParameterSnapshot(
+				{ model: { 'X position': 5 }, generation: {}, libraries: {} },
+				config
+			)
+		).toThrow(/unknown model parameter "X position"/)
 	})
 })
 
@@ -264,14 +275,14 @@ describe('parameter-files prototype-chain safety (round-1 regression)', () => {
 		).toThrow(/unknown generation key "toString"/)
 	})
 
-	it('applyAliases copies prototype-named keys as data and migrates to them safely', () => {
-		const untouched = applyAliases({ toString: 1 }, {})
-		expect(Object.keys(untouched)).toEqual(['toString'])
-		expect(untouched.toString).toBe(1)
-		expect(applyAliases({ old: 2 }, { old: 'toString' })).toEqual({ toString: 2 })
-		const protoKey = applyAliases(Object.fromEntries([['__proto__', 3]]), {})
-		expect(Object.prototype.hasOwnProperty.call(protoKey, '__proto__')).toBe(true)
-		expect(({} as Record<string, unknown>).__proto__).toBe(Object.prototype)
+	it('rejects prototype-named model keys as unknown instead of reading inherited configs', () => {
+		const config = rackConfig()
+		expect(() =>
+			normalizeParameterSnapshot(
+				{ model: { constructor: 5 }, generation: {}, libraries: {} },
+				config
+			)
+		).toThrow(/unsafe model key "constructor"|unknown model parameter "constructor"/)
 	})
 })
 
@@ -431,27 +442,66 @@ describe('parameter-files YAML sequences (configuration-presets regression)', ()
 	})
 })
 
-describe('parameter-files per-layer alias migration (round-1 regression)', () => {
-	it('later old-spelling layer wins over earlier canonical layer; sources are canonical', () => {
-		const aliases = { 'Rod dia': 'Rod diameter' }
+describe('parameter-files nested model paths and leaf-wise layering', () => {
+	const config: ParametersConfig = {
+		x: { default: 1, type: 'Decimal', args: [0, 10] },
+		y: { default: 2, type: 'Decimal', args: [0, 10] },
+		'target.x': { default: 3, type: 'Decimal', args: [0, 10] },
+		'target.y': { default: 4, type: 'Decimal', args: [0, 10] },
+	}
+
+	it('normalizes nested documents and merges layers per leaf with dotted sources', () => {
+		const normalized = normalizeParameterSnapshot(
+			{ model: { x: 5, target: { x: 9 } }, generation: {}, libraries: {} },
+			config
+		)
+		expect(normalized.model).toEqual({ x: 5, target: { x: 9 } })
 		const entries: ParameterFileEntry[] = [
-			{ values: { 'Rod diameter': 17 }, source: 'project' },
-			{ values: { 'Rod dia': 18 }, source: 'params-file:rack.yaml' },
+			{ values: { x: 1, target: { x: 2, y: 3 } }, source: 'project' },
+			{ values: { target: { x: 7 } }, source: 'params-file:rack.yaml' },
 		]
-		const resolved = resolveParameterLayers(entries, aliases)
-		expect(resolved.values).toEqual({ 'Rod diameter': 18 })
-		expect(resolved.sources).toEqual({ 'Rod diameter': 'params-file:rack.yaml' })
-		expect(resolveParameterSources(entries, aliases)).toEqual({
-			'Rod diameter': { value: 18, source: 'params-file:rack.yaml' },
+		const resolved = resolveParameterLayers(entries)
+		expect(resolved.values).toEqual({ x: 1, 'target.x': 7, 'target.y': 3 })
+		expect(resolved.sources).toEqual({
+			x: 'project',
+			'target.x': 'params-file:rack.yaml',
+			'target.y': 'project',
+		})
+		expect(resolveParameterSources(entries)).toEqual({
+			x: { value: 1, source: 'project' },
+			'target.x': { value: 7, source: 'params-file:rack.yaml' },
+			'target.y': { value: 3, source: 'project' },
 		})
 	})
 
-	it('ambiguous old/new spellings within a single layer still reject', () => {
+	it('rejects literal dotted keys in documents and layers before flattening them', () => {
+		const yaml = 'version: 1\nmodel:\n  board:\n    length: 60\n    width: 40\n  board.length: 70\n'
 		expect(() =>
-			resolveParameterLayers(
-				[{ values: { 'Rod dia': 18, 'Rod diameter': 19 }, source: 'params-file:rack.yaml' }],
-				{ 'Rod dia': 'Rod diameter' }
+			decodeParameterDocument(parseParameterDocumentText(yaml, 'nested.yaml'), 'nested.yaml')
+		).toThrow(/nested\.yaml.*unsafe model key "board\.length"/)
+		expect(() =>
+			resolveParameterLayers([
+				{
+					values: { board: { length: 60, width: 40 }, 'board.length': 70 },
+					source: 'params-file:nested.yaml',
+				},
+			])
+		).toThrow(/board\.length/)
+	})
+
+	it('independent x and target.x round-trip nested YAML/JSON without collisions', () => {
+		const snapshot: ParameterSnapshot = {
+			model: { x: 2, target: { x: 9 } },
+			generation: {},
+			libraries: {},
+		}
+		for (const format of ['yaml', 'json'] as const) {
+			const text = encodeParameterDocument(snapshot, format)
+			const decoded = decodeParameterDocument(
+				parseParameterDocumentText(text, format === 'yaml' ? 'p.yaml' : 'p.json'),
+				format === 'yaml' ? 'p.yaml' : 'p.json'
 			)
-		).toThrow(/rack\.yaml|params-file.*Rod diameter|Rod diameter/)
+			expect(normalizeParameterSnapshot(decoded, config)).toEqual(snapshot)
+		}
 	})
 })

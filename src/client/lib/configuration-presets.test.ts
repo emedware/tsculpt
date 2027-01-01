@@ -145,39 +145,61 @@ describe('viewer configuration presets (task 1.1 scenario at the store)', () => 
 		)
 	})
 
-	it('a preset using a renamed (old) label migrates through aliases, like Load… (round-2 regression)', () => {
+	it('rejects a preset using a caption instead of the declared property path', () => {
 		const doc = decodeStorePresets(
 			['version: 1', 'presets:', '  renamed:', '    model:', '      Density (old): 1.24', ''].join(
 				'\n'
 			),
 			'presets.yaml'
 		)
-		// With the model config (canonical label declared) + alias map.
-		const withConfig = applyPresetNamesToStore(store(), doc, ['renamed'], {
-			modelConfig,
-			aliases: { 'Density (old)': 'Material density' },
-		})
-		expect(withConfig.store['model:Material density']).toBe(1.24)
-		expect(withConfig.applied).toContain('model:Material density')
-		// Aliases alone (no declared config) still migrate the label.
-		const aliasOnly = applyPresetNamesToStore(store(), doc, ['renamed'], {
-			aliases: { 'Density (old)': 'Material density' },
-		})
-		expect(aliasOnly.store['model:Material density']).toBe(1.24)
-		// Without aliases the old spelling is an unknown label.
 		expect(() => applyPresetNamesToStore(store(), doc, ['renamed'], { modelConfig })).toThrow(
 			/Density \(old\)/
 		)
-		// A lock on the canonical label still blocks a preset using the old
-		// spelling once aliases migrate the label (round-3 regression).
-		const locked = applyPresetNamesToStore(store(), doc, ['renamed'], {
-			modelConfig,
-			aliases: { 'Density (old)': 'Material density' },
-			locks: ['model:Material density'],
+	})
+
+	it('preserves nested last-used model leaves and reports nested locked kept values', () => {
+		const nestedConfig: ParametersConfig = {
+			x: { default: 1, type: 'Decimal', args: [0, 10] },
+			'target.x': { default: 3, type: 'Decimal', args: [0, 10] },
+			'target.y': { default: 4, type: 'Decimal', args: [0, 10] },
+		}
+		const nestedStore = {
+			'model:x': 2,
+			'model:target.x': 9,
+			'model:target.y': 8,
+		} as unknown as GenerationParameters
+		const values = new Map<string, string>()
+		const memory: PresetStorageLike = {
+			getItem: (key) => values.get(key) ?? null,
+			setItem: (key, value) => {
+				values.set(key, value)
+			},
+		}
+		saveLastUsedParameters(memory, 'nested.sculpt.ts', 1, nestedStore)
+		const restored = loadLastUsedParameters(memory, 'nested.sculpt.ts', 1, {
+			modelLabels: ['x', 'target.x', 'target.y'],
 		})
-		expect(locked.store['model:Material density']).toBe(1)
-		expect(locked.applied).not.toContain('model:Material density')
-		expect(locked.skipped.map((s) => s.id)).toEqual(['model:Material density'])
+		expect(restored?.model).toEqual({ x: 2, target: { x: 9, y: 8 } })
+
+		const doc = decodeStorePresets(
+			['version: 1', 'presets:', '  p:', '    model:', '      target:', '        x: 7', ''].join(
+				'\n'
+			),
+			'presets.yaml'
+		)
+		const result = applyPresetNamesToStore(nestedStore, doc, ['p'], {
+			modelConfig: nestedConfig,
+			locks: ['model:target.x'],
+		})
+		expect(result.store['model:target.x']).toBe(9)
+		expect(result.skipped).toEqual([
+			expect.objectContaining({
+				id: 'model:target.x',
+				attemptedValue: 7,
+				keptValue: 9,
+				reason: 'locked',
+			}),
+		])
 	})
 
 	it('save current store as a named preset and reload it byte-for-byte at the document level', () => {

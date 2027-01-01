@@ -7,7 +7,18 @@ import {
 	parseParameterDocumentText,
 	resolveParameterLayers,
 } from './parameter-files'
-import type { ParameterConfig, ParametersConfig } from './types/parameters'
+import {
+	type ParameterConfig,
+	type ParametersConfig,
+	deleteModelPathValue,
+	flattenModelValues,
+	getModelPathValue,
+	isSafeModelSegment,
+	isUnitQualifiedValue,
+	mergeModelValues,
+	modelPathSegments,
+	setModelPathValue,
+} from './types/parameters'
 
 /**
  * Configuration presets (add-configuration-presets): reusable named partial
@@ -21,9 +32,9 @@ import type { ParameterConfig, ParametersConfig } from './types/parameters'
  * supplied the winning value). A lock blocks preset writes for that field:
  * the locked value stays and the skip is reported with the attempted value.
  *
- * Fields are identified by stable ids — `model:<label>`,
+ * Fields are identified by stable ids — `model:<property.path>`,
  * `generation:<key>`, `libraries:<package>:<label>` — so snapshots compare
- * by identity across key order, and a bare label names the model field.
+ * by identity across key order, and a bare property path names the model field.
  */
 
 export const PRESET_DOCUMENT_VERSION = 1
@@ -45,9 +56,9 @@ export interface ParameterPreset extends ParameterPresetBody {
 export type ParameterPresetInput = Record<string, ParameterPresetBody> | readonly ParameterPreset[]
 
 export interface SkippedPresetField {
-	/** Stable field id (`model:<label>` etc.). */
+	/** Stable field id (`model:<property.path>` etc.). */
 	id: string
-	/** Bare label/key part of the id. */
+	/** Bare property path/key part of the id. */
 	label: string
 	/** Value the preset tried to write. */
 	attemptedValue: unknown
@@ -158,16 +169,16 @@ function cloneSnapshot(snapshot: ParameterSnapshot): ParameterSnapshot {
 	for (const [pkg, bucket] of Object.entries(snapshot.libraries ?? {}))
 		setOwn(libraries, pkg, cloneBucket(bucket))
 	return {
-		model: cloneBucket(snapshot.model ?? {}),
+		model: mergeModelValues({}, snapshot.model ?? {}),
 		generation: cloneBucket(snapshot.generation ?? {}),
 		libraries,
 	}
 }
 
-/** Flatten a snapshot under stable field ids. */
+/** Flatten a snapshot under stable field ids, one leaf per model property path. */
 export function flattenParameterSnapshot(snapshot: ParameterSnapshot): Record<string, unknown> {
 	const out: Record<string, unknown> = {}
-	for (const [label, value] of Object.entries(snapshot.model ?? {}))
+	for (const [label, value] of Object.entries(flattenModelValues(snapshot.model ?? {})))
 		setOwn(out, modelFieldId(label), value)
 	for (const [key, value] of Object.entries(snapshot.generation ?? {}))
 		setOwn(out, generationFieldId(key), value)
@@ -187,6 +198,10 @@ function setSnapshotField(snapshot: ParameterSnapshot, id: string, value: unknow
 		setOwn(snapshot.libraries, pkg, bucket)
 		return
 	}
+	if (parsed.bucket === 'model') {
+		setModelPathValue(snapshot.model, modelPathSegments(parsed.label), cloneValue(value))
+		return
+	}
 	setOwn(snapshot[parsed.bucket], parsed.label, cloneValue(value))
 }
 
@@ -198,6 +213,10 @@ function deleteSnapshotField(snapshot: ParameterSnapshot, id: string): void {
 		if (bucket) delete bucket[parsed.label]
 		return
 	}
+	if (parsed.bucket === 'model') {
+		deleteModelPathValue(snapshot.model, modelPathSegments(parsed.label))
+		return
+	}
 	delete snapshot[parsed.bucket][parsed.label]
 }
 
@@ -205,22 +224,14 @@ function getSnapshotField(snapshot: ParameterSnapshot, id: string): unknown {
 	const parsed = parseParameterFieldId(normalizeParameterFieldId(id))
 	if (!parsed) return undefined
 	if (parsed.bucket === 'libraries') return snapshot.libraries[parsed.package!]?.[parsed.label]
+	if (parsed.bucket === 'model')
+		return getModelPathValue(snapshot.model, modelPathSegments(parsed.label))
 	return snapshot[parsed.bucket][parsed.label]
 }
 
-/** Canonical model field id after configured label aliases (other buckets unchanged). */
-function aliasCanonicalFieldId(id: string, aliases?: Record<string, string>): string {
-	if (!aliases) return id
-	const parsed = parseParameterFieldId(id)
-	if (!parsed || parsed.bucket !== 'model' || !hasOwn(aliases, parsed.label)) return id
-	const target = aliases[parsed.label]
-	return typeof target === 'string' && target !== '' ? modelFieldId(target) : id
-}
-
-function lockSet(locks?: Iterable<string>, aliases?: Record<string, string>): Set<string> {
+function lockSet(locks?: Iterable<string>): Set<string> {
 	const out = new Set<string>()
-	for (const id of locks ?? [])
-		out.add(aliasCanonicalFieldId(normalizeParameterFieldId(id), aliases))
+	for (const id of locks ?? []) out.add(normalizeParameterFieldId(id))
 	return out
 }
 
@@ -274,26 +285,20 @@ interface ResolutionAccumulator {
 function applyPresetBody(
 	acc: ResolutionAccumulator,
 	preset: ParameterPreset,
-	locks: Set<string>,
-	aliases?: Record<string, string>
+	locks: Set<string>
 ): void {
 	const body: ParameterSnapshot = {
 		model: preset.model ?? {},
 		generation: preset.generation ?? {},
 		libraries: preset.libraries ?? {},
 	}
+	validatePresetModelValue(body.model, `preset "${preset.name}".model`, `preset "${preset.name}"`)
 	const flat = flattenParameterSnapshot(body)
 	for (const [id, value] of Object.entries(flat)) {
-		// Match locks against the alias-canonical field id so a lock on the
-		// renamed label blocks a preset still using the old spelling (and a
-		// lock written with the old spelling blocks the canonical value).
-		// Snapshot keys stay as authored; layered resolution migrates them
-		// exactly once through the same alias map.
-		const canonicalId = aliasCanonicalFieldId(id, aliases)
-		if (locks.has(canonicalId)) {
+		if (locks.has(id)) {
 			acc.skipped.push({
-				id: canonicalId,
-				label: fieldLabel(canonicalId),
+				id,
+				label: fieldLabel(id),
 				attemptedValue: cloneValue(value),
 				preset: preset.name,
 				reason: 'locked',
@@ -310,8 +315,7 @@ function resolveInto(
 	name: string,
 	presets: Map<string, ParameterPreset>,
 	locks: Set<string>,
-	activePath: string[],
-	aliases?: Record<string, string>
+	activePath: string[]
 ): void {
 	const cycleAt = activePath.indexOf(name)
 	if (cycleAt >= 0) {
@@ -325,8 +329,8 @@ function resolveInto(
 		throw new Error(`unknown preset "${name}"${via}`)
 	}
 	for (const parent of parentList(preset))
-		resolveInto(acc, parent, presets, locks, [...activePath, name], aliases)
-	applyPresetBody(acc, preset, locks, aliases)
+		resolveInto(acc, parent, presets, locks, [...activePath, name])
+	applyPresetBody(acc, preset, locks)
 	acc.chain.push(name)
 }
 
@@ -339,7 +343,7 @@ function resolveInto(
 export function resolveParameterPreset(
 	name: string,
 	presets: ParameterPresetInput,
-	options: { locks?: Iterable<string>; aliases?: Record<string, string> } = {}
+	options: { locks?: Iterable<string> } = {}
 ): ResolvedParameterPreset {
 	const acc: ResolutionAccumulator = {
 		snapshot: { model: {}, generation: {}, libraries: {} },
@@ -347,14 +351,7 @@ export function resolveParameterPreset(
 		chain: [],
 		skipped: [],
 	}
-	resolveInto(
-		acc,
-		name,
-		presetMap(presets),
-		lockSet(options.locks, options.aliases),
-		[],
-		options.aliases
-	)
+	resolveInto(acc, name, presetMap(presets), lockSet(options.locks), [])
 	return {
 		name,
 		snapshot: acc.snapshot,
@@ -368,7 +365,7 @@ export function resolveParameterPreset(
 export function composeParameterPresets(
 	names: readonly string[],
 	presets: ParameterPresetInput,
-	options: { locks?: Iterable<string>; aliases?: Record<string, string> } = {}
+	options: { locks?: Iterable<string> } = {}
 ): ResolvedParameterPreset {
 	const map = presetMap(presets)
 	const acc: ResolutionAccumulator = {
@@ -377,8 +374,8 @@ export function composeParameterPresets(
 		chain: [],
 		skipped: [],
 	}
-	const locks = lockSet(options.locks, options.aliases)
-	for (const name of names) resolveInto(acc, name, map, locks, [], options.aliases)
+	const locks = lockSet(options.locks)
+	for (const name of names) resolveInto(acc, name, map, locks, [])
 	return {
 		name: names.join('+'),
 		snapshot: acc.snapshot,
@@ -406,6 +403,11 @@ export function applyResolvedPreset(
 	resolved: ResolvedParameterPreset,
 	locks?: Iterable<string>
 ): ApplyResolvedPresetResult {
+	validatePresetModelValue(
+		resolved.snapshot.model,
+		`preset "${resolved.name}".model`,
+		`preset "${resolved.name}"`
+	)
 	const locked = lockSet(locks)
 	const next = cloneSnapshot(current)
 	const applied: string[] = []
@@ -593,10 +595,9 @@ export function removeParameterLayer(
 /** Re-resolve layers without the selected override layer (defaults reveal). */
 export function resolveParameterLayersWithoutSource(
 	entries: readonly ParameterFileEntry[],
-	source: string,
-	aliases?: Record<string, string>
+	source: string
 ): ResolvedParameterLayer {
-	return resolveParameterLayers(removeParameterLayer(entries, source), aliases)
+	return resolveParameterLayers(removeParameterLayer(entries, source))
 }
 
 // ---------------------------------------------------------------------------
@@ -712,6 +713,19 @@ function assertFiniteAndSafe(value: unknown, where: string, path: string): void 
 		}
 }
 
+function validatePresetModelValue(value: unknown, where: string, path: string): void {
+	if (!isPlainRecord(value)) throw presetError(path, `${where} must be a mapping`)
+	for (const [key, child] of Object.entries(value)) {
+		if (UNSAFE_KEYS.has(key) || !isSafeModelSegment(key))
+			throw presetError(
+				path,
+				`unsafe model key "${key}" at ${where}.${key} (property paths use safe identifier segments without dots)`
+			)
+		if (isPlainRecord(child) && !isUnitQualifiedValue(child))
+			validatePresetModelValue(child, `${where}.${key}`, path)
+	}
+}
+
 function requirePlainBucket(value: unknown, where: string, path: string): Record<string, unknown> {
 	if (value === undefined) return {}
 	if (!isPlainRecord(value)) throw presetError(path, `${where} must be a mapping`)
@@ -734,8 +748,10 @@ function decodePresetBody(value: unknown, where: string, path: string): Paramete
 			throw presetError(path, `${where}.parents must be an array of preset names`)
 		body.parents = [...(value.parents as string[])]
 	}
-	if (value.model !== undefined)
+	if (value.model !== undefined) {
 		body.model = requirePlainBucket(value.model, `${where}.model`, path)
+		validatePresetModelValue(body.model, `${where}.model`, path)
+	}
 	if (value.generation !== undefined)
 		body.generation = requirePlainBucket(value.generation, `${where}.generation`, path)
 	if (value.libraries !== undefined) {
@@ -888,7 +904,10 @@ export function parseParameterPresetDocumentText(
 
 function sortedRecord(values: Record<string, unknown>): Record<string, unknown> {
 	const out: Record<string, unknown> = {}
-	for (const key of Object.keys(values).sort()) setOwn(out, key, values[key])
+	for (const key of Object.keys(values).sort()) {
+		const value = values[key]
+		setOwn(out, key, isPlainRecord(value) ? sortedRecord(value as Record<string, unknown>) : value)
+	}
 	return out
 }
 

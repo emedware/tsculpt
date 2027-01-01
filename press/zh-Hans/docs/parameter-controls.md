@@ -40,9 +40,9 @@ title: 参数控件
 import { type Decimal, box } from 'tsculpt'
 
 export default function block({
-  'Block radius': radius = 5 as Decimal<1, 10>,
+  /** Block radius */ blockRadius = 5 as Decimal<1, 10>,
 } = {}) {
-  return box({ radius })
+  return box({ radius: blockRadius })
 }
 ```
 
@@ -50,15 +50,15 @@ export default function block({
 
 ## 在导出函数之间共享参数
 
-在同一个 sculpt 文件中，区分大小写的参数标签决定哪些声明共享一个值。标签相同的参数可以处于不同的嵌套组中，也可以绑定到不同的局部变量。更改分组或变量名时，只要标签保持不变，已设置的值就仍然适用。
+在同一个 sculpt 文件中，区分大小写的输入属性路径决定模型值的身份，而不是标题、分组、导出或局部变量名。根字段（`rodDiameter`）和嵌套字段（`target.x`）即使标题相同也相互独立。解构别名解析属性一侧。可复用字段默认值使用 `parameterBucket`，可挂载到根剩余参数或命名输入（如 `board`）上；`pick('length','width')` 可投影子集。第一行 JSDoc 摘要作为查看器标题，其余说明作为帮助文本；没有 JSDoc 时显示属性标识符。
 
-同一标签的类型、范围、选项、单位和默认值必须一致。用参数上方的 `// @unit mm` 注释声明单位。如果声明冲突，或者共享参数的默认值无法静态确认，工具会停止求值并指出声明位置。单个参数的动态默认值仍由原函数求值。
+同一路径的类型、范围、选项、单位和默认值必须一致。用参数上方的 `// @unit mm` 注释声明单位。如果声明冲突、出现标量/分组路径碰撞或在同一导出内重复声明，工具会停止求值并指出声明位置。单个参数的动态默认值仍由原函数求值。
 
-可编辑控件需要类型断言，例如 `as Decimal<10, 30>`。没有断言的值仍作为普通函数默认值。元数据可以解析字面量、简单算术和顶层 `const` 声明中的受支持表达式。可变变量和函数调用仍在运行时求值。查看器会隐藏无法解析的单个控件，并报告无法核实的共享声明。
+可编辑的内联控件需要类型断言，例如 `as Decimal<10, 30>`。没有断言的值仍作为普通函数默认值。元数据可以解析字面量、简单算术和顶层 `const` 声明中的受支持表达式。可变变量和函数调用仍在运行时求值。查看器会隐藏无法解析的单个控件，并报告无法核实的共享声明。
 
 下方示例同时显示两个部件。[开发查看器示例](../../../example/parameters/shared-parameters.sculpt.ts)可以在两个导出函数之间切换。
 
-调整示例中的 **Rod diameter**，观察插销和插座如何一起变化。使用 CLI 时，即使函数参数是嵌套的，也要在 JSON 顶层传入原始标签，例如 `--params '{"Rod diameter":19}'`。
+调整示例中的 **Rod diameter**，观察插销和插座如何一起变化。使用 CLI 时传入与函数输入一致的嵌套对象形状，例如 `--params '{"rodDiameter":19}'`。
 
 <<< @/demos/shared-parameters.sculpt.ts
 

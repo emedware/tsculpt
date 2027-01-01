@@ -9,14 +9,14 @@
  */
 import { ContourBase, type Decimal, box, union, v2, v3 } from 'tsculpt'
 import {
+	type CalibrationRecord,
 	applyManufacturingCompensation,
 	createCalibrationRecord,
 	currentPrintingSelection,
 	generateLabeledCoupons,
 	manufacturingParameters,
-	matingPair,
 	materialMassGrams,
-	type CalibrationRecord,
+	matingPair,
 } from 'tsculpt/manufacturing'
 
 export const libraryParameters = manufacturingParameters()

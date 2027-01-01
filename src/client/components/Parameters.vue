@@ -391,8 +391,6 @@ const props = defineProps<{
 	parametersConfig: ParametersConfig | false
 	/** Optional namespaced library buckets (`lib:<pkg>:<label>` keys). */
 	libraryConfig?: ParametersConfig
-	/** Optional alias migrations for renamed model labels (old -> new) applied on load. */
-	paramAliases?: Record<string, string>
 	/** Sculpt file path scoping last-used state and field locks (configuration presets). */
 	fileId?: string
 	/** Loaded presets document shared with the host (used by export preset selection). */
@@ -687,7 +685,6 @@ function applyPreset() {
 				modelConfig,
 				libraryConfig,
 				generationConfig: globalsConfig,
-				aliases: props.paramAliases,
 			}
 		)
 		presetSkipped.value = result.skipped
@@ -846,7 +843,6 @@ async function onParameterFile(event: Event) {
 				modelConfig,
 				libraryConfig: parts.library,
 				generationConfig: globalsConfig,
-				aliases: props.paramAliases,
 			}
 		)
 		emit('update:parameters', next as typeof props.parameters)

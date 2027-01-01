@@ -13,15 +13,17 @@
  */
 import { type Decimal, box, union, v3 } from 'tsculpt'
 
-export function pin({ 'Rod diameter': diameter = 18 as Decimal<10, 30> } = {}) {
-	const radius = diameter / 2
+export function pin({
+	/** Rod diameter */ rodDiameter = 18 as Decimal<10, 30>,
+}: { rodDiameter?: number } = {}) {
+	const radius = rodDiameter / 2
 	return box({ radius: v3(radius, radius, 20), center: v3(-20, 0, 20) })
 }
 
 export function socket({
-	'Rod diameter': rodDiameter = 18 as Decimal<10, 30>,
-	'Show pin': showPin = false as boolean,
-} = {}) {
+	/** Rod diameter */ rodDiameter = 18 as Decimal<10, 30>,
+	/** Show pin */ showPin = false as boolean,
+}: { rodDiameter?: number; showPin?: boolean } = {}) {
 	const pinRadius = rodDiameter / 2
 	const socketRadius = pinRadius + 3
 	return box({
@@ -31,10 +33,10 @@ export function socket({
 }
 
 export default function assembly({
-	'Rod diameter': diameter = 18 as Decimal<10, 30>,
-	'Show pin': showPin = false as boolean,
-} = {}) {
-	const socketMesh = socket({ 'Rod diameter': diameter, 'Show pin': showPin })
-	const pinMesh = pin({ 'Rod diameter': diameter })
+	/** Rod diameter */ rodDiameter = 18 as Decimal<10, 30>,
+	/** Show pin */ showPin = false as boolean,
+}: { rodDiameter?: number; showPin?: boolean } = {}) {
+	const socketMesh = socket({ rodDiameter, showPin })
+	const pinMesh = pin({ rodDiameter })
 	return union(socketMesh, pinMesh)
 }

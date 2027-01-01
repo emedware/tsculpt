@@ -9,10 +9,7 @@ import {
 	parameterPresetMap,
 	parseParameterPresetDocumentText,
 } from '../core/configuration-presets'
-import {
-	MANUFACTURING_PACKAGE,
-	implicitManufacturingParameters,
-} from '../core/manufacturing'
+import { MANUFACTURING_PACKAGE, implicitManufacturingParameters } from '../core/manufacturing'
 import {
 	type ParameterSnapshot,
 	decodeParameterDocument,
@@ -111,7 +108,6 @@ export interface BatchRunOptions {
 	params?: Record<string, unknown>
 	inlineParams?: Record<string, unknown>
 	paramsFile?: string
-	paramAliases?: Record<string, string>
 	libraryConfig?: CompileOptions['libraryConfig']
 	verbose?: CompileOptions['verbose']
 }
@@ -282,7 +278,10 @@ async function resolveStaticStarExports(
 			} catch {
 				return false
 			}
-			if (!(await collect(target, extractParameterMetadata(targetText), false))) return false
+			if (
+				!(await collect(target, extractParameterMetadata(targetText, { filePath: target }), false))
+			)
+				return false
 		}
 		return true
 	}
@@ -306,8 +305,10 @@ export async function runBatch(filePath: string, options: BatchRunOptions): Prom
 	const fileContent = await readFile(sculptPath, 'utf-8').catch((error: unknown) => {
 		throw new Error(`${filePath}: failed to read sculpt file: ${errorMessage(error)}`)
 	})
-	const extracted = extractParameterMetadata(fileContent)
+	const extracted = extractParameterMetadata(fileContent, { filePath: sculptPath })
 	if (extracted.conflicts.length > 0) throw new Error(formatParameterConflicts(extracted.conflicts))
+	if (extracted.discoveryDiagnostics.length > 0)
+		throw new Error(`Parameter discovery failed:\n${extracted.discoveryDiagnostics.join('\n')}`)
 	const unionConfig: Record<string, import('../core/types/parameters').ParameterConfig> = {}
 	for (const fn of Object.values(extracted.functions))
 		for (const [label, cfg] of Object.entries(fn)) unionConfig[label] ??= cfg
@@ -412,7 +413,6 @@ export async function runBatch(filePath: string, options: BatchRunOptions): Prom
 		params: options.params,
 		inlineParams: options.inlineParams,
 		paramsFile: options.paramsFile,
-		paramAliases: options.paramAliases,
 		libraryConfig: preflightLibConfig,
 		verbose: options.verbose,
 	}
@@ -427,7 +427,6 @@ export async function runBatch(filePath: string, options: BatchRunOptions): Prom
 		try {
 			resolvedPreset = composeParameterPresets(combination.presetNames, presetMap, {
 				locks,
-				aliases: options.paramAliases,
 			})
 			effective = resolveCompileParameters(
 				{ ...baseOptions, presetSnapshots: [resolvedPreset] },

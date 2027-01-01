@@ -1,9 +1,9 @@
 version: 1
 model:
-  Rod diameter: 22
-  Socket depth: 28
-  Foot angle from vertical: 34
-  Show rods: false
+  rodDiameter: 22
+  socketDepth: 28
+  footAngle: 34
+  showRods: false
 libraries:
   tsculpt/manufacturing:
     Printer: generic-fdm-220

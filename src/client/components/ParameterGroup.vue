@@ -69,7 +69,13 @@ watch(
 )
 
 function displayName(p: ClassifiedParameter): string {
-	return p.source === 'model' ? p.key.replace(/^model:/, '') : p.label
+	if (p.source !== 'model') return p.label
+	const fallback =
+		p.key
+			.replace(/^model:/, '')
+			.split('.')
+			.pop() ?? p.key
+	return p.caption ?? p.config.caption ?? fallback
 }
 function valueFor(p: ClassifiedParameter): any {
 	if (p.config.derived || p.config.readOnly)

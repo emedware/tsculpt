@@ -345,8 +345,8 @@ describe('real ts-csg WASM booleans (fake op3.tester must not serve)', () => {
 	// resolution in integration-demos; the reference stays benchmark-only.
 	it.each([
 		['default', {}],
-		['min angle/depth', { 'Foot angle from vertical': 25, 'Socket depth': 20 }],
-		['max angle/depth', { 'Foot angle from vertical': 35, 'Socket depth': 30 }],
+		['min angle/depth', { footAngle: 25, socketDepth: 20 }],
+		['max angle/depth', { footAngle: 35, socketDepth: 30 }],
 	])('public hub builds without Boolean calls (%s)', async (_label, params) => {
 		const spies = (['subtract', 'union', 'intersect'] as const).map((op) =>
 			vi.spyOn(AMeshClass.prototype, op)
@@ -488,7 +488,7 @@ describe('real ts-csg WASM booleans (fake op3.tester must not serve)', () => {
 
 	it('hub with showRods preview transform is closed', async () => {
 		const mesh = await hubWithPrinting({
-			'Show rods': true,
+			showRods: true,
 		} as Parameters<typeof hangerHub>[0])
 		expectClosedHull(mesh)
 		const volume = signedVolume(mesh)

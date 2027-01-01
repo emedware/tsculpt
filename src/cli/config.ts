@@ -29,8 +29,6 @@ export interface TsculptConfig {
 	host?: string
 	/** Default parameters for sculpt functions */
 	defaultParams?: Record<string, unknown>
-	/** Alias migrations for renamed labels (old label -> current label). */
-	paramAliases?: Record<string, string>
 }
 
 const DEFAULT_CONFIG: TsculptConfig = {
@@ -83,16 +81,6 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-/** Assign as an own data property so prototype-named/unsafe alias keys stay ordinary keys. */
-function setOwn(record: Record<string, unknown>, key: string, value: unknown): void {
-	Object.defineProperty(record, key, {
-		value,
-		enumerable: true,
-		writable: true,
-		configurable: true,
-	})
-}
-
 /**
  * Validate an evaluated config value and merge it over the documented
  * defaults. Unknown keys are ignored with a warning (so a copied
@@ -132,26 +120,7 @@ function validateConfig(raw: unknown, configPath: string): TsculptConfig {
 		validated.defaultParams = raw.defaultParams
 	}
 
-	if (raw.paramAliases !== undefined) {
-		if (!isPlainObject(raw.paramAliases)) {
-			fail(configPath, '"paramAliases" must be a plain object mapping old labels to new labels')
-		}
-		const aliases: Record<string, string> = {}
-		for (const [oldLabel, newLabel] of Object.entries(raw.paramAliases)) {
-			if (oldLabel === '' || typeof newLabel !== 'string' || newLabel === '') {
-				fail(configPath, '"paramAliases" must map each old label to a non-empty new label string')
-			}
-			setOwn(aliases, oldLabel, newLabel)
-		}
-		validated.paramAliases = aliases
-	}
-
-	const known = new Set<string>([
-		...CONFIG_STRING_KEYS,
-		'defaultFormat',
-		'defaultParams',
-		'paramAliases',
-	])
+	const known = new Set<string>([...CONFIG_STRING_KEYS, 'defaultFormat', 'defaultParams'])
 	const unknownKeys = Object.keys(raw).filter((key) => !known.has(key))
 	if (unknownKeys.length > 0) {
 		console.warn(`tsculpt config ${configPath}: ignoring unknown key(s): ${unknownKeys.join(', ')}`)

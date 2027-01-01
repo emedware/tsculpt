@@ -129,11 +129,11 @@ function buildHub(
  * selection supplies the calibrated **Fit** or an explicit allowance.
  */
 export function hub({
-	'Rod diameter': rodDiameter = 18 as Decimal<10, 30>,
-	'Socket depth': depth = 25 as Decimal<20, 30>,
-	'Foot angle from vertical': footDegrees = 32 as Decimal<25, 35>,
-	'Show rods': showRods = false as boolean,
-} = {}): Computed<AMesh> {
+	/** Rod diameter */ rodDiameter = 18 as Decimal<10, 30>,
+	/** Socket depth */ socketDepth: depth = 25 as Decimal<20, 30>,
+	/** Foot angle from vertical */ footAngle: footDegrees = 32 as Decimal<25, 35>,
+	/** Show rods */ showRods = false as boolean,
+}: Record<string, any> = {}): Computed<AMesh> {
 	const mating = rackMating({ rodDiameter, depth })
 	return buildHub(mating, { depth, footDegrees }, showRods)
 }
@@ -183,33 +183,33 @@ function footGeometry(p: {
  * Match the angle control to the hub when changing the leg splay.
  */
 export function foot({
-	'Rod diameter': diameter = 18 as Decimal<10, 30>,
-	'Foot angle from vertical': footDegrees = 32 as Decimal<25, 35>,
-	'Socket depth': depth = 25 as Decimal<20, 30>,
-} = {}): Computed<AMesh> {
-	return footGeometry({ rodDiameter: diameter, footDegrees, depth })
+	/** Rod diameter */ rodDiameter = 18 as Decimal<10, 30>,
+	/** Foot angle from vertical */ footAngle: footDegrees = 32 as Decimal<25, 35>,
+	/** Socket depth */ socketDepth: depth = 25 as Decimal<20, 30>,
+}: Record<string, any> = {}): Computed<AMesh> {
+	return footGeometry({ rodDiameter, footDegrees, depth })
 }
 
 /**
  * Hook fittings for the rack, composed as a public tube collar plus reach arms.
  */
 export function centerHooks({
-	'Rod diameter': rodDiameter = 18 as Decimal<10, 30>,
-	'Hook reach': reach = 65 as Decimal<45, 90>,
-	'Socket depth': depth = 25 as Decimal<20, 30>,
-} = {}): Computed<AMesh> {
+	/** Rod diameter */ rodDiameter = 18 as Decimal<10, 30>,
+	/** Hook reach */ hookReach: reach = 65 as Decimal<45, 90>,
+	/** Socket depth */ socketDepth: depth = 25 as Decimal<20, 30>,
+}: Record<string, any> = {}): Computed<AMesh> {
 	const mating = rackMating({ rodDiameter, depth })
 	return hookFitting(3, reach, 0, depth, mating)
 }
 
 /** Closed collar. Slide it over a rod end before assembly. No taper or clamp. */
 export function sideHooks({
-	'Rod diameter': diameter = 18 as Decimal<10, 30>,
-	'Hook reach': reach = 65 as Decimal<45, 90>,
-	'Rod angle from vertical': degrees = 12.32842132 as Decimal<0, 20>,
-} = {}): Computed<AMesh> {
+	/** Rod diameter */ rodDiameter = 18 as Decimal<10, 30>,
+	/** Hook reach */ hookReach: reach = 65 as Decimal<45, 90>,
+	/** Rod angle from vertical */ rodAngle: degrees = 12.32842132 as Decimal<0, 20>,
+}: Record<string, any> = {}): Computed<AMesh> {
 	const mating = rackMating({
-		rodDiameter: diameter,
+		rodDiameter,
 		depth: 32,
 	})
 	return hookFitting(2, reach, (degrees * Math.PI) / 180, undefined, mating)
@@ -373,13 +373,13 @@ function rackMembers(p: RackParams): RackMember[] {
  * as `multipart`.
  */
 export default function mountedRack({
-	'Rod diameter': rodDiameter = 18 as Decimal<10, 30>,
-	'Socket depth': depth = 25 as Decimal<20, 30>,
-	'Foot angle from vertical': footDegrees = 32 as Decimal<25, 35>,
-	'Hook reach': reach = 65 as Decimal<45, 90>,
-	'Rod angle from vertical': rodAngleDegrees = 12.32842132 as Decimal<0, 20>,
-	'Show rods': showRods = false as boolean,
-} = {}): Computed<AMesh> {
+	/** Rod diameter */ rodDiameter = 18 as Decimal<10, 30>,
+	/** Socket depth */ socketDepth: depth = 25 as Decimal<20, 30>,
+	/** Foot angle from vertical */ footAngle: footDegrees = 32 as Decimal<25, 35>,
+	/** Hook reach */ hookReach: reach = 65 as Decimal<45, 90>,
+	/** Rod angle from vertical */ rodAngle: rodAngleDegrees = 12.32842132 as Decimal<0, 20>,
+	/** Show rods */ showRods = false as boolean,
+}: Record<string, any> = {}): Computed<AMesh> {
 	// The mounted rack always shows its display rods; Show rods remains the
 	// upright hub-part preview control.
 	void showRods
@@ -388,13 +388,13 @@ export default function mountedRack({
 }
 
 export async function multipart({
-	'Rod diameter': rodDiameter = 18 as Decimal<10, 30>,
-	'Socket depth': depth = 25 as Decimal<20, 30>,
-	'Foot angle from vertical': footDegrees = 32 as Decimal<25, 35>,
-	'Hook reach': reach = 65 as Decimal<45, 90>,
-	'Rod angle from vertical': rodAngleDegrees = 12.32842132 as Decimal<0, 20>,
-	'Show rods': showRods = false as boolean,
-} = {}) {
+	/** Rod diameter */ rodDiameter = 18 as Decimal<10, 30>,
+	/** Socket depth */ socketDepth: depth = 25 as Decimal<20, 30>,
+	/** Foot angle from vertical */ footAngle: footDegrees = 32 as Decimal<25, 35>,
+	/** Hook reach */ hookReach: reach = 65 as Decimal<45, 90>,
+	/** Rod angle from vertical */ rodAngle: rodAngleDegrees = 12.32842132 as Decimal<0, 20>,
+	/** Show rods */ showRods = false as boolean,
+}: Record<string, any> = {}) {
 	void showRods
 	const members = rackMembers({
 		rodDiameter,

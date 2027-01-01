@@ -5,27 +5,27 @@ version: 1
 presets:
   base:
     model:
-      Clearance: 0.2
+      clearance: 0.2
   small:
     parents: [base]
     model:
-      Part size: 12
+      partSize: 12
   large:
     parents: [base]
     model:
-      Part size: 32
+      partSize: 32
   pla:
     parents: [base]
     model:
-      Material density: 1.24
+      materialDensity: 1.24
   abs:
     parents: [base]
     model:
-      Material density: 1.05
+      materialDensity: 1.05
   petg:
     parents: [base]
     model:
-      Material density: 1.27
+      materialDensity: 1.27
 axes:
   size: [small, large]
   material: [pla, abs, petg]

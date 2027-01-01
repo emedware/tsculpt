@@ -4,7 +4,9 @@ type ManufacturingModule = typeof import('./manufacturing')
 let mod: ManufacturingModule
 
 beforeAll(async () => {
-	;(globalThis as { __TSCULPT_FORCE_PRINTING_CONTEXT_FALLBACK__?: boolean }).__TSCULPT_FORCE_PRINTING_CONTEXT_FALLBACK__ = true
+	;(
+		globalThis as { __TSCULPT_FORCE_PRINTING_CONTEXT_FALLBACK__?: boolean }
+	).__TSCULPT_FORCE_PRINTING_CONTEXT_FALLBACK__ = true
 	mod = await import('./manufacturing')
 })
 

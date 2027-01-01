@@ -4,13 +4,13 @@ import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { compileMesh } from '../cli/compiler'
 import { decodeStoreParameters } from '../client/lib/parameter-files'
+import { splitDispatchParameters } from '../client/lib/preview-controller'
 import { printingValuesFromValues, withPrintingContext } from '../core/manufacturing'
 import { classifyParameters, libraryReachabilityDiscovery } from '../core/parameter-workspace'
-import { splitDispatchParameters } from '../client/lib/preview-controller'
 import { libraryDescriptorsFromModule } from '../meta'
 import { extractParameterMetadata } from '../vite/paramMetadata'
-import * as fixture from './shared-printing-context.sculpt'
 import * as bareFixture from './shared-printing-context-bare.sculpt'
+import * as fixture from './shared-printing-context.sculpt'
 
 const fixtureFile = resolve('src/integration/shared-printing-context.sculpt.ts')
 const bareFixtureFile = resolve('src/integration/shared-printing-context-bare.sculpt.ts')
@@ -42,10 +42,7 @@ function withFixtureContext<T>(
 	values: Record<string, unknown>,
 	fn: () => T | Promise<T>
 ): Promise<T> {
-	return withPrintingContext(
-		{ values, calibrationRecords: fixture.calibrationRecords },
-		fn
-	)
+	return withPrintingContext({ values, calibrationRecords: fixture.calibrationRecords }, fn)
 }
 
 function parseStlVolume(bytes: Buffer): number {
@@ -56,11 +53,7 @@ function parseStlVolume(bytes: Buffer): number {
 		const v: [number, number, number][] = []
 		for (let vertex = 0; vertex < 3; vertex++) {
 			const start = base + vertex * 12
-			v.push([
-				bytes.readFloatLE(start),
-				bytes.readFloatLE(start + 4),
-				bytes.readFloatLE(start + 8),
-			])
+			v.push([bytes.readFloatLE(start), bytes.readFloatLE(start + 4), bytes.readFloatLE(start + 8)])
 		}
 		const [a, b, c] = v as [
 			[number, number, number],
@@ -90,11 +83,7 @@ describe('shared printing context consumer fixture', () => {
 		const discovery: Record<string, ReturnType<typeof libraryReachabilityDiscovery>> = {}
 		for (const entry of entries) {
 			const pkg = entry.namespace!
-			const info = libraryReachabilityDiscovery(
-				meta.reachability as never,
-				pkg,
-				entry.key
-			)
+			const info = libraryReachabilityDiscovery(meta.reachability as never, pkg, entry.key)
 			if (info) discovery[entry.key] = info
 		}
 		const classified = classifyParameters({
@@ -129,7 +118,11 @@ describe('shared printing context consumer fixture', () => {
 		}))
 		const discovery: Record<string, ReturnType<typeof libraryReachabilityDiscovery>> = {}
 		for (const entry of entries) {
-			const info = libraryReachabilityDiscovery(meta.reachability as never, entry.namespace!, entry.key)
+			const info = libraryReachabilityDiscovery(
+				meta.reachability as never,
+				entry.namespace!,
+				entry.key
+			)
 			if (info) discovery[entry.key] = info
 		}
 		const keys = classifyParameters({
@@ -159,9 +152,7 @@ describe('shared printing context consumer fixture', () => {
 				${source}
 			`).reachability.default!.libraryLabels!
 		const inline = (options: string) =>
-			reachabilityFor(
-				`export default function part() { matingPair(profile, ${options}) }`
-			)
+			reachabilityFor(`export default function part() { matingPair(profile, ${options}) }`)
 		const fixed = inline(`{ fit: 'sliding' }`)
 		expect(fixed['lib:tsculpt/manufacturing:Material']).toBe('active')
 		expect(fixed['lib:tsculpt/manufacturing:Fit']).toBeUndefined()
@@ -280,15 +271,13 @@ describe('shared printing context consumer fixture', () => {
 				{},
 				{ modelConfig, libraryConfig }
 			)
-		expect(decodeAllowance('0')['lib:tsculpt/manufacturing:Input allowance mode']).toBe(
-			'automatic'
-		)
+		expect(decodeAllowance('0')['lib:tsculpt/manufacturing:Input allowance mode']).toBe('automatic')
 		expect(decodeAllowance('0.4')['lib:tsculpt/manufacturing:Input allowance mode']).toBe(
 			'explicit'
 		)
-		expect(
-			decodeAllowance('0', 'explicit')['lib:tsculpt/manufacturing:Input allowance mode']
-		).toBe('explicit')
+		expect(decodeAllowance('0', 'explicit')['lib:tsculpt/manufacturing:Input allowance mode']).toBe(
+			'explicit'
+		)
 	})
 
 	it('isolates concurrent evaluations with different material selections across async work', async () => {
@@ -333,13 +322,8 @@ describe('shared printing context consumer fixture', () => {
 
 	it('decodes legacy parameter files and reader-produced library values identically', () => {
 		// Legacy parameter file without a libraries bucket still decodes.
-		const legacyDoc = readFileSync(
-			'example/parameters/integration/lego.default.yaml',
-			'utf8'
-		)
-		const legacyMeta = extractParameterMetadata(
-			readFileSync('example/lego.sculpt.ts', 'utf8')
-		)
+		const legacyDoc = readFileSync('example/parameters/integration/lego.default.yaml', 'utf8')
+		const legacyMeta = extractParameterMetadata(readFileSync('example/lego.sculpt.ts', 'utf8'))
 		const legacyModelConfig = Object.fromEntries(
 			Object.entries(legacyMeta.functions.default ?? {}).filter(
 				([label]) => !label.startsWith('lib:')
@@ -381,10 +365,7 @@ libraries:
 		scratchDirs.push(dir)
 		const paramsFile = (name: string, libraries: string) => {
 			const file = join(dir, name)
-			writeFileSync(
-				file,
-				`version: 1\nmodel:\n  Pin diameter: 10\n${libraries}`
-			)
+			writeFileSync(file, `version: 1\nmodel:\n  Pin diameter: 10\n${libraries}`)
 			return file
 		}
 		const writeLibraries = (material: string) =>
@@ -398,18 +379,9 @@ libraries:
 			})
 			return parseStlVolume(readFileSync(output))
 		}
-		const plaVolume = await compile(
-			'pla',
-			paramsFile('pla.yaml', writeLibraries('pla'))
-		)
-		const petgVolume = await compile(
-			'petg',
-			paramsFile('petg.yaml', writeLibraries('petg'))
-		)
-		const legacyVolume = await compile(
-			'legacy',
-			paramsFile('legacy.yaml', '')
-		)
+		const plaVolume = await compile('pla', paramsFile('pla.yaml', writeLibraries('pla')))
+		const petgVolume = await compile('petg', paramsFile('petg.yaml', writeLibraries('petg')))
+		const legacyVolume = await compile('legacy', paramsFile('legacy.yaml', ''))
 		expect(plaVolume).toBeGreaterThan(0)
 		expect(petgVolume).toBeGreaterThan(0)
 		expect(legacyVolume).toBeGreaterThan(0)

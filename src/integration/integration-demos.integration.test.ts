@@ -33,7 +33,11 @@ import {
 } from '../core'
 import type { GenerationParameters } from '../core'
 import { defaultGlobals } from '../core/globals'
-import { type ParametersConfig, reconstructParameterArguments } from '../core/types/parameters'
+import {
+	type ParametersConfig,
+	flattenModelValues,
+	reconstructParameterArguments,
+} from '../core/types/parameters'
 import { extractParameterMetadata } from '../vite/paramMetadata'
 import { bounds } from './helpers'
 import { INTEGRATION_DEMO_FIXTURES } from './integration-demo-fixtures'
@@ -241,7 +245,7 @@ function hubRingCount(mesh: unknown, radius: number): number {
 }
 
 it('resolves coat-rack sockets and hooks through one public mating fit', async () => {
-	const hub = await runWithPrinting(() => coatRack.hub({ 'Rod diameter': 19 } as never))
+	const hub = await runWithPrinting(() => coatRack.hub({ rodDiameter: 19 } as never))
 	expectClosedPrintable('coat-rack hub', hub)
 	const profileFor = (diameter: number) =>
 		ContourBase.from(
@@ -274,10 +278,7 @@ it('resolves coat-rack sockets and hooks through one public mating fit', async (
 		['press', { Fit: 'press' }, 'calibration', 0, 19.0],
 	] as const
 	for (const [label, overrides, source, perSide, socketDiameter] of fitCases) {
-		const mesh = await runWithPrinting(
-			() => coatRack.hub({ 'Rod diameter': 19 } as never),
-			overrides
-		)
+		const mesh = await runWithPrinting(() => coatRack.hub({ rodDiameter: 19 } as never), overrides)
 		expectClosedPrintable(`coat-rack ${label}`, mesh)
 		const fit = await withFixturePrinting(() => matingProfiles(profileFor(19)).report, overrides)
 		expect(fit.allowanceSource).toBe(source)
@@ -285,9 +286,9 @@ it('resolves coat-rack sockets and hooks through one public mating fit', async (
 		expect(fit.nominalBoreDiameterMm).toBeCloseTo(socketDiameter, 6)
 		expect(hubRingCount(mesh, 9.5 + perSide)).toBeGreaterThanOrEqual(48)
 		for (const [partLabel, fn] of [
-			['foot', () => coatRack.foot({ 'Rod diameter': 19 } as never)],
-			['centerHooks', () => coatRack.centerHooks({ 'Rod diameter': 19 } as never)],
-			['sideHooks', () => coatRack.sideHooks({ 'Rod diameter': 19 } as never)],
+			['foot', () => coatRack.foot({ rodDiameter: 19 } as never)],
+			['centerHooks', () => coatRack.centerHooks({ rodDiameter: 19 } as never)],
+			['sideHooks', () => coatRack.sideHooks({ rodDiameter: 19 } as never)],
 		] as const) {
 			const partMesh = await runWithPrinting(fn, overrides)
 			expectClosedPrintable(`coat-rack ${label} part`, partMesh)
@@ -295,37 +296,37 @@ it('resolves coat-rack sockets and hooks through one public mating fit', async (
 				expect(hubRingCount(partMesh, 9.5 + perSide)).toBeGreaterThanOrEqual(32)
 		}
 	}
-	const loose = await runWithPrinting(() => coatRack.hub({ 'Rod diameter': 19 } as never), {
+	const loose = await runWithPrinting(() => coatRack.hub({ rodDiameter: 19 } as never), {
 		Fit: 'loose',
 	})
-	const press = await runWithPrinting(() => coatRack.hub({ 'Rod diameter': 19 } as never), {
+	const press = await runWithPrinting(() => coatRack.hub({ rodDiameter: 19 } as never), {
 		Fit: 'press',
 	})
 	expect(loose.analyze().signedVolume).toBeLessThan(press.analyze().signedVolume)
 
 	// Show rods remains hub-only, and range edges stay valid on every export.
 	const hubOn = await runWithPrinting(() =>
-		coatRack.hub({ 'Rod diameter': 19, 'Show rods': true } as never)
+		coatRack.hub({ rodDiameter: 19, showRods: true } as never)
 	)
 	expectClosedPrintable('coat-rack rods', hubOn)
 	expect(hubOn.analyze().signedVolume).toBeGreaterThan(hub.analyze().signedVolume)
 	for (const fn of [coatRack.hub, coatRack.foot, coatRack.centerHooks, coatRack.sideHooks])
 		for (const diameter of [10, 30]) {
-			const mesh = await runWithPrinting(() => fn({ 'Rod diameter': diameter } as never))
+			const mesh = await runWithPrinting(() => fn({ rodDiameter: diameter } as never))
 			expectClosedPrintable(`coat-rack Ø${diameter}`, mesh)
 			expect(Math.abs(mesh.analyze().signedVolume)).toBeGreaterThan(0)
 		}
 })
 
 it('exposes the hub as one export, mounts the rack by default and lays out its printable pieces', async () => {
-	const hub = await runWithPrinting(() => coatRack.hub({ 'Rod diameter': 18 } as never))
-	const mounted = await runWithPrinting(() => coatRack.default({ 'Rod diameter': 18 } as never))
+	const hub = await runWithPrinting(() => coatRack.hub({ rodDiameter: 18 } as never))
+	const mounted = await runWithPrinting(() => coatRack.default({ rodDiameter: 18 } as never))
 	const hubStats = expectClosedPrintable('coat-rack hub export', hub)
 	const mountedStats = expectClosedPrintable('mounted coat-rack default', mounted)
 	expect(mountedStats.faces).toBeGreaterThan(hubStats.faces)
 	expect(mountedStats.bounds.max[2]).toBeGreaterThan(hubStats.bounds.max[2] + 60)
 	expect(mountedStats.bounds.min[2]).toBeCloseTo(hubStats.bounds.min[2], 3)
-	const scene = await withFixturePrinting(() => coatRack.multipart({ 'Rod diameter': 18 } as never))
+	const scene = await withFixturePrinting(() => coatRack.multipart({ rodDiameter: 18 } as never))
 	const exported = exportMultipart({ ...scene, format: 'both' })
 	expect(exported.manifest.definitions.map((part) => part.id).sort()).toEqual([
 		'centerHooks',
@@ -648,14 +649,14 @@ it('keeps enclosure parts aligned and reports manufacturing workflows across fas
 	expect(contextFit.allowanceDiagnostic).toContain('missing calibration for sliding fit')
 
 	// Ventilation and engraving remain part of the same lid geometry.
-	const fewerVents = await runWithPrinting(() => enclosure.lid({ 'Vent count': 2 }))
-	const deeperEngrave = await runWithPrinting(() => enclosure.lid({ 'Engrave depth': 0.6 }))
+	const fewerVents = await runWithPrinting(() => enclosure.lid({ ventCount: 2 }))
+	const deeperEngrave = await runWithPrinting(() => enclosure.lid({ engraveDepth: 0.6 }))
 	expect(fewerVents.analyze().signedVolume).toBeGreaterThan(lidV)
 	expect(deeperEngrave.analyze().signedVolume).toBeLessThan(lidV)
 
 	// Snap variant keeps all features and adds print-joint prongs/sockets.
-	const snapBase = await runWithPrinting(() => enclosure.base({ Fastening: 'snap' }))
-	const snapLid = await runWithPrinting(() => enclosure.lid({ Fastening: 'snap' }))
+	const snapBase = await runWithPrinting(() => enclosure.base({ fastening: 'snap' }))
+	const snapLid = await runWithPrinting(() => enclosure.lid({ fastening: 'snap' }))
 	expectClosedPrintable('snap base', snapBase)
 	expectClosedPrintable('snap lid', snapLid)
 	expect(snapLid.analyze().signedVolume).not.toBeCloseTo(lid.analyze().signedVolume, 1)
@@ -688,7 +689,7 @@ it('keeps enclosure parts aligned and reports manufacturing workflows across fas
 	}
 
 	// Optional gasket and multipart output exclude the reference board.
-	const noGasket = await runWithPrinting(() => enclosure.default({ Gasket: false }))
+	const noGasket = await runWithPrinting(() => enclosure.default({ gasket: false }))
 	expect(noGasket.analyze().signedVolume).toBeLessThan(
 		assembly.analyze().signedVolume - gasketV + 1
 	)
@@ -699,8 +700,8 @@ it('keeps enclosure parts aligned and reports manufacturing workflows across fas
 it('keeps enclosure snap clearance across the wall range and handles compensation/seat boundaries', async () => {
 	for (const wall of [1.2, 2, 3, 4]) {
 		const params = {
-			'Wall thickness': wall,
-			Fastening: 'snap',
+			wall: wall,
+			fastening: 'snap',
 		}
 		const snapLid = await runWithPrinting(() => enclosure.lid(params as never), { Fit: 'loose' })
 		const snapBase = await runWithPrinting(() => enclosure.base(params as never), { Fit: 'loose' })
@@ -708,7 +709,7 @@ it('keeps enclosure snap clearance across the wall range and handles compensatio
 		expectClosedPrintable(`snap base wall ${wall}`, snapBase)
 		expect(meshComponentCount(snapBase), `snap base wall ${wall} components`).toBe(1)
 		expect(pointInMesh(snapBase, [0, 0, 0.5])).toBe(true)
-		const plainLid = await runWithPrinting(() => enclosure.lid({ 'Wall thickness': wall }), {
+		const plainLid = await runWithPrinting(() => enclosure.lid({ wall: wall }), {
 			Fit: 'loose',
 		})
 		const outerHalf = bounds(plainLid).maxX
@@ -823,10 +824,10 @@ it('keeps enclosure snap clearance across the wall range and handles compensatio
 	const seatCombos = [
 		{
 			model: {
-				Fastening: 'insert',
-				'Mounting hole diameter': 2,
-				'Wall thickness': 1.2,
-				'Mounting inset': 4,
+				fastening: 'insert',
+				mountingHoleDiameter: 2,
+				wall: 1.2,
+				mountingInset: 4,
 			},
 			printing: {
 				Fit: 'loose',
@@ -836,10 +837,10 @@ it('keeps enclosure snap clearance across the wall range and handles compensatio
 		},
 		{
 			model: {
-				Fastening: 'snap',
-				'Mounting hole diameter': 2,
-				'Wall thickness': 1.2,
-				'Mounting inset': 4,
+				fastening: 'snap',
+				mountingHoleDiameter: 2,
+				wall: 1.2,
+				mountingInset: 4,
 			},
 			printing: {
 				Fit: 'loose',
@@ -849,10 +850,10 @@ it('keeps enclosure snap clearance across the wall range and handles compensatio
 		},
 		{
 			model: {
-				Fastening: 'insert',
-				'Mounting hole diameter': 5,
-				'Wall thickness': 4,
-				'Mounting inset': 4,
+				fastening: 'insert',
+				mountingHoleDiameter: 5,
+				wall: 4,
+				mountingInset: 4,
 			},
 			printing: {
 				Fit: 'press',
@@ -862,10 +863,10 @@ it('keeps enclosure snap clearance across the wall range and handles compensatio
 		},
 		{
 			model: {
-				Fastening: 'snap',
-				'Mounting hole diameter': 2,
-				'Wall thickness': 1.2,
-				'Mounting inset': 12,
+				fastening: 'snap',
+				mountingHoleDiameter: 2,
+				wall: 1.2,
+				mountingInset: 12,
 			},
 			printing: {
 				Fit: 'press',
@@ -1080,10 +1081,10 @@ it('resolves fixture-backed fits per material across rack and enclosure parts', 
 		expect(fit.allowanceSource).toBe('calibration')
 		expect(fit.requestedClearancePerSideMm).toBeCloseTo(perSide, 6)
 		for (const [label, fn] of [
-			['hub', () => coatRack.hub({ 'Rod diameter': 19 } as never)],
-			['foot', () => coatRack.foot({ 'Rod diameter': 19 } as never)],
-			['centerHooks', () => coatRack.centerHooks({ 'Rod diameter': 19 } as never)],
-			['sideHooks', () => coatRack.sideHooks({ 'Rod diameter': 19 } as never)],
+			['hub', () => coatRack.hub({ rodDiameter: 19 } as never)],
+			['foot', () => coatRack.foot({ rodDiameter: 19 } as never)],
+			['centerHooks', () => coatRack.centerHooks({ rodDiameter: 19 } as never)],
+			['sideHooks', () => coatRack.sideHooks({ rodDiameter: 19 } as never)],
 		] as const) {
 			const mesh = await runWithPrinting(fn, overrides)
 			expectClosedPrintable(`rack ${material} ${label}`, mesh)
@@ -1138,10 +1139,16 @@ it('compiles every fixture export at defaults and default export at valid limits
 		for (const [label, range] of Object.entries(fixture.limits)) {
 			if (typeof range[0] !== 'number') continue
 			for (const value of range as readonly [number, number]) {
-				const mesh = await runWithPrinting(
-					() => defaultFn({ [label]: value }),
-					fixture.defaultPrinting
-				)
+				const args: Record<string, unknown> = {}
+				let cursor = args
+				const segments = label.split('.')
+				for (const segment of segments.slice(0, -1)) {
+					const next: Record<string, unknown> = {}
+					cursor[segment] = next
+					cursor = next
+				}
+				cursor[segments[segments.length - 1]!] = value
+				const mesh = await runWithPrinting(() => defaultFn(args), fixture.defaultPrinting)
 				expect(mesh.analyze().faceCount, `${fixture.id} ${label}=${value}`).toBeGreaterThan(0)
 			}
 		}
@@ -1287,7 +1294,8 @@ it('compiles default and alternate parameter configs with the CLI and matches di
 		)
 		const snapshot = snapshotFromStore(store)
 		const flat: GenerationParameters = { ...defaultGlobals }
-		for (const [label, value] of Object.entries(snapshot.model)) flat[`model:${label}`] = value
+		for (const [label, value] of Object.entries(flattenModelValues(snapshot.model)))
+			flat[`model:${label}`] = value
 		for (const [pkg, bucket] of Object.entries(snapshot.libraries))
 			for (const [label, value] of Object.entries(bucket)) flat[`lib:${pkg}:${label}`] = value
 		return splitDispatchParameters(flat)
@@ -1514,7 +1522,7 @@ it('loads provided parameter files through the viewer decoder and applies contro
 		expect(snapshot.libraries['tsculpt/manufacturing']).toBeDefined()
 		expect(snapshot.libraries['tsculpt/manufacturing']!.Fit).toBeTypeOf('string')
 		// Viewer edit: change the Fit library control and a model control.
-		const editedModel = { ...snapshot.model, 'Vent count': 2 }
+		const editedModel = { ...snapshot.model, ventCount: 2 }
 		const editedSnapshot = {
 			...snapshot,
 			model: editedModel,
@@ -1527,7 +1535,7 @@ it('loads provided parameter files through the viewer decoder and applies contro
 			},
 		}
 		const editedStore = applySnapshotToStore(store, editedSnapshot)
-		const flat: Record<string, unknown> = { ...editedSnapshot.model }
+		const flat: Record<string, unknown> = flattenModelValues(editedSnapshot.model)
 		for (const [pkg, bucket] of Object.entries(snapshotFromStore(editedStore).libraries))
 			for (const [label, value] of Object.entries(bucket)) flat[`lib:${pkg}:${label}`] = value
 		const args = reconstructParameterArguments(meta.bindings.default!, flat)
@@ -1543,12 +1551,12 @@ it('loads provided parameter files through the viewer decoder and applies contro
 		expect(baseFit.allowanceSource).toBe('calibration')
 		expect(baseFit.requestedClearancePerSideMm).toBeCloseTo(0, 6)
 		const moreVents = await runWithPrinting(
-			() => enclosure.default({ ...(args as Record<string, unknown>), 'Vent count': 5 } as never),
+			() => enclosure.default({ ...(args as Record<string, unknown>), ventCount: 5 } as never),
 			libraryOverrides
 		)
 		expectClosedPrintable('five-vent enclosure', moreVents)
 		expect(moreVents.analyze().signedVolume).toBeLessThan(editedMesh.analyze().signedVolume)
-		const expectedPlacements = (editedModel as Record<string, unknown>).Gasket ? 4 : 3
+		const expectedPlacements = (editedModel as Record<string, unknown>).gasket ? 4 : 3
 		const scene = await withFixturePrinting(
 			() => enclosure.multipart(args as never),
 			libraryOverrides

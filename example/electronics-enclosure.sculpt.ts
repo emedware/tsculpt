@@ -19,6 +19,7 @@ import {
 	combine,
 	frame,
 	linearExtrude,
+	parameterBucket,
 	resolveComputable,
 	subtract,
 	textContour,
@@ -43,6 +44,16 @@ export const libraryParameters = manufacturingParameters()
 type Fastening = 'insert' | 'snap'
 
 const FONT: Uint8Array = Uint8Array.from(atob(fontBase64), (c) => c.charCodeAt(0))
+
+/** Shared board definition mounted under `board` in every participating export. */
+const boardBucket = parameterBucket({
+	/** Board length */ length: 60 as Decimal<40, 100>,
+	/** Board width */ width: 40 as Decimal<25, 80>,
+	/** Board thickness */ thickness: 1.6 as Decimal<0.8, 3>,
+})
+type BoardInput = typeof boardBucket.Input
+/** Narrow footprint projection used where board thickness does not apply (lid, buttons, gasket). */
+const footprintBucket = boardBucket.pick('length', 'width')
 
 interface Params {
 	boardLength: number
@@ -625,24 +636,23 @@ function buildEnclosure(p: Params): Computed<AMesh> {
 }
 
 export async function multipart({
-	'Board length': boardLength = 60 as Decimal<40, 100>,
-	'Board width': boardWidth = 40 as Decimal<25, 80>,
-	'Board thickness': boardThickness = 1.6 as Decimal<0.8, 3>,
-	'Wall thickness': wall = 2 as Decimal<1.2, 4>,
-	'Lid thickness': lidThickness = 1.6 as Decimal<1, 3>,
-	'Component height': componentHeight = 8 as Decimal<3, 20>,
-	'Mounting hole diameter': mountingHoleDiameter = 3 as Decimal<2, 5>,
-	'Mounting inset': mountingInset = 6 as Decimal<4, 12>,
-	Fastening: fastening = 'insert' as 'insert' | 'snap',
-	'Button diameter': buttonDiameter = 8 as Decimal<3, 12>,
-	'Vent count': ventCount = 5 as Integer<1, 8>,
-	'Vent diameter': ventDiameter = 2.5 as Decimal<1.5, 4>,
-	Label: label = 'BO' as 'BO' | 'BB' | 'OO' | 'BOB' | 'OBO',
-	Gasket: gasket = true as boolean,
-	'Gasket thickness': gasketThickness = 1.2 as Decimal<0.6, 2.5>,
-	'Engrave depth': engraveDepth = 0.4 as Decimal<0.1, 0.8>,
-	Exploded: exploded = 0 as Decimal<0, 100>,
-} = {}) {
+	board = {},
+	/** Wall thickness */ wall = 2 as Decimal<1.2, 4>,
+	/** Lid thickness */ lidThickness = 1.6 as Decimal<1, 3>,
+	/** Component height */ componentHeight = 8 as Decimal<3, 20>,
+	/** Mounting hole diameter */ mountingHoleDiameter = 3 as Decimal<2, 5>,
+	/** Mounting inset */ mountingInset = 6 as Decimal<4, 12>,
+	/** Fastening */ fastening = 'insert' as 'insert' | 'snap',
+	/** Button diameter */ buttonDiameter = 8 as Decimal<3, 12>,
+	/** Vent count */ ventCount = 5 as Integer<1, 8>,
+	/** Vent diameter */ ventDiameter = 2.5 as Decimal<1.5, 4>,
+	/** Label */ label = 'BO' as 'BO' | 'BB' | 'OO' | 'BOB' | 'OBO',
+	/** Gasket */ gasket = true as boolean,
+	/** Gasket thickness */ gasketThickness = 1.2 as Decimal<0.6, 2.5>,
+	/** Engrave depth */ engraveDepth = 0.4 as Decimal<0.1, 0.8>,
+	/** Exploded */ exploded = 0 as Decimal<0, 100>,
+}: { board?: BoardInput } & Record<string, any> = {}) {
+	const { length: boardLength, width: boardWidth, thickness: boardThickness } = boardBucket(board)
 	const p: Params = {
 		boardLength,
 		boardWidth,
@@ -685,24 +695,23 @@ export async function multipart({
 }
 
 export function assembly({
-	'Board length': boardLength = 60 as Decimal<40, 100>,
-	'Board width': boardWidth = 40 as Decimal<25, 80>,
-	'Board thickness': boardThickness = 1.6 as Decimal<0.8, 3>,
-	'Wall thickness': wall = 2 as Decimal<1.2, 4>,
-	'Lid thickness': lidThickness = 1.6 as Decimal<1, 3>,
-	'Component height': componentHeight = 8 as Decimal<3, 20>,
-	'Mounting hole diameter': mountingHoleDiameter = 3 as Decimal<2, 5>,
-	'Mounting inset': mountingInset = 6 as Decimal<4, 12>,
-	Fastening: fastening = 'insert' as 'insert' | 'snap',
-	'Button diameter': buttonDiameter = 8 as Decimal<3, 12>,
-	'Vent count': ventCount = 5 as Integer<1, 8>,
-	'Vent diameter': ventDiameter = 2.5 as Decimal<1.5, 4>,
-	Label: label = 'BO' as 'BO' | 'BB' | 'OO' | 'BOB' | 'OBO',
-	Gasket: gasket = true as boolean,
-	'Gasket thickness': gasketThickness = 1.2 as Decimal<0.6, 2.5>,
-	'Engrave depth': engraveDepth = 0.4 as Decimal<0.1, 0.8>,
-	Exploded: exploded = 0 as Decimal<0, 100>,
-} = {}): Computed<AMesh> {
+	board = {},
+	/** Wall thickness */ wall = 2 as Decimal<1.2, 4>,
+	/** Lid thickness */ lidThickness = 1.6 as Decimal<1, 3>,
+	/** Component height */ componentHeight = 8 as Decimal<3, 20>,
+	/** Mounting hole diameter */ mountingHoleDiameter = 3 as Decimal<2, 5>,
+	/** Mounting inset */ mountingInset = 6 as Decimal<4, 12>,
+	/** Fastening */ fastening = 'insert' as 'insert' | 'snap',
+	/** Button diameter */ buttonDiameter = 8 as Decimal<3, 12>,
+	/** Vent count */ ventCount = 5 as Integer<1, 8>,
+	/** Vent diameter */ ventDiameter = 2.5 as Decimal<1.5, 4>,
+	/** Label */ label = 'BO' as 'BO' | 'BB' | 'OO' | 'BOB' | 'OBO',
+	/** Gasket */ gasket = true as boolean,
+	/** Gasket thickness */ gasketThickness = 1.2 as Decimal<0.6, 2.5>,
+	/** Engrave depth */ engraveDepth = 0.4 as Decimal<0.1, 0.8>,
+	/** Exploded */ exploded = 0 as Decimal<0, 100>,
+}: { board?: BoardInput } & Record<string, any> = {}): Computed<AMesh> {
+	const { length: boardLength, width: boardWidth, thickness: boardThickness } = boardBucket(board)
 	const p: Params = {
 		boardLength,
 		boardWidth,
@@ -727,23 +736,22 @@ export function assembly({
 export default assembly
 
 export function exploded({
-	'Board length': boardLength = 60 as Decimal<40, 100>,
-	'Board width': boardWidth = 40 as Decimal<25, 80>,
-	'Board thickness': boardThickness = 1.6 as Decimal<0.8, 3>,
-	'Wall thickness': wall = 2 as Decimal<1.2, 4>,
-	'Lid thickness': lidThickness = 1.6 as Decimal<1, 3>,
-	'Component height': componentHeight = 8 as Decimal<3, 20>,
-	'Mounting hole diameter': mountingHoleDiameter = 3 as Decimal<2, 5>,
-	'Mounting inset': mountingInset = 6 as Decimal<4, 12>,
-	Fastening: fastening = 'insert' as 'insert' | 'snap',
-	'Button diameter': buttonDiameter = 8 as Decimal<3, 12>,
-	'Vent count': ventCount = 5 as Integer<1, 8>,
-	'Vent diameter': ventDiameter = 2.5 as Decimal<1.5, 4>,
-	Label: label = 'BO' as 'BO' | 'BB' | 'OO' | 'BOB' | 'OBO',
-	Gasket: gasket = true as boolean,
-	'Gasket thickness': gasketThickness = 1.2 as Decimal<0.6, 2.5>,
-	'Engrave depth': engraveDepth = 0.4 as Decimal<0.1, 0.8>,
-} = {}): Computed<AMesh> {
+	board = {},
+	/** Wall thickness */ wall = 2 as Decimal<1.2, 4>,
+	/** Lid thickness */ lidThickness = 1.6 as Decimal<1, 3>,
+	/** Component height */ componentHeight = 8 as Decimal<3, 20>,
+	/** Mounting hole diameter */ mountingHoleDiameter = 3 as Decimal<2, 5>,
+	/** Mounting inset */ mountingInset = 6 as Decimal<4, 12>,
+	/** Fastening */ fastening = 'insert' as 'insert' | 'snap',
+	/** Button diameter */ buttonDiameter = 8 as Decimal<3, 12>,
+	/** Vent count */ ventCount = 5 as Integer<1, 8>,
+	/** Vent diameter */ ventDiameter = 2.5 as Decimal<1.5, 4>,
+	/** Label */ label = 'BO' as 'BO' | 'BB' | 'OO' | 'BOB' | 'OBO',
+	/** Gasket */ gasket = true as boolean,
+	/** Gasket thickness */ gasketThickness = 1.2 as Decimal<0.6, 2.5>,
+	/** Engrave depth */ engraveDepth = 0.4 as Decimal<0.1, 0.8>,
+}: { board?: BoardInput } & Record<string, any> = {}): Computed<AMesh> {
+	const { length: boardLength, width: boardWidth, thickness: boardThickness } = boardBucket(board)
 	const p: Params = {
 		boardLength,
 		boardWidth,
@@ -767,15 +775,14 @@ export function exploded({
 }
 
 export function base({
-	'Board length': boardLength = 60 as Decimal<40, 100>,
-	'Board width': boardWidth = 40 as Decimal<25, 80>,
-	'Board thickness': boardThickness = 1.6 as Decimal<0.8, 3>,
-	'Wall thickness': wall = 2 as Decimal<1.2, 4>,
-	'Component height': componentHeight = 8 as Decimal<3, 20>,
-	'Mounting hole diameter': mountingHoleDiameter = 3 as Decimal<2, 5>,
-	'Mounting inset': mountingInset = 6 as Decimal<4, 12>,
-	Fastening: fastening = 'insert' as 'insert' | 'snap',
-} = {}): Computed<AMesh> {
+	board = {},
+	/** Wall thickness */ wall = 2 as Decimal<1.2, 4>,
+	/** Component height */ componentHeight = 8 as Decimal<3, 20>,
+	/** Mounting hole diameter */ mountingHoleDiameter = 3 as Decimal<2, 5>,
+	/** Mounting inset */ mountingInset = 6 as Decimal<4, 12>,
+	/** Fastening */ fastening = 'insert' as 'insert' | 'snap',
+}: { board?: BoardInput } & Record<string, any> = {}): Computed<AMesh> {
+	const { length: boardLength, width: boardWidth, thickness: boardThickness } = boardBucket(board)
 	const p: BaseParams = {
 		boardLength,
 		boardWidth,
@@ -790,19 +797,19 @@ export function base({
 }
 
 export function lid({
-	'Board length': boardLength = 60 as Decimal<40, 100>,
-	'Board width': boardWidth = 40 as Decimal<25, 80>,
-	'Wall thickness': wall = 2 as Decimal<1.2, 4>,
-	'Lid thickness': lidThickness = 1.6 as Decimal<1, 3>,
-	'Mounting hole diameter': mountingHoleDiameter = 3 as Decimal<2, 5>,
-	'Mounting inset': mountingInset = 6 as Decimal<4, 12>,
-	Fastening: fastening = 'insert' as 'insert' | 'snap',
-	'Button diameter': buttonDiameter = 8 as Decimal<3, 12>,
-	'Vent count': ventCount = 5 as Integer<1, 8>,
-	'Vent diameter': ventDiameter = 2.5 as Decimal<1.5, 4>,
-	Label: label = 'BO' as 'BO' | 'BB' | 'OO' | 'BOB' | 'OBO',
-	'Engrave depth': engraveDepth = 0.4 as Decimal<0.1, 0.8>,
-} = {}): Computed<AMesh> {
+	board = {},
+	/** Wall thickness */ wall = 2 as Decimal<1.2, 4>,
+	/** Lid thickness */ lidThickness = 1.6 as Decimal<1, 3>,
+	/** Mounting hole diameter */ mountingHoleDiameter = 3 as Decimal<2, 5>,
+	/** Mounting inset */ mountingInset = 6 as Decimal<4, 12>,
+	/** Fastening */ fastening = 'insert' as 'insert' | 'snap',
+	/** Button diameter */ buttonDiameter = 8 as Decimal<3, 12>,
+	/** Vent count */ ventCount = 5 as Integer<1, 8>,
+	/** Vent diameter */ ventDiameter = 2.5 as Decimal<1.5, 4>,
+	/** Label */ label = 'BO' as 'BO' | 'BB' | 'OO' | 'BOB' | 'OBO',
+	/** Engrave depth */ engraveDepth = 0.4 as Decimal<0.1, 0.8>,
+}: { board?: BoardInput } & Record<string, any> = {}): Computed<AMesh> {
+	const { length: boardLength, width: boardWidth } = footprintBucket(board)
 	const p: LidParams = {
 		boardLength,
 		boardWidth,
@@ -821,12 +828,11 @@ export function lid({
 }
 
 export function pcb({
-	'Board length': boardLength = 60 as Decimal<40, 100>,
-	'Board width': boardWidth = 40 as Decimal<25, 80>,
-	'Board thickness': boardThickness = 1.6 as Decimal<0.8, 3>,
-	'Mounting hole diameter': mountingHoleDiameter = 3 as Decimal<2, 5>,
-	'Mounting inset': mountingInset = 6 as Decimal<4, 12>,
-} = {}): Computed<AMesh> {
+	board = {},
+	/** Mounting hole diameter */ mountingHoleDiameter = 3 as Decimal<2, 5>,
+	/** Mounting inset */ mountingInset = 6 as Decimal<4, 12>,
+}: { board?: BoardInput } & Record<string, any> = {}): Computed<AMesh> {
+	const { length: boardLength, width: boardWidth, thickness: boardThickness } = boardBucket(board)
 	const p: PcbParams = {
 		boardLength,
 		boardWidth,
@@ -838,12 +844,12 @@ export function pcb({
 }
 
 export function buttons({
-	'Board length': boardLength = 60 as Decimal<40, 100>,
-	'Board width': boardWidth = 40 as Decimal<25, 80>,
-	'Wall thickness': wall = 2 as Decimal<1.2, 4>,
-	'Lid thickness': lidThickness = 1.6 as Decimal<1, 3>,
-	'Button diameter': buttonDiameter = 8 as Decimal<3, 12>,
-} = {}): Computed<AMesh> {
+	board = {},
+	/** Wall thickness */ wall = 2 as Decimal<1.2, 4>,
+	/** Lid thickness */ lidThickness = 1.6 as Decimal<1, 3>,
+	/** Button diameter */ buttonDiameter = 8 as Decimal<3, 12>,
+}: { board?: BoardInput } & Record<string, any> = {}): Computed<AMesh> {
+	const { length: boardLength, width: boardWidth } = footprintBucket(board)
 	const p: ButtonParams = {
 		boardLength,
 		boardWidth,
@@ -855,11 +861,11 @@ export function buttons({
 }
 
 export function gasket({
-	'Board length': boardLength = 60 as Decimal<40, 100>,
-	'Board width': boardWidth = 40 as Decimal<25, 80>,
-	'Wall thickness': wall = 2 as Decimal<1.2, 4>,
-	'Gasket thickness': gasketThickness = 1.2 as Decimal<0.6, 2.5>,
-} = {}): Computed<AMesh> {
+	board = {},
+	/** Wall thickness */ wall = 2 as Decimal<1.2, 4>,
+	/** Gasket thickness */ gasketThickness = 1.2 as Decimal<0.6, 2.5>,
+}: { board?: BoardInput } & Record<string, any> = {}): Computed<AMesh> {
+	const { length: boardLength, width: boardWidth } = footprintBucket(board)
 	const p: GasketParams = {
 		boardLength,
 		boardWidth,

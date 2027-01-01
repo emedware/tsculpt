@@ -8,27 +8,27 @@ Support portable parameter documents consistently across parameterized sculpt mo
 
 ### Requirement: Round trip
 
-Viewer and compile SHALL read and write versioned YAML and JSON, preserving inactive values, nested argument reconstruction and library namespaces. Partial documents SHALL leave unspecified defaults intact.
+Viewer and CLI SHALL read and write versioned YAML and JSON with a nested model object keyed by input properties, preserving inactive values, generation controls and library namespaces. Partial model documents SHALL retain unspecified defaults. Inline CLI model overrides SHALL use the same object shape.
 
 #### Scenario: Round trip in use
 
-- **WHEN** a viewer saves Rod diameter 19 and Show rods true and compile selects foot with --params-file rack.yaml
-- **THEN** foot receives its diameter without Show rods, the JSON equivalent produces identical geometry and switching back restores Show rods
+- **WHEN** the viewer saves root x and target.x with different values and the CLI compiles the document
+- **THEN** both values SHALL round trip independently, including after a JSDoc caption edit.
 
 ### Requirement: Layering
 
-Later sources SHALL override earlier ones in order of declaration defaults, project defaultParams, ordered profiles, document values and explicit --params. Resolution SHALL expose the winning source.
+Later sources SHALL override earlier ones per leaf in order of declaration defaults, project defaultParams, ordered profiles, document values and explicit --params. Resolution SHALL expose the winning source per path.
 
 #### Scenario: Layering in use
 
-- **WHEN** project, file and inline settings request 17, 18 and 19 for the same diameter
-- **THEN** 19 wins and the source is the inline override
+- **WHEN** a file sets target.x and target.y and inline arguments override only target.y
+- **THEN** target.x SHALL retain its file value.
 
 ### Requirement: Atomic validation
 
-Unknown or duplicate keys, incompatible versions, invalid types, units or bounds and conflicting migration aliases SHALL report the document path before changing state or writing output.
+Unknown or duplicate keys, incompatible versions, unsafe paths and invalid types, units or bounds SHALL report the document and property path before modifying state or writing output.
 
 #### Scenario: Atomic validation in use
 
-- **WHEN** a YAML document repeats a model key
-- **THEN** the viewer retains prior settings and CLI exits unsuccessfully with no output replacement
+- **WHEN** a document uses the caption X position for a field declared as x
+- **THEN** loading SHALL fail atomically with an unknown-key diagnostic.

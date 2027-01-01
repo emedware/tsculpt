@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { extractParameterMetadata } from '../vite/paramMetadata'
 import { box } from './geometries'
 import {
 	analyzePrintFeatures,
@@ -21,7 +22,6 @@ import {
 } from './manufacturing'
 import { v3 } from './types/builders'
 import { type AMesh, MeshBase } from './types/mesh'
-import { extractParameterMetadata } from '../vite/paramMetadata'
 
 const shared = {
 	printerId: 'bambu-a1',
@@ -211,7 +211,7 @@ describe('evaluation-scoped printing context', () => {
 		)
 	})
 
-	it('does not let a partial concurrent evaluation inherit another evaluation\'s values', async () => {
+	it("does not let a partial concurrent evaluation inherit another evaluation's values", async () => {
 		const genericPetg = createCalibrationRecord({
 			printerId: 'generic-fdm-220',
 			materialId: 'petg',
@@ -237,7 +237,10 @@ describe('evaluation-scoped printing context', () => {
 		)
 		await delay(1)
 		const taskB = withPrintingContext(
-			{ values: { 'lib:tsculpt/manufacturing:Material': 'petg' }, calibrationRecords: [genericPetg] },
+			{
+				values: { 'lib:tsculpt/manufacturing:Material': 'petg' },
+				calibrationRecords: [genericPetg],
+			},
 			async () => {
 				await delay(1)
 				return {
@@ -306,8 +309,7 @@ describe('evaluation-scoped printing context', () => {
 					...outer.faces.map((f) => [f[0], f[1], f[2]] as [number, number, number]),
 				]
 				const offset = outer.vectors.length
-				for (const f of inner.faces)
-					faces.push([f[0] + offset, f[2] + offset, f[1] + offset])
+				for (const f of inner.faces) faces.push([f[0] + offset, f[2] + offset, f[1] + offset])
 				const shell: AMesh = new MeshBase({ faces, vectors })
 				const drained = await drainCavities(shell, { diagnostics: 'silent' })
 				expect(drained.report.measurements.minWallMm).toBe(1.2)
@@ -398,7 +400,9 @@ describe('evaluation-scoped printing context', () => {
 		expect(expected).not.toHaveProperty('lib:tsculpt/manufacturing:Minimum wall')
 		expect(reachability.alias!.libraryLabels).toEqual(expected)
 		expect(reachability.namespace!.libraryLabels).toEqual(expected)
-		expect(reachability.optional!.libraryLabels!['lib:tsculpt/manufacturing:Fit']).toBe('conditional')
+		expect(reachability.optional!.libraryLabels!['lib:tsculpt/manufacturing:Fit']).toBe(
+			'conditional'
+		)
 	})
 
 	it('does not advertise shared Feature class for printThread/threadPair reachability', () => {
@@ -418,9 +422,7 @@ describe('evaluation-scoped printing context', () => {
 			export function joined(p) { return matingPair(p, { fit: 'sliding' }) }
 		`)
 		expect(
-			mating.reachability.joined?.libraryLabels?.[
-				'lib:tsculpt/manufacturing:Feature class'
-			]
+			mating.reachability.joined?.libraryLabels?.['lib:tsculpt/manufacturing:Feature class']
 		).toBe('active')
 	})
 

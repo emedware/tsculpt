@@ -7,11 +7,11 @@ import { type Decimal, box, cylinder, info, subtract, union, v3 } from 'tsculpt'
 import { analyzePrintFeatures } from 'tsculpt/manufacturing'
 
 export default async function printFeatureGauge({
-	'Wall thickness': wallThickness = 0.6 as Decimal<0.4, 1.4>,
-	'Pin diameter': pinDiameter = 0.7 as Decimal<0.4, 1.4>,
-	'Slot width': slotWidth = 0.35 as Decimal<0.15, 0.9>,
-	'Letter height': letterHeight = 0.35 as Decimal<0.15, 0.9>,
-	'Sample resolution': sampleResolution = 0.1 as Decimal<0.05, 0.6>,
+	/** Wall thickness */ wallThickness = 0.6 as Decimal<0.4, 1.4>,
+	/** Pin diameter */ pinDiameter = 0.7 as Decimal<0.4, 1.4>,
+	/** Slot width */ slotWidth = 0.35 as Decimal<0.15, 0.9>,
+	/** Letter height */ letterHeight = 0.35 as Decimal<0.15, 0.9>,
+	/** Sample resolution */ sampleResolution = 0.1 as Decimal<0.05, 0.6>,
 } = {}) {
 	const profile = {
 		name: 'fdm-gauge',

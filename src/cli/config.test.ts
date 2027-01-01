@@ -30,41 +30,18 @@ describe('loadConfig explicit file (-c)', () => {
 		expect(cfg.sculptDir).toBe('.')
 	})
 
-	it('loads paramAliases and rejects non-string alias targets (round-1 regression)', async () => {
+	it('ignores legacy paramAliases instead of migrating labels', async () => {
 		const dir = await scratch()
-		const good = join(dir, 'aliases.json')
-		await writeFile(good, JSON.stringify({ paramAliases: { 'Rod dia': 'Rod diameter' } }))
-		const cfg = await loadConfig(good)
-		expect(cfg.paramAliases).toEqual({ 'Rod dia': 'Rod diameter' })
-
-		const bad = join(dir, 'bad-aliases.json')
-		await writeFile(bad, JSON.stringify({ paramAliases: { 'Rod dia': 42 } }))
-		await expect(loadConfig(bad)).rejects.toThrow(/paramAliases/)
-	})
-
-	it('keeps prototype-named and unsafe alias keys as own data properties', async () => {
-		const dir = await scratch()
-		const p = join(dir, 'proto-aliases.json')
-		// Raw JSON so `__proto__` is an own data property rather than a literal
-		// prototype setter.
-		await writeFile(
-			p,
-			'{"paramAliases":{"toString":"Renamed","constructor":"Renamed","__proto__":"Renamed","prototype":"Renamed"}}'
-		)
-		const cfg = await loadConfig(p)
-		const aliases = cfg.paramAliases!
-		expect(Object.keys(aliases).sort()).toEqual([
-			'__proto__',
-			'constructor',
-			'prototype',
-			'toString',
-		])
-		expect(Object.prototype.hasOwnProperty.call(aliases, '__proto__')).toBe(true)
-		for (const key of ['__proto__', 'constructor', 'prototype', 'toString']) {
-			expect(Object.getOwnPropertyDescriptor(aliases, key)?.value).toBe('Renamed')
+		const p = join(dir, 'legacy-aliases.json')
+		await writeFile(p, JSON.stringify({ paramAliases: { 'Rod dia': 'Rod diameter' } }))
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+		try {
+			const cfg = await loadConfig(p)
+			expect('paramAliases' in cfg).toBe(false)
+			expect(warn).toHaveBeenCalledWith(expect.stringMatching(/paramAliases/))
+		} finally {
+			warn.mockRestore()
 		}
-		expect(Object.getPrototypeOf(aliases)).toBe(Object.prototype)
-		expect(Object.prototype.hasOwnProperty.call({}, 'Renamed')).toBe(false)
 	})
 
 	it('resolves a relative explicit path against the cwd option', async () => {

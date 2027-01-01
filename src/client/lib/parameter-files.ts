@@ -4,6 +4,8 @@ import {
 	type ParametersConfig,
 	decodeParameterDocument,
 	encodeParameterDocument,
+	flattenModelValues,
+	nestModelValues,
 	normalizeParameterSnapshot,
 	parseParameterDocumentText,
 } from '@tsculpt'
@@ -86,8 +88,6 @@ export interface DecodeStoreParametersOptions {
 	globalsConfig?: ParametersConfig
 	/** Alias for `generationConfig`. */
 	globals?: ParametersConfig
-	/** Alias migrations for renamed model labels. */
-	aliases?: Record<string, string>
 	/** Set false to skip model validation (generation/library validation still runs). */
 	validateModel?: boolean
 }
@@ -101,7 +101,6 @@ const OPTION_KEYS = [
 	'globalConfig',
 	'globalsConfig',
 	'globals',
-	'aliases',
 	'validateModel',
 ] as const
 
@@ -140,12 +139,12 @@ function splitCombinedConfig(options: DecodeStoreParametersOptions): DecodeStore
 
 /** Split the viewer's shared parameter store into portable buckets. */
 export function snapshotFromStore(store: Record<string, unknown>): ParameterSnapshot {
-	const model: Record<string, unknown> = {}
+	const flatModel: Record<string, unknown> = {}
 	const generation: Record<string, unknown> = {}
 	const libraries: Record<string, Record<string, unknown>> = {}
 	for (const [key, value] of Object.entries(store)) {
 		if (key.startsWith(modelParameterPrefix)) {
-			setOwn(model, key.slice(modelParameterPrefix.length), value)
+			setOwn(flatModel, key.slice(modelParameterPrefix.length), value)
 		} else if (isLibraryParameterKey(key)) {
 			const rest = key.slice('lib:'.length)
 			const sep = rest.indexOf(':')
@@ -162,7 +161,7 @@ export function snapshotFromStore(store: Record<string, unknown>): ParameterSnap
 			setOwn(generation, key, value)
 		}
 	}
-	return { model, generation, libraries }
+	return { model: nestModelValues(flatModel), generation, libraries }
 }
 
 /** Merge portable buckets back into the shared store shape (inverse of `snapshotFromStore`). */
@@ -173,7 +172,7 @@ export function applySnapshotToStore(
 ): Record<string, unknown> {
 	const next: Record<string, unknown> = { ...store }
 	if (bucket === 'full' || bucket === 'model') {
-		for (const [label, value] of Object.entries(snapshot.model))
+		for (const [label, value] of Object.entries(flattenModelValues(snapshot.model)))
 			setOwn(next, modelParameterPrefix + label, value)
 	}
 	if (bucket === 'full' || bucket === 'generation') {
@@ -297,7 +296,6 @@ export function decodeStoreParameters(
 		options.modelConfig ?? options.config ?? {},
 		{
 			path,
-			aliases: options.aliases,
 			validateModel: options.validateModel ?? hasModelConfig,
 			libraryConfig,
 			generationConfig,

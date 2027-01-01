@@ -1,22 +1,23 @@
 version: 1
 model:
-  Board length: 80
-  Board width: 50
-  Board thickness: 2
-  Wall thickness: 2.4
-  Lid thickness: 2
-  Component height: 10
-  Mounting hole diameter: 3.2
-  Mounting inset: 8
-  Fastening: snap
-  Button diameter: 10
-  Vent count: 7
-  Vent diameter: 3
-  Label: BO
-  Gasket: false
-  Gasket thickness: 1.5
-  Engrave depth: 0.4
-  Exploded: 12
+  board:
+    length: 80
+    width: 50
+    thickness: 2
+  wall: 2.4
+  lidThickness: 2
+  componentHeight: 10
+  mountingHoleDiameter: 3.2
+  mountingInset: 8
+  fastening: snap
+  buttonDiameter: 10
+  ventCount: 7
+  ventDiameter: 3
+  label: BO
+  gasket: false
+  gasketThickness: 1.5
+  engraveDepth: 0.4
+  exploded: 12
 libraries:
   tsculpt/manufacturing:
     Printer: generic-fdm-220

@@ -49,13 +49,13 @@ function sizeX(mesh: unknown): number {
 describe('parameter-buckets (shared labels drive geometry)', () => {
 	it('Rod diameter 19 gives pin and socket radius 9.5 before allowances across nested groups', async () => {
 		const pinMesh = await driven('example/parameters/shared-parameters.sculpt.ts', 'pin', pin, {
-			'Rod diameter': 19,
+			rodDiameter: 19,
 		})
 		const socketMesh = await driven(
 			'example/parameters/shared-parameters.sculpt.ts',
 			'socket',
 			socket,
-			{ 'Rod diameter': 19 }
+			{ rodDiameter: 19 }
 		)
 		// Pin: 2 × 9.5 across; socket: 2 × (9.5 + 3) across.
 		expect(sizeX(pinMesh)).toBeCloseTo(19, 3)
@@ -63,8 +63,8 @@ describe('parameter-buckets (shared labels drive geometry)', () => {
 	})
 
 	it('coat-rack foot responds to the shared Rod diameter and direct calls use Ø18 defaults', async () => {
-		const at18 = await driven('example/coat-rack.sculpt.ts', 'foot', foot, { 'Rod diameter': 18 })
-		const at19 = await driven('example/coat-rack.sculpt.ts', 'foot', foot, { 'Rod diameter': 19 })
+		const at18 = await driven('example/coat-rack.sculpt.ts', 'foot', foot, { rodDiameter: 18 })
+		const at19 = await driven('example/coat-rack.sculpt.ts', 'foot', foot, { rodDiameter: 19 })
 		expect(vol(at19)).not.toBeCloseTo(vol(at18), 3)
 		// Direct calls without arguments still work from declared defaults.
 		const direct = (fn: () => unknown) =>
@@ -78,7 +78,7 @@ describe('parameter-buckets (shared labels drive geometry)', () => {
 	})
 
 	it('validates impossible walls at the range edge instead of building a broken socket', () => {
-		expect(() => foot({ 'Rod diameter': 44 })).toThrow(/no wall around the foot socket neck/)
+		expect(() => foot({ rodDiameter: 44 })).toThrow(/no wall around the foot socket neck/)
 	})
 
 	// --- Round-1 strengthening: every export measured at Ø19 and at range edges ---
@@ -104,12 +104,12 @@ describe('parameter-buckets (shared labels drive geometry)', () => {
 		expect(fit.requestedClearancePerSideMm).toBeCloseTo(allowance, 6)
 		expect(fit.nominalBoreDiameterMm).toBeCloseTo(19.3, 6)
 		const hub = await driven('example/coat-rack.sculpt.ts', 'hub', coatRack, {
-			'Rod diameter': 19,
+			rodDiameter: 19,
 		})
 		expect(hubRingCount(hub, 9.5 + allowance)).toBeGreaterThanOrEqual(48)
 		const hubPreview = await driven('example/coat-rack.sculpt.ts', 'hub', coatRack, {
-			'Rod diameter': 19,
-			'Show rods': true,
+			rodDiameter: 19,
+			showRods: true,
 		})
 		expect(vol(hubPreview)).toBeGreaterThan(vol(hub))
 
@@ -119,7 +119,7 @@ describe('parameter-buckets (shared labels drive geometry)', () => {
 			['sideHooks', sideHooks],
 		] as const) {
 			const mesh = await driven('example/coat-rack.sculpt.ts', name, fn, {
-				'Rod diameter': 19,
+				rodDiameter: 19,
 			})
 			expect(vol(mesh)).toBeGreaterThan(0)
 		}
@@ -127,20 +127,20 @@ describe('parameter-buckets (shared labels drive geometry)', () => {
 
 	it('Show rods behaves hub-only: changes hub geometry, foot ignores it', async () => {
 		const hubOff = await driven('example/coat-rack.sculpt.ts', 'hub', coatRack, {
-			'Rod diameter': 19,
-			'Show rods': false,
+			rodDiameter: 19,
+			showRods: false,
 		})
 		const hubOn = await driven('example/coat-rack.sculpt.ts', 'hub', coatRack, {
-			'Rod diameter': 19,
-			'Show rods': true,
+			rodDiameter: 19,
+			showRods: true,
 		})
 		expect(Math.abs(vol(hubOn))).toBeGreaterThan(Math.abs(vol(hubOff)))
 		const footOff = await driven('example/coat-rack.sculpt.ts', 'foot', foot, {
-			'Rod diameter': 19,
+			rodDiameter: 19,
 		})
 		const footOn = await driven('example/coat-rack.sculpt.ts', 'foot', foot, {
-			'Rod diameter': 19,
-			'Show rods': true,
+			rodDiameter: 19,
+			showRods: true,
 		})
 		expect(vol(footOn)).toBeCloseTo(vol(footOff), 6)
 	})
@@ -155,7 +155,7 @@ describe('parameter-buckets (shared labels drive geometry)', () => {
 		for (const diameter of [10, 30]) {
 			for (const [name, fn] of exports_) {
 				const mesh = await driven('example/coat-rack.sculpt.ts', name, fn, {
-					'Rod diameter': diameter,
+					rodDiameter: diameter,
 				})
 				const volume = vol(mesh)
 				expect(Number.isFinite(volume), `${name} Ø${diameter} volume finite`).toBe(true)
@@ -165,7 +165,7 @@ describe('parameter-buckets (shared labels drive geometry)', () => {
 		// Edges resolve the scaled bore: Ø10 -> 10.3, Ø30 -> 30.3.
 		for (const diameter of [10, 30] as const) {
 			const hookMesh = await driven('example/coat-rack.sculpt.ts', 'sideHooks', sideHooks, {
-				'Rod diameter': diameter,
+				rodDiameter: diameter,
 			})
 			expect(vol(hookMesh)).toBeGreaterThan(0)
 			expect((await rackMatingReport(diameter)).nominalBoreDiameterMm).toBeCloseTo(
@@ -173,7 +173,7 @@ describe('parameter-buckets (shared labels drive geometry)', () => {
 				6
 			)
 			const footMesh = await driven('example/coat-rack.sculpt.ts', 'foot', foot, {
-				'Rod diameter': diameter,
+				rodDiameter: diameter,
 			})
 			expect(vol(footMesh)).toBeGreaterThan(0)
 		}

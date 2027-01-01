@@ -15,7 +15,9 @@ describe('fallback CLI PRINTING/G lock order', () => {
 	it('completes concurrent compiles without deadlocking printing and globals locks', async () => {
 		const dir = mkdtempSync(join(tmpdir(), 'tsculpt-context-lock-'))
 		scratchDirs.push(dir)
-		const fixture = resolve('src/integration/shared-printing-context-function-calibration.sculpt.ts')
+		const fixture = resolve(
+			'src/integration/shared-printing-context-function-calibration.sculpt.ts'
+		)
 		const script = join(dir, 'concurrent-compile.mts')
 		writeFileSync(
 			script,

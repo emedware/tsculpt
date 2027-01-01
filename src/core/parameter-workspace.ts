@@ -32,6 +32,8 @@ export interface ParameterDiscoveryInfo {
 export interface ClassifiedParameter {
 	key: string
 	label: string
+	/** Display caption: first JSDoc summary line, falling back to the property identifier. */
+	caption: string
 	config: ParameterConfig
 	source: ParameterSourceKind
 	namespace?: string
@@ -112,8 +114,13 @@ function tokenize(source: string): Token[] {
 		}
 		if (/[A-Za-z_$]/.test(ch)) {
 			const m = source.slice(i).match(/^[A-Za-z_$][\w$]*/)
-			tokens.push({ kind: 'ident', value: m![0] })
-			i += m![0].length
+			let end = i + m![0].length
+			while (source[end] === '.' && /[A-Za-z_$]/.test(source[end + 1] ?? '')) {
+				const tail = source.slice(end + 1).match(/^[A-Za-z_$][\w$]*/)!
+				end += 1 + tail[0].length
+			}
+			tokens.push({ kind: 'ident', value: source.slice(i, end) })
+			i = end
 			continue
 		}
 		const three = source.slice(i, i + 3)
@@ -822,9 +829,17 @@ export function classifyParameters(opts: ClassifyOptions): ClassifiedParameter[]
 		const visible: boolean =
 			Boolean(status !== 'hidden' || opts.includeHidden) &&
 			(!opts.values || isParameterVisible(entry.config, opts.values))
+		const modelPath =
+			entry.source === 'model' && entry.key.startsWith('model:')
+				? entry.key.slice('model:'.length)
+				: entry.key
+		const fallbackCaption =
+			entry.source === 'model' ? (modelPath.split('.').pop() ?? modelPath) : entry.label
+		const caption = entry.config.caption ?? fallbackCaption
 		const result: ClassifiedParameter = {
 			key: entry.key,
 			label: entry.label,
+			caption,
 			config: entry.config,
 			source: entry.source,
 			namespace: entry.namespace,
@@ -834,7 +849,7 @@ export function classifyParameters(opts: ClassifyOptions): ClassifiedParameter[]
 		}
 		if (search) {
 			const hay =
-				`${entry.label} ${entry.config.group ?? ''} ${entry.source} ${entry.namespace ?? ''}`.toLowerCase()
+				`${entry.key} ${entry.label} ${caption} ${entry.config.help ?? ''} ${entry.config.group ?? ''} ${entry.source} ${entry.namespace ?? ''}`.toLowerCase()
 			// Search filters: non-matching controls are dropped outright, and
 			// a match never "reveals" a control that is not visible (hidden
 			// by reachability or by a false visibleWhen) — values stay in

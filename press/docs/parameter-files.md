@@ -5,15 +5,17 @@ translationPending: true
 
 # Parameter files
 
-Save a whole configuration — or a single bucket — as a portable version-1 YAML or JSON document and replay it unchanged from the viewer or the CLI. Inactive values (labels belonging to other exports) are preserved, nested arguments are reconstructed per export, and library settings stay namespaced by package.
+Save a whole configuration — or a single bucket — as a portable version-1 YAML or JSON document and replay it unchanged from the viewer or the CLI. Inactive values (fields belonging to other exports) are preserved, nested arguments are reconstructed per export, and library settings stay namespaced by package.
 
 ## Format
 
 ```yaml
 version: 1
 model:
-  Rod diameter: 19
-  Show rods: true
+  rodDiameter: 19
+  board:
+    length: 60
+    width: 40
 generation:
   grain: 0.25
 libraries:
@@ -22,7 +24,7 @@ libraries:
 ```
 
 - `version` is required and must be `1`.
-- `model` is keyed by exact label (case-sensitive), one value per label regardless of grouping or export.
+- `model` is a nested object keyed by case-sensitive input property paths (`rodDiameter`, `board.length`), one leaf per declared field regardless of export. Keys are safe identifier segments (no literal dotted keys), so nesting cannot collide.
 - Values are bare numbers/booleans in the unit declared by the parameter (its presentation unit, e.g. `mm`). A unit-qualified `{value: 19, unit: mm}` object is also accepted — it normalizes to the bare value — but a mismatched unit, a unit where none is declared, or a unit-suffixed string such as `"19mm"` is rejected.
 - `generation` is keyed by control (`grain`, `tolerance`, `angleTolerance`, `maxEdgeLength`, `minEdgeLength`); `grain` is exponential and must lie in roughly `0.05..20`.
 - `libraries` is keyed by package, then label: `lib:<package>:<label>` in the viewer store. Legacy documents without a `libraries` bucket still load unchanged; shared printing parameters are supplied through this bucket when present. Legacy printing documents that set `Input allowance per side: 0` without `Input allowance mode` keep resolving it as automatic; set mode to `explicit` to request a numeric zero allowance.
@@ -40,21 +42,21 @@ Later sources override earlier ones, lowest to highest:
 4. Document values (`--params-file`).
 5. Explicit inline `--params`.
 
-Resolution exposes the winning source per label — pass `--save-params` to write the effective normalized snapshot, or inspect `resolveParameterLayers` / `resolveParameterSources` from `tsculpt` in code. `--config` project discovery, `--export` selection, and legacy `--params` behave exactly as before when no document is supplied.
+Resolution merges nested model objects by leaf (a partial `board: { length: 80 }` keeps the other board fields) and exposes the winning source per property path — pass `--save-params` to write the effective normalized snapshot, or inspect `resolveParameterLayers` / `resolveParameterSources` from `tsculpt` in code. Inline `--params` JSON uses the same nested object shape as the function input. `--config` project discovery, `--export` selection, and legacy `--params` behave exactly as before when no document is supplied.
 
 ## Loading, saving and failure behavior
 
 Both hosts share one strict data-only decoder:
 
-- Duplicate keys (in YAML and JSON alike), unknown keys or labels, incompatible versions, invalid types, units or bounds, custom YAML tags, non-finite numbers, unsafe keys (`__proto__`, `constructor`, `prototype`), anchors/aliases and merge keys are rejected **before** any state change or output write, and every error names the document path.
+- Duplicate keys (in YAML and JSON alike), unknown keys or property paths (including a caption used as a key), literal dotted keys, incompatible versions, invalid types, units or bounds, custom YAML tags, non-finite numbers, unsafe keys (`__proto__`, `constructor`, `prototype`), anchors/aliases and merge keys are rejected **before** any state change or output write, and every error names the document path and property path.
 - Loading is atomic: the viewer retains its prior settings and the CLI exits unsuccessfully leaving a preexisting output file untouched. Geometry and settings are written on separate paths (output STL vs. `--save-params`), each atomically; if both paths resolve to the same file the compile is rejected before anything is written.
-- Renamed labels can be migrated with an alias map: set `paramAliases` (`{ "Rod dia": "Rod diameter" }`) in `tsculpt.config`, pass `--param-alias 'Rod dia=Rod diameter'` (repeatable), or use `applyAliases(oldToNew)` / `paramAliases` in code. Aliases apply per layer before merging, so a later layer using the old spelling wins over an earlier canonical one; supplying both spellings in one layer is ambiguous and rejected.
+- Model identity is the input property path, so moving a field into another object deliberately changes its path; there are no label aliases to migrate old captions. Declarations with conflicting metadata at a shared path fail before evaluation.
 
 In the viewer, **Save…** downloads the current store as YAML or JSON and **Load…** opens a document; the scope selectors beside them choose the full document or a single bucket (`model` / `generation` / `libraries`) to save or apply. A load either applies completely or reports the error and keeps the last valid values. On the CLI:
 
 ```sh
 tsculpt compile example/coat-rack.sculpt.ts -e hub --params-file rack.yaml -o hub.stl
-tsculpt compile example/coat-rack.sculpt.ts -e hub --params-file rack.json --params '{"Rod diameter":20}' --save-params effective.yaml -o hub.stl
+tsculpt compile example/coat-rack.sculpt.ts -e hub --params-file rack.json --params '{"rodDiameter":20}' --save-params effective.yaml -o hub.stl
 ```
 
 ## Presets and batches
@@ -70,19 +72,19 @@ version: 1
 presets:
   base:
     model:
-      Clearance: 0.2
+      clearance: 0.2
   pla:
     parents: [base]          # parents expand first; later entries win
     model:
-      Material density: 1.24
+      materialDensity: 1.24
   abs:
     parents: [base]
     model:
-      Material density: 1.05
+      materialDensity: 1.05
 axes:
   material: [pla, abs]
 exports: [pin, socket]
-locks: [model:Clearance]    # optional document-wide locks
+locks: [model:clearance]    # optional document-wide locks
 ```
 
 Resolution is part-level composition with per-key provenance: parents expand
@@ -90,16 +92,16 @@ in declared order (later parents override earlier ones, the preset itself
 wins last), shared parents in a diamond apply once, and inheritance **cycles
 are rejected by active path** (`cyclic preset inheritance: a -> b -> a`)
 before anything is evaluated. Unknown presets/parents and preset values that
-violate declarations (unknown label, wrong type, out of range, library
+violate declarations (unknown property path, wrong type, out of range, library
 mismatch) all fail with the presets path before evaluation — an incompatible
 profile never writes output.
 
 **Locks** block preset writes per field. Fields are named by stable id
-(`model:<label>`, `generation:<key>`, `libraries:<package>:<label>`; a bare
-label means the model field). In the viewer, each parameter has a Lock
+(`model:<property.path>`, `generation:<key>`, `libraries:<package>:<label>`; a
+bare property path means the model field). In the viewer, each parameter has a Lock
 button; applying a preset keeps locked values and lists the skips (attempted
 and kept values) above the parameter list. On the CLI, repeat
-`--lock model:Clearance` (locked fields are reported on stderr). Locks never
+`--lock model:clearance` or `--lock model:board.length` (locked fields are reported on stderr). Locks never
 block document or inline values — presets are the layer they guard.
 
 **Compare and reset.** Snapshots compare by stable id and declared unit, so
@@ -116,7 +118,7 @@ mode (Full, Model, Generation, or Libraries).
 **Last-used (viewer only).** The opt-in *Restore last-used* toggle stores
 your current overrides in browser storage scoped to the sculpt file and the
 parameter schema version, and restores them on the next visit to that file.
-Unknown labels from an older schema are filtered out rather than restored.
+Unknown property paths from an older schema are filtered out rather than restored.
 The CLI never reads browser storage, so headless and batch builds are always
 determined by project, presets, document and inline layers alone.
 
@@ -172,5 +174,5 @@ The JSON equivalent produces identical geometry. The embedded demo shows both pa
 
 ## See also
 
-- [Shared labels](./parameter-controls.md) — one label, one value across exports.
+- [Shared parameters](./parameter-controls.md) — one property path, one value across exports.
 - [Parameter workspace](./parameter-workspace.md) — relevance discovery and scoped library buckets.

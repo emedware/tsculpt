@@ -35,9 +35,7 @@ export function assemblyPathMessage(label, report, detail = '') {
 	return `${label}: ${detail}${report.status}, minimum gap ${
 		report.minimumGapMm === null ? 'n/a' : report.minimumGapMm.toFixed(3)
 	} mm, collisions ${report.collisions.length}${
-		first
-			? `, first pose t=${first.poseT.toFixed(3)} gap ${first.measuredGapMm.toFixed(3)} mm`
-			: ''
+		first ? `, first pose t=${first.poseT.toFixed(3)} gap ${first.measuredGapMm.toFixed(3)} mm` : ''
 	}`
 }
 

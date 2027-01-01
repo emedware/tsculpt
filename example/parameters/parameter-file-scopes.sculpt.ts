@@ -9,8 +9,8 @@ export const libraryParameters = libraryParameterDescriptor('gear-lib', {
 })
 
 export default function block({
-	'Rod diameter': diameter = 18 as Decimal<10, 30>,
-	'Show block': show = false as boolean,
-} = {}) {
-	return box({ radius: v3(diameter / 2, diameter / 2, show ? 50 : 5) })
+	/** Rod diameter */ rodDiameter = 18 as Decimal<10, 30>,
+	/** Show block */ showBlock = false as boolean,
+}: { rodDiameter?: number; showBlock?: boolean } = {}) {
+	return box({ radius: v3(rodDiameter / 2, rodDiameter / 2, showBlock ? 50 : 5) })
 }

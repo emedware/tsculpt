@@ -12,21 +12,21 @@ The viewer shows the union of the selected sculpt file's controls — model para
 - **Unrelated** controls belong to other exports: they are shown disabled and their values are preserved.
 - Controls reachable from no export — for example settings of an imported library that is never used — stay hidden.
 
-Static reachability through imports and local helpers is combined with the per-evaluation generation read set, so a box-only export hides curve-sampling keys while a conditional curved part makes them discoverable. Search narrows by label, group or source; the **Relevant only** toggle hides unrelated controls. Hiding a control (by search, the toggle, or conditional visibility) never discards its value. Groups form a recursive, collapsible tree keyed by source and label path.
+Static reachability through imports and local helpers is combined with the per-evaluation generation read set, so a box-only export hides curve-sampling keys while a conditional curved part makes them discoverable. Search narrows by caption, property path, group or source; the **Relevant only** toggle hides unrelated controls. Hiding a control (by search, the toggle, or conditional visibility) never discards its value. Groups form a recursive, collapsible tree keyed by source and property path.
 
 ## Derived values, validation and read-only outputs
 
 Declare directives above a parameter:
 
 ```ts
-// @validate 'Curve radius' - 'Wall thickness' > 0 ;; Curve radius must exceed Wall thickness
-// @visibleWhen 'Show curve'
-'Curve radius': curveRadius = 12 as Decimal<4, 30>,
-// @derived 'Curve radius' - 'Wall thickness'
-'Inner radius': innerRadius = 9 as Decimal<0, 30>,
+// @validate curveRadius - wall > 0 ;; Curve radius must exceed Wall thickness
+// @visibleWhen showCurve
+/** Curve radius */ curveRadius = 12 as Decimal<4, 30>,
+// @derived curveRadius - wall
+/** Inner radius */ innerRadius = 9 as Decimal<0, 30>,
 ```
 
-Derived expressions and validations are pure arithmetic/comparisons over labels (quoted labels may contain spaces), evaluated in dependency order. A dependency cycle reports its path (`A -> B -> A`). When a derived value or validation fails — for example a derived radius exceeding the available wall — the viewer reports the failing relationship and retains the last valid result instead of publishing the broken snapshot. Derived values and `@readonly` measurements (mass, cost) are displayed read-only. Units already declared with `// @unit mm` continue to apply.
+Derived expressions and validations are pure arithmetic/comparisons over property-path identifiers (quoted path strings are also accepted), evaluated in dependency order. A dependency cycle reports its path (`A -> B -> A`). When a derived value or validation fails — for example a derived radius exceeding the available wall — the viewer reports the failing relationship and retains the last valid result instead of publishing the broken snapshot. Derived values and `@readonly` measurements (mass, cost) are displayed read-only. Units already declared with `// @unit mm` continue to apply.
 
 ## Scoped updates and libraries
 

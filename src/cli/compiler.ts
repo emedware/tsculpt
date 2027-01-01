@@ -46,7 +46,9 @@ import { registerRuntimeAlgorithms } from '../core/ts/algorithmOrder'
 import { resolveComputable } from '../core/ts/async'
 import {
 	type ParametersConfig,
+	flattenModelValues,
 	formatParameterConflicts,
+	nestModelValues,
 	reconstructParameterArguments,
 } from '../core/types/parameters'
 import { serializeBinaryStl } from '../io/binary-stl'
@@ -105,8 +107,6 @@ export interface CompileOptions {
 	presetLocks?: string[]
 	/** Pre-resolved preset snapshots (batch variants); skips file reading. */
 	presetSnapshots?: ResolvedParameterPreset[]
-	/** Alias migrations for renamed labels (old -> new). */
-	paramAliases?: Record<string, string>
 	/**
 	 * Declared library configs used to validate library buckets (per-package
 	 * map or flat viewer-style `lib:<pkg>:<label>` keys). When omitted,
@@ -151,10 +151,10 @@ export async function writeAtomicFile(target: string, buffer: Buffer | string): 
  * profiles, document values, explicit inline `--params`; declaration
  * defaults are supplied later by reconstruction. Project defaults and inline
  * overrides stay separate layers so alias migration applies per layer before
- * merging. With no document, profiles or aliases the legacy merged `params`
+ * merging. With no document or profiles the legacy merged `params`
  * path is preserved verbatim.
  *
- * When a `--params-file` document is supplied (or profiles/aliases/library
+ * When a `--params-file` document is supplied (or profiles/library
  * config are given), every layer is validated against the declared config and
  * normalized into one snapshot before the selected export is called. The
  * winning source per label is exposed so callers can display it.
@@ -226,7 +226,8 @@ export function resolveCompileParameters(
 	// `params` carries project `defaultParams`; `inlineParams` carries explicit
 	// `--params`. When a legacy caller passes only a pre-merged `params`,
 	// layering still resolves the document above it and the inline layer last
-	// (usually empty). Keeping the layers separate lets aliases apply per layer.
+	// (usually empty). Keeping the layers separate preserves winning-source
+	// provenance per property path.
 	const projectValues = options.params ?? {}
 	const documentValues = document?.model ?? {}
 	const inlineValues = options.inlineParams ?? {}
@@ -243,37 +244,33 @@ export function resolveCompileParameters(
 		values: p.snapshot.model,
 		source: `preset:${p.name}`,
 	}))
-	// Alias migration is applied per layer before merging (inside
-	// `resolveParameterLayers`): a later layer using the old spelling
-	// overrides an earlier canonical spelling instead of conflicting with
-	// it, ambiguous old/new pairs within a single layer still reject, and
-	// `sources` ends up keyed by the canonical label that won.
-	const layered = resolveParameterLayers(
-		[
-			{ values: projectValues, source: 'project defaultParams' },
-			...profileLayers,
-			...presetLayers,
-			...(document
-				? [
-						{
-							values: documentValues,
-							source: `params-file:${options.paramsFile ?? '<document>'}`,
-						},
-					]
-				: []),
-			{ values: inlineValues, source: 'params (--params)' },
-		],
-		options.paramAliases
-	)
-	// Without a document (and without profiles/aliases), preserve the legacy
-	// flat merge exactly: callers already merged defaultParams + --params.
-	if (!document && !profileLayers.length && !presetSnapshots.length && !options.paramAliases) {
-		const model = { ...projectValues, ...inlineValues }
+	// Layer resolution flattens each nested model layer per leaf so later
+	// sources win per property path while rejecting literal dotted keys.
+	const layered = resolveParameterLayers([
+		{ values: projectValues, source: 'project defaultParams' },
+		...profileLayers,
+		...presetLayers,
+		...(document
+			? [
+					{
+						values: documentValues,
+						source: `params-file:${options.paramsFile ?? '<document>'}`,
+					},
+				]
+			: []),
+		{ values: inlineValues, source: 'params (--params)' },
+	])
+	// Without a document or profiles, preserve the flat merge exactly:
+	// callers already merged defaultParams + --params. The snapshot model
+	// stays nested while `params` remains the flat reconstruction map.
+	if (!document && !profileLayers.length && !presetSnapshots.length) {
+		const flat = { ...flattenModelValues(projectValues), ...flattenModelValues(inlineValues) }
+		const model = nestModelValues(flat)
 		return {
-			params: { ...model },
+			params: { ...flat },
 			model,
 			generation: {},
-			snapshot: { model: { ...model }, generation: {}, libraries: {} },
+			snapshot: { model: nestModelValues(flat), generation: {}, libraries: {} },
 			sources: layered.sources,
 			libraries: {},
 		}
@@ -303,7 +300,7 @@ export function resolveCompileParameters(
 	}
 	const snapshot = normalizeParameterSnapshot(
 		{
-			model: layered.values,
+			model: nestModelValues(layered.values),
 			generation: mergeGeneration(),
 			libraries: mergeLibraries(),
 		},
@@ -313,7 +310,7 @@ export function resolveCompileParameters(
 			libraryConfig: options.libraryConfig,
 		}
 	)
-	const params: Record<string, unknown> = { ...snapshot.model }
+	const params: Record<string, unknown> = { ...flattenModelValues(snapshot.model) }
 	for (const [pkg, bucket] of Object.entries(snapshot.libraries))
 		for (const [label, value] of Object.entries(bucket)) params[`lib:${pkg}:${label}`] = value
 	// With presets in play, expose the winning preset per key: model labels
@@ -498,8 +495,10 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 	// plugin) and stop on conflicting declarations — naming both paths —
 	// before any transpilation, temp-module write, or import/evaluation of
 	// the sculpt file.
-	const extracted = extractParameterMetadata(fileContent)
+	const extracted = extractParameterMetadata(fileContent, { filePath: resolvedPath })
 	if (extracted.conflicts.length > 0) throw new Error(formatParameterConflicts(extracted.conflicts))
+	if (extracted.discoveryDiagnostics.length > 0)
+		throw new Error(`Parameter discovery failed:\n${extracted.discoveryDiagnostics.join('\n')}`)
 
 	// Portable parameter document (`--params-file`): read, strictly decode and
 	// validate its model/generation against this file's declared config before
@@ -558,18 +557,11 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 			parameterPresetMap(presetDocument),
 			{
 				locks: [...(presetDocument.locks ?? []), ...(options.presetLocks ?? [])],
-				aliases: options.paramAliases,
 			}
 		)
-		// Configured label aliases migrate old spellings during this
-		// validation (the layered resolution below applies them per layer
-		// for real): without them a preset that still uses a renamed label
-		// would fail here as "unknown" before migration could run — the
-		// same aliases batch phase 1 already receives via `baseOptions`.
 		normalizeParameterSnapshot(composed.snapshot, unionConfig, {
 			path: options.presetsFile,
 			libraryConfig: preflightLibConfig,
-			aliases: options.paramAliases,
 		})
 		for (const skipped of composed.skipped)
 			console.error(
@@ -691,7 +683,7 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 					resolved.generation = validated.generation
 					resolved.libraries = validated.libraries
 					resolved.snapshot = validated
-					resolved.params = { ...validated.model }
+					resolved.params = { ...flattenModelValues(validated.model) }
 					for (const [pkg, bucket] of Object.entries(validated.libraries))
 						for (const [label, value] of Object.entries(bucket))
 							resolved.params[`lib:${pkg}:${label}`] = value
@@ -768,12 +760,50 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 				const declaration = standardPrintFeatureDeclarationFromModule(
 					module as unknown as Record<string, unknown>
 				)
-				const declaredInExport =
-					declaration !== undefined &&
-					(bindings ?? []).some((binding) => binding.label === declaration.processProfile)
-				const hostRequest = declaredInExport
-					? standardPrintFeatureHostRequest(declaration, resolved.params, exportKey ?? 'default')
-					: undefined
+				const profileBinding =
+					declaration !== undefined
+						? ((bindings ?? []).find(
+								(binding) => binding.path.join('.') === declaration.processProfile
+							) ??
+							(bindings ?? []).find((binding) => {
+								const leaf = binding.path[binding.path.length - 1]
+								return (
+									leaf === declaration.processProfile ||
+									binding.label === declaration.processProfile ||
+									binding.caption === declaration.processProfile ||
+									binding.binding === declaration.processProfile
+								)
+							}))
+						: undefined
+				let hostRequest
+				if (declaration && profileBinding) {
+					const key = profileBinding.path.join('.')
+					let value = resolved.params[key] ?? resolved.params[profileBinding.label]
+					if (
+						value === undefined &&
+						profileBinding.config.default !== undefined &&
+						!(
+							typeof profileBinding.config.default === 'object' &&
+							profileBinding.config.default !== null &&
+							'raw' in profileBinding.config.default &&
+							Object.keys(profileBinding.config.default).length === 1
+						)
+					)
+						value = profileBinding.config.default
+					const hostValues =
+						value !== undefined
+							? {
+									...resolved.params,
+									[key]: value,
+									[declaration.processProfile]: value,
+								}
+							: resolved.params
+					hostRequest = standardPrintFeatureHostRequest(
+						declaration,
+						hostValues,
+						exportKey ?? 'default'
+					)
+				}
 				const hostReport = standardPrintFeatureHostReport(
 					evaluatedMesh as import('../core').AMesh,
 					hostRequest

@@ -23,9 +23,9 @@ describe('configuration-presets demo (example/parameters/presets.sculpt.ts)', ()
 	it('defaults and boundary values compile for both exports', async () => {
 		for (const mesh of [await resolveComputable(pin()), await resolveComputable(socket())])
 			expect(Math.abs(signedVolume(mesh))).toBeGreaterThan(0)
-		await resolveComputable(pin({ 'Part size': 8, 'Material density': 0.5, Clearance: 0 }))
-		await resolveComputable(pin({ 'Part size': 40, 'Material density': 5, Clearance: 1 }))
-		await resolveComputable(socket({ 'Part size': 40, Clearance: 1 }))
+		await resolveComputable(pin({ partSize: 8, materialDensity: 0.5, clearance: 0 }))
+		await resolveComputable(pin({ partSize: 40, materialDensity: 5, clearance: 1 }))
+		await resolveComputable(socket({ partSize: 40, clearance: 1 }))
 	})
 
 	it('demo presets.yaml expands 2 sizes x 3 materials x 2 exports into 12 unique planned outputs', () => {
@@ -58,15 +58,15 @@ describe('configuration-presets demo (example/parameters/presets.sculpt.ts)', ()
 
 	it('material preset vs locked clearance change geometry exactly as skipped', async () => {
 		const current = {
-			model: { Clearance: 0.2, 'Material density': 1.2, 'Part size': 20 },
+			model: { clearance: 0.2, materialDensity: 1.2, partSize: 20 },
 			generation: {},
 			libraries: {},
 		}
 		const resolved = resolveParameterPreset('pla', {
-			pla: { model: { Clearance: 0.9, 'Material density': 2 } },
+			pla: { model: { clearance: 0.9, materialDensity: 2 } },
 		})
-		const locked = applyResolvedPreset(current, resolved, ['model:Clearance'])
-		expect(locked.skipped.map((s) => s.id)).toEqual(['model:Clearance'])
+		const locked = applyResolvedPreset(current, resolved, ['model:clearance'])
+		expect(locked.skipped.map((s) => s.id)).toEqual(['model:clearance'])
 		const lockedMesh = await resolveComputable(pin(locked.snapshot.model))
 		const b = bounds(lockedMesh)
 		// Clearance kept at 0.2: width = 2*(20/2 + 0.2); height follows density 2.
@@ -81,9 +81,9 @@ describe('configuration-presets demo (example/parameters/presets.sculpt.ts)', ()
 	it('composed demo presets drive both exports at the preset values', async () => {
 		const smallPla = composeParameterPresets(['small', 'pla'], parameterPresetMap(doc))
 		expect(smallPla.snapshot.model).toEqual({
-			Clearance: 0.2,
-			'Material density': 1.24,
-			'Part size': 12,
+			clearance: 0.2,
+			materialDensity: 1.24,
+			partSize: 12,
 		})
 		const pinBounds = bounds(await resolveComputable(pin(smallPla.snapshot.model)))
 		expect(pinBounds.maxX - pinBounds.minX).toBeCloseTo(12.4, 5)

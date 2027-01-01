@@ -282,12 +282,53 @@ expose<SourceFiles>({
 					const declaration = standardPrintFeatureDeclarationFromModule(
 						module as unknown as Record<string, unknown>
 					)
-					const declaredInExport =
-						declaration !== undefined &&
-						(bindings ?? []).some((binding) => binding.label === declaration.processProfile)
-					const hostRequest = declaredInExport
-						? standardPrintFeatureHostRequest(declaration, modelValues, entry ?? 'default')
-						: undefined
+					const profileBinding =
+						declaration !== undefined
+							? ((bindings ?? []).find(
+									(binding) => binding.path.join('.') === declaration.processProfile
+								) ??
+								(bindings ?? []).find((binding) => {
+									const leaf = binding.path[binding.path.length - 1]
+									return (
+										leaf === declaration.processProfile ||
+										binding.label === declaration.processProfile ||
+										binding.caption === declaration.processProfile ||
+										binding.binding === declaration.processProfile
+									)
+								}))
+							: undefined
+					let hostRequest
+					if (declaration && profileBinding) {
+						const key = profileBinding.path.join('.')
+						let value =
+							modelValues[key] ??
+							modelValues[profileBinding.label] ??
+							modelValues[declaration.processProfile]
+						if (
+							value === undefined &&
+							profileBinding.config.default !== undefined &&
+							!(
+								typeof profileBinding.config.default === 'object' &&
+								profileBinding.config.default !== null &&
+								'raw' in profileBinding.config.default &&
+								Object.keys(profileBinding.config.default).length === 1
+							)
+						)
+							value = profileBinding.config.default
+						const hostValues =
+							value !== undefined
+								? {
+										...modelValues,
+										[key]: value,
+										[declaration.processProfile]: value,
+									}
+								: modelValues
+						hostRequest = standardPrintFeatureHostRequest(
+							declaration,
+							hostValues,
+							entry ?? 'default'
+						)
+					}
 					// Worker-owned copies, transferred zero-copy; source mesh/cache
 					// buffers are never detached, so consecutive renders/export stay
 					// correct. Geometry first: canonical stats and the optional host

@@ -165,6 +165,7 @@ const resetToDefault = () => {
 				@click="emit('update:locked', !locked)"
 			/>
 		</div>
+		<small v-if="config.help" class="parameter-help">{{ config.help }}</small>
 
 		<!-- Read-only outputs (derived dimensions, mass/cost measurements) -->
 		<div v-if="effectiveReadOnly" class="parameter-readonly" role="status">

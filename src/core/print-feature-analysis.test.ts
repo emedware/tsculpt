@@ -8,6 +8,7 @@ import {
 	PRINT_PROCESS_PROFILES,
 	type PrintFeatureProfile,
 	analyzePrintFeatures,
+	standardPrintFeatureHostRequest,
 } from './print-feature-analysis'
 import { v3 } from './types/builders'
 import { type AMesh, MeshBase } from './types/mesh'
@@ -219,6 +220,55 @@ function pin(diameter: number): MeshBase {
 }
 
 const FINDING_KINDS = ['wall', 'pin', 'slot', 'embossed', 'engraved'] as const
+
+describe('standard print-feature host declaration', () => {
+	it.each(['mysettings.profile', 'other.settings.profile', 'Settings.profile'])(
+		'does not resolve settings.profile from the unrelated path %s',
+		(path) => {
+			expect(
+				standardPrintFeatureHostRequest(
+					{ processProfile: 'settings.profile' },
+					{ [path]: 'sla' },
+					'part'
+				)
+			).toBeUndefined()
+		}
+	)
+
+	it('does not resolve a dotted declaration relative to another group', () => {
+		expect(
+			standardPrintFeatureHostRequest(
+				{ processProfile: 'settings.profile' },
+				{ other: { settings: { profile: 'sla' } } },
+				'part'
+			)
+		).toBeUndefined()
+	})
+
+	it('resolves nested property paths from nested or flat dotted model values', () => {
+		expect(
+			standardPrintFeatureHostRequest(
+				{ processProfile: 'settings.Process profile' },
+				{ settings: { 'Process profile': 'sla' } },
+				'part'
+			)
+		).toEqual({ profile: 'sla', label: 'part' })
+		expect(
+			standardPrintFeatureHostRequest(
+				{ processProfile: 'settings.processProfile' },
+				{ 'settings.processProfile': 'fdm-fine' },
+				'part'
+			)
+		).toEqual({ profile: 'fdm-fine', label: 'part' })
+		expect(
+			standardPrintFeatureHostRequest(
+				{ processProfile: 'processProfile' },
+				{ settings: { processProfile: 'sla' } },
+				'part'
+			)
+		).toEqual({ profile: 'sla', label: 'part' })
+	})
+})
 
 describe('print feature analysis', () => {
 	it('resolves composed geometry before analysis', async () => {

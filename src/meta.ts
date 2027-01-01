@@ -1,5 +1,9 @@
 import { implicitManufacturingParameters } from './core/manufacturing'
-import type { ParameterBinding, ParametersConfig } from './core/types/parameters'
+import type {
+	ParameterBinding,
+	ParameterBucketDescriptor,
+	ParametersConfig,
+} from './core/types/parameters'
 import type { ExportReachability } from './vite/paramMetadata'
 
 export const metaKey = 'tsculptMetadata'
@@ -10,6 +14,8 @@ type Metadata = {
 	reachability?: Record<string, ExportReachability>
 	notes?: string[]
 	exportNotes?: Record<string, string[]>
+	buckets?: Record<string, ParameterBucketDescriptor>
+	discoveryDiagnostics?: string[]
 }
 export type Module = Record<string, any>
 
@@ -21,10 +27,26 @@ export function parameterizedExports(module: Module): Module {
 		Object.entries(module)
 			.filter(([key]) => key !== metaKey)
 			.map(([key, value]) => {
-				if (!Object.prototype.hasOwnProperty.call(metadata.functions, key)) return [key, value]
+				const surface = value
+				if (
+					metadata.buckets?.[key] &&
+					(typeof surface === 'function' || typeof surface === 'object')
+				) {
+					try {
+						Object.defineProperty(surface, 'descriptor', {
+							value: metadata.buckets[key],
+							enumerable: false,
+							writable: true,
+							configurable: true,
+						})
+					} catch {
+						// frozen/non-extensible export: descriptor remains in module metadata
+					}
+				}
+				if (!Object.prototype.hasOwnProperty.call(metadata.functions, key)) return [key, surface]
 				return [
 					key,
-					Object.assign(value, {
+					Object.assign(surface, {
 						params: metadata.functions[key],
 						paramBindings: metadata.bindings[key] ?? [],
 						paramReachability: metadata.reachability?.[key],

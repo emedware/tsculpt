@@ -27,14 +27,14 @@ export function centerHooks({
 describe('extractParameterMetadata (recursive binding tree)', () => {
 	it('leaves function calls unresolved and diagnoses repeated unverifiable defaults', () => {
 		const source = `
-			export function a({ Width = Math.random() as Decimal<0, 1> } = {}) {}
+			export function a({ Dimensions: { Width = Math.random() as Decimal<0, 1> } = {} } = {}) {}
 			export function b({ Dimensions: { Width = Math.random() as Decimal<0, 1> } = {} } = {}) {}
 		`
 		const { bindings, conflicts } = extractParameterMetadata(source)
 		expect(bindings.a?.[0]?.config.default).toEqual({ raw: 'Math.random()' })
 		expect(conflicts[0]?.declarations.map(({ path }) => path)).toEqual([
-			'a > Width',
-			'b > Dimensions > Width',
+			'a > Dimensions.Width',
+			'b > Dimensions.Width',
 		])
 	})
 
@@ -52,13 +52,13 @@ describe('extractParameterMetadata (recursive binding tree)', () => {
 		const { functions, bindings, conflicts } = extractParameterMetadata(sharedSource)
 		expect(conflicts).toEqual([])
 
-		expect(functions.default!['Rod diameter']).toMatchObject({
+		expect(functions.default!['Dimensions.Rod diameter']).toMatchObject({
 			default: 18,
 			type: 'Decimal',
 			args: [10, 30],
 		})
-		expect(functions.default!['Rod diameter']!.group).toBe('Dimensions')
-		expect(functions.foot!['Rod diameter']).toMatchObject({ default: 18, args: [10, 30] })
+		expect(functions.default!['Dimensions.Rod diameter']!.group).toBe('Dimensions')
+		expect(functions.foot!['Socket.Rod diameter']).toMatchObject({ default: 18, args: [10, 30] })
 		expect(functions.centerHooks!['Rod diameter']).toMatchObject({ default: 18 })
 
 		expect(bindings.default).toContainEqual(
@@ -85,48 +85,43 @@ describe('extractParameterMetadata (recursive binding tree)', () => {
 
 	it('keeps Show rods exclusive to the export that declares it', () => {
 		const { functions } = extractParameterMetadata(sharedSource)
-		expect(functions.default).toHaveProperty('Show rods')
-		expect(functions.foot).not.toHaveProperty('Show rods')
-		expect(functions.centerHooks).not.toHaveProperty('Show rods')
+		expect(functions.default).toHaveProperty('Assembly.Show rods')
+		expect(functions.foot).not.toHaveProperty('Assembly.Show rods')
+		expect(functions.centerHooks).not.toHaveProperty('Assembly.Show rods')
 	})
 
-	it('reports both paths when Socket depth ranges disagree, in either order', () => {
-		const conflicted = sharedSource.replace(
-			"'Socket depth': socketDepth = 25 as Decimal<20, 30>",
-			"'Socket depth': socketDepth = 25 as Decimal<15, 30>"
+	it('reports both paths when shared path ranges disagree, in either order', () => {
+		const conflicted = `
+import { type Decimal } from 'tsculpt'
+export function a({ Socket: { Depth: depth = 25 as Decimal<20, 30> } = {} } = {}) {}
+export function b({ Socket: { Depth: depth = 25 as Decimal<15, 30> } = {} } = {}) {}
+`
+		const reordered = conflicted.replace(
+			'export function a({ Socket: { Depth: depth = 25 as Decimal<20, 30> } = {} } = {})\nexport function b({ Socket: { Depth: depth = 25 as Decimal<15, 30> } = {} } = {})',
+			'export function b({ Socket: { Depth: depth = 25 as Decimal<15, 30> } = {} } = {})\nexport function a({ Socket: { Depth: depth = 25 as Decimal<20, 30> } = {} } = {})'
 		)
-		const footStart = conflicted.indexOf('export function foot')
-		const hooksStart = conflicted.indexOf('export function centerHooks')
-		const hubStart = conflicted.indexOf('export default')
-		const reordered =
-			conflicted.slice(0, hubStart) +
-			conflicted.slice(footStart, hooksStart) +
-			conflicted.slice(hubStart, footStart) +
-			conflicted.slice(hooksStart)
 		for (const source of [conflicted, reordered]) {
 			const { conflicts } = extractParameterMetadata(source)
 			expect(conflicts).toHaveLength(1)
-			expect(conflicts[0]!.label).toBe('Socket depth')
+			expect(conflicts[0]!.label).toBe('Socket.Depth')
 			expect(conflicts[0]!.declarations.map((d) => d.path)).toEqual(
-				expect.arrayContaining([
-					'default > Dimensions > Socket depth',
-					'foot > Socket > Socket depth',
-				])
+				expect.arrayContaining(['a > Socket.Depth', 'b > Socket.Depth'])
 			)
 		}
 	})
 
 	it('rejects the Vite transform with both paths before the module can run', async () => {
-		const conflicted = sharedSource.replace(
-			"'Socket depth': socketDepth = 25 as Decimal<20, 30>",
-			"'Socket depth': socketDepth = 25 as Decimal<15, 30>"
-		)
+		const conflicted = `
+import { type Decimal } from 'tsculpt'
+export function a({ Socket: { Depth: depth = 25 as Decimal<20, 30> } = {} } = {}) {}
+export function b({ Socket: { Depth: depth = 25 as Decimal<15, 30> } = {} } = {}) {}
+`
 		const transform = paramMetadataInjector().transform as (
 			code: string,
 			id: string
 		) => Promise<string>
 		await expect(transform(conflicted, '/test.sculpt.ts')).rejects.toThrow(
-			/default > Dimensions > Socket depth[\s\S]*foot > Socket > Socket depth/
+			/a > Socket.Depth[\s\S]*b > Socket.Depth/
 		)
 	})
 
@@ -138,16 +133,17 @@ describe('extractParameterMetadata (recursive binding tree)', () => {
 		const { functions, conflicts } = extractParameterMetadata(source)
 		expect(conflicts).toEqual([])
 		for (const fn of ['default', 'foot', 'centerHooks', 'sideHooks']) {
-			expect(functions[fn]).toHaveProperty('Rod diameter')
-			expect(functions[fn]!['Rod diameter']).toMatchObject({
+			expect(functions[fn]).toHaveProperty('rodDiameter')
+			expect(functions[fn]!.rodDiameter).toMatchObject({
 				default: 18,
 				type: 'Decimal',
 				args: [10, 30],
+				caption: 'Rod diameter',
 			})
 		}
-		expect(functions.default).toHaveProperty('Show rods')
+		expect(functions.default).toHaveProperty('showRods')
 		for (const fn of ['foot', 'centerHooks', 'sideHooks'])
-			expect(functions[fn]).not.toHaveProperty('Show rods')
+			expect(functions[fn]).not.toHaveProperty('showRods')
 	})
 
 	it('leaves uncast defaults unmanaged', () => {
@@ -187,7 +183,7 @@ export default function scene({
 		// No leak past the container, and no structural-path fallback inside it.
 		expect(groupOf('After')).toBeUndefined()
 		expect(groupOf('Before')).toBeUndefined()
-		expect(functions.default!.A!.group).toBe('Outer')
+		expect(functions.default!['Group.A']!.group).toBe('Outer')
 	})
 
 	it('reads // @unit declarations and conflicts on differing units', () => {
@@ -244,9 +240,9 @@ export function other({
 			tsculptMetadata: { functions, bindings },
 		}
 		const out = parameterizedExports(fakeModule)
-		expect(out.default.params).toHaveProperty('Rod diameter')
+		expect(out.default.params).toHaveProperty('Dimensions.Rod diameter')
 		expect(out.default.paramBindings).toHaveLength(3)
-		expect(out.foot.params).not.toHaveProperty('Show rods')
+		expect(out.foot.params).not.toHaveProperty('Assembly.Show rods')
 		expect(out.__bindings.params.Size.default).toBe(3)
 		expect(out.__helper).toBe(1)
 		// Metadata stays reachable for workspace() but not as an enumerable entry.
@@ -502,5 +498,98 @@ export default function plain() {}
 		const demoMetadata = JSON.parse(JSON.parse(demoJson))
 		expect(demoMetadata.exportNotes.default?.join('\n')).toContain('Expected behaviour')
 		expect(demoMetadata.notes).toEqual([])
+	})
+})
+
+describe('parameter buckets discovery (refactor-parameter-buckets)', () => {
+	it('discovers positionBucket on root rest and named target with independent identical captions', () => {
+		const source = `
+import { parameterBucket, type Integer } from 'tsculpt'
+const positionBucket = parameterBucket({
+  /** X position */ x: 0,
+  /** Y position
+   * Horizontal offset in mm
+   */ y: 0,
+  /** Steps */ steps: 1 as Integer<0, 10>,
+})
+type PositionInput = typeof positionBucket.Input
+export function part(
+  { target = {}, ...root }: PositionInput & { target?: PositionInput } = {},
+) {
+  const from = positionBucket(root)
+  const to = positionBucket(target)
+  return from.x + from.y + to.x + to.y + from.steps + to.steps
+}
+`
+		const metadata = extractParameterMetadata(source)
+		expect(metadata.conflicts).toEqual([])
+		expect(metadata.discoveryDiagnostics).toEqual([])
+		expect(Object.keys(metadata.functions.part!).sort()).toEqual([
+			'steps',
+			'target.steps',
+			'target.x',
+			'target.y',
+			'x',
+			'y',
+		])
+		expect(metadata.functions.part!.x).toMatchObject({
+			default: 0,
+			type: 'Decimal',
+			caption: 'X position',
+		})
+		expect(metadata.functions.part!.y).toMatchObject({
+			caption: 'Y position',
+			help: 'Horizontal offset in mm',
+		})
+		expect(metadata.functions.part!['target.x']!.caption).toBe('X position')
+		expect(metadata.bindings.part!.map((b) => b.path.join('.'))).toEqual(
+			expect.arrayContaining(['x', 'y', 'steps', 'target.x', 'target.y', 'target.steps'])
+		)
+	})
+
+	it('discovers boardBucket and narrowed .pick projections away from excluded fields', () => {
+		const source = `
+import { parameterBucket, type Decimal } from 'tsculpt'
+const boardBucket = parameterBucket({
+  /** Board length */ length: 60 as Decimal<40, 100>,
+  /** Board width */ width: 40 as Decimal<25, 80>,
+  /** Board thickness */ thickness: 1.6 as Decimal<0.8, 3>,
+})
+const footprintBucket = boardBucket.pick('length', 'width')
+export function lid({ board = {}, include = true }: Record<string, any> = {}) {
+  if (include) {
+    const { length, width } = footprintBucket(board)
+    return length + width
+  }
+  return 0
+}
+export function pcb({ board = {} }: Record<string, any> = {}) {
+  const { length, width, thickness } = boardBucket(board)
+  return length + width + thickness
+}
+`
+		const metadata = extractParameterMetadata(source)
+		expect(metadata.conflicts).toEqual([])
+		expect(metadata.discoveryDiagnostics).toEqual([])
+		expect(Object.keys(metadata.functions.lid!)).toEqual(['board.length', 'board.width'])
+		expect(metadata.functions.pcb!['board.thickness']).toMatchObject({
+			default: 1.6,
+			args: [0.8, 3],
+			caption: 'Board thickness',
+		})
+	})
+
+	it('reports actionable discoveryDiagnostics for unsupported dynamic mounts', () => {
+		const source = `
+import { parameterBucket } from 'tsculpt'
+const positionBucket = parameterBucket({ x: 0 })
+export function part({ target = {} }: Record<string, any> = {}) {
+  return positionBucket(getTarget(target))
+}
+`
+		const metadata = extractParameterMetadata(source)
+		expect(metadata.discoveryDiagnostics.join('\n')).toMatch(
+			/part.*unsupported dynamic parameter bucket.*pass a root rest or named input binding/
+		)
 	})
 })

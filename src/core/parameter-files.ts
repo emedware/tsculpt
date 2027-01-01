@@ -1,6 +1,13 @@
 import { type Document, isAlias, isSeq, parseDocument, stringify as yamlStringify } from 'yaml'
 import { globalsConfig } from './globals'
-import type { ParameterConfig, ParametersConfig } from './types/parameters'
+import {
+	type ParameterConfig,
+	type ParametersConfig,
+	flattenModelValues,
+	isSafeModelSegment,
+	isUnitQualifiedValue,
+	nestModelValues,
+} from './types/parameters'
 
 /**
  * Portable parameter documents (version 1): one value per exact label,
@@ -269,6 +276,16 @@ export function parseParameterDocumentText(
 	return yamlNodeToPlain(parsed.contents, path, new Set())
 }
 
+function assertSafeModelKeys(value: unknown, path: string, prefix: string[] = []): void {
+	if (!isPlainRecord(value)) return
+	for (const [key, child] of Object.entries(value)) {
+		if (UNSAFE_KEYS.has(key) || !isSafeModelSegment(key))
+			throw documentError(path, `unsafe model key "${key}" at ${[...prefix, key].join('.')}`)
+		if (isPlainRecord(child) && !isUnitQualifiedValue(child))
+			assertSafeModelKeys(child, path, [...prefix, key])
+	}
+}
+
 function requireBucket(
 	root: Record<string, unknown>,
 	key: 'model' | 'generation',
@@ -277,7 +294,7 @@ function requireBucket(
 	const value = root[key]
 	if (value === undefined) return {}
 	if (!isPlainRecord(value))
-		throw documentError(path, `"${key}" must be a mapping of label to value`)
+		throw documentError(path, `"${key}" must be a mapping of property path to value`)
 	return value
 }
 
@@ -298,6 +315,7 @@ export function decodeParameterDocument(parsed: unknown, path: string): Paramete
 			`incompatible version ${JSON.stringify(version)}; expected version ${PARAMETER_DOCUMENT_VERSION}`
 		)
 	const model = requireBucket(parsed, 'model', path)
+	assertSafeModelKeys(model, path)
 	const generation = requireBucket(parsed, 'generation', path)
 	// `libraries` uses an explicit undefined check (not `?? {}`) so an
 	// explicit null (YAML `libraries:` or JSON `"libraries": null`) is
@@ -345,7 +363,19 @@ function assertPortableValue(value: unknown, where: string, path: string): void 
 
 function sortedRecord(values: Record<string, unknown>): Record<string, unknown> {
 	const out: Record<string, unknown> = {}
-	for (const key of Object.keys(values).sort()) setOwn(out, key, values[key])
+	for (const key of Object.keys(values).sort()) {
+		const value = values[key]
+		setOwn(
+			out,
+			key,
+			typeof value === 'object' &&
+				value !== null &&
+				!Array.isArray(value) &&
+				!isUnitQualifiedValue(value)
+				? sortedRecord(value as Record<string, unknown>)
+				: value
+		)
+	}
 	return out
 }
 
@@ -355,6 +385,7 @@ export function encodeParameterDocument(
 	format: ParameterDocumentFormat = 'yaml'
 ): string {
 	const path = format === 'json' ? '<json>' : '<yaml>'
+	assertSafeModelKeys(snapshot.model, path)
 	assertPortableValue(snapshot.model, 'model', path)
 	assertPortableValue(snapshot.generation, 'generation', path)
 	assertPortableValue(snapshot.libraries, 'libraries', path)
@@ -397,39 +428,6 @@ export function stringifyParameterDocument(
 	format: ParameterDocumentFormat = 'yaml'
 ): string {
 	return formatParameterDocument(document, format)
-}
-
-/**
- * Rename legacy labels through an alias map (old -> new). When both spellings
- * are present the pair is ambiguous and rejected — neither value silently wins.
- */
-export function applyAliases(
-	values: Record<string, unknown>,
-	aliases: Record<string, string>,
-	path = '<document>'
-): Record<string, unknown> {
-	const out: Record<string, unknown> = {}
-	for (const [key, value] of Object.entries(values)) {
-		// Own-property lookup only: an inherited `Object.prototype` member
-		// (`toString`, `constructor`, …) must never be mistaken for an alias
-		// target, and `in` must never treat prototype members as present keys.
-		const target = hasOwn(aliases, key) ? aliases[key] : undefined
-		if (target === undefined) {
-			if (hasOwn(out, key))
-				throw documentError(path, `duplicate key "${key}" after alias migration`)
-			setOwn(out, key, value)
-			continue
-		}
-		if (typeof target !== 'string' || target === '')
-			throw documentError(path, `invalid migration alias target for "${key}"`)
-		if (hasOwn(values, target) || hasOwn(out, target))
-			throw documentError(
-				path,
-				`conflicting migration aliases for "${target}" ("${key}" and "${target}" both present)`
-			)
-		setOwn(out, target, value)
-	}
-	return out
 }
 
 function matchesType(expected: string, value: unknown): boolean {
@@ -588,8 +586,6 @@ function validateValue(
 
 /** Options for `normalizeParameterSnapshot`. */
 export interface NormalizeParameterSnapshotOptions {
-	/** Alias migrations for renamed labels (old -> new), applied to the model map. */
-	aliases?: Record<string, string>
 	/** Document path named in every error. */
 	path?: string
 	/**
@@ -680,7 +676,6 @@ function declaredConfig(config: ParametersConfig, key: string): ParameterConfig 
  * buckets are checked against a supplied library config, or pass through
  * (unsafe keys and non-finite values are still refused) when none is given.
  *
- * `aliases` migrates renamed labels; ambiguous old/new pairs are rejected.
  * `path` names the document in every error.
  */
 export function normalizeParameterSnapshot(
@@ -690,23 +685,36 @@ export function normalizeParameterSnapshot(
 ): ParameterSnapshot {
 	const path = options.path ?? '<document>'
 	const rawModel = snapshot.model ?? {}
-	const model: Record<string, unknown> = options.aliases
-		? applyAliases(rawModel, options.aliases, path)
-		: {}
-	if (!options.aliases) for (const [k, v] of Object.entries(rawModel)) setOwn(model, k, v)
+	// Model identity is the nested input property path. Flatten the document
+	// to dotted path keys for validation, then rebuild the nested object for
+	// storage (unit-qualified wrappers stay leaves).
+	const checkNestedModel = (value: Record<string, unknown>, prefix: string[]): void => {
+		for (const [key, child] of Object.entries(value)) {
+			if (UNSAFE_KEYS.has(key) || !isSafeModelSegment(key))
+				throw documentError(path, `unsafe model key "${key}" at ${[...prefix, key].join('.')}`)
+			if (isPlainRecord(child) && !isUnitQualifiedValue(child)) {
+				checkNestedModel(child, [...prefix, key])
+			}
+		}
+	}
+	checkNestedModel(rawModel, [])
+	const flatModel = flattenModelValues(rawModel)
 	const validateModel = options.validateModel ?? true
-	for (const key of Object.keys(model)) {
-		if (UNSAFE_KEYS.has(key)) throw documentError(path, `unsafe key "${key}" is not allowed`)
+	const validatedFlat: Record<string, unknown> = {}
+	for (const key of Object.keys(flatModel)) {
+		const value = flatModel[key]
 		if (!validateModel) {
-			assertPortableValue(model[key], `model.${key}`, path)
+			assertPortableValue(value, `model.${key}`, path)
+			setOwn(validatedFlat, key, value)
 			continue
 		}
 		// Own-property lookup only: inherited members such as `toString` must
 		// never resolve to a declared config and accept arbitrary values.
 		const declared = declaredConfig(config, key)
 		if (!declared) throw documentError(path, `unknown model parameter "${key}"`)
-		setOwn(model, key, validateValue(key, declared, model[key], path, `model.${key}`))
+		setOwn(validatedFlat, key, validateValue(key, declared, value, path, `model.${key}`))
 	}
+	const model = nestModelValues(validatedFlat)
 	const generationConfig =
 		options.generationConfig ??
 		options.globalConfig ??
@@ -776,33 +784,16 @@ export function normalizeParameterSnapshot(
  * Merge ordered value layers (lowest first): declaration defaults, project
  * `defaultParams`, ordered profiles, document values, explicit `--params`.
  * Later layers win per key; the winning source is retained for display.
- *
- * When `aliases` (or `{ aliases }`) is supplied, migration is applied
- * **per layer before merging**: an old spelling in a later layer overrides
- * the canonical spelling from an earlier layer instead of conflicting with
- * it, ambiguous old/new pairs *within one layer* still reject, and sources
- * are keyed by the canonical label that won.
  */
-export function resolveParameterLayers(
-	entries: ParameterFileEntry[],
-	aliasesOrOptions?: Record<string, string> | { aliases?: Record<string, string> }
-): ResolvedParameterLayer {
-	let aliases: Record<string, string> | undefined
-	if (aliasesOrOptions !== undefined) {
-		if (
-			isPlainRecord(aliasesOrOptions) &&
-			hasOwn(aliasesOrOptions, 'aliases') &&
-			isPlainRecord((aliasesOrOptions as { aliases?: unknown }).aliases) &&
-			Object.keys(aliasesOrOptions).length === 1
-		)
-			aliases = (aliasesOrOptions as { aliases: Record<string, string> }).aliases
-		else aliases = aliasesOrOptions as Record<string, string>
-	}
+export function resolveParameterLayers(entries: ParameterFileEntry[]): ResolvedParameterLayer {
 	const values: Record<string, unknown> = {}
 	const sources: Record<string, string> = {}
 	for (const entry of entries) {
-		const layerValues = aliases ? applyAliases(entry.values, aliases, entry.source) : entry.values
-		for (const [key, value] of Object.entries(layerValues)) {
+		// Reject literal dotted/unsafe keys on the raw nested model before
+		// flattening so they can never alias a nested property path.
+		assertSafeModelKeys(entry.values, entry.source)
+		const flatEntry = flattenModelValues(entry.values)
+		for (const [key, value] of Object.entries(flatEntry)) {
 			if (value === undefined) continue
 			setOwn(values, key, value)
 			setOwn(sources, key, entry.source)
@@ -813,10 +804,9 @@ export function resolveParameterLayers(
 
 /** Per-key winning value + source, for resolution display (`--save-params`, viewer). */
 export function resolveParameterSources(
-	entries: ParameterFileEntry[],
-	aliasesOrOptions?: Record<string, string> | { aliases?: Record<string, string> }
+	entries: ParameterFileEntry[]
 ): Record<string, ResolvedParameterSource> {
-	const { values, sources } = resolveParameterLayers(entries, aliasesOrOptions)
+	const { values, sources } = resolveParameterLayers(entries)
 	const out: Record<string, ResolvedParameterSource> = {}
 	for (const key of Object.keys(values))
 		setOwn(out, key, { value: values[key], source: sources[key]! })

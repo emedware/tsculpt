@@ -8,27 +8,32 @@ Support shared labels and nested function arguments consistently across paramete
 
 ### Requirement: Model identity
 
-Model parameters SHALL share one value per exact case-sensitive label within one sculpt file regardless of nesting, export, order or binding name. The viewer and CLI SHALL reconstruct only each export’s declared arguments.
+Model controls SHALL share a value across exports of one sculpt by case-sensitive input property path. A root field and a nested instance of the same bucket SHALL be independently configurable. Destructuring aliases, presentation groups and captions SHALL preserve identity.
 
 #### Scenario: Model identity in use
 
-- **WHEN** a user sets Rod diameter to 19 across differently grouped declarations
-- **THEN** hangerHub, foot, centerHooks and sideHooks use radius 9.5 before allowances, while Show rods remains exclusive to the hub
+- **WHEN** a caller supplies `{"x":2,"target":{"x":9}}` and the sculpt binds root x locally as startX
+- **THEN** the root position SHALL receive 2 and target SHALL receive 9 through direct, viewer and CLI evaluation.
 
 ### Requirement: Declaration errors
 
-Conflicting types, units, bounds, choices or defaults SHALL identify both paths and stop managed evaluation. Distinct labels and files SHALL remain independent.
+Managed evaluation SHALL reject incompatible types, bounds, defaults, units or choices at a shared path, scalar/group collisions, and overlapping declarations within one export. Diagnostics SHALL identify the export, conflicting paths and declarations.
 
 #### Scenario: Declaration errors in use
 
-- **WHEN** two Socket depth declarations have different ranges
-- **THEN** both export paths are reported and neither declaration wins by order
+- **WHEN** two root buckets both declare x in one export
+- **THEN** discovery SHALL report both declarations before geometry evaluation.
 
-### Requirement: Compatibility
+### Requirement: Reusable bucket inputs
 
-Flat controls, nested defaults, units and optional presentation groups SHALL coexist without requiring a second declaration.
+A public callable parameterBucket SHALL expose defaults and a TypeScript partial input shape via typeof bucket.Input. Applying it SHALL fill absent or undefined declared own fields on the supplied mutable object, return the same reference typed with resolved fields, preserve provided zero, false and empty strings, and leave unrelated root fields untouched. Calls without arguments SHALL get independent objects.
 
-#### Scenario: Compatibility in use
+#### Scenario: In-place resolution
 
-- **WHEN** a group moves and a binding is renamed
-- **THEN** the saved label still resolves and direct calls without arguments use the declared defaults
+- **WHEN** target contains only x and the author calls positionBucket(target)
+- **THEN** subsequent reads on the same target object SHALL observe the default y and steps, and the typed return value SHALL expose resolved fields.
+
+#### Scenario: Narrow export
+
+- **WHEN** a lid mounts a projection of board containing length and width and the PCB mounts the complete board at the same path
+- **THEN** both SHALL consume the same declared metadata and values for length and width and only the PCB SHALL receive thickness.

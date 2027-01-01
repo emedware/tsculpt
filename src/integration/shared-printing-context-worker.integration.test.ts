@@ -34,10 +34,12 @@ it('refreshes calibration and constant compensated geometry across worker render
 						{
 							'lib:tsculpt/manufacturing:Printer': 'bambu-a1',
 							'lib:tsculpt/manufacturing:Material': material,
-							...(shrinkage === undefined ? {} : {
-								'lib:tsculpt/manufacturing:Compensation enabled': true,
-								'lib:tsculpt/manufacturing:XY shrinkage': shrinkage,
-							}),
+							...(shrinkage === undefined
+								? {}
+								: {
+										'lib:tsculpt/manufacturing:Compensation enabled': true,
+										'lib:tsculpt/manufacturing:XY shrinkage': shrinkage,
+									}),
 						},
 					],
 				},

@@ -19,31 +19,31 @@ describe('parameter-workspace demo (example/parameters/controls.sculpt.ts)', () 
 	it('metadata carries derived/validate/visibleWhen directives and reachability', () => {
 		const { functions, reachability } = meta()
 		const cfg = functions.withCurve!
-		expect(cfg['Inner radius']?.derived?.expression).toContain('Curve radius')
-		expect(cfg['Curve radius']?.validate?.expression).toContain('Wall thickness')
-		expect(cfg['Curve radius']?.visibleWhen).toContain('Show curve')
+		expect(cfg.innerRadius?.derived?.expression).toContain('curveRadius')
+		expect(cfg.curveRadius?.validate?.expression).toContain('wall')
+		expect(cfg.curveRadius?.visibleWhen).toContain('showCurve')
 		// Block-only export reaches no curve controls / curved globals.
-		expect(reachability.block!.labels['Curve radius']).toBeUndefined()
+		expect(reachability.block!.labels.curveRadius).toBeUndefined()
 		expect(Object.keys(reachability.block!.globals)).toEqual([])
-		expect(reachability.withCurve!.labels['Curve radius']).toBe('conditional')
+		expect(reachability.withCurve!.labels.curveRadius).toBe('conditional')
 		expect(reachability.withCurve!.globals.grain).toBe('conditional')
 	})
 
 	it('[round2] demo config: Curve radius stays conditional (not active) when Show curve is false', () => {
 		const { functions, reachability } = meta()
 		const config = functions.withCurve!
-		const base = { 'Curve radius': 12, 'Wall thickness': 3, 'Block size': 20, 'Inner radius': 9 }
-		const off = evaluateDerivedParameters(config, { ...base, 'Show curve': false })
+		const base = { curveRadius: 12, wall: 3, blockSize: 20, innerRadius: 9 }
+		const off = evaluateDerivedParameters(config, { ...base, showCurve: false })
 		// Its own @validate and the hidden derived context must not count as reads.
-		expect(off.reads).not.toContain('Curve radius')
+		expect(off.reads).not.toContain('curveRadius')
 		const discovery = {
-			'Curve radius': reachabilityDiscovery(reachability, 'Curve radius', 'label')!,
+			curveRadius: reachabilityDiscovery(reachability, 'curveRadius', 'label')!,
 		}
 		const entries = [
 			{
-				key: 'Curve radius',
-				label: 'Curve radius',
-				config: config['Curve radius']!,
+				key: 'curveRadius',
+				label: 'curveRadius',
+				config: config.curveRadius!,
 				source: 'model' as const,
 			},
 		]
@@ -62,18 +62,18 @@ describe('parameter-workspace demo (example/parameters/controls.sculpt.ts)', () 
 				discovery,
 				selectedExport: 'withCurve',
 				readKeys: off.reads,
-				values: { ...base, 'Show curve': false },
+				values: { ...base, showCurve: false },
 			})
 		).toEqual([])
-		const on = evaluateDerivedParameters(config, { ...base, 'Show curve': true })
-		expect(on.reads).toContain('Curve radius')
+		const on = evaluateDerivedParameters(config, { ...base, showCurve: true })
+		expect(on.reads).toContain('curveRadius')
 		expect(
 			classifyParameters({
 				entries,
 				discovery,
 				selectedExport: 'withCurve',
 				readKeys: on.reads,
-				values: { ...base, 'Show curve': true },
+				values: { ...base, showCurve: true },
 			})[0]?.status
 		).toBe('active')
 	})
@@ -82,16 +82,16 @@ describe('parameter-workspace demo (example/parameters/controls.sculpt.ts)', () 
 		const { functions, reachability } = meta()
 		const config = functions.withCurve!
 		const ev = evaluateDerivedParameters(config, {
-			'Show curve': true,
-			'Curve radius': 12,
-			'Wall thickness': 3,
-			'Block size': 20,
-			'Inner radius': 9,
+			showCurve: true,
+			curveRadius: 12,
+			wall: 3,
+			blockSize: 20,
+			innerRadius: 9,
 		})
 		expect(ev.ok).toBe(true)
-		expect(ev.reads).toEqual(expect.arrayContaining(['Curve radius', 'Wall thickness']))
+		expect(ev.reads).toEqual(expect.arrayContaining(['curveRadius', 'wall']))
 		expect(derivedReadsForExport(ev.reads, reachability, 'block')).toEqual([])
-		const entries = ['Curve radius', 'Wall thickness'].map((label) => ({
+		const entries = ['curveRadius', 'wall'].map((label) => ({
 			key: `model:${label}`,
 			label,
 			config: config[label]!,
@@ -119,48 +119,35 @@ describe('parameter-workspace demo (example/parameters/controls.sculpt.ts)', () 
 	it('defaults and boundary values compile; toggling Show curve changes geometry', async () => {
 		const plain = await resolveComputable(withCurve())
 		expect(Math.abs(signedVolume(plain))).toBeGreaterThan(0)
-		const curved = await resolveComputable(withCurve({ Assembly: { 'Show curve': true } }))
+		const curved = await resolveComputable(withCurve({ showCurve: true }))
 		expect(Math.abs(signedVolume(curved))).toBeGreaterThan(Math.abs(signedVolume(plain)))
 		const b = bounds(curved)
 		expect(b.maxX - b.minX).toBeCloseTo(24, 0)
 		expect(Math.abs(signedVolume(await resolveComputable(block())))).toBeGreaterThan(0)
 		// Range edges of the toggled defaults still build.
-		await resolveComputable(
-			withCurve({
-				Assembly: { 'Show curve': true },
-				Dimensions: { 'Curve radius': 30, 'Wall thickness': 1 },
-			})
-		)
-		await resolveComputable(
-			withCurve({
-				Assembly: { 'Show curve': true },
-				Dimensions: { 'Curve radius': 4, 'Wall thickness': 1 },
-			})
-		)
+		await resolveComputable(withCurve({ showCurve: true, curveRadius: 30, wall: 1 }))
+		await resolveComputable(withCurve({ showCurve: true, curveRadius: 4, wall: 1 }))
 	})
 
 	it('derived exceeding the wall fails validation and keeps the last valid values', async () => {
 		const { functions } = meta()
 		const config = functions.withCurve!
 		const good = evaluateDerivedParameters(config, {
-			'Curve radius': 12,
-			'Wall thickness': 3,
-			'Show curve': true,
-			'Block size': 20,
+			curveRadius: 12,
+			wall: 3,
+			showCurve: true,
+			blockSize: 20,
 		})
-		expect(good.values['Inner radius']).toBe(9)
+		expect(good.values.innerRadius).toBe(9)
 		const bad = evaluateDerivedParameters(
 			config,
-			{ 'Curve radius': 2, 'Wall thickness': 3, 'Show curve': true },
+			{ curveRadius: 2, wall: 3, showCurve: true },
 			good.values
 		)
 		expect(bad.ok).toBe(false)
-		expect(bad.values['Inner radius']).toBe(9)
-		expect(() =>
-			withCurve({
-				Assembly: { 'Show curve': true },
-				Dimensions: { 'Curve radius': 2, 'Wall thickness': 3 },
-			})
-		).toThrow(/exceed Wall thickness/)
+		expect(bad.values.innerRadius).toBe(9)
+		expect(() => withCurve({ showCurve: true, curveRadius: 2, wall: 3 })).toThrow(
+			/exceed Wall thickness/
+		)
 	})
 })

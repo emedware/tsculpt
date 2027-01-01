@@ -1,22 +1,23 @@
 version: 1
 model:
-  Board length: 60
-  Board width: 40
-  Board thickness: 1.6
-  Wall thickness: 2
-  Lid thickness: 1.6
-  Component height: 8
-  Mounting hole diameter: 3
-  Mounting inset: 6
-  Fastening: insert
-  Button diameter: 8
-  Vent count: 5
-  Vent diameter: 2.5
-  Label: BO
-  Gasket: true
-  Gasket thickness: 1.2
-  Engrave depth: 0.4
-  Exploded: 0
+  board:
+    length: 60
+    width: 40
+    thickness: 1.6
+  wall: 2
+  lidThickness: 1.6
+  componentHeight: 8
+  mountingHoleDiameter: 3
+  mountingInset: 6
+  fastening: insert
+  buttonDiameter: 8
+  ventCount: 5
+  ventDiameter: 2.5
+  label: BO
+  gasket: true
+  gasketThickness: 1.2
+  engraveDepth: 0.4
+  exploded: 0
 libraries:
   tsculpt/manufacturing:
     Printer: generic-fdm-220
