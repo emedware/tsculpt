@@ -1,5 +1,6 @@
 import earcut from 'earcut'
 import { describe, expect, it } from 'vitest'
+import type { Computation } from './computed'
 import { withDiagnostics } from './diagnostics'
 import { box, cylinder } from './geometries'
 import { frameBase } from './local-coordinate-frames'
@@ -220,6 +221,23 @@ function pin(diameter: number): MeshBase {
 const FINDING_KINDS = ['wall', 'pin', 'slot', 'embossed', 'engraved'] as const
 
 describe('print feature analysis', () => {
+	it('resolves composed geometry before analysis', async () => {
+		const fixture = box({ radius: v3(5, 5, 0.3) })
+		const composed: Computation<AMesh> = {
+			compute: async () => fixture,
+			invalidate() {},
+			onInvalidate: () => () => {},
+		}
+		const report = await analyzePrintFeatures(composed, {
+			profile: { minWallMm: 1 },
+			diagnostics: 'silent',
+		})
+		const wall = report.findings.find((finding) => finding.kind === 'wall')
+		expect(wall).toBeDefined()
+		expect(wall!.measuredMm).toBeCloseTo(0.6, 3)
+		expect(wall!.status).toBe('below-minimum')
+	})
+
 	it('highlights a 0.6 mm wall against a 1 mm limit even when the mesh is not watertight', () => {
 		const fixture = box({ radius: v3(5, 5, 0.3) })
 		const report = analyzePrintFeatures(fixture, {

@@ -2,13 +2,12 @@
  * Explicit fixture calibration records for the integrated examples.
  *
  * The records are authored fixture data (not generated from a selection
- * adapter): PLA and PETG each have named press/snug/sliding/loose records for
- * the default printer, process, orientation and bore feature class. The host
- * loads this `calibrationRecords` export inside the evaluation printing
- * context; operations resolve the matching record from the active selection.
+ * adapter or a runtime import): PLA and PETG each have named
+ * press/snug/sliding/loose records for the default printer, process,
+ * orientation and bore feature class. The host loads this `calibrationRecords`
+ * export inside the evaluation printing context; operations resolve the
+ * matching record from the active selection.
  */
-import { createCalibrationRecord } from 'tsculpt/manufacturing'
-
 const CONTEXT = {
 	printerId: 'generic-fdm-220',
 	process: 'fdm',
@@ -16,14 +15,29 @@ const CONTEXT = {
 	featureClass: 'bore',
 }
 
+function keyPart(value) {
+	return value.replace(/%/g, '%25').replace(/:/g, '%3A')
+}
+
 function fixtureRecord(materialId, fit, correctionPerSideMm) {
-	return createCalibrationRecord({
-		...CONTEXT,
-		materialId,
-		fit,
+	const request = { ...CONTEXT, materialId, fit }
+	return {
+		version: 1,
+		id: [
+			request.printerId,
+			request.materialId,
+			request.process,
+			request.orientation,
+			request.featureClass,
+			request.fit,
+		]
+			.map(keyPart)
+			.join(':'),
+		...request,
 		nominalGapMm: correctionPerSideMm * 2,
 		correctionPerSideMm,
-	})
+		userMeasurements: [],
+	}
 }
 
 /** Explicit PLA fixture fits. */

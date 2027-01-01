@@ -1773,15 +1773,16 @@ export function manufacturingSelectionFromValues(
  * public allowance precedence (explicit non-zero input, then calibrated fit,
  * then default). Printer/material/process/orientation/feature-class drive the
  * calibration context so descriptor edits reach every mating operation.
+ * Process compensation (including hole correction) plays no part in input
+ * allowance resolution.
  */
 export function matingOptionsFromSelection(
 	selection: ManufacturingSelection,
 	calibrationRecords: readonly CalibrationRecord[] = []
 ): MatingPairOptions {
 	const explicitAllowance = explicitAllowanceFromSelection(selection)
-	const holeCorrection = selection.compensation.holeCorrectionPerSideMm ?? 0
 	return {
-		...(explicitAllowance !== undefined ? { clearance: explicitAllowance + holeCorrection } : {}),
+		...(explicitAllowance !== undefined ? { clearance: explicitAllowance } : {}),
 		fit: selection.fit,
 		calibrationRecords,
 		printerId: selection.printer.id,

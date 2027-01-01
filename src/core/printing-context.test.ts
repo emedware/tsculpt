@@ -12,6 +12,7 @@ import {
 	currentPrintingSelection,
 	drainCavities,
 	materialMassGrams,
+	matingOptionsFromSelection,
 	printThread,
 	printingValuesFromValues,
 	resolveInputAllowance,
@@ -358,6 +359,9 @@ describe('evaluation-scoped printing context', () => {
 				})
 				// Hole correction is applied at feature construction, not allowance.
 				expect(correctedHoleSizeMm(10)).toBeCloseTo(10.2, 6)
+				const selection = currentPrintingSelection()
+				expect(selection).toBeDefined()
+				expect(matingOptionsFromSelection(selection!).clearance).toBeCloseTo(0.4, 6)
 			}
 		)
 	})

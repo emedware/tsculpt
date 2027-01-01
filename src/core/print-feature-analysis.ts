@@ -1,3 +1,4 @@
+import { type Computable, isComputation, isPromiseLike } from './computed'
 import {
 	type DiagnosticMode,
 	normalizeDiagnosticMode,
@@ -1696,10 +1697,14 @@ export function analyzePrintFeatures(
 	options: PrintFeatureAnalysisOptions & { mesh: AMesh }
 ): PrintFeatureAnalysisReport
 export function analyzePrintFeatures(
-	meshOrOptions: AMesh | (PrintFeatureAnalysisOptions & { mesh: AMesh }),
+	mesh: Computable<AMesh>,
+	options?: PrintFeatureAnalysisOptions
+): Promise<PrintFeatureAnalysisReport>
+export function analyzePrintFeatures(
+	meshOrOptions: Computable<AMesh> | (PrintFeatureAnalysisOptions & { mesh: AMesh }),
 	maybeOptions: PrintFeatureAnalysisOptions = {}
-): PrintFeatureAnalysisReport {
-	let mesh: AMesh
+): PrintFeatureAnalysisReport | Promise<PrintFeatureAnalysisReport> {
+	let mesh: Computable<AMesh>
 	let options: PrintFeatureAnalysisOptions
 	const candidate = meshOrOptions as
 		| (PrintFeatureAnalysisOptions & { mesh?: AMesh })
@@ -1715,9 +1720,22 @@ export function analyzePrintFeatures(
 		mesh = candidate.mesh
 		options = meshOrOptions as PrintFeatureAnalysisOptions & { mesh: AMesh }
 	} else {
-		mesh = meshOrOptions as AMesh
+		mesh = meshOrOptions as Computable<AMesh>
 		options = maybeOptions
 	}
+	if (isComputation(mesh)) {
+		return mesh.compute().then((resolved) => analyzePrintFeaturesBase(resolved, options))
+	}
+	if (isPromiseLike(mesh)) {
+		return Promise.resolve(mesh).then((resolved) => analyzePrintFeaturesBase(resolved, options))
+	}
+	return analyzePrintFeaturesBase(mesh, options)
+}
+
+function analyzePrintFeaturesBase(
+	mesh: AMesh,
+	options: PrintFeatureAnalysisOptions
+): PrintFeatureAnalysisReport {
 	if (
 		!mesh ||
 		typeof mesh !== 'object' ||
