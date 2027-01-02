@@ -27,40 +27,40 @@ Run these commands from the repository root with the WASM backends built. Each f
 
 ```sh
 npm run build:lib
-node bin/tsculpt.cjs compile example/features/fillet-chamfer.sculpt.ts --params '{"Edge size":2,"Arc segments":6}' -o edges.stl
+node bin/tsculpt.cjs compile example/features/fillet-chamfer.sculpt.ts --params '{"size":2,"segments":6}' -o edges.stl
 node bin/tsculpt.cjs compile example/features/fillet-chamfer.sculpt.ts --export narrow -o narrow.stl
 node bin/tsculpt.cjs compile example/features/shell.sculpt.ts --params '{"Wall":3}' -o cutaway.stl
 node bin/tsculpt.cjs compile example/features/shell.sculpt.ts --export complete -o shell.stl
-node bin/tsculpt.cjs compile example/features/loft.sculpt.ts --params '{"Top width":10,"Tilt (degrees)":0}' -o straight.stl
+node bin/tsculpt.cjs compile example/features/loft.sculpt.ts --params '{"size":10,"tilt":0}' -o straight.stl
 node bin/tsculpt.cjs compile example/features/loft.sculpt.ts --export openEnds -o open.stl
-node bin/tsculpt.cjs compile example/features/loft.sculpt.ts --export squareToCircle --params '{"Seam twist (degrees)":45}' -o twist.stl
-node bin/tsculpt.cjs compile example/features/loft.sculpt.ts --export reducer --params '{"Neck width":12}' -o reducer.stl
-node bin/tsculpt.cjs compile example/features/text.sculpt.ts --params '{"Alignment":"left","Depth":2}' -o bo.stl
+node bin/tsculpt.cjs compile example/features/loft.sculpt.ts --export squareToCircle --params '{"twist":45}' -o twist.stl
+node bin/tsculpt.cjs compile example/features/loft.sculpt.ts --export reducer --params '{"neck":12}' -o reducer.stl
+node bin/tsculpt.cjs compile example/features/text.sculpt.ts --params '{"align":"left","depth":2}' -o bo.stl
 node bin/tsculpt.cjs compile example/features/text.sculpt.ts --export letterB -o b.stl
 node bin/tsculpt.cjs compile example/features/projection.sculpt.ts --export bracket -o bracket.stl
-node bin/tsculpt.cjs compile example/features/projection.sculpt.ts --params '{"Tilt (degrees)":30,"Thickness":2}' -o plate.stl
-node bin/tsculpt.cjs compile example/features/repair.sculpt.ts --params '{"Mode":"Default"}' -o opening.stl
-node bin/tsculpt.cjs compile example/features/repair.sculpt.ts --export seam --params '{"Mode":"Opt-in"}' -o separated.stl
-node bin/tsculpt.cjs compile example/features/mesh-resolution.sculpt.ts --params '{"Subdivide iterations":1,"Target triangles":24}' -o compare.stl
-node bin/tsculpt.cjs compile example/features/mesh-resolution.sculpt.ts --export openBox --params '{"Subdivide iterations":1,"Target triangles":4}' -o rim.stl
-node bin/tsculpt.cjs compile example/features/stitching.sculpt.ts --params '{"Box size":20,"Lid segments":4}' -o stitched.stl
-node bin/tsculpt.cjs compile example/features/sweep.sculpt.ts --params '{"Taper":0.6,"Twist (degrees)":20}' -o sweep.stl
+node bin/tsculpt.cjs compile example/features/projection.sculpt.ts --params '{"tilt":30,"thickness":2}' -o plate.stl
+node bin/tsculpt.cjs compile example/features/repair.sculpt.ts --params '{"mode":"Default"}' -o opening.stl
+node bin/tsculpt.cjs compile example/features/repair.sculpt.ts --export seam --params '{"mode":"Opt-in"}' -o separated.stl
+node bin/tsculpt.cjs compile example/features/mesh-resolution.sculpt.ts --params '{"iterations":1,"target":24}' -o compare.stl
+node bin/tsculpt.cjs compile example/features/mesh-resolution.sculpt.ts --export openBox --params '{"iterations":1,"target":4}' -o rim.stl
+node bin/tsculpt.cjs compile example/features/stitching.sculpt.ts --params '{"size":20,"lidSegments":4}' -o stitched.stl
+node bin/tsculpt.cjs compile example/features/sweep.sculpt.ts --params '{"taper":0.6,"twistDegrees":20}' -o sweep.stl
 node bin/tsculpt.cjs compile example/features/sweep.sculpt.ts --export loop --params '{"Radius":9}' -o loop.stl
-node bin/tsculpt.cjs compile example/features/patches.sculpt.ts --params '{"Lift":4,"Sag":1}' -o patch.stl
-node bin/tsculpt.cjs compile example/features/patches.sculpt.ts --export ruled --params '{"Lift":4,"Sag":1}' -o ruled.stl
-node bin/tsculpt.cjs compile example/features/draft.sculpt.ts --params '{"Draft (degrees)":5}' -o draft.stl
-node bin/tsculpt.cjs compile example/features/draft.sculpt.ts --export reversed --params '{"Draft (degrees)":5}' -o reversed.stl
-node bin/tsculpt.cjs compile example/features/extrude-to-face.sculpt.ts --params '{"Reference height":12,"Tilt (degrees)":8,"Setback":2}' -o inclined.stl
-node bin/tsculpt.cjs compile example/features/extrude-to-face.sculpt.ts --export horizontal --params '{"Reference height":14,"Setback":1}' -o horizontal.stl
-node bin/tsculpt.cjs compile example/features/branching-loft.sculpt.ts --params '{"Outlet offset":5.5,"Bore size":2}' -o branch.stl
-node bin/tsculpt.cjs compile example/features/branching-loft.sculpt.ts --export sealedPassage --params '{"Cavity diameter":4}' -o sealed.stl
-node bin/tsculpt.cjs compile example/features/patterns.sculpt.ts --params '{"Hole diameter":4,"Skipped site":3}' -o patterns.stl
-node bin/tsculpt.cjs compile example/features/patterns.sculpt.ts --export acrossFaces --params '{"Face bore diameter":8,"Skipped site":3}' -o faces.stl
-node bin/tsculpt.cjs compile example/features/local-edits.sculpt.ts --params '{"Pocket diameter":8,"Remote pockets":2}' -o local-edits.stl
-node bin/tsculpt.cjs compile example/features/local-edits.sculpt.ts --export fullRebuild --params '{"Pocket diameter":8,"Remote pockets":2}' -o full-rebuild.stl
-node bin/tsculpt.cjs compile example/features/deformation.sculpt.ts --params '{"Bend radius":60,"Twist (degrees)":30}' -o deformation.stl
-node bin/tsculpt.cjs compile example/features/deformation.sculpt.ts --export twist --params '{"Twist (degrees)":90}' -o twisted.stl
-node bin/tsculpt.cjs compile example/features/constraints.sculpt.ts --params '{"Shaft diameter":12,"Radial gap":2,"Sleeve wall":3}' -o constrained.stl
+node bin/tsculpt.cjs compile example/features/patches.sculpt.ts --params '{"lift":4,"sag":1}' -o patch.stl
+node bin/tsculpt.cjs compile example/features/patches.sculpt.ts --export ruled --params '{"lift":4,"sag":1}' -o ruled.stl
+node bin/tsculpt.cjs compile example/features/draft.sculpt.ts --params '{"draftDegrees":5}' -o draft.stl
+node bin/tsculpt.cjs compile example/features/draft.sculpt.ts --export reversed --params '{"draftDegrees":5}' -o reversed.stl
+node bin/tsculpt.cjs compile example/features/extrude-to-face.sculpt.ts --params '{"height":12,"tiltDegrees":8,"setback":2}' -o inclined.stl
+node bin/tsculpt.cjs compile example/features/extrude-to-face.sculpt.ts --export horizontal --params '{"height":14,"setback":1}' -o horizontal.stl
+node bin/tsculpt.cjs compile example/features/branching-loft.sculpt.ts --params '{"offset":5.5,"bore":2}' -o branch.stl
+node bin/tsculpt.cjs compile example/features/branching-loft.sculpt.ts --export sealedPassage --params '{"diameter":4}' -o sealed.stl
+node bin/tsculpt.cjs compile example/features/patterns.sculpt.ts --params '{"diameter":4,"skipped":3}' -o patterns.stl
+node bin/tsculpt.cjs compile example/features/patterns.sculpt.ts --export acrossFaces --params '{"faceBoreDiameter":8,"skipped":3}' -o faces.stl
+node bin/tsculpt.cjs compile example/features/local-edits.sculpt.ts --params '{"diameter":8,"remote":2}' -o local-edits.stl
+node bin/tsculpt.cjs compile example/features/local-edits.sculpt.ts --export fullRebuild --params '{"diameter":8,"remote":2}' -o full-rebuild.stl
+node bin/tsculpt.cjs compile example/features/deformation.sculpt.ts --params '{"bendRadius":60,"twistDegrees":30}' -o deformation.stl
+node bin/tsculpt.cjs compile example/features/deformation.sculpt.ts --export twist --params '{"twistDegrees":90}' -o twisted.stl
+node bin/tsculpt.cjs compile example/features/constraints.sculpt.ts --params '{"shaftDiameter":12,"radialGap":2,"sleeveWall":3}' -o constrained.stl
 node bin/tsculpt.cjs compile example/features/constraints.sculpt.ts --export free -o free.stl
 node bin/tsculpt.cjs compile example/features/constraints.sculpt.ts --export conflict -o conflict.stl
 ```

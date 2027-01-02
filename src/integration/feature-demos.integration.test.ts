@@ -98,185 +98,110 @@ const variants = [
 	[
 		'projection',
 		'default',
-		{ Height: 2, 'Tilt (degrees)': 0, Thickness: 1 },
-		{ Height: 10, 'Tilt (degrees)': 60, Thickness: 5 },
+		{ height: 2, tilt: 0, thickness: 1 },
+		{ height: 10, tilt: 60, thickness: 5 },
 	],
-	['projection', 'bracket', { Height: 2 }, { Height: 10 }],
-	['repair', 'default', { Rise: 1 }, { Rise: 8 }],
-	['repair', 'seam', { Length: 12 }, { Length: 30 }],
-	[
-		'mesh-resolution',
-		'default',
-		{ 'Subdivide iterations': 0, 'Target triangles': 4 },
-		{ 'Subdivide iterations': 2, 'Target triangles': 192 },
-	],
-	['mesh-resolution', 'refined', { 'Subdivide iterations': 0 }, { 'Subdivide iterations': 2 }],
-	[
-		'mesh-resolution',
-		'simplified',
-		{ 'Subdivide iterations': 0, 'Target triangles': 4 },
-		{ 'Subdivide iterations': 2, 'Target triangles': 192 },
-	],
-	[
-		'mesh-resolution',
-		'openBox',
-		{ 'Subdivide iterations': 0, 'Target triangles': 4 },
-		{ 'Subdivide iterations': 2, 'Target triangles': 192 },
-	],
-	[
-		'fillet-chamfer',
-		'default',
-		{ 'Edge size': 0, 'Arc segments': 2 },
-		{ 'Edge size': 4, 'Arc segments': 10 },
-	],
+	['projection', 'bracket', { height: 2 }, { height: 10 }],
+	['repair', 'default', { rise: 1 }, { rise: 8 }],
+	['repair', 'seam', { length: 12 }, { length: 30 }],
+	['mesh-resolution', 'default', { iterations: 0, target: 4 }, { iterations: 2, target: 192 }],
+	['mesh-resolution', 'refined', { iterations: 0 }, { iterations: 2 }],
+	['mesh-resolution', 'simplified', { iterations: 0, target: 4 }, { iterations: 2, target: 192 }],
+	['mesh-resolution', 'openBox', { iterations: 0, target: 4 }, { iterations: 2, target: 192 }],
+	['fillet-chamfer', 'default', { size: 0, segments: 2 }, { size: 4, segments: 10 }],
 	['fillet-chamfer', 'narrow', { Bevel: 0 }, { Bevel: 5 }],
 	[
 		'fillet-chamfer',
 		'selected',
-		{ 'Rim radius': 0, 'Rim arc segments': 1 },
-		{ 'Rim radius': 3, 'Rim arc segments': 8 },
+		{ rimRadius: 0, rimSegments: 1 },
+		{ rimRadius: 3, rimSegments: 8 },
 	],
 	[
 		'fillet-chamfer',
 		'recessed',
-		{ 'Edge radius': 0, 'Recess arc segments': 1 },
-		{ 'Edge radius': 0.5, 'Recess arc segments': 3 },
+		{ edgeRadius: 0, recessSegments: 1 },
+		{ edgeRadius: 0.5, recessSegments: 3 },
 	],
 	[
 		'variable-fillet',
 		'default',
-		{ 'Base radius': 0.2, 'Tip radius': 0.2, 'Arc segments': 2 },
-		{ 'Base radius': 2, 'Tip radius': 4, 'Arc segments': 10 },
+		{ baseRadius: 0.2, tipRadius: 0.2, segments: 2 },
+		{ baseRadius: 2, tipRadius: 4, segments: 10 },
 	],
 	[
 		'variable-fillet',
 		'junction',
-		{ 'Corner radius': 0.2, 'Arc segments': 2 },
-		{ 'Corner radius': 3, 'Arc segments': 8 },
+		{ cornerRadius: 0.2, segments: 2 },
+		{ cornerRadius: 3, segments: 8 },
 	],
 	['shell', 'default', { Wall: 1 }, { Wall: 4 }],
 	['shell', 'complete', { Wall: 1 }, { Wall: 4 }],
-	[
-		'loft',
-		'default',
-		{ 'Top width': 4, 'Tilt (degrees)': -10 },
-		{ 'Top width': 12, 'Tilt (degrees)': 10 },
-	],
-	[
-		'loft',
-		'openEnds',
-		{ 'Top width': 4, 'Tilt (degrees)': -10 },
-		{ 'Top width': 12, 'Tilt (degrees)': 10 },
-	],
+	['loft', 'default', { size: 4, tilt: -10 }, { size: 12, tilt: 10 }],
+	['loft', 'openEnds', { size: 4, tilt: -10 }, { size: 12, tilt: 10 }],
 	[
 		'loft',
 		'squareToCircle',
-		{ 'Circle diameter': 4, 'Circle tilt (degrees)': -15, 'Seam twist (degrees)': 0 },
-		{ 'Circle diameter': 12, 'Circle tilt (degrees)': 15, 'Seam twist (degrees)': 45 },
+		{ circleDiameter: 4, circleTilt: -15, twist: 0 },
+		{ circleDiameter: 12, circleTilt: 15, twist: 45 },
 	],
-	[
-		'loft',
-		'reducer',
-		{ 'Neck width': 12, 'Bore diameter': 2 },
-		{ 'Neck width': 18, 'Bore diameter': 4 },
-	],
+	['loft', 'reducer', { neck: 12, boreDiameter: 2 }, { neck: 18, boreDiameter: 4 }],
 	[
 		'text',
 		'default',
-		{ 'Em size': 12, Depth: 1, Alignment: 'left' },
-		{ 'Em size': 32, Depth: 6, Alignment: 'right' },
+		{ size: 12, depth: 1, align: 'left' },
+		{ size: 32, depth: 6, align: 'right' },
 	],
-	['text', 'letterB', { Depth: 1 }, { Depth: 6 }],
-	[
-		'holes',
-		'default',
-		{ 'Bore diameter': 4, 'Blind depth': 2 },
-		{ 'Bore diameter': 12, 'Blind depth': 5 },
-	],
-	[
-		'stitching',
-		'default',
-		{ 'Box size': 10, 'Lid segments': 1 },
-		{ 'Box size': 30, 'Lid segments': 6 },
-	],
-	[
-		'stitching',
-		'lid',
-		{ 'Box size': 10, 'Lid segments': 1 },
-		{ 'Box size': 30, 'Lid segments': 6 },
-	],
+	['text', 'letterB', { depth: 1 }, { depth: 6 }],
+	['holes', 'default', { bore: 4, blindDepth: 2 }, { bore: 12, blindDepth: 5 }],
+	['stitching', 'default', { size: 10, lidSegments: 1 }, { size: 30, lidSegments: 6 }],
+	['stitching', 'lid', { size: 10, lidSegments: 1 }, { size: 30, lidSegments: 6 }],
 	[
 		'selection',
 		'default',
-		{ 'Rim segments': 8, 'Flange thickness': 0.5 },
-		{ 'Rim segments': 32, 'Flange thickness': 2 },
+		{ segments: 8, flangeThickness: 0.5 },
+		{ segments: 32, flangeThickness: 2 },
 	],
-	['selection', 'trimmed', { 'Trim depth': 1 }, { 'Trim depth': 6 }],
-	['sweep', 'default', { Taper: 0.5, 'Twist (degrees)': -45 }, { Taper: 1, 'Twist (degrees)': 45 }],
+	['selection', 'trimmed', { trimDepth: 1 }, { trimDepth: 6 }],
+	['sweep', 'default', { taper: 0.5, twistDegrees: -45 }, { taper: 1, twistDegrees: 45 }],
 	['sweep', 'loop', { Radius: 7 }, { Radius: 10 }],
-	['patches', 'default', { Lift: 2, Sag: 0 }, { Lift: 8, Sag: 2 }],
-	['patches', 'ruled', { Lift: 2, Sag: 0 }, { Lift: 8, Sag: 2 }],
-	['nurbs', 'default', { 'Middle weight': 0.5, Height: 4 }, { 'Middle weight': 1, Height: 16 }],
-	['nurbs', 'arc', { 'Middle weight': 0.5, Height: 4 }, { 'Middle weight': 1, Height: 16 }],
-	['draft', 'default', { 'Draft (degrees)': 0 }, { 'Draft (degrees)': 15 }],
-	['draft', 'reversed', { 'Draft (degrees)': 0 }, { 'Draft (degrees)': 15 }],
+	['patches', 'default', { lift: 2, sag: 0 }, { lift: 8, sag: 2 }],
+	['patches', 'ruled', { lift: 2, sag: 0 }, { lift: 8, sag: 2 }],
+	['nurbs', 'default', { weight: 0.5, height: 4 }, { weight: 1, height: 16 }],
+	['nurbs', 'arc', { weight: 0.5, height: 4 }, { weight: 1, height: 16 }],
+	['draft', 'default', { draftDegrees: 0 }, { draftDegrees: 15 }],
+	['draft', 'reversed', { draftDegrees: 0 }, { draftDegrees: 15 }],
 	[
 		'extrude-to-face',
 		'default',
-		{ 'Reference height': 6, 'Tilt (degrees)': 0, Setback: -4 },
-		{ 'Reference height': 20, 'Tilt (degrees)': 20, Setback: 4 },
+		{ height: 6, tiltDegrees: 0, setback: -4 },
+		{ height: 20, tiltDegrees: 20, setback: 4 },
 	],
-	[
-		'extrude-to-face',
-		'horizontal',
-		{ 'Reference height': 6, Setback: -4 },
-		{ 'Reference height': 20, Setback: 4 },
-	],
-	[
-		'branching-loft',
-		'default',
-		{ 'Outlet offset': 4.5, 'Bore size': 1 },
-		{ 'Outlet offset': 6.5, 'Bore size': 3 },
-	],
-	['branching-loft', 'sealedPassage', { 'Cavity diameter': 2 }, { 'Cavity diameter': 6 }],
-	[
-		'patterns',
-		'default',
-		{ 'Hole diameter': 2, 'Skipped site': 1 },
-		{ 'Hole diameter': 6, 'Skipped site': 6 },
-	],
+	['extrude-to-face', 'horizontal', { height: 6, setback: -4 }, { height: 20, setback: 4 }],
+	['branching-loft', 'default', { offset: 4.5, bore: 1 }, { offset: 6.5, bore: 3 }],
+	['branching-loft', 'sealedPassage', { diameter: 2 }, { diameter: 6 }],
+	['patterns', 'default', { diameter: 2, skipped: 1 }, { diameter: 6, skipped: 6 }],
 	[
 		'patterns',
 		'acrossFaces',
-		{ 'Face bore diameter': 4, 'Skipped site': 1 },
-		{ 'Face bore diameter': 12, 'Skipped site': 6 },
+		{ faceBoreDiameter: 4, skipped: 1 },
+		{ faceBoreDiameter: 12, skipped: 6 },
 	],
-	[
-		'local-edits',
-		'default',
-		{ 'Pocket diameter': 3, 'Remote pockets': 1 },
-		{ 'Pocket diameter': 11, 'Remote pockets': 5 },
-	],
-	[
-		'local-edits',
-		'fullRebuild',
-		{ 'Pocket diameter': 3, 'Remote pockets': 1 },
-		{ 'Pocket diameter': 11, 'Remote pockets': 5 },
-	],
+	['local-edits', 'default', { diameter: 3, remote: 1 }, { diameter: 11, remote: 5 }],
+	['local-edits', 'fullRebuild', { diameter: 3, remote: 1 }, { diameter: 11, remote: 5 }],
 	[
 		'deformation',
 		'default',
-		{ 'Bend radius': 20, 'Twist (degrees)': 0 },
-		{ 'Bend radius': 200, 'Twist (degrees)': 120 },
+		{ bendRadius: 20, twistDegrees: 0 },
+		{ bendRadius: 200, twistDegrees: 120 },
 	],
-	['deformation', 'bend', { 'Bend radius': 20 }, { 'Bend radius': 200 }],
-	['deformation', 'twist', { 'Twist (degrees)': 0 }, { 'Twist (degrees)': 180 }],
+	['deformation', 'bend', { bendRadius: 20 }, { bendRadius: 200 }],
+	['deformation', 'twist', { twistDegrees: 0 }, { twistDegrees: 180 }],
 	['deformation', 'custom', {}, {}],
 	[
 		'constraints',
 		'default',
-		{ 'Shaft diameter': 4, 'Radial gap': 0.5, 'Sleeve wall': 1 },
-		{ 'Shaft diameter': 16, 'Radial gap': 4, 'Sleeve wall': 6 },
+		{ shaftDiameter: 4, radialGap: 0.5, sleeveWall: 1 },
+		{ shaftDiameter: 16, radialGap: 4, sleeveWall: 6 },
 	],
 	['constraints', 'free', {}, {}],
 	['constraints', 'conflict', {}, {}],
@@ -344,7 +269,7 @@ it.concurrent.each(variants)(
 						}
 			for (const [Mode, { mesh: damaged, stderr }] of await Promise.all(
 				(['Original', 'Default'] as const).map(
-					async (Mode) => [Mode, await compileResult(file, name, { Mode })] as const
+					async (Mode) => [Mode, await compileResult(file, name, { mode: Mode })] as const
 				)
 			)) {
 				if (Mode === 'Original') expect(stderr).toMatch(/^Successfully compiled to .+\n$/)
@@ -401,8 +326,8 @@ it.concurrent.each(variants)(
 				}
 				// A low target stops at topology with the rim loop still retained.
 				const { mesh, stderr } = await compileResult(file, name, {
-					'Subdivide iterations': 1,
-					'Target triangles': 4,
+					iterations: 1,
+					target: 4,
 				})
 				expect(mesh.faces).toHaveLength(8)
 				expect(mesh.analyze().boundaryEdges).toBe(8)
@@ -419,7 +344,7 @@ it.concurrent.each(variants)(
 				expect(high.vectors).toEqual(clamped.vectors)
 			} else if (name === 'selected') {
 				// Only the upper rim (z = 4 plane) is rounded with setback
-				// `Rim radius`; the lower rim (z = -4) stays at full radius 25.
+				// `rimRadius`; the lower rim (z = -4) stays at full radius 25.
 				for (const [mesh, radius] of [
 					[low, 0],
 					[high, 3],
@@ -448,7 +373,7 @@ it.concurrent.each(variants)(
 			} else {
 				expect(low.faces).toHaveLength(36)
 				expect(high.faces.length).toBeGreaterThan(
-					(await compile(file, name, { 'Edge size': 4, 'Arc segments': 2 })).faces.length
+					(await compile(file, name, { size: 4, segments: 2 })).faces.length
 				)
 			}
 		}
@@ -488,7 +413,7 @@ it.concurrent.each(variants)(
 		}
 		if (file === 'loft') {
 			if (name === 'default' || name === 'openEnds') {
-				const straight = await compile(file, name, { 'Top width': 10, 'Tilt (degrees)': 0 })
+				const straight = await compile(file, name, { size: 10, tilt: 0 })
 				if (name === 'default') expect(straight.analyze().volume).toBeCloseTo(400)
 				else {
 					// Each of the two end squares has four unpaired edges.
@@ -499,7 +424,7 @@ it.concurrent.each(variants)(
 				}
 			}
 			if (name === 'squareToCircle') {
-				const twisted = await compile(file, name, { 'Seam twist (degrees)': 45 })
+				const twisted = await compile(file, name, { twist: 45 })
 				expect(Math.abs(twisted.analyze().volume - standard.analyze().volume)).toBeGreaterThan(10)
 				for (const [mesh, diameter, tilt, twist] of [
 					[standard, 8, 12, 0],
@@ -603,8 +528,8 @@ it.concurrent.each(variants)(
 				const width = (m: MeshBase) => bounds(m).maxX - bounds(m).minX
 				expect(width(high) / width(low)).toBeCloseTo(32 / 12, 2)
 				const [left, right] = await Promise.all([
-					compile(file, name, { Alignment: 'left' }),
-					compile(file, name, { Alignment: 'right' }),
+					compile(file, name, { align: 'left' }),
+					compile(file, name, { align: 'right' }),
 				])
 				checkCounters(left)
 				checkCounters(right)
@@ -802,7 +727,7 @@ it.concurrent.each(variants)(
 			// Reversed pull widens the far section while keeping the fixed
 			// neutral bottom and bounding dimensions unchanged.
 			const other = await compile(file, name === 'default' ? 'reversed' : 'default', {
-				'Draft (degrees)': 5,
+				draftDegrees: 5,
 			})
 			const defaultMesh = name === 'default' ? standard : other
 			const reversedMesh = name === 'reversed' ? standard : other
@@ -893,8 +818,8 @@ it.concurrent.each(variants)(
 				expect(standardResult.stderr).toContain('scope local')
 				expect(standardResult.stderr).toContain('remote pocket resolved')
 				const other = await compile(file, 'fullRebuild', {
-					'Pocket diameter': 8,
-					'Remote pockets': 2,
+					diameter: 8,
+					remote: 2,
 				})
 				expect(standard.analyze().volume).toBeCloseTo(other.analyze().volume, 4)
 				expect(standard.vectors.length).toBe(other.vectors.length)
@@ -1027,12 +952,12 @@ it.concurrent.each(variants)(
 				// Isolate the bore control: same outlet offset, different bore
 				// diameters must change the solid volume.
 				const narrowBore = await compile(file, 'default', {
-					'Outlet offset': 5,
-					'Bore size': 1,
+					offset: 5,
+					bore: 1,
 				})
 				const wideBore = await compile(file, 'default', {
-					'Outlet offset': 5,
-					'Bore size': 3,
+					offset: 5,
+					bore: 3,
 				})
 				expect(narrowBore.analyze().volume).toBeGreaterThan(wideBore.analyze().volume)
 				expect(narrowBore.analyze().volume).not.toBeCloseTo(wideBore.analyze().volume, 2)
@@ -1106,14 +1031,12 @@ it('reports invalid mesh-resolution controls separately', () => {
 			],
 			{ encoding: 'utf8' }
 		)
-	const iterations = compileWith({ 'Subdivide iterations': -1 })
+	const iterations = compileWith({ iterations: -1 })
 	expect(iterations.status).not.toBe(0)
-	expect(iterations.stderr).toContain(
-		'subdivide iterations must be a non-negative integer (got -1)'
-	)
-	const target = compileWith({ 'Target triangles': 0 })
+	expect(iterations.stderr).toContain('model.iterations -1 is below the declared minimum 0')
+	const target = compileWith({ target: 0 })
 	expect(target.status).not.toBe(0)
-	expect(target.stderr).toContain('decimate targetTriangles must be a positive integer (got 0)')
+	expect(target.stderr).toContain('model.target 0 is below the declared minimum 4')
 })
 
 it('preserves both B counters and the O counter before extrusion', async () => {
@@ -1182,9 +1105,7 @@ function checkCounters(mesh: MeshBase) {
 
 it('preserves mirrored bracket volume and winding across the tilt range', async () => {
 	const results = await Promise.all(
-		[0, 25, 60].map(async (tilt) =>
-			(await compile('frames', 'default', { 'Tilt (degrees)': tilt })).analyze()
-		)
+		[0, 25, 60].map(async (tilt) => (await compile('frames', 'default', { tilt: tilt })).analyze())
 	)
 	for (const stats of results) {
 		expect(stats.printability).toBe('printable')
@@ -1204,8 +1125,8 @@ it('preserves the panel area and every boundary segment while tilted', async () 
 			width,
 			stats: (
 				await compile('perforated-panel', 'default', {
-					'Tilt (degrees)': tilt,
-					'Opening width': width,
+					tilt: tilt,
+					width: width,
 				})
 			).analyze(),
 		}))

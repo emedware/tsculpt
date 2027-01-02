@@ -1291,10 +1291,9 @@ function elementLabel(el: BindingElement, resolveConstant: (value: any) => any):
 
 /** Apply a leading `// @group <path>` comment; empty segments inherit, bare `@group` pops one level. */
 function nextGroup(el: Node, currentGroup: string): string {
-	const leadingComments = el.getLeadingCommentRanges()
-	if (!leadingComments) return currentGroup
-	for (const c of leadingComments) {
-		const m = c.getText().match(/@group\s*(.*)$/)
+	const leadingComments = leadingCommentTexts(el)
+	for (const text of leadingComments) {
+		const m = text.match(/@group\s*(.*)$/)
 		if (!m) continue
 		const pathText = m[1]!.trim()
 		if (!pathText) {
@@ -1314,8 +1313,8 @@ function nextGroup(el: Node, currentGroup: string): string {
 /** Leading `// @unit <name>` comment (e.g. `@unit mm`) — part of a shared declaration's identity. */
 function elementUnit(el: Node): string | undefined {
 	const owner = Node.isVariableDeclaration(el) ? (el.getVariableStatement() ?? el) : el
-	for (const c of owner.getLeadingCommentRanges() ?? []) {
-		const m = c.getText().match(/@unit\s+(\S+)/)
+	for (const text of leadingCommentTexts(owner)) {
+		const m = text.match(/@unit\s+(\S+)/)
 		if (m) return m[1]
 	}
 	return undefined
@@ -1334,8 +1333,7 @@ function elementWorkspaceDirectives(el: Node): {
 		validate?: { expression: string; message?: string }
 		readOnly?: boolean
 	} = {}
-	for (const c of el.getLeadingCommentRanges() ?? []) {
-		const text = c.getText()
+	for (const text of leadingCommentTexts(el)) {
 		const derived = text.match(/@derived\s+(.+)$/m)
 		if (derived) out.derived = derived[1]!.trim()
 		const visible = text.match(/@visibleWhen\s+(.+)$/m)
@@ -2103,6 +2101,31 @@ function jsDocBlockDescription(text: string): string | undefined {
 	return normalized || undefined
 }
 
+/**
+ * Leading comment texts for a node. TypeScript only attaches a same-line
+ * inline comment (`{ /** Caption *\/ x = ... }`) as leading trivia when it
+ * starts a line, so for binding elements and object-literal properties fall
+ * back to scanning the trivia segment after the previous sibling (or the
+ * opening brace) up to the node itself.
+ */
+function leadingCommentTexts(node: Node): string[] {
+	const ranges = node.getLeadingCommentRanges?.()
+	if (ranges && ranges.length > 0) return ranges.map((range) => range.getText())
+	if (!Node.isBindingElement(node) && !Node.isPropertyAssignment(node)) return []
+	const parent = node.getParent()
+	if (!parent) return []
+	const siblings = Node.isObjectBindingPattern(parent)
+		? parent.getElements()
+		: Node.isObjectLiteralExpression(parent)
+			? parent.getProperties()
+			: []
+	const index = (siblings as Node[]).indexOf(node)
+	if (index < 0) return []
+	const from = index === 0 ? parent.getStart() : siblings[index - 1]!.getEnd()
+	const segment = node.getSourceFile().getFullText().slice(from, node.getStart())
+	return [...segment.matchAll(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g)].map((match) => match[0])
+}
+
 function docsForNode(node: Node | undefined): string[] {
 	if (!node) return []
 	const anyNode = node as any
@@ -2112,12 +2135,9 @@ function docsForNode(node: Node | undefined): string[] {
 			.filter((entry): entry is string => entry !== undefined)
 		if (parsed.length > 0) return parsed
 	}
-	if (typeof anyNode.getLeadingCommentRanges === 'function') {
-		return (anyNode.getLeadingCommentRanges() as { getText(): string }[])
-			.map((range) => jsDocBlockDescription(range.getText()))
-			.filter((entry): entry is string => entry !== undefined)
-	}
-	return []
+	return leadingCommentTexts(node)
+		.map((text) => jsDocBlockDescription(text))
+		.filter((entry): entry is string => entry !== undefined)
 }
 
 /** Resolve documentation attached to an export/declaration, following local aliases. */

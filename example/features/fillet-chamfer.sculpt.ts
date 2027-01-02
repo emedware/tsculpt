@@ -37,11 +37,11 @@ export function narrow({ Bevel: bevel = 5 as Decimal<0, 5> } = {}) {
  * `connected` follows the rim.
  */
 export function selected({
-	/** Rim radius */ radius = 3 as Decimal<0, 3>,
-	/** Rim arc segments */ segments = 4 as Integer<1, 8>,
+	/** Rim radius */ rimRadius = 3 as Decimal<0, 3>,
+	/** Rim arc segments */ rimSegments = 4 as Integer<1, 8>,
 } = {}) {
-	return cylinder({ radius: 25, height: 8, segments: 96 }).fillet(radius, {
-		segments,
+	return cylinder({ radius: 25, height: 8, segments: 96 }).fillet(rimRadius, {
+		segments: rimSegments,
 		at: [25, 0, 4],
 		tolerance: 2,
 		connected: true,
@@ -53,12 +53,12 @@ export function selected({
  * sharp.
  */
 export function recessed({
-	/** Edge radius */ radius = 0.5 as Decimal<0, 1>,
-	/** Recess arc segments */ segments = 3 as Integer<1, 8>,
+	/** Edge radius */ edgeRadius = 0.5 as Decimal<0, 1>,
+	/** Recess arc segments */ recessSegments = 3 as Integer<1, 8>,
 } = {}) {
 	const outline = ContourBase.from([v2(0, 0), v2(30, 0), v2(30, 8), v2(8, 8), v2(8, 24), v2(0, 24)])
-	return linearExtrude(outline, { height: 6 }).fillet(radius, {
-		segments,
+	return linearExtrude(outline, { height: 6 }).fillet(edgeRadius, {
+		segments: recessSegments,
 		// The subdivided vertical notch edge at (8, 8), all sub-segments.
 		predicate: (e) => Math.abs(e.midpoint[0] - 8) < 1e-9 && Math.abs(e.midpoint[1] - 8) < 1e-9,
 	})

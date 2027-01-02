@@ -339,6 +339,16 @@ describe('extractParameterMetadata static exports and module-global descriptors'
 		expect(collision.discoveryDiagnostics.join('\n')).toMatch(/collision/i)
 	})
 
+	it('captures captions from same-line inline JSDoc in single-line destructuring', () => {
+		const meta = extractParameterMetadata(`
+			export function bracket({ /** Height */ height = 6 as Decimal<2, 10> } = {}) { return height }
+			export default function plate({ /** Height */ height = 6 as Decimal<2, 10>, /** Thickness */ thickness = 2 as Decimal<1, 5> } = {}) { return height + thickness }
+		`)
+		expect(meta.functions.bracket!.height).toMatchObject({ caption: 'Height' })
+		expect(meta.functions.default!.height).toMatchObject({ caption: 'Height' })
+		expect(meta.functions.default!.thickness).toMatchObject({ caption: 'Thickness' })
+	})
+
 	it('captures structured reachability for manufacturing identifiers', () => {
 		const meta = extractParameterMetadata(`
 			import { matingPair } from 'tsculpt/manufacturing'

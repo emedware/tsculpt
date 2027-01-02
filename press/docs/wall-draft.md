@@ -91,9 +91,9 @@ neutral section and reverses the pull direction to show the opposite slope.
 
 ```sh
 node bin/tsculpt.cjs compile example/features/draft.sculpt.ts \
-  --params '{"Draft (degrees)":5}' -o draft.stl
+  --params '{"draftDegrees":5}' -o draft.stl
 node bin/tsculpt.cjs compile example/features/draft.sculpt.ts \
-  --export reversed --params '{"Draft (degrees)":5}' -o reversed.stl
+  --export reversed --params '{"draftDegrees":5}' -o reversed.stl
 ```
 
 ## See also

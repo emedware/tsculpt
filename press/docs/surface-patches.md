@@ -87,9 +87,9 @@ Change **Lift** and **Sag** to reshape the boundaries.
 
 ```sh
 node bin/tsculpt.cjs compile example/features/patches.sculpt.ts \
-  --params '{"Lift":4,"Sag":1}' -o patch.stl
+  --params '{"lift":4,"sag":1}' -o patch.stl
 node bin/tsculpt.cjs compile example/features/patches.sculpt.ts \
-  --export ruled --params '{"Lift":4,"Sag":1}' -o ruled.stl
+  --export ruled --params '{"lift":4,"sag":1}' -o ruled.stl
 ```
 
 ## See also

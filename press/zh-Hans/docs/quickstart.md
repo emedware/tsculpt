@@ -19,13 +19,14 @@ npm run dev
 
 ## 2. 编写参数化垫圈
 
-把下面内容保存为 `src/parts/washer.sculpt.ts`。两个圆定义平面轮廓，减法切出中心孔，拉伸给出垫圈厚度。字面属性名 `'Bore diameter'` 同时用作查看器标签与 CLI 参数键。
+把下面内容保存为 `src/parts/washer.sculpt.ts`。两个圆定义平面轮廓，减法切出中心孔，拉伸给出垫圈厚度。属性标识符（`bore`）提供 CLI 参数键，其 JSDoc 标题提供查看器标签。
 
 ```ts
 import { type Decimal, circle, contour, linearExtrude } from 'tsculpt'
 
 export default function washer({
-  'Bore diameter': bore = 8 as Decimal<2, 16>,
+  /** Bore diameter */
+  bore = 8 as Decimal<2, 16>,
 } = {}) {
   const profile = contour`${circle({ radius: 15, segments: 48 })} - ${circle({ radius: bore / 2, segments: 48 })}`
   return linearExtrude(profile, { height: 4, center: true })
@@ -41,7 +42,7 @@ export default function washer({
 在查看器中选择 **Export → Export STL** 下载当前显示的模型，或在命令行按指定参数值导出：
 
 ```bash
-npx tsculpt compile src/parts/washer.sculpt.ts --params '{"Bore diameter":8}' -o washer.stl
+npx tsculpt compile src/parts/washer.sculpt.ts --params '{"bore":8}' -o washer.stl
 ```
 
 `compile` 默认导出 STL；用 `-f obj` 改为写出 OBJ。参见[导出格式与朝向](./mesh-export.md)与 [DSL 参考](./dsl.md)。

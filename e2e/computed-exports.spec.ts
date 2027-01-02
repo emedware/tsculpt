@@ -21,7 +21,7 @@ test('module-level constant export responds to grain changes', async ({ page }) 
 	await page.waitForSelector('canvas', { timeout: 30_000 })
 	const table = page.locator('.statistics-table')
 	if (!(await table.isVisible())) {
-		await page.getByText('Status', { exact: true }).click()
+		await page.getByRole('button', { name: /^Status/ }).click()
 	}
 	await expect(table).toBeVisible()
 	await expect(page.locator('.statistics-table tr', { hasText: 'vertices' })).toHaveCount(1)

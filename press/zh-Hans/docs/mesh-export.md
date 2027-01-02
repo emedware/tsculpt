@@ -23,8 +23,8 @@ CLI 接受 `svg` 格式名，但把雕刻编译为 SVG 会失败，因为该序�
 打开[快速开始](./quickstart.md)中的垫圈后，选择**导出 → 导出 STL（Export → Export STL）**下载预览。从项目根目录运行以下任一命令，即可导出孔径为 8 个单位的垫圈：
 
 ```bash
-npx tsculpt compile src/parts/washer.sculpt.ts --params '{"Bore diameter":8}' -o washer.stl
-npx tsculpt compile src/parts/washer.sculpt.ts --params '{"Bore diameter":8}' -f obj -o washer.obj
+npx tsculpt compile src/parts/washer.sculpt.ts --params '{"bore":8}' -o washer.stl
+npx tsculpt compile src/parts/washer.sculpt.ts --params '{"bore":8}' -f obj -o washer.obj
 ```
 
 在切片软件或网格查看器中打开该文件。垫圈的外径为 30 个单位，厚度为 4 个单位。

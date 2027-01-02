@@ -37,8 +37,8 @@ export function openEnds({
  * rotates the seam without crossing the connecting edges.
  */
 export function squareToCircle({
-	/** Circle diameter */ diameter = 8 as Decimal<4, 12>,
-	/** Circle tilt (degrees) */ tilt = 12 as Decimal<-15, 15>,
+	/** Circle diameter */ circleDiameter = 8 as Decimal<4, 12>,
+	/** Circle tilt (degrees) */ circleTilt = 12 as Decimal<-15, 15>,
 	/** Seam twist (degrees) */ twist = 0 as Decimal<0, 45>,
 } = {}) {
 	// 32 segments puts a vertex at each square corner's diagonal (225°, 315°,
@@ -51,7 +51,7 @@ export function squareToCircle({
 		a: corner,
 		b: (base + offset + corner * step) % segments,
 	}))
-	const angle = (tilt * Math.PI) / 180
+	const angle = (circleTilt * Math.PI) / 180
 	return loftSolid(
 		[
 			{
@@ -61,7 +61,7 @@ export function squareToCircle({
 				yAxis: v3(0, 1, 0),
 			},
 			{
-				contour: circle({ radius: diameter / 2, segments }),
+				contour: circle({ radius: circleDiameter / 2, segments }),
 				origin: v3(0, 0, 6),
 				xAxis: v3(1, 0, 0),
 				yAxis: v3(0, Math.cos(angle), Math.sin(angle)),
@@ -77,9 +77,9 @@ export function squareToCircle({
  */
 export function reducer({
 	/** Neck width */ neck = 14 as Decimal<12, 18>,
-	/** Bore diameter */ diameter = 4 as Decimal<2, 4>,
+	/** Bore diameter */ boreDiameter = 4 as Decimal<2, 4>,
 } = {}) {
-	const large = diameter / 2
+	const large = boreDiameter / 2
 	const small = large * 0.6
 	const section = (width: number, z: number, swapped: boolean) => {
 		const offset = width / 4

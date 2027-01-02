@@ -26,7 +26,7 @@ test.describe('worker evaluation ownership', () => {
 					),
 				])
 
-			const prepack = await source.render('preview-fixture', 'default', { Size: 10, Mode: 0 })
+			const prepack = await source.render('preview-fixture', 'default', {}, { size: 10, mode: 0 })
 			let gatedPromise: Promise<any> | undefined
 			try {
 				gatedPromise = source.render('worker-gate-fixture', 'default', {})
@@ -52,7 +52,7 @@ test.describe('worker evaluation ownership', () => {
 					.map((entry) => entry.label)
 				channel.postMessage({ type: 'release' })
 				const pack = await gatedPromise
-				const freshPack = await source.render('diagnostics-fixture', 'default', { Width: 10 })
+				const freshPack = await source.render('diagnostics-fixture', 'default', {}, { Width: 10 })
 				return {
 					hasDefaultEntry: typeof (entries as any)?.default === 'object',
 					analyzable: (stats as any)?.printability,
@@ -90,29 +90,33 @@ test.describe('worker evaluation ownership', () => {
 		await page.goto('/')
 		const result = await page.evaluate(async () => {
 			const source: any = await import(/* @vite-ignore */ '/src/client/lib/source.ts' as string)
-			const defaults = {
+			const generation = {
 				grain: 0.5,
 				maxEdgeLength: 0,
 				tolerance: 0,
 				angleTolerance: 0,
 				minEdgeLength: 0,
 			}
-			const pack = await source.render('deferred-diagnostics-fixture', 'default', {
-				...defaults,
-				maxEdgeLength: 0.25,
-				Width: 16,
-			})
-			const clean = await source.render('diagnostics-fixture', 'clean', {
-				...defaults,
-				Width: 10,
-			})
+			const pack = await source.render(
+				'deferred-diagnostics-fixture',
+				'default',
+				{ 'tsculpt/generation': { ...generation, maxEdgeLength: 0.25 } },
+				{ Width: 16 }
+			)
+			const clean = await source.render(
+				'diagnostics-fixture',
+				'clean',
+				{ 'tsculpt/generation': generation },
+				{ Width: 10 }
+			)
 			let rejectError: { message: string; diagnostics: string[] } | null = null
 			try {
-				await source.render('deferred-diagnostics-fixture', 'deferredReject', {
-					...defaults,
-					maxEdgeLength: 0.3,
-					Width: 12,
-				})
+				await source.render(
+					'deferred-diagnostics-fixture',
+					'deferredReject',
+					{ 'tsculpt/generation': { ...generation, maxEdgeLength: 0.3 } },
+					{ Span: 12 }
+				)
 			} catch (error: any) {
 				rejectError = {
 					message: error?.message ?? String(error),

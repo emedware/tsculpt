@@ -38,7 +38,7 @@ test.describe('parameter slider commits', () => {
 		// Status content is rendered (v-show) but starts collapsed; expand it.
 		const table = page.locator('.statistics-table')
 		if (!(await table.isVisible())) {
-			await page.getByText('Status', { exact: true }).click()
+			await page.getByRole('button', { name: /^Status/ }).click()
 		}
 		await expect(table).toBeVisible()
 		await expect(page.locator('.statistics-table tr', { hasText: 'dimensions' })).toHaveCount(1)
@@ -136,7 +136,7 @@ test('decimal field invalid edits restore the last valid value on blur', async (
 	await page.goto('/module/coat-rack')
 	await page.waitForSelector('canvas', { timeout: 30_000 })
 	const table = page.locator('.statistics-table')
-	if (!(await table.isVisible())) await page.getByText('Status', { exact: true }).click()
+	if (!(await table.isVisible())) await page.getByRole('button', { name: /^Status/ }).click()
 	const control = socketDepthControl(page)
 	const input = control.locator('input[type="text"], input:not([type])').first()
 	await expect(input).toHaveValue('25')
@@ -199,7 +199,7 @@ test('decimal field keeps a below-min draft, clear-retype and commits only on En
 	await page.goto('/module/coat-rack')
 	await page.waitForSelector('canvas', { timeout: 30_000 })
 	const table = page.locator('.statistics-table')
-	if (!(await table.isVisible())) await page.getByText('Status', { exact: true }).click()
+	if (!(await table.isVisible())) await page.getByRole('button', { name: /^Status/ }).click()
 	await expect(table).toBeVisible()
 	const control = socketDepthControl(page)
 	const input = control.locator('input[type="text"]').first()

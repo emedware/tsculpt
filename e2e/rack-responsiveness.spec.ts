@@ -60,7 +60,7 @@ test.describe('current mounted rack responsiveness', () => {
 		await page.waitForSelector('canvas', { timeout: 30_000 })
 		const table = page.locator('.statistics-table')
 		if (!(await table.isVisible())) {
-			await page.getByText('Status', { exact: true }).click()
+			await page.getByRole('button', { name: /^Status/ }).click()
 		}
 		await expect(table).toBeVisible()
 		await expect(table.locator('tr', { hasText: 'dimensions' })).toHaveCount(1)
