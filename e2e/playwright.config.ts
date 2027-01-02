@@ -4,6 +4,11 @@ export default defineConfig({
 	testDir: '.',
 	// The press smoke runs against the built VitePress site, not the viewer.
 	testIgnore: '**/press.spec.ts',
+	// Cap local parallelism: the default (50% of cores) oversubscribes
+	// high-core dev machines and starves the per-test render workers,
+	// flaking timing-sensitive specs (export renders, rack frame budget).
+	// CI runners keep the default.
+	workers: process.env.CI ? undefined : 2,
 	timeout: 60_000,
 	expect: {
 		timeout: 30_000,

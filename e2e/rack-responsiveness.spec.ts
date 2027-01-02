@@ -84,6 +84,9 @@ test.describe('current mounted rack responsiveness', () => {
 			const key = flip(i % 2 === 0 ? 'depth' : 'angle')
 			await toggleControl(page, key === 'depth' ? depth : angle, nextDirection[key])
 		}
+		// Let any trailing warm-up preview drain, then start from a clean
+		// mark buffer so queued/frame pairs line up with the sampled edits.
+		await page.waitForTimeout(300)
 		await page.evaluate(() => performance.clearMarks())
 
 		const samples = 30
@@ -100,11 +103,16 @@ test.describe('current mounted rack responsiveness', () => {
 					.map((entry) => ({ name: entry.name, startTime: entry.startTime })),
 			[...previewMarkNames]
 		)
-		const queued = marks.filter((entry) => entry.name === 'tsculpt:preview-queued')
-		const geometryMarks = marks.filter((entry) => entry.name === 'tsculpt:preview-geometry')
-		const frames = marks.filter((entry) => entry.name === 'tsculpt:preview-frame')
-		expect(queued).toHaveLength(samples)
-		expect(frames).toHaveLength(samples)
+		// Pair the last `samples` edits: a stray queued preview from before
+		// the sampled window must not shift the queued->frame pairing.
+		const queuedAll = marks.filter((entry) => entry.name === 'tsculpt:preview-queued')
+		const geometryAll = marks.filter((entry) => entry.name === 'tsculpt:preview-geometry')
+		const framesAll = marks.filter((entry) => entry.name === 'tsculpt:preview-frame')
+		expect(queuedAll.length).toBeGreaterThanOrEqual(samples)
+		expect(framesAll.length).toBeGreaterThanOrEqual(samples)
+		const queued = queuedAll.slice(-samples)
+		const geometryMarks = geometryAll.slice(-samples)
+		const frames = framesAll.slice(-samples)
 		const durations = queued.map((entry, index) => frames[index]!.startTime - entry.startTime)
 		const geometryDurations = queued.map(
 			(entry, index) => geometryMarks[index]!.startTime - entry.startTime

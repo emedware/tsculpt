@@ -14,7 +14,7 @@ test.describe('viewer export diagnostic gating', () => {
 		await openExport(page)
 		const [download] = await Promise.all([
 			page.waitForEvent('download'),
-			page.getByRole('button', { name: 'Export' }).last().click(),
+			page.getByRole('button', { name: 'Export' }).last().click({ timeout: 60_000 }),
 		])
 		expect(await download.path()).toBeTruthy()
 	})
@@ -28,9 +28,12 @@ test.describe('viewer export diagnostic gating', () => {
 		await expect(page.locator('.status-header .status-badge-warning')).toContainText('1')
 		await openExport(page)
 		const noDownload = page.waitForEvent('download', { timeout: 1500 }).catch(() => null)
-		await page.getByRole('button', { name: 'Export' }).last().click()
-		expect(await noDownload).toBeNull()
+		await page.getByRole('button', { name: 'Export' }).last().click({ timeout: 60_000 })
+		// Await the blocked-export error before consuming the no-download
+		// window: under load the final-grain render can outlast the window,
+		// while a wrongful download never produces the error element.
 		await expect(page.getByTestId('export-error')).toContainText('export recoverable error')
+		expect(await noDownload).toBeNull()
 		await expect(page.locator('.parameters-panel').getByTestId('model-diagnostics')).toContainText(
 			'export recoverable error'
 		)
@@ -54,9 +57,9 @@ test.describe('viewer export diagnostic gating', () => {
 		await expect(page.locator('.status-header .status-badge-error')).toHaveCount(0)
 		await openExport(page)
 		const noDownload = page.waitForEvent('download', { timeout: 1500 }).catch(() => null)
-		await page.getByRole('button', { name: 'Export' }).last().click()
-		expect(await noDownload).toBeNull()
+		await page.getByRole('button', { name: 'Export' }).last().click({ timeout: 60_000 })
 		await expect(page.getByTestId('export-error')).toContainText('too fine for export')
+		expect(await noDownload).toBeNull()
 		await expect(page.locator('.parameters-panel').getByTestId('model-diagnostics')).toContainText(
 			'too fine for export'
 		)
@@ -70,9 +73,9 @@ test.describe('viewer export diagnostic gating', () => {
 		await expect(page.locator('.status-header .status-badge-error')).toContainText('1')
 		await openExport(page)
 		const noDownload = page.waitForEvent('download', { timeout: 1500 }).catch(() => null)
-		await page.getByRole('button', { name: 'Export' }).last().click()
-		expect(await noDownload).toBeNull()
+		await page.getByRole('button', { name: 'Export' }).last().click({ timeout: 60_000 })
 		await expect(page.getByTestId('export-error')).toContainText('cached export error')
+		expect(await noDownload).toBeNull()
 		await expect(page.locator('.parameters-panel').getByTestId('model-diagnostics')).toContainText(
 			'cached export error'
 		)
@@ -86,9 +89,9 @@ test.describe('viewer export diagnostic gating', () => {
 		await expect(page.locator('.status-header .status-badge-error')).toContainText('1')
 		await openExport(page)
 		const noDownload = page.waitForEvent('download', { timeout: 1500 }).catch(() => null)
-		await page.getByRole('button', { name: 'Export' }).last().click()
-		expect(await noDownload).toBeNull()
+		await page.getByRole('button', { name: 'Export' }).last().click({ timeout: 60_000 })
 		await expect(page.getByTestId('export-error')).toContainText('module init export error')
+		expect(await noDownload).toBeNull()
 		await expect(page.locator('.parameters-panel').getByTestId('model-diagnostics')).toContainText(
 			'module init export error'
 		)
@@ -112,9 +115,9 @@ test.describe('viewer export diagnostic gating', () => {
 		await expect(page.locator('.status-header .status-badge-error')).toHaveCount(0)
 		await openExport(page)
 		const noDownload = page.waitForEvent('download', { timeout: 1500 }).catch(() => null)
-		await page.getByRole('button', { name: 'Export' }).last().click()
-		expect(await noDownload).toBeNull()
+		await page.getByRole('button', { name: 'Export' }).last().click({ timeout: 60_000 })
 		await expect(page.getByTestId('export-error')).toContainText('export failure')
+		expect(await noDownload).toBeNull()
 		await expect(page.locator('.parameters-panel').getByTestId('model-diagnostics')).toContainText(
 			'export failure'
 		)
@@ -132,7 +135,7 @@ test.describe('viewer export diagnostic gating', () => {
 		await page.getByTestId('export-preset-select').selectOption('bad')
 		await expect(page.getByTestId('export-error')).toContainText('preset requested failure')
 		const noDownload = page.waitForEvent('download', { timeout: 1500 }).catch(() => null)
-		await page.getByRole('button', { name: 'Export' }).last().click()
+		await page.getByRole('button', { name: 'Export' }).last().click({ timeout: 60_000 })
 		expect(await noDownload).toBeNull()
 		await expect(page.getByTestId('export-error')).toContainText('preset requested failure')
 		await expect(page.locator('.parameters-panel').getByTestId('model-diagnostics')).toContainText(

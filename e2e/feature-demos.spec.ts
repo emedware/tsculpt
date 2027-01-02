@@ -1,4 +1,23 @@
-import { expect, test } from '@playwright/test'
+import { type Locator, type Page, expect, test } from '@playwright/test'
+
+// Press End on a slider and poll a stat until it changes. Under load a
+// single press can be lost or its preview cancelled, leaving stats stale;
+// re-pressing End is idempotent once the value is committed.
+async function pressSliderEndUntil(page: Page, control: string, stat: Locator, before: string) {
+	await expect
+		.poll(
+			async () => {
+				await page
+					.locator('.parameter')
+					.filter({ has: page.getByText(control, { exact: true }) })
+					.getByRole('slider')
+					.press('End')
+				return stat.innerText()
+			},
+			{ timeout: 30_000, intervals: [250, 500, 1000, 2000] }
+		)
+		.not.toBe(before)
+}
 
 for (const [file, control, variant, variantControl] of [
 	['fillet-chamfer', 'Edge size', 'narrow', 'Bevel'],
@@ -49,10 +68,10 @@ for (const [file, control, variant, variantControl] of [
 		if (file === 'mesh-resolution') {
 			await spinbutton(control).fill('2')
 			await spinbutton(control).press('Enter')
+			await expect(metric).not.toHaveText(before)
 		} else {
-			await slider(control).press('End')
+			await pressSliderEndUntil(page, control, metric, before)
 		}
-		await expect(metric).not.toHaveText(before)
 		const dimensions = await stat('dimensions').innerText()
 		await page.goto(`/module/features/${file}#${variant}`)
 		if (file === 'mesh-resolution' || (file === 'stitching' && variantControl === 'Lid segments'))
@@ -93,10 +112,8 @@ test('features/extrude-to-face moves the inclined reference with signed clearanc
 		page.locator('.parameter').filter({
 			has: page.getByText(name, { exact: true }),
 		})
-	await parameter('Tilt (degrees)').getByRole('slider').press('End')
-	await expect(dimensions).not.toHaveText(beforeDimensions)
-	await parameter('Setback').getByRole('slider').press('End')
-	await expect(volume).not.toHaveText(beforeVolume)
+	await pressSliderEndUntil(page, 'Tilt (degrees)', dimensions, beforeDimensions)
+	await pressSliderEndUntil(page, 'Setback', volume, beforeVolume)
 	await page.goto('/module/features/extrude-to-face#horizontal')
 	await expect(page.locator('canvas')).toBeVisible()
 	await expect(parameter('Reference height').getByRole('slider')).toBeVisible()
@@ -120,14 +137,7 @@ for (const [file, control] of [
 		const dimensions = table.getByText('dimensions', { exact: true }).locator('xpath=../td')
 		await expect(dimensions).toHaveText(/\d/)
 		const before = await dimensions.innerText()
-		await page
-			.locator('.parameter')
-			.filter({
-				has: page.getByText(control, { exact: true }),
-			})
-			.getByRole('slider')
-			.press('End')
-		await expect(dimensions).not.toHaveText(before)
+		await pressSliderEndUntil(page, control, dimensions, before)
 	})
 }
 
@@ -139,12 +149,7 @@ test('features/branching-loft Bore size changes volume', async ({ page }) => {
 	const volume = table.getByText('volume', { exact: true }).locator('xpath=../td')
 	await expect(volume).toHaveText(/\d/)
 	const before = await volume.innerText()
-	await page
-		.locator('.parameter')
-		.filter({ has: page.getByText('Bore size', { exact: true }) })
-		.getByRole('slider')
-		.press('End')
-	await expect(volume).not.toHaveText(before)
+	await pressSliderEndUntil(page, 'Bore size', volume, before)
 })
 
 for (const [variant, control, closed] of [
@@ -167,12 +172,7 @@ for (const [variant, control, closed] of [
 			expect(vertices - faces / 2).toBe(-2)
 		}
 		const before = await metric.innerText()
-		await page
-			.locator('.parameter')
-			.filter({ has: page.getByText(control, { exact: true }) })
-			.getByRole('slider')
-			.press('End')
-		await expect(metric).not.toHaveText(before)
+		await pressSliderEndUntil(page, control, metric, before)
 		await expect(page.locator('canvas')).toBeVisible()
 	})
 }

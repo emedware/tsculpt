@@ -230,8 +230,14 @@ async function exportAndDownload(page: Page, format: 'STL' | 'OBJ', width: numbe
 		.locator('.stat-value')
 	await expect(volume).toHaveText((width * HEIGHT * DEPTH).toFixed(3))
 	const [download] = await Promise.all([
-		page.waitForEvent('download'),
-		page.getByRole('button', { name: 'Export' }).last().click(),
+		page.waitForEvent('download', { timeout: 30_000 }),
+		// Long click timeout: the dialog footer re-renders (detaching the
+		// button) while export stats resolve, which can keep the button
+		// "unstable" well past the default action timeout under load.
+		page
+			.getByRole('button', { name: 'Export' })
+			.last()
+			.click({ timeout: 60_000 }),
 	])
 	expect(download.suggestedFilename()).toMatch(new RegExp(`\\.${format.toLowerCase()}$`, 'i'))
 	const path = await download.path()

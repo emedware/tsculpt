@@ -21,6 +21,16 @@ const parameterControl = (page: Page, label: string) =>
 const rodDiameterInput = (page: Page) =>
 	parameterControl(page, 'Rod diameter').getByRole('spinbutton')
 
+const toothCountInput = (page: Page) =>
+	parameterControl(page, 'Tooth count').getByRole('spinbutton')
+
+// Generation globals have no panel control, but `toothCount` proves the
+// globals bucket was applied (all modules in the bucket apply together).
+async function expandGlobals(page: Page) {
+	await page.getByText('Global parameters', { exact: true }).click()
+	await expect(toothCountInput(page)).toBeVisible()
+}
+
 async function openFixture(page: Page) {
 	await page.goto(URL)
 	await page.waitForSelector('canvas', { timeout: 30_000 })
@@ -118,6 +128,10 @@ test.describe('parameter-file viewer scopes with structured globals', () => {
 		const globalsDoc =
 			'version: 2\nmodel:\n  rodDiameter: 24\nglobals:\n  tsculpt/generation:\n    grain: 0.1\n  gear-lib:\n    toothCount: 30\n'
 		await loadParameters(page, 'globals', 'globals-scope.yaml', globalsDoc)
+		// Loads apply asynchronously; wait for the global fields themselves
+		// before saving so a slow worker cannot race the assertion.
+		await expandGlobals(page)
+		await expect(toothCountInput(page)).toHaveValue('30')
 		expect((await saveParameters(page, 'globals')).text).toContain('grain: 0.1')
 		expect((await saveParameters(page, 'globals')).text).toContain('toothCount: 30')
 		expect((await saveParameters(page, 'model')).text).toContain('rodDiameter: 22')
@@ -126,6 +140,7 @@ test.describe('parameter-file viewer scopes with structured globals', () => {
 			'version: 2\nmodel:\n  rodDiameter: 28\n  showBlock: false\nglobals:\n  tsculpt/generation:\n    grain: 0.3\n  gear-lib:\n    toothCount: 50\n'
 		await loadParameters(page, 'full', 'full-scope.yaml', fullDoc)
 		await expect(rodDiameterInput(page)).toHaveValue('28')
+		await expect(toothCountInput(page)).toHaveValue('50')
 		const full = await saveParameters(page, 'full')
 		expect(full.text).toContain('rodDiameter: 28')
 		expect(full.text).toContain('showBlock: false')
@@ -141,6 +156,8 @@ test.describe('parameter-file viewer scopes with structured globals', () => {
 			'version: 2\nmodel:\n  rodDiameter: 22\n  showBlock: true\nglobals:\n  tsculpt/generation:\n    grain: 0.25\n  gear-lib:\n    toothCount: 20\n'
 		await loadParameters(page, 'full', 'baseline.yaml', baselineDoc)
 		await expect(rodDiameterInput(page)).toHaveValue('22')
+		await expandGlobals(page)
+		await expect(toothCountInput(page)).toHaveValue('20')
 		const baselineSaved = await saveParameters(page, 'full')
 
 		const invalidDocuments: [string, string, string][] = [

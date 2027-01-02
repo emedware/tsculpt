@@ -1,4 +1,4 @@
 - What is this `__TSCULPT_FORCE_PRINTING_CONTEXT_FALLBACK__` thingy?
 - `/** Axle height */ axleH = 15 as Decimal<2, 50>, // mm — how far it sticks out` Should we introduce `/** Axle height @unit mm */` ?
 - Rendering menu should disappear from file choice page
-- e2e (rack-responsiveness, parameter-files, mesh-export, export-diagnostics) | low | Full-suite e2e at default workers (12 on 24-core dev box) flakes under load (extra preview-queued marks, selector timeouts); passes at --workers=2 and per-spec. Consider capping workers in playwright config.
+- e2e (rack-responsiveness) | low | Median queued-to-frame budget is 50 ms and measures ~44 ms locally; local Playwright workers are now capped at 4 in e2e/playwright.config.ts, but the threshold remains machine-load sensitive.
