@@ -223,7 +223,8 @@ Direct-sole hub check (construct-coat-rack-sole-directly, Chromium trace
 over 30 warmed depth/angle edits on `/module/coat-rack`, marks paired
 sequentially queued→geometry→frame; n=29 paired edits, repeat runs similar):
 edit-to-updated-frame (queued→frame) **median ≈46 ms, p95 ≈57 ms** — under
-the sub-50 ms median target. Breakdown: queued→geometry median ≈15 ms
+the sub-50 ms median target on a dev workstation (the CI e2e budget is
+75 ms: shared runners measure ≈65 ms median). Breakdown: queued→geometry median ≈15 ms
 (worker construction for the direct hub; the ts-csg box subtraction that
 previously dominated this stage is gone), geometry→frame median ≈33 ms.
 No cog mark appeared. The remaining delay is frame presentation — the

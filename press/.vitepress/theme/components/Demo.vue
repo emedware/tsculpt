@@ -13,7 +13,13 @@ const props = defineProps<{ name: string }>()
 const demo = manifest.demos.find((d) => d.name === props.name)
 if (!demo) throw new Error(`Demo "${props.name}" is not in demos.gen.json — run build-demos`)
 
-type ParamMeta = { default: number | boolean; type?: string; args?: unknown[]; group?: string }
+type ParamMeta = {
+	default: number | boolean
+	type?: string
+	args?: unknown[]
+	group?: string
+	caption?: string
+}
 const paramMeta =
 	(demo.parameters as unknown as Record<string, Record<string, ParamMeta>>).default ?? {}
 const params = reactive<Record<string, number | boolean>>(
@@ -32,9 +38,10 @@ const controls = computed(() =>
 		const bound = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
 		return {
 			name,
-			// Library-bucket labels dispatch under their full `lib:<pkg>:` key;
-			// show only the bare label (the key itself is unchanged).
-			label: name.replace(/^lib:[^:]+:/, ''),
+			// Show the JSDoc caption when declared; library-bucket labels
+			// dispatch under their full `lib:<pkg>:` key, so fall back to the
+			// bare key (the key itself is unchanged).
+			label: (meta.caption ?? name).replace(/^lib:[^:]+:/, ''),
 			group: meta.group ?? '',
 			boolean,
 			kind,

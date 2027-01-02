@@ -33,6 +33,7 @@ for (const [file, control, variant, variantControl] of [
 	['patterns', 'Hole diameter', 'acrossFaces', 'Face bore diameter'],
 ]) {
 	test(`features/${file} supports edits and export switching`, async ({ page }) => {
+		test.setTimeout(180_000)
 		const external: string[] = []
 		await page.route('**/*', (route) => {
 			const url = new URL(route.request().url())
@@ -45,7 +46,7 @@ for (const [file, control, variant, variantControl] of [
 		await page.goto('/')
 		await page.getByRole('treeitem', { name: 'features', exact: true }).getByRole('button').click()
 		await page.locator(`a[href$="module/features/${file}"]`).click()
-		await expect(page.locator('canvas')).toBeVisible()
+		await expect(page.locator('canvas')).toBeVisible({ timeout: 60_000 })
 		const table = page.locator('.statistics-table')
 		if (!(await table.isVisible())) await page.getByRole('button', { name: /^Status/ }).click()
 		const stat = (name: string) => table.getByText(name, { exact: true }).locator('xpath=../td')
@@ -79,7 +80,7 @@ for (const [file, control, variant, variantControl] of [
 		else await expect(slider(variantControl)).toBeVisible()
 		if (file === 'loft') await expect(stat('holes (boundary edges)')).toHaveText('8')
 		else await expect(stat('dimensions')).not.toHaveText(dimensions)
-		await expect(page.locator('canvas')).toBeVisible()
+		await expect(page.locator('canvas')).toBeVisible({ timeout: 60_000 })
 		if (file === 'repair') {
 			await expect(stat('watertight')).toContainText('Yes')
 			await page.locator('.union-group').getByRole('combobox').click()
@@ -99,7 +100,7 @@ test('features/extrude-to-face moves the inclined reference with signed clearanc
 	page,
 }) => {
 	await page.goto('/module/features/extrude-to-face')
-	await expect(page.locator('canvas')).toBeVisible()
+	await expect(page.locator('canvas')).toBeVisible({ timeout: 60_000 })
 	const table = page.locator('.statistics-table')
 	if (!(await table.isVisible())) await page.getByRole('button', { name: /^Status/ }).click()
 	const stat = (name: string) => table.getByText(name, { exact: true }).locator('xpath=../td')
@@ -115,7 +116,7 @@ test('features/extrude-to-face moves the inclined reference with signed clearanc
 	await pressSliderEndUntil(page, 'Tilt (degrees)', dimensions, beforeDimensions)
 	await pressSliderEndUntil(page, 'Setback', volume, beforeVolume)
 	await page.goto('/module/features/extrude-to-face#horizontal')
-	await expect(page.locator('canvas')).toBeVisible()
+	await expect(page.locator('canvas')).toBeVisible({ timeout: 60_000 })
 	await expect(parameter('Reference height').getByRole('slider')).toBeVisible()
 	await expect(stat('watertight')).toContainText('Yes')
 })
@@ -131,7 +132,7 @@ for (const [file, control] of [
 ] as const) {
 	test(`features/${file} updates when ${control} changes`, async ({ page }) => {
 		await page.goto(`/module/features/${file}`)
-		await expect(page.locator('canvas')).toBeVisible()
+		await expect(page.locator('canvas')).toBeVisible({ timeout: 60_000 })
 		const table = page.locator('.statistics-table')
 		if (!(await table.isVisible())) await page.getByRole('button', { name: /^Status/ }).click()
 		const dimensions = table.getByText('dimensions', { exact: true }).locator('xpath=../td')
@@ -143,7 +144,7 @@ for (const [file, control] of [
 
 test('features/branching-loft Bore size changes volume', async ({ page }) => {
 	await page.goto('/module/features/branching-loft')
-	await expect(page.locator('canvas')).toBeVisible()
+	await expect(page.locator('canvas')).toBeVisible({ timeout: 60_000 })
 	const table = page.locator('.statistics-table')
 	if (!(await table.isVisible())) await page.getByRole('button', { name: /^Status/ }).click()
 	const volume = table.getByText('volume', { exact: true }).locator('xpath=../td')
@@ -158,7 +159,7 @@ for (const [variant, control, closed] of [
 ] as const) {
 	test(`features/loft#${variant} supports edits`, async ({ page }) => {
 		await page.goto(`/module/features/loft#${variant}`)
-		await expect(page.locator('canvas')).toBeVisible()
+		await expect(page.locator('canvas')).toBeVisible({ timeout: 60_000 })
 		const table = page.locator('.statistics-table')
 		if (!(await table.isVisible())) await page.getByRole('button', { name: /^Status/ }).click()
 		const stat = (name: string) => table.getByText(name, { exact: true }).locator('xpath=../td')
@@ -173,6 +174,6 @@ for (const [variant, control, closed] of [
 		}
 		const before = await metric.innerText()
 		await pressSliderEndUntil(page, control, metric, before)
-		await expect(page.locator('canvas')).toBeVisible()
+		await expect(page.locator('canvas')).toBeVisible({ timeout: 60_000 })
 	})
 }
