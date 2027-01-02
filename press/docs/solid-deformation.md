@@ -114,9 +114,9 @@ point map respectively.
 
 ```sh
 node bin/tsculpt.cjs compile example/features/deformation.sculpt.ts \
-  --params '{"Bend radius":60,"Twist (degrees)":30}' -o deformed.stl
+  --params '{"bendRadius":60,"twistDegrees":30}' -o deformed.stl
 node bin/tsculpt.cjs compile example/features/deformation.sculpt.ts \
-  --export twist --params '{"Twist (degrees)":90}' -o twisted.stl
+  --export twist --params '{"twistDegrees":90}' -o twisted.stl
 ```
 
 ## See also

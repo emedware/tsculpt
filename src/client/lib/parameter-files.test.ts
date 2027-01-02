@@ -1,178 +1,115 @@
+import { globalAddressKey, globalsConfig, manufacturingGlobalsConfig } from '@tsculpt'
 import { describe, expect, it } from 'vitest'
-import {
-	type ParameterBucket,
-	applySnapshotToStore,
-	decodeStoreParameters,
-	encodeStoreParameters,
-	snapshotFromStore,
-} from './parameter-files'
+import { decodeStoreParameters, encodeStoreParameters, snapshotFromStore } from './parameter-files'
+
+const grainKey = globalAddressKey({ module: 'tsculpt/generation', path: ['grain'] })
+const materialKey = globalAddressKey({ module: 'tsculpt/manufacturing', path: ['material'] })
 
 const store = {
-	'model:Rod diameter': 19,
-	'model:Show rods': true,
-	grain: 0.25,
-	'lib:gear-lib:Tooth count': 12,
+	'model:rodDiameter': 19,
+	'model:showRods': true,
+	[grainKey]: 0.25,
+	[materialKey]: 'pla',
 }
 
-describe('viewer parameter files (add-parameter-files)', () => {
-	it('full save/load round trip preserves inactive values and library namespaces', () => {
-		const text = encodeStoreParameters(store, 'yaml', 'full')
-		const loaded = decodeStoreParameters(text, 'rack.yaml', {})
-		expect(loaded).toEqual(store)
-		const snapshot = snapshotFromStore(store)
-		expect(snapshot).toEqual({
-			model: { 'Rod diameter': 19, 'Show rods': true },
-			generation: { grain: 0.25 },
-			libraries: { 'gear-lib': { 'Tooth count': 12 } },
+const modelConfig = {
+	rodDiameter: { default: 18, type: 'Decimal' as const, args: [10, 30] },
+	showRods: { default: false, type: 'boolean' as const, args: [] },
+}
+const moduleConfigs = {
+	'tsculpt/generation': globalsConfig,
+	'tsculpt/manufacturing': manufacturingGlobalsConfig,
+}
+
+describe('viewer parameter files v2', () => {
+	it('round-trips model and structured globals through YAML and JSON', () => {
+		for (const [format, file] of [
+			['yaml', 'rack.yaml'],
+			['json', 'rack.json'],
+		] as const) {
+			const text = encodeStoreParameters(store, format, 'full')
+			const loaded = decodeStoreParameters(
+				text,
+				file,
+				{},
+				{
+					modelConfig,
+					moduleConfigs,
+				}
+			)
+			expect(loaded).toEqual(store)
+		}
+		expect(snapshotFromStore(store)).toEqual({
+			model: { rodDiameter: 19, showRods: true },
+			globals: {
+				'tsculpt/generation': { grain: 0.25 },
+				'tsculpt/manufacturing': { material: 'pla' },
+			},
 		})
 	})
 
-	it('JSON equivalent decodes identically to YAML', () => {
-		const yaml = encodeStoreParameters(store, 'yaml')
-		const json = encodeStoreParameters(store, 'json')
-		expect(decodeStoreParameters(json, 'rack.json', {})).toEqual(
-			decodeStoreParameters(yaml, 'rack.yaml', {})
-		)
+	it('partial model/globals loads leave other buckets intact', () => {
+		const modelOnly = encodeStoreParameters({ 'model:rodDiameter': 20 }, 'yaml', 'model')
+		const loadedModel = decodeStoreParameters(modelOnly, 'model.yaml', store, 'model', {
+			modelConfig,
+			moduleConfigs,
+		})
+		expect(loadedModel['model:rodDiameter']).toBe(20)
+		expect(loadedModel[grainKey]).toBe(0.25)
+		expect(loadedModel[materialKey]).toBe('pla')
+
+		const globalsOnly = encodeStoreParameters({ [grainKey]: 0.5 }, 'yaml', 'globals')
+		const loadedGlobals = decodeStoreParameters(globalsOnly, 'globals.yaml', store, 'globals', {
+			modelConfig,
+			moduleConfigs,
+		})
+		expect(loadedGlobals[grainKey]).toBe(0.5)
+		expect(loadedGlobals['model:rodDiameter']).toBe(19)
 	})
 
-	it('partial bucket load leaves other buckets intact', () => {
-		const partial = encodeStoreParameters(
-			{ 'model:Rod diameter': 20 },
-			'yaml',
-			'model' as ParameterBucket
-		)
-		const loaded = decodeStoreParameters(partial, 'model.yaml', store, 'model')
-		expect(loaded['model:Rod diameter']).toBe(20)
-		expect(loaded['model:Show rods']).toBe(true)
-		expect(loaded.grain).toBe(0.25)
-		expect(loaded['lib:gear-lib:Tooth count']).toBe(12)
-	})
-
-	it('atomic load: a duplicate-key document retains prior settings', () => {
+	it('rejects legacy version-1/lib inputs atomically', () => {
 		const prior = { ...store }
-		const bad = 'version: 1\nmodel:\n  Rod diameter: 19\n  Rod diameter: 20\n'
-		expect(() => decodeStoreParameters(bad, 'rack.yaml', prior)).toThrow(/rack\.yaml/)
+		expect(() =>
+			decodeStoreParameters('version: 1\nmodel:\n  rodDiameter: 19\n', 'old.yaml', prior)
+		).toThrow(/old\.yaml.*incompatible version/)
+		expect(prior).toEqual(store)
+		expect(() =>
+			decodeStoreParameters(
+				'version: 2\nmodel:\n  rodDiameter: 19\n  rodDiameter: 20\n',
+				'dup.yaml',
+				prior
+			)
+		).toThrow(/dup\.yaml/)
 		expect(prior).toEqual(store)
 	})
 
-	it('encode/apply are inverses for the full bucket', () => {
-		const snapshot = snapshotFromStore(store)
-		expect(applySnapshotToStore({}, snapshot)).toEqual(store)
-	})
-})
-
-describe('viewer semantic validation on load (round-1 regression)', () => {
-	const modelConfig = {
-		'Rod diameter': { default: 18, type: 'Decimal', args: [10, 30] },
-		'Show rods': { default: false, type: 'boolean', args: [] },
-	}
-	const libraryConfig = {
-		'gear-lib': {
-			'Tooth count': { default: 12, type: 'Integer', args: [1, 100] },
-		},
-	}
-	const loadOptions = { modelConfig, libraryConfig }
-
-	it('rejects unknown model keys, wrong types and out-of-range values before applying', () => {
-		for (const bad of [
-			'version: 1\nmodel:\n  Bogus: 1\n',
-			"version: 1\nmodel:\n  Rod diameter: 'wide'\n",
-			'version: 1\nmodel:\n  Rod diameter: 5\n',
-			'version: 1\nmodel:\n  Rod diameter: 35\n',
-		]) {
+	it('rejects unknown fields, wrong types, bounds and unknown modules', () => {
+		const bad = [
+			'version: 2\nmodel:\n  bogus: 1\n',
+			"version: 2\nmodel:\n  rodDiameter: 'wide'\n",
+			'version: 2\nmodel:\n  rodDiameter: 5\n',
+			'version: 2\nglobals:\n  tsclupt/generation:\n    grain: 0.5\n',
+			'version: 2\nglobals:\n  tsculpt/generation:\n    grain: 1000\n',
+		]
+		for (const document of bad) {
 			const prior = { ...store }
-			expect(() => decodeStoreParameters(bad, 'rack.yaml', prior, 'full', loadOptions)).toThrow(
-				/rack\.yaml/
-			)
+			expect(() =>
+				decodeStoreParameters(document, 'rack.yaml', prior, {
+					modelConfig,
+					moduleConfigs,
+				})
+			).toThrow(/rack\.yaml/)
 			expect(prior).toEqual(store)
 		}
-		expect(() =>
-			decodeStoreParameters(
-				'version: 1\nmodel:\n  Bogus: 1\n',
-				'rack.yaml',
-				{ ...store },
-				'full',
-				loadOptions
-			)
-		).toThrow(/Bogus/)
-		expect(() =>
-			decodeStoreParameters(
-				"version: 1\nmodel:\n  Rod diameter: 'wide'\n",
-				'rack.yaml',
-				{ ...store },
-				'full',
-				loadOptions
-			)
-		).toThrow(/Rod diameter/)
 	})
 
-	it('rejects invalid generation values (unknown keys and Exponential grain bounds)', () => {
-		for (const bad of [
-			'version: 1\ngeneration:\n  Bogus: 1\n',
-			'version: 1\ngeneration:\n  grain: 1000\n',
-			'version: 1\ngeneration:\n  grain: 0\n',
-			'version: 1\ngeneration:\n  grain: 0.01\n',
-		])
-			expect(() =>
-				decodeStoreParameters(bad, 'rack.yaml', { ...store }, 'full', loadOptions)
-			).toThrow(/rack\.yaml/)
-		// Generation is validated even without explicit configs (legacy calls).
-		expect(() =>
-			decodeStoreParameters('version: 1\ngeneration:\n  grain: 1000\n', 'rack.yaml', { ...store })
-		).toThrow(/grain/)
-	})
-
-	it('rejects unknown library packages/labels when a library config is supplied', () => {
-		expect(() =>
-			decodeStoreParameters(
-				'version: 1\nlibraries:\n  gear-lib:\n    Nope: 1\n',
-				'rack.yaml',
-				{ ...store },
-				'full',
-				loadOptions
-			)
-		).toThrow(/Nope|rack\.yaml/)
-		const ok = decodeStoreParameters(
-			'version: 1\nlibraries:\n  gear-lib:\n    Tooth count: 20\n',
-			'rack.yaml',
-			{ ...store },
-			'libraries',
-			loadOptions
-		)
-		expect(ok['lib:gear-lib:Tooth count']).toBe(20)
-		expect(ok['model:Rod diameter']).toBe(19)
-	})
-
-	it('accepts a valid full document through the options-object call form', () => {
-		const text =
-			'version: 1\nmodel:\n  Rod diameter: 21\n  Show rods: false\ngeneration:\n  grain: 0.25\nlibraries:\n  gear-lib:\n    Tooth count: 14\n'
+	it('accepts an empty globals bucket for a known module', () => {
 		const loaded = decodeStoreParameters(
-			text,
-			'rack.yaml',
-			{ ...store },
-			{
-				modelConfig,
-				libraryConfig,
-			}
+			'version: 2\nglobals:\n  tsclupt/manufacturing: {}\n'.replace('tsclupt', 'tsculpt'),
+			'x.yaml',
+			{},
+			{ moduleConfigs }
 		)
-		expect(loaded).toEqual({
-			'model:Rod diameter': 21,
-			'model:Show rods': false,
-			grain: 0.25,
-			'lib:gear-lib:Tooth count': 14,
-		})
-	})
-
-	it('partial generation load leaves model and library buckets intact', () => {
-		const loaded = decodeStoreParameters(
-			'version: 1\ngeneration:\n  grain: 0.5\n',
-			'generation.yaml',
-			{ ...store },
-			'generation',
-			loadOptions
-		)
-		expect(loaded.grain).toBe(0.5)
-		expect(loaded['model:Rod diameter']).toBe(19)
-		expect(loaded['lib:gear-lib:Tooth count']).toBe(12)
+		expect(loaded).toEqual({})
 	})
 })

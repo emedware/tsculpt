@@ -31,7 +31,7 @@ const fixture = ${JSON.stringify(fixture)}
 const dir = ${JSON.stringify(dir)}
 const paramsFile = (material) => {
 	const file = join(dir, material + '.yaml')
-	writeFileSync(file, 'version: 1\\nlibraries:\\n  tsculpt/manufacturing:\\n    Printer: bambu-a1\\n    Material: ' + material + '\\n')
+	writeFileSync(file, 'version: 2\\nglobals:\\n  tsculpt/manufacturing:\\n    printer: bambu-a1\\n    material: ' + material + '\\n')
 	return file
 }
 const compile = (material) =>

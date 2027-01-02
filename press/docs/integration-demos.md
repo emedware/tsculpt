@@ -7,8 +7,8 @@ title: integration-demos
 These runnable examples combine modeling, parameter, manufacturing and
 inspection features into complete objects. Each file supplies a default and an
 alternate parameter document under `example/parameters/integration/`.
-Manufacturing library values live in the documented `libraries:` bucket
-(`tsculpt/manufacturing`).
+Manufacturing global values live in the documented `globals:`
+bucket keyed by `tsculpt/manufacturing`.
 
 They demonstrate the high-level `tsculpt/manufacturing` workflows rather than
 local clearance formulas, label lookup adapters or static mesh outputs. The
@@ -74,7 +74,7 @@ npx tsculpt compile example/duct-manifold.sculpt.ts --params-file example/parame
 |---|---|---|
 | [Coat rack](../../example/coat-rack.sculpt.ts) | mounted rack (default preview), `hub`/`hangerHub` (single printable hub, preview-only **Show rods**), `multipart` (3MF printable pieces), `foot`, `centerHooks`, `sideHooks`; model **Rod diameter**, **Socket depth**, **Foot angle from vertical**, **Hook reach**, **Rod angle from vertical**; shared manufacturing **Fit** and **Input allowance per side** | `example/parameters/integration/coat-rack.{default,alternate}.yaml` |
 | [LEGO brick and plate](../../example/lego.sculpt.ts) | `brick` (default, **Height**), `brickStandard`, `plate`, preview-only `assembly` / `stacked`; shared **Process profile** (`fdm`/`fdm-fine`/`sla`) for print-feature limits | `example/parameters/integration/lego.{default,alternate}.yaml` |
-| [Electronics enclosure](../../example/electronics-enclosure.sculpt.ts) | `assembly` (default and preview-only), `multipart`, `base`, `lid`, `buttons`, `gasket` printable parts; `pcb` reference only; `exploded` preview-only. Model controls cover dimensions, board keep-outs, mounting seats, **Fastening** (`insert`/`snap`), **Button diameter**, ventilation, **Label**, optional **Gasket**, **Engrave depth** and **Exploded**. Shared manufacturing controls (`libraries: tsculpt/manufacturing`) cover **Printer**, **Material**, **Fit**, **Input allowance per side**, **Orientation**, **Feature class**, compensation shrinkage/hole correction/first-layer relief and minimum wall/feature limits. Multipart output excludes the PCB. | `example/parameters/integration/electronics-enclosure.{default,alternate}.yaml` |
+| [Electronics enclosure](../../example/electronics-enclosure.sculpt.ts) | `assembly` (default and preview-only), `multipart`, `base`, `lid`, `buttons`, `gasket` printable parts; `pcb` reference only; `exploded` preview-only. Model controls cover dimensions, board keep-outs, mounting seats, **Fastening** (`insert`/`snap`), **Button diameter**, ventilation, **Label**, optional **Gasket**, **Engrave depth** and **Exploded**. Shared manufacturing controls (`globals: tsculpt/manufacturing`) cover **Printer**, **Material**, **Fit**, **Input allowance per side**, **Orientation**, **Feature class**, compensation shrinkage/hole correction/first-layer relief and minimum wall/feature limits. Multipart output excludes the PCB. | `example/parameters/integration/electronics-enclosure.{default,alternate}.yaml` |
 | [Articulated arm](../../example/articulated-arm.sculpt.ts) | `assembly` (default and preview-only), `multipart`, `obstructed`, `base`, `link1`/`lowerLink`, `link2`/`upperLink`, `pin`/`basePin`/`elbowPin`/`tipPin`, `obstacle`. Controls cover both joint angles, link lengths and sections, pin diameter and play, base diameter and **Obstruction**. | `example/parameters/integration/articulated-arm.{default,alternate}.yaml` |
 | [Duct manifold](../../example/duct-manifold.sculpt.ts) | `manifold` (default, aliases `duct`/`complete`), `inspection` (aliases `section`/`cutaway`). Controls cover **Outlet angle**, **Section size**, **Wall thickness** and **Branch gap**. | `example/parameters/integration/duct-manifold.{default,alternate}.yaml` |
 

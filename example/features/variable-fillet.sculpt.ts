@@ -11,9 +11,9 @@ const RIB_HEIGHT = 20
  * linear radius ramp along the chain.
  */
 export default function variableFillet({
-	'Base radius': baseRadius = 1 as Decimal<0.2, 2>,
-	'Tip radius': tipRadius = 3 as Decimal<0.2, 4>,
-	'Arc segments': segments = 4 as Integer<2, 10>,
+	/** Base radius */ baseRadius = 1 as Decimal<0.2, 2>,
+	/** Tip radius */ tipRadius = 3 as Decimal<0.2, 4>,
+	/** Arc segments */ segments = 4 as Integer<2, 10>,
 } = {}) {
 	const rib = box({
 		radius: v3(RIB_WIDTH / 2, RIB_DEPTH / 2, RIB_HEIGHT / 2),
@@ -38,8 +38,8 @@ export default function variableFillet({
  * without a hole.
  */
 export function junction({
-	'Corner radius': cornerRadius = 1.5 as Decimal<0.2, 3>,
-	'Arc segments': segments = 4 as Integer<2, 10>,
+	/** Corner radius */ cornerRadius = 1.5 as Decimal<0.2, 3>,
+	/** Arc segments */ segments = 4 as Integer<2, 10>,
 } = {}) {
 	return box({ radius: 5 }).fillet({
 		radiusStations: {

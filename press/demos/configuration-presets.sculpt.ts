@@ -3,11 +3,7 @@
  * density changes while the clearance stays fixed. The viewer lists the skipped setting
  * above the controls.
  */
-import { type Decimal, box, libraryParameterDescriptor, union, v3 } from 'tsculpt'
-
-export const libraryParameters = libraryParameterDescriptor('gear-lib', {
-	'Tooth count': { default: 12, type: 'Integer', args: [1, 100] },
-})
+import { type Decimal, box, union, v3 } from 'tsculpt'
 
 export function pin({
 	/** Clearance */ clearance = 0.2 as Decimal<0, 1>,

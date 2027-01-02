@@ -1,1 +1,2 @@
 - What is this `__TSCULPT_FORCE_PRINTING_CONTEXT_FALLBACK__` thingy?
+- `/** Axle height */ axleH = 15 as Decimal<2, 50>, // mm — how far it sticks out` Should we introduce `/** Axle height @unit mm */` ?

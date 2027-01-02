@@ -14,8 +14,10 @@
 				v-for="p in node.params.filter((p) => p.visible)"
 				:key="`${p.source}:${p.namespace ?? ''}:${p.key}`"
 				:name="displayName(p)"
+				:parameter-id="p.label"
+				:is-generation="p.source === 'builtin' || (p.address?.scope === 'global' && p.address.module === 'tsculpt/generation')"
 				:config="p.config"
-				:is-global="p.source === 'builtin'"
+				:is-global="p.source === 'builtin' || p.source === 'global'"
 				:disabled="p.disabled || Boolean(p.config.readOnly || p.config.derived)"
 				:status="p.status"
 				:locked="isLocked(p)"
@@ -40,7 +42,11 @@
 </template>
 
 <script setup lang="ts">
-import type { ClassifiedParameter, ParameterGroupNode } from '@tsculpt'
+import {
+	type ClassifiedParameter,
+	type ParameterGroupNode,
+	parameterFieldAddressKey,
+} from '@tsculpt'
 import { ref, watch } from 'vue'
 import Parameter from './Parameter.vue'
 
@@ -69,7 +75,7 @@ watch(
 )
 
 function displayName(p: ClassifiedParameter): string {
-	if (p.source !== 'model') return p.label
+	if (p.source !== 'model') return p.caption ?? p.config.caption ?? p.label
 	const fallback =
 		p.key
 			.replace(/^model:/, '')
@@ -85,9 +91,7 @@ function valueFor(p: ClassifiedParameter): any {
 
 /** Stable preset field id for a classified control. */
 function fieldIdFor(p: ClassifiedParameter): string {
-	if (p.source === 'builtin') return `generation:${p.key}`
-	if (p.source === 'library')
-		return `libraries:${p.namespace ?? p.key.split(':')[1] ?? ''}:${p.label}`
+	if (p.address) return parameterFieldAddressKey(p.address)
 	return p.key.startsWith('model:') ? p.key : `model:${p.key}`
 }
 

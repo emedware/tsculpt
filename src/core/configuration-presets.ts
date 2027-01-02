@@ -1,5 +1,13 @@
 import { stringify as yamlStringify } from 'yaml'
-import { globalsConfig } from './globals'
+import {
+	type GlobalParameterAddress,
+	type ModelParameterAddress,
+	type ModuleGlobalValues,
+	type ParameterAddress,
+	getModuleGlobalRegistration,
+	globalAddressKey,
+	parseGlobalAddressKey,
+} from './module-globals'
 import {
 	type ParameterFileEntry,
 	type ParameterSnapshot,
@@ -16,7 +24,6 @@ import {
 	isSafeModelSegment,
 	isUnitQualifiedValue,
 	mergeModelValues,
-	modelPathSegments,
 	setModelPathValue,
 } from './types/parameters'
 
@@ -25,26 +32,25 @@ import {
  * parameter documents with ordered inheritance, field locks, snapshot
  * comparison, reset-by-removal and viewer-only last-used state.
  *
- * A preset is a partial snapshot (`model` / `generation` / `libraries`) plus
- * ordered `parents`. Resolving a preset expands parents first (later parents
+ * A preset is a partial snapshot (`model` / `globals`) plus ordered
+ * `parents`. Resolving a preset expands parents first (later parents
  * override earlier ones, the preset itself wins last), detects cycles by the
  * active inheritance path, and retains per-key provenance (the preset that
  * supplied the winning value). A lock blocks preset writes for that field:
  * the locked value stays and the skip is reported with the attempted value.
  *
- * Fields are identified by stable ids — `model:<property.path>`,
- * `generation:<key>`, `libraries:<package>:<label>` — so snapshots compare
- * by identity across key order, and a bare property path names the model field.
+ * Fields are identified by structured addresses: model fields use
+ * `{ scope: 'model', path: [...] }` and global fields use
+ * `{ scope: 'global', module, path: [...] }`.
  */
 
-export const PRESET_DOCUMENT_VERSION = 1
+export const PRESET_DOCUMENT_VERSION = 2
 
 /** Partial snapshot carried by one preset (missing buckets are empty). */
 export interface ParameterPresetBody {
 	parents?: string[]
 	model?: Record<string, unknown>
-	generation?: Record<string, unknown>
-	libraries?: Record<string, Record<string, unknown>>
+	globals?: ModuleGlobalValues
 }
 
 /** One named preset. */
@@ -55,8 +61,13 @@ export interface ParameterPreset extends ParameterPresetBody {
 /** Presets accepted by the resolver: a name-keyed map or named objects. */
 export type ParameterPresetInput = Record<string, ParameterPresetBody> | readonly ParameterPreset[]
 
+export type ParameterFieldAddress = ParameterAddress
+export type ParameterFieldLock = ParameterAddress | string
+
 export interface SkippedPresetField {
-	/** Stable field id (`model:<property.path>` etc.). */
+	/** Structured address of the locked field. */
+	address: ParameterFieldAddress
+	/** Stable field id (`model:<path>` / `global:<module>:<path>`). */
 	id: string
 	/** Bare property path/key part of the id. */
 	label: string
@@ -103,50 +114,101 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-export function modelFieldId(label: string): string {
-	return `model:${label}`
+export function modelFieldAddress(path: string | readonly string[]): ModelParameterAddress {
+	return {
+		scope: 'model',
+		path: typeof path === 'string' ? path.split('.') : [...path],
+	}
 }
 
-export function generationFieldId(key: string): string {
-	return `generation:${key}`
+export function globalFieldAddress(
+	module: string,
+	path: string | readonly string[]
+): GlobalParameterAddress {
+	return {
+		scope: 'global',
+		module,
+		path: typeof path === 'string' ? path.split('.') : [...path],
+	}
 }
 
-export function libraryFieldId(pkg: string, label: string): string {
-	return `libraries:${pkg}:${label}`
+/** Stable canonical id for a structured field address. */
+export function parameterFieldAddressKey(address: ParameterFieldAddress): string {
+	if (address.scope === 'model') return `model:${address.path.join('.')}`
+	return `global:${globalAddressKey(address)}`
 }
 
-export interface ParsedParameterFieldId {
-	bucket: 'model' | 'generation' | 'libraries'
-	label: string
-	package?: string
-}
-
-/** Parse a stable field id (also accepting viewer `lib:<pkg>:<label>` keys). */
-export function parseParameterFieldId(id: string): ParsedParameterFieldId | undefined {
-	if (id.startsWith('model:')) return { bucket: 'model', label: id.slice('model:'.length) }
-	if (id.startsWith('generation:'))
-		return { bucket: 'generation', label: id.slice('generation:'.length) }
-	for (const prefix of ['libraries:', 'lib:']) {
-		if (!id.startsWith(prefix)) continue
-		const rest = id.slice(prefix.length)
-		const sep = rest.indexOf(':')
-		if (sep <= 0) return undefined
-		return { bucket: 'libraries', package: rest.slice(0, sep), label: rest.slice(sep + 1) }
+/** Parse a structured field address or its serialized stable id. */
+export function parseParameterFieldAddress(input: unknown): ParameterFieldAddress | undefined {
+	if (typeof input === 'string') {
+		if (input.trim().startsWith('{')) {
+			try {
+				return parseParameterFieldAddress(JSON.parse(input))
+			} catch {
+				return undefined
+			}
+		}
+		if (input.startsWith('model:'))
+			return { scope: 'model', path: input.slice('model:'.length).split('.') }
+		if (input.startsWith('global:')) {
+			const parsed = parseGlobalAddressKey(input.slice('global:'.length))
+			if (parsed) return parsed
+		}
+		if (
+			input.startsWith('generation:') ||
+			input.startsWith('libraries:') ||
+			input.startsWith('lib:')
+		) {
+			throw new Error(
+				`legacy colon-namespaced parameter id ${JSON.stringify(input)} is not supported; use a structured parameter address`
+			)
+		}
+		// Bare labels/path names the model field.
+		return { scope: 'model', path: input.split('.') }
+	}
+	if (isPlainRecord(input)) {
+		if (input.scope === 'model') {
+			const path = input.path
+			if (Array.isArray(path) && path.length > 0 && path.every((s) => typeof s === 'string'))
+				return { scope: 'model', path: [...path] as string[] }
+			return undefined
+		}
+		if (input.scope === 'global') {
+			const moduleId = input.module
+			const path = input.path
+			if (
+				typeof moduleId === 'string' &&
+				moduleId !== '' &&
+				Array.isArray(path) &&
+				path.length > 0 &&
+				path.every((s) => typeof s === 'string')
+			)
+				return { scope: 'global', module: moduleId, path: [...path] as string[] }
+			return undefined
+		}
 	}
 	return undefined
 }
 
-/** Canonical stable id for a lock/reference: bare labels name the model field. */
-export function normalizeParameterFieldId(id: string): string {
-	const parsed = parseParameterFieldId(id)
-	if (!parsed) return modelFieldId(id)
-	if (parsed.bucket === 'model') return modelFieldId(parsed.label)
-	if (parsed.bucket === 'generation') return generationFieldId(parsed.label)
-	return libraryFieldId(parsed.package!, parsed.label)
+/** Normalize a lock/reference (structured object or string id) to an address. */
+export function normalizeParameterFieldAddress(input: ParameterFieldLock): ParameterFieldAddress {
+	if (typeof input === 'object' && input !== null) {
+		const parsed = parseParameterFieldAddress(input)
+		if (parsed) return parsed
+		throw new Error(`invalid parameter field address ${JSON.stringify(input)}`)
+	}
+	const parsed = parseParameterFieldAddress(input)
+	if (!parsed) throw new Error(`invalid parameter field id ${JSON.stringify(input)}`)
+	return parsed
 }
 
-function fieldLabel(id: string): string {
-	return parseParameterFieldId(id)?.label ?? id
+/** Canonical stable id string for a lock/reference. */
+export function normalizeParameterFieldId(input: ParameterFieldLock): string {
+	return parameterFieldAddressKey(normalizeParameterFieldAddress(input))
+}
+
+function fieldLabel(address: ParameterFieldAddress): string {
+	return address.path.join('.')
 }
 
 function cloneValue<T>(value: T): T {
@@ -165,73 +227,64 @@ function cloneSnapshot(snapshot: ParameterSnapshot): ParameterSnapshot {
 		for (const [k, v] of Object.entries(bucket)) setOwn(out, k, cloneValue(v))
 		return out
 	}
-	const libraries: Record<string, Record<string, unknown>> = {}
-	for (const [pkg, bucket] of Object.entries(snapshot.libraries ?? {}))
-		setOwn(libraries, pkg, cloneBucket(bucket))
+	const globals: Record<string, Record<string, unknown>> = {}
+	for (const [moduleId, bucket] of Object.entries(snapshot.globals ?? {}))
+		setOwn(globals, moduleId, cloneBucket(bucket))
 	return {
 		model: mergeModelValues({}, snapshot.model ?? {}),
-		generation: cloneBucket(snapshot.generation ?? {}),
-		libraries,
+		globals,
 	}
 }
 
-/** Flatten a snapshot under stable field ids, one leaf per model property path. */
+/** Flatten a snapshot under stable field ids, one leaf per model/global property path. */
 export function flattenParameterSnapshot(snapshot: ParameterSnapshot): Record<string, unknown> {
 	const out: Record<string, unknown> = {}
 	for (const [label, value] of Object.entries(flattenModelValues(snapshot.model ?? {})))
-		setOwn(out, modelFieldId(label), value)
-	for (const [key, value] of Object.entries(snapshot.generation ?? {}))
-		setOwn(out, generationFieldId(key), value)
-	for (const [pkg, bucket] of Object.entries(snapshot.libraries ?? {}))
-		for (const [label, value] of Object.entries(bucket))
-			setOwn(out, libraryFieldId(pkg, label), value)
+		setOwn(out, parameterFieldAddressKey(modelFieldAddress(label)), value)
+	for (const [moduleId, bucket] of Object.entries(snapshot.globals ?? {})) {
+		for (const [label, value] of Object.entries(flattenModelValues(bucket)))
+			setOwn(out, parameterFieldAddressKey(globalFieldAddress(moduleId, label)), value)
+	}
 	return out
 }
 
-function setSnapshotField(snapshot: ParameterSnapshot, id: string, value: unknown): void {
-	const parsed = parseParameterFieldId(normalizeParameterFieldId(id))
-	if (!parsed) return
-	if (parsed.bucket === 'libraries') {
-		const pkg = parsed.package!
-		const bucket = hasOwn(snapshot.libraries, pkg) ? snapshot.libraries[pkg]! : {}
-		setOwn(bucket, parsed.label, cloneValue(value))
-		setOwn(snapshot.libraries, pkg, bucket)
+function setSnapshotField(
+	snapshot: ParameterSnapshot,
+	address: ParameterFieldAddress,
+	value: unknown
+): void {
+	if (address.scope === 'model') {
+		setModelPathValue(snapshot.model, address.path, cloneValue(value))
 		return
 	}
-	if (parsed.bucket === 'model') {
-		setModelPathValue(snapshot.model, modelPathSegments(parsed.label), cloneValue(value))
-		return
-	}
-	setOwn(snapshot[parsed.bucket], parsed.label, cloneValue(value))
+	const bucket = hasOwn(snapshot.globals, address.module) ? snapshot.globals[address.module]! : {}
+	setModelPathValue(bucket, address.path, cloneValue(value))
+	setOwn(snapshot.globals, address.module, bucket)
 }
 
-function deleteSnapshotField(snapshot: ParameterSnapshot, id: string): void {
-	const parsed = parseParameterFieldId(normalizeParameterFieldId(id))
-	if (!parsed) return
-	if (parsed.bucket === 'libraries') {
-		const bucket = snapshot.libraries[parsed.package!]
-		if (bucket) delete bucket[parsed.label]
+function deleteSnapshotField(snapshot: ParameterSnapshot, address: ParameterFieldAddress): void {
+	if (address.scope === 'model') {
+		deleteModelPathValue(snapshot.model, address.path)
 		return
 	}
-	if (parsed.bucket === 'model') {
-		deleteModelPathValue(snapshot.model, modelPathSegments(parsed.label))
-		return
+	const bucket = snapshot.globals[address.module]
+	if (!bucket) return
+	deleteModelPathValue(bucket, address.path)
+	if (Object.keys(bucket).length === 0) delete snapshot.globals[address.module]
+}
+
+function getSnapshotField(snapshot: ParameterSnapshot, address: ParameterFieldAddress): unknown {
+	if (address.scope === 'model') return getModelPathValue(snapshot.model, address.path)
+	const bucket = snapshot.globals[address.module]
+	return bucket ? getModelPathValue(bucket, address.path) : undefined
+}
+
+function lockSet(locks?: Iterable<ParameterFieldLock>): Map<string, ParameterFieldAddress> {
+	const out = new Map<string, ParameterFieldAddress>()
+	for (const lock of locks ?? []) {
+		const address = normalizeParameterFieldAddress(lock)
+		out.set(parameterFieldAddressKey(address), address)
 	}
-	delete snapshot[parsed.bucket][parsed.label]
-}
-
-function getSnapshotField(snapshot: ParameterSnapshot, id: string): unknown {
-	const parsed = parseParameterFieldId(normalizeParameterFieldId(id))
-	if (!parsed) return undefined
-	if (parsed.bucket === 'libraries') return snapshot.libraries[parsed.package!]?.[parsed.label]
-	if (parsed.bucket === 'model')
-		return getModelPathValue(snapshot.model, modelPathSegments(parsed.label))
-	return snapshot[parsed.bucket][parsed.label]
-}
-
-function lockSet(locks?: Iterable<string>): Set<string> {
-	const out = new Set<string>()
-	for (const id of locks ?? []) out.add(normalizeParameterFieldId(id))
 	return out
 }
 
@@ -252,7 +305,7 @@ function presetMap(input: ParameterPresetInput): Map<string, ParameterPreset> {
 	}
 	for (const [name, body] of Object.entries(input ?? {})) {
 		if (!isPlainRecord(body))
-			throw new Error(`preset "${name}" must be a mapping of parents/model/generation/libraries`)
+			throw new Error(`preset "${name}" must be a mapping of parents/model/globals`)
 		out.set(name, { ...body, name })
 	}
 	return out
@@ -285,27 +338,42 @@ interface ResolutionAccumulator {
 function applyPresetBody(
 	acc: ResolutionAccumulator,
 	preset: ParameterPreset,
-	locks: Set<string>
+	locks: Map<string, ParameterFieldAddress>
 ): void {
 	const body: ParameterSnapshot = {
 		model: preset.model ?? {},
-		generation: preset.generation ?? {},
-		libraries: preset.libraries ?? {},
+		globals: preset.globals ?? {},
 	}
 	validatePresetModelValue(body.model, `preset "${preset.name}".model`, `preset "${preset.name}"`)
+	for (const [moduleId, bucket] of Object.entries(body.globals)) {
+		if (UNSAFE_KEYS.has(moduleId))
+			throw presetError(`preset "${preset.name}"`, `unsafe module identity "${moduleId}"`)
+		if (!isPlainRecord(bucket))
+			throw presetError(
+				`preset "${preset.name}"`,
+				`preset "${preset.name}".globals.${moduleId} must be a mapping`
+			)
+		validatePresetModelValue(
+			bucket,
+			`preset "${preset.name}".globals.${moduleId}`,
+			`preset "${preset.name}"`
+		)
+	}
 	const flat = flattenParameterSnapshot(body)
 	for (const [id, value] of Object.entries(flat)) {
+		const address = parseParameterFieldAddress(id)!
 		if (locks.has(id)) {
 			acc.skipped.push({
+				address,
 				id,
-				label: fieldLabel(id),
+				label: fieldLabel(address),
 				attemptedValue: cloneValue(value),
 				preset: preset.name,
 				reason: 'locked',
 			})
 			continue
 		}
-		setSnapshotField(acc.snapshot, id, value)
+		setSnapshotField(acc.snapshot, address, value)
 		setOwn(acc.provenance, id, preset.name)
 	}
 }
@@ -314,7 +382,7 @@ function resolveInto(
 	acc: ResolutionAccumulator,
 	name: string,
 	presets: Map<string, ParameterPreset>,
-	locks: Set<string>,
+	locks: Map<string, ParameterFieldAddress>,
 	activePath: string[]
 ): void {
 	const cycleAt = activePath.indexOf(name)
@@ -343,10 +411,10 @@ function resolveInto(
 export function resolveParameterPreset(
 	name: string,
 	presets: ParameterPresetInput,
-	options: { locks?: Iterable<string> } = {}
+	options: { locks?: Iterable<ParameterFieldLock> } = {}
 ): ResolvedParameterPreset {
 	const acc: ResolutionAccumulator = {
-		snapshot: { model: {}, generation: {}, libraries: {} },
+		snapshot: { model: {}, globals: {} },
 		provenance: {},
 		chain: [],
 		skipped: [],
@@ -365,11 +433,11 @@ export function resolveParameterPreset(
 export function composeParameterPresets(
 	names: readonly string[],
 	presets: ParameterPresetInput,
-	options: { locks?: Iterable<string> } = {}
+	options: { locks?: Iterable<ParameterFieldLock> } = {}
 ): ResolvedParameterPreset {
 	const map = presetMap(presets)
 	const acc: ResolutionAccumulator = {
-		snapshot: { model: {}, generation: {}, libraries: {} },
+		snapshot: { model: {}, globals: {} },
 		provenance: {},
 		chain: [],
 		skipped: [],
@@ -401,7 +469,7 @@ export interface ApplyResolvedPresetResult {
 export function applyResolvedPreset(
 	current: ParameterSnapshot,
 	resolved: ResolvedParameterPreset,
-	locks?: Iterable<string>
+	locks?: Iterable<ParameterFieldLock>
 ): ApplyResolvedPresetResult {
 	validatePresetModelValue(
 		resolved.snapshot.model,
@@ -413,18 +481,20 @@ export function applyResolvedPreset(
 	const applied: string[] = []
 	const skipped: SkippedPresetField[] = []
 	for (const [id, value] of Object.entries(flattenParameterSnapshot(resolved.snapshot))) {
+		const address = parseParameterFieldAddress(id)!
 		if (locked.has(id)) {
 			skipped.push({
+				address,
 				id,
-				label: fieldLabel(id),
+				label: fieldLabel(address),
 				attemptedValue: cloneValue(value),
-				keptValue: cloneValue(getSnapshotField(next, id)),
+				keptValue: cloneValue(getSnapshotField(next, address)),
 				preset: resolved.provenance[id] ?? resolved.name,
 				reason: 'locked',
 			})
 			continue
 		}
-		setSnapshotField(next, id, value)
+		setSnapshotField(next, address, value)
 		applied.push(id)
 	}
 	applied.sort()
@@ -439,13 +509,20 @@ export function applyResolvedPreset(
 export interface CompareParameterSnapshotsOptions {
 	/** Declared model config (units for model fields). */
 	config?: ParametersConfig
-	/** Declared generation config (defaults to `globalsConfig`). */
-	generationConfig?: ParametersConfig
-	/** Declared library config: per-package map or flat `lib:<pkg>:<label>` keys. */
-	libraryConfig?: Record<string, ParametersConfig> | ParametersConfig
+	/** Declared module-global configs keyed by module identity. */
+	moduleConfigs?: Record<
+		string,
+		ParametersConfig | { fields: ParametersConfig | Record<string, unknown> }
+	>
+	/** Alias for `moduleConfigs`. */
+	globalsConfig?: Record<
+		string,
+		ParametersConfig | { fields: ParametersConfig | Record<string, unknown> }
+	>
 }
 
 export interface ParameterSnapshotChange {
+	address: ParameterFieldAddress
 	id: string
 	label: string
 	before: unknown
@@ -473,22 +550,37 @@ function valuesEqual(a: unknown, b: unknown): boolean {
 }
 
 function unitForField(id: string, options: CompareParameterSnapshotsOptions): string | undefined {
-	const parsed = parseParameterFieldId(id)
-	if (!parsed) return undefined
+	const address = parseParameterFieldAddress(id)
+	if (!address) return undefined
 	let declared: ParameterConfig | undefined
-	if (parsed.bucket === 'model') {
-		declared = options.config?.[parsed.label]
-	} else if (parsed.bucket === 'generation') {
-		declared = (options.generationConfig ?? globalsConfig)[parsed.label]
-	} else if (options.libraryConfig) {
-		const lib = options.libraryConfig as Record<string, unknown>
-		const perPackage = lib[parsed.package!]
-		if (isPlainRecord(perPackage) && !hasOwn(perPackage, 'type')) {
-			const cfg = (perPackage as ParametersConfig)[parsed.label]
-			declared = cfg && typeof cfg === 'object' ? cfg : undefined
-		} else {
-			const flat = lib[`lib:${parsed.package}:${parsed.label}`]
-			declared = isPlainRecord(flat) && hasOwn(flat, 'type') ? (flat as ParameterConfig) : undefined
+	if (address.scope === 'model') {
+		declared = options.config?.[address.path.join('.')]
+	} else {
+		const supplied = options.moduleConfigs ?? options.globalsConfig
+		const raw =
+			supplied && hasOwn(supplied, address.module)
+				? supplied[address.module]!
+				: getModuleGlobalRegistration(address.module)?.fields
+		if (raw) {
+			const fields =
+				'fields' in raw && isPlainRecord(raw.fields)
+					? (raw.fields as Record<string, unknown>)
+					: (raw as Record<string, unknown>)
+			const lookup = (config: Record<string, unknown>, path: string[]): unknown => {
+				let current: unknown = config
+				for (const segment of path) {
+					if (!isPlainRecord(current) || !hasOwn(current, segment)) return undefined
+					current = current[segment]
+				}
+				return current
+			}
+			const flat = fields[address.path.join('.')]
+			const nested = lookup(fields, address.path)
+			const found = flat ?? nested
+			declared =
+				isPlainRecord(found) && typeof (found as { type?: unknown }).type === 'string'
+					? (found as ParameterConfig)
+					: undefined
 		}
 	}
 	return typeof declared?.unit === 'string' && declared.unit !== '' ? declared.unit : undefined
@@ -509,9 +601,11 @@ export function compareParameterSnapshots(
 		const hasAfter = hasOwn(flatAfter, id)
 		if (hasBefore && hasAfter && valuesEqual(flatBefore[id], flatAfter[id])) continue
 		if (!hasBefore && !hasAfter) continue
+		const address = parseParameterFieldAddress(id)!
 		const change: ParameterSnapshotChange = {
+			address,
 			id,
-			label: fieldLabel(id),
+			label: fieldLabel(address),
 			before: flatBefore[id],
 			after: flatAfter[id],
 		}
@@ -542,18 +636,18 @@ export function parameterSnapshotStableId(
 // ---------------------------------------------------------------------------
 
 export type ParameterResetScope =
+	| ParameterFieldAddress
 	| string
-	| { kind: 'field'; id: string }
-	| { kind: 'bucket'; bucket: 'model' | 'generation' | 'libraries' }
-	| { bucket: 'model' | 'generation' | 'libraries' }
+	| { kind: 'field'; address?: ParameterFieldAddress; id?: ParameterFieldLock }
+	| { kind: 'bucket'; bucket: 'model' | 'globals'; module?: string }
+	| { bucket: 'model' | 'globals' }
 	| { kind: 'all' }
-
-const RESET_BUCKETS = new Set(['model', 'generation', 'libraries'])
 
 /**
  * Reset a (partial) snapshot by removing keys: a field reset deletes one
- * stable id, a bucket reset clears that bucket, `all` clears everything.
- * Absent keys reveal declaration defaults at evaluation, so resetting a
+ * structured field address (or legacy stable id), a bucket reset clears that
+ * bucket (optionally one module's globals), `all` clears everything. Absent
+ * keys reveal declaration defaults at evaluation, so resetting a
  * preset-applied snapshot never needs to know the default values.
  */
 export function resetParameterSnapshot(
@@ -561,23 +655,38 @@ export function resetParameterSnapshot(
 	scope: ParameterResetScope
 ): ParameterSnapshot {
 	const next = cloneSnapshot(snapshot)
-	if (typeof scope === 'string' && scope === 'all') {
-		return { model: {}, generation: {}, libraries: {} }
-	}
-	if (typeof scope === 'string' && RESET_BUCKETS.has(scope)) {
-		next[scope as 'model' | 'generation' | 'libraries'] = {}
+	const resetAll = (): ParameterSnapshot => ({ model: {}, globals: {} })
+	if (typeof scope === 'string' && scope === 'all') return resetAll()
+	if (typeof scope === 'string' && (scope === 'model' || scope === 'globals')) {
+		if (scope === 'model') next.model = {}
+		else next.globals = {}
 		return next
 	}
 	if (typeof scope === 'string') {
-		deleteSnapshotField(next, scope)
+		deleteSnapshotField(next, normalizeParameterFieldAddress(scope))
 		return next
 	}
-	if ('kind' in scope && scope.kind === 'all') return { model: {}, generation: {}, libraries: {} }
+	if (typeof scope === 'object' && scope !== null && 'scope' in scope) {
+		const address = normalizeParameterFieldAddress(scope)
+		deleteSnapshotField(next, address)
+		return next
+	}
+	if ('kind' in scope && scope.kind === 'all') return resetAll()
+	if ('kind' in scope && scope.kind === 'bucket') {
+		const bucket = scope.bucket
+		if (bucket === 'model') next.model = {}
+		else if (scope.module) delete next.globals[scope.module]
+		else next.globals = {}
+		return next
+	}
 	if ('bucket' in scope) {
-		next[scope.bucket] = {}
+		if (scope.bucket === 'model') next.model = {}
+		else next.globals = {}
 		return next
 	}
-	deleteSnapshotField(next, (scope as { id: string }).id)
+	const fieldScope = scope as { address?: ParameterFieldAddress; id?: ParameterFieldLock }
+	const input = fieldScope.address ?? fieldScope.id
+	if (input !== undefined) deleteSnapshotField(next, normalizeParameterFieldAddress(input))
 	return next
 }
 
@@ -653,20 +762,19 @@ export function restoreLastUsedParameterState(
 	const bucket = (value: unknown): Record<string, unknown> | undefined =>
 		value === undefined ? {} : isPlainRecord(value) ? value : undefined
 	const model = bucket(snap.model)
-	const generation = bucket(snap.generation)
-	if (!model || !generation) return undefined
-	const rawLibraries = snap.libraries === undefined ? {} : snap.libraries
-	if (!isPlainRecord(rawLibraries)) return undefined
-	const libraries: Record<string, Record<string, unknown>> = {}
-	for (const [pkg, value] of Object.entries(rawLibraries)) {
+	const rawGlobals = snap.globals === undefined ? {} : snap.globals
+	if (!model || !isPlainRecord(rawGlobals)) return undefined
+	if (hasOwn(snap, 'generation') || hasOwn(snap, 'libraries')) return undefined
+	const globals: Record<string, Record<string, unknown>> = {}
+	for (const [moduleId, value] of Object.entries(rawGlobals)) {
 		if (!isPlainRecord(value)) return undefined
-		setOwn(libraries, pkg, value)
+		setOwn(globals, moduleId, value)
 	}
-	return cloneSnapshot({ model, generation, libraries })
+	return cloneSnapshot({ model, globals })
 }
 
 // ---------------------------------------------------------------------------
-// Presets document (version 1): named presets, axes, variants
+// Presets document (version 2): named presets, structured locks, axes, variants
 // ---------------------------------------------------------------------------
 
 export type ParameterAxisEntry = string | ({ name: string; preset?: string } & ParameterPresetBody)
@@ -682,7 +790,8 @@ export interface ParameterPresetDocument {
 	axes?: Record<string, ParameterAxisEntry[]>
 	variants?: Record<string, ParameterVariantBody>
 	exports?: string[]
-	locks?: string[]
+	/** Structured field locks (global addresses persisted as objects). */
+	locks?: ParameterFieldAddress[]
 }
 
 export interface ParameterVariantCombination {
@@ -693,8 +802,8 @@ export interface ParameterVariantCombination {
 }
 
 const PRESET_TOP_KEYS = new Set(['version', 'presets', 'axes', 'variants', 'exports', 'locks'])
-const PRESET_BODY_KEYS = new Set(['parents', 'model', 'generation', 'libraries'])
-const AXIS_ENTRY_KEYS = new Set(['name', 'preset', 'parents', 'model', 'generation', 'libraries'])
+const PRESET_BODY_KEYS = new Set(['parents', 'model', 'globals'])
+const AXIS_ENTRY_KEYS = new Set(['name', 'preset', 'parents', 'model', 'globals'])
 const VARIANT_BODY_KEYS = new Set(['presets', 'exports'])
 const UNSAFE_KEYS = new Set(['__proto__', 'prototype', 'constructor'])
 
@@ -752,17 +861,20 @@ function decodePresetBody(value: unknown, where: string, path: string): Paramete
 		body.model = requirePlainBucket(value.model, `${where}.model`, path)
 		validatePresetModelValue(body.model, `${where}.model`, path)
 	}
-	if (value.generation !== undefined)
-		body.generation = requirePlainBucket(value.generation, `${where}.generation`, path)
-	if (value.libraries !== undefined) {
-		if (!isPlainRecord(value.libraries))
-			throw presetError(path, `${where}.libraries must be a mapping of package to bucket`)
-		const libraries: Record<string, Record<string, unknown>> = {}
-		for (const [pkg, bucket] of Object.entries(value.libraries)) {
-			if (UNSAFE_KEYS.has(pkg)) throw presetError(path, `unsafe library package "${pkg}"`)
-			setOwn(libraries, pkg, requirePlainBucket(bucket, `${where}.libraries.${pkg}`, path))
+	if (value.globals !== undefined) {
+		if (!isPlainRecord(value.globals))
+			throw presetError(path, `${where}.globals must be a mapping of module identity to bucket`)
+		const globals: Record<string, Record<string, unknown>> = {}
+		for (const [moduleId, bucket] of Object.entries(value.globals)) {
+			if (UNSAFE_KEYS.has(moduleId))
+				throw presetError(path, `unsafe module identity "${moduleId}" at ${where}.globals`)
+			if (moduleId.trim() === '')
+				throw presetError(path, `${where}.globals module identity must not be empty`)
+			const decoded = requirePlainBucket(bucket, `${where}.globals.${moduleId}`, path)
+			validatePresetModelValue(decoded, `${where}.globals.${moduleId}`, path)
+			setOwn(globals, moduleId, decoded)
 		}
-		body.libraries = libraries
+		body.globals = globals
 	}
 	return body
 }
@@ -795,12 +907,7 @@ function decodeAxisEntry(value: unknown, where: string, path: string): Parameter
 	if (value.preset !== undefined) {
 		if (typeof value.preset !== 'string' || value.preset === '')
 			throw presetError(path, `${where}.preset must be a non-empty string`)
-		if (
-			value.parents !== undefined ||
-			value.model !== undefined ||
-			value.generation !== undefined ||
-			value.libraries !== undefined
-		)
+		if (value.parents !== undefined || value.model !== undefined || value.globals !== undefined)
 			throw presetError(
 				path,
 				`${where} may reference a preset ("preset") or carry inline values, not both`
@@ -888,8 +995,20 @@ export function decodeParameterPresetDocument(
 	if (parsed.exports !== undefined)
 		doc.exports = decodeStringList(parsed.exports, '"exports"', path, false)
 	if (parsed.locks !== undefined) {
-		const locks = decodeStringList(parsed.locks, '"locks"', path, true)
-		doc.locks = locks.map((id) => normalizeParameterFieldId(id))
+		if (!Array.isArray(parsed.locks))
+			throw presetError(path, '"locks" must be an array of structured parameter addresses')
+		const locks: ParameterFieldAddress[] = []
+		for (const [index, raw] of parsed.locks.entries()) {
+			try {
+				locks.push(normalizeParameterFieldAddress(raw as ParameterFieldLock))
+			} catch (error) {
+				throw presetError(
+					path,
+					`locks[${index}]: ${error instanceof Error ? error.message : String(error)}`
+				)
+			}
+		}
+		doc.locks = locks
 	}
 	return doc
 }
@@ -915,13 +1034,11 @@ function encodePresetBody(body: ParameterPresetBody): Record<string, unknown> {
 	const out: Record<string, unknown> = {}
 	if (body.parents?.length) out.parents = [...body.parents]
 	if (body.model && Object.keys(body.model).length) out.model = sortedRecord(body.model)
-	if (body.generation && Object.keys(body.generation).length)
-		out.generation = sortedRecord(body.generation)
-	if (body.libraries && Object.keys(body.libraries).length) {
-		const libraries: Record<string, unknown> = {}
-		for (const pkg of Object.keys(body.libraries).sort())
-			setOwn(libraries, pkg, sortedRecord(body.libraries[pkg]!))
-		out.libraries = libraries
+	if (body.globals && Object.keys(body.globals).length) {
+		const globals: Record<string, unknown> = {}
+		for (const moduleId of Object.keys(body.globals).sort())
+			setOwn(globals, moduleId, sortedRecord(body.globals[moduleId]!))
+		out.globals = globals
 	}
 	return out
 }

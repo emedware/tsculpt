@@ -32,8 +32,8 @@ function radiusRange(points: readonly { x: number; y: number }[]) {
 
 /** The sweep shares a row of samples where neighboring spans meet. */
 export default async function nurbsSurfaceDemo({
-	'Middle weight': weight = Math.SQRT1_2 as Decimal<0.5, 1>,
-	Height: height = 10 as Decimal<4, 16>,
+	/** Middle weight */ weight = Math.SQRT1_2 as Decimal<0.5, 1>,
+	/** Height */ height = 10 as Decimal<4, 16>,
 } = {}) {
 	const weights = arcWeights(weight)
 	const arc = await nurbsCurve(ARC_CONTROLS, {
@@ -70,8 +70,8 @@ export default async function nurbsSurfaceDemo({
  * can be compared on their own without changing u sampling.
  */
 export async function arc({
-	'Middle weight': weight = Math.SQRT1_2 as Decimal<0.5, 1>,
-	Height: height = 10 as Decimal<4, 16>,
+	/** Middle weight */ weight = Math.SQRT1_2 as Decimal<0.5, 1>,
+	/** Height */ height = 10 as Decimal<4, 16>,
 } = {}) {
 	const weights = arcWeights(weight)
 	const controls = ARC_CONTROLS.map((point) => [

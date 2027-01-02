@@ -101,7 +101,7 @@ with:
 
 ```sh
 node bin/tsculpt.cjs compile example/features/stitching.sculpt.ts \
-  --params '{"Box size":20,"Lid segments":4}' -o stitched.stl
+  --params '{"size":20,"lidSegments":4}' -o stitched.stl
 ```
 
 The example's `lid` export returns the open subdivided lid panel alone for

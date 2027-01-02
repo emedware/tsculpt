@@ -26,8 +26,8 @@ function repair(source: MeshBase, mode: Mode) {
 
 /** Four walls with one raised corner leave a non-planar opening. */
 export default function opening({
-	Rise: rise = 4 as Decimal<1, 8>,
-	Mode: mode = 'Opt-in' as 'Original' | 'Default' | 'Opt-in',
+	/** Rise */ rise = 4 as Decimal<1, 8>,
+	/** Mode */ mode = 'Opt-in' as 'Original' | 'Default' | 'Opt-in',
 } = {}) {
 	const vertices = [
 		v3(0, 0, 0),
@@ -55,8 +55,8 @@ export default function opening({
  * so STL readers cannot weld the coincident seam back together.
  */
 export function seam({
-	Length: length = 20 as Decimal<12, 30>,
-	Mode: mode = 'Opt-in' as 'Original' | 'Default' | 'Opt-in',
+	/** Length */ length = 20 as Decimal<12, 30>,
+	/** Mode */ mode = 'Opt-in' as 'Original' | 'Default' | 'Opt-in',
 } = {}) {
 	const source = new MeshBase(
 		[

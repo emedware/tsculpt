@@ -4,7 +4,7 @@
  */
 import { type Decimal, box, frameBase, union, v3 } from 'tsculpt'
 
-export default async function brackets({ 'Tilt (degrees)': tilt = 25 as Decimal<0, 60> } = {}) {
+export default async function brackets({ /** Tilt (degrees) */ tilt = 25 as Decimal<0, 60> } = {}) {
 	const angle = (tilt * Math.PI) / 180
 	const bracket = await union(
 		box({ radius: v3(6, 4, 1) }),

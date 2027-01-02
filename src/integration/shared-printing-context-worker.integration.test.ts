@@ -1,6 +1,5 @@
 import { expect, it, vi } from 'vitest'
 import { unpackMesh } from '../client/lib/pack'
-import { defaultGlobals } from '../core/globals'
 
 vi.mock('virtual:sculpt-modules', () => ({
 	modules: {
@@ -30,17 +29,16 @@ it('refreshes calibration and constant compensated geometry across worker render
 					args: [
 						'/shared-printing-context-function-calibration',
 						entry,
-						{ ...defaultGlobals },
 						{
-							'lib:tsculpt/manufacturing:Printer': 'bambu-a1',
-							'lib:tsculpt/manufacturing:Material': material,
-							...(shrinkage === undefined
-								? {}
-								: {
-										'lib:tsculpt/manufacturing:Compensation enabled': true,
-										'lib:tsculpt/manufacturing:XY shrinkage': shrinkage,
-									}),
+							'tsculpt/manufacturing': {
+								printer: 'bambu-a1',
+								material,
+								...(shrinkage === undefined
+									? {}
+									: { compensationEnabled: true, xyShrinkage: shrinkage }),
+							},
 						},
+						{},
 					],
 				},
 			})

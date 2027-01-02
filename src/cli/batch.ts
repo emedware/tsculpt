@@ -1,6 +1,7 @@
 import { mkdir, readFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import {
+	type ParameterFieldLock,
 	type ParameterVariantCombination,
 	type ResolvedParameterPreset,
 	composeParameterPresets,
@@ -9,21 +10,23 @@ import {
 	parameterPresetMap,
 	parseParameterPresetDocumentText,
 } from '../core/configuration-presets'
-import { MANUFACTURING_PACKAGE, implicitManufacturingParameters } from '../core/manufacturing'
+import { mergeModuleGlobalValues } from '../core/module-globals'
+import type { ModuleGlobalValues } from '../core/module-globals'
 import {
 	type ParameterSnapshot,
 	decodeParameterDocument,
 	parseParameterDocumentText,
 } from '../core/parameter-files'
 import { formatParameterConflicts } from '../core/types/parameters'
-import { libraryDescriptorsFromModule } from '../meta'
+import type { ParameterConfig, ParametersConfig } from '../core/types/parameters'
+import { setModelPathValue } from '../core/types/parameters'
 import { extractParameterMetadata } from '../vite/paramMetadata'
 import {
 	type CompileOptions,
 	type ResolvedCompileParameters,
 	compileMesh,
 	importSculptModule,
-	preflightLibraryConfig,
+	preflightModuleConfigs,
 	resolveCompileParameters,
 	writeAtomicFile,
 } from './compiler'
@@ -71,8 +74,7 @@ export interface BatchManifestEntry {
 	output: string
 	presets: string[]
 	values: Record<string, unknown>
-	generation: Record<string, unknown>
-	libraries: Record<string, Record<string, unknown>>
+	globals: ModuleGlobalValues
 	sources: Record<string, string>
 }
 
@@ -104,11 +106,11 @@ export interface BatchRunOptions {
 	 */
 	defaultExport?: string
 	variants?: string[]
-	presetLocks?: string[]
+	presetLocks?: ParameterFieldLock[]
 	params?: Record<string, unknown>
 	inlineParams?: Record<string, unknown>
 	paramsFile?: string
-	libraryConfig?: CompileOptions['libraryConfig']
+	moduleConfigs?: CompileOptions['moduleConfigs']
 	verbose?: CompileOptions['verbose']
 }
 
@@ -312,21 +314,64 @@ export async function runBatch(filePath: string, options: BatchRunOptions): Prom
 	const unionConfig: Record<string, import('../core/types/parameters').ParameterConfig> = {}
 	for (const fn of Object.values(extracted.functions))
 		for (const [label, cfg] of Object.entries(fn)) unionConfig[label] ??= cfg
-	// Library descriptors resolved statically from the sculpt source, so
-	// every bucket (presets, --params-file, project defaults) is semantically
-	// validated during preflight — an out-of-range or unknown library value
-	// fails here, before any evaluation or write, instead of mid-batch inside
-	// `compileMesh`. When static extraction is incomplete (opaque exports,
-	// an unresolvable imported config, star exports) this returns
-	// `undefined`; `runBatch` then resolves descriptors fully from the
-	// evaluated module metadata before phase 1 (see below) rather than
-	// silently skipping library validation.
-	const staticPreflightLibConfig = preflightLibraryConfig(
-		{ libraryConfig: options.libraryConfig },
+	// Module-global descriptors resolved statically from the sculpt source
+	// (built-ins plus discovered registrations); runtime metadata from
+	// imported package modules is merged below before phase 1.
+	function flattenModuleFields(
+		input: ParametersConfig | { fields: ParametersConfig | Record<string, unknown> }
+	): Record<string, ParameterConfig> {
+		const raw =
+			'fields' in input && input.fields && typeof input.fields === 'object'
+				? (input.fields as Record<string, unknown>)
+				: (input as Record<string, unknown>)
+		const out: Record<string, ParameterConfig> = {}
+		const visit = (value: Record<string, unknown>, prefix: string[]): void => {
+			for (const [key, child] of Object.entries(value)) {
+				if (
+					child &&
+					typeof child === 'object' &&
+					typeof (child as { type?: unknown }).type === 'string'
+				)
+					out[[...prefix, key].join('.')] = child as ParameterConfig
+				else if (child && typeof child === 'object' && !Array.isArray(child))
+					visit(child as Record<string, unknown>, [...prefix, key])
+			}
+		}
+		visit(raw, [])
+		return out
+	}
+
+	function resolvedManifestGlobals(
+		overrides: ModuleGlobalValues,
+		moduleConfigs: Record<
+			string,
+			ParametersConfig | { fields: ParametersConfig | Record<string, unknown> }
+		>,
+		declaredModuleIds: ReadonlySet<string>
+	): ModuleGlobalValues {
+		const defaults: ModuleGlobalValues = {}
+		const moduleIds = new Set<string>([...declaredModuleIds, ...Object.keys(overrides ?? {})])
+		for (const moduleId of moduleIds) {
+			const config = moduleConfigs[moduleId]
+			const bucket: Record<string, unknown> = {}
+			if (config) {
+				for (const [fieldPath, fieldConfig] of Object.entries(flattenModuleFields(config)))
+					if (fieldConfig.default !== undefined)
+						setModelPathValue(bucket, fieldPath.split('.'), structuredClone(fieldConfig.default))
+			}
+			defaults[moduleId] = bucket
+		}
+		return mergeModuleGlobalValues(defaults, overrides)
+	}
+
+	const staticPreflightModuleConfig = preflightModuleConfigs(
+		{ moduleConfigs: options.moduleConfigs },
 		extracted
 	)
-	const libraryIncomplete =
-		options.libraryConfig === undefined && staticPreflightLibConfig === undefined
+	const declaredModuleIds = new Set<string>([
+		...Object.keys(extracted.globals ?? {}),
+		...Object.keys(options.moduleConfigs ?? {}),
+	])
 	const starExported = extracted.exports.includes('*')
 
 	const presetsPath = resolve(options.presetsFile)
@@ -370,16 +415,12 @@ export async function runBatch(filePath: string, options: BatchRunOptions): Prom
 		)
 	}
 
-	// Resolve an incomplete static picture fully before phase 1, still
-	// before any evaluation or write:
-	// - library descriptors: import the sculpt module once and read its
-	//   exported descriptors (`libraryDescriptorsFromModule`), so opaque /
-	//   imported / re-exported descriptors validate every combination in
-	//   phase 1 instead of failing mid-batch after earlier variants wrote;
-	// - star exports: resolve relative `export *` targets statically
-	//   (recursively); only when that is impossible fall back to the same
-	//   one-time runtime import for the actual export names.
-	// If the metadata import itself fails, library validation fails closed
+	// Resolve module-global registrations and star exports fully before
+	// phase 1, before any evaluation or write: import the sculpt module once
+	// and collect the runtime module-global registrations plus star export
+	// names, so every combination validates in phase 1 instead of failing
+	// mid-batch after earlier variants wrote. If the metadata import itself
+	// fails, validation fails closed.
 	// in phase 1 for any combination carrying library buckets (naming the
 	// variant and its library values), and star-export validation fails
 	// closed in phase 2 — neither path writes earlier variants first.
@@ -388,32 +429,23 @@ export async function runBatch(filePath: string, options: BatchRunOptions): Prom
 		staticStarExports = (await resolveStaticStarExports(sculptPath, extracted)) ?? undefined
 	let runtimeModule: Record<string, unknown> | undefined
 	let runtimeMetadataError: string | undefined
-	if (libraryIncomplete || (starExported && !staticStarExports)) {
+	// Runtime import is only needed for star-export name resolution; normal
+	// preflight stays fully static and never executes sculpt geometry.
+	if (starExported && !staticStarExports) {
 		try {
 			runtimeModule = await importSculptModule(sculptPath, fileContent)
 		} catch (error) {
 			runtimeMetadataError = errorMessage(error)
 		}
 	}
-	let preflightLibConfig = staticPreflightLibConfig
-	if (libraryIncomplete && runtimeModule) {
-		const runtimeDescriptors = libraryDescriptorsFromModule(runtimeModule)
-		const implicit = runtimeDescriptors.descriptors.some(
-			(descriptor) => descriptor.package === MANUFACTURING_PACKAGE
-		)
-			? undefined
-			: implicitManufacturingParameters(extracted.reachability)
-		preflightLibConfig = implicit
-			? { ...implicit.config, ...runtimeDescriptors.config }
-			: runtimeDescriptors.config
-	}
+	const preflightModuleConfig = { ...staticPreflightModuleConfig }
 
 	const baseOptions: CompileOptions = {
 		format,
 		params: options.params,
 		inlineParams: options.inlineParams,
 		paramsFile: options.paramsFile,
-		libraryConfig: preflightLibConfig,
+		moduleConfigs: preflightModuleConfig,
 		verbose: options.verbose,
 	}
 
@@ -433,24 +465,6 @@ export async function runBatch(filePath: string, options: BatchRunOptions): Prom
 				unionConfig,
 				parameterDocument
 			)
-			// Fail closed: with an incomplete static descriptor set and a
-			// failed metadata import, `resolveCompileParameters` could only
-			// portable-check library buckets (config `undefined`). Reject
-			// any combination that actually carries library values here —
-			// naming the variant and those values — instead of writing
-			// earlier variants and failing this one during evaluation.
-			if (preflightLibConfig === undefined) {
-				const libraryDetails = Object.entries(effective.snapshot.libraries).flatMap(
-					([pkg, bucket]) =>
-						Object.entries(bucket as Record<string, unknown>).map(
-							([label, value]) => `library "${pkg}" parameter "${label}" = ${JSON.stringify(value)}`
-						)
-				)
-				if (libraryDetails.length)
-					throw new Error(
-						`cannot validate library value(s) (${libraryDetails.join(', ')}) before batch writes: library descriptors are opaque or statically unresolved and runtime metadata import failed (${runtimeMetadataError ?? 'unavailable'})`
-					)
-			}
 		} catch (error) {
 			throw new Error(`batch variant "${combination.name}": ${errorMessage(error)}`)
 		}
@@ -547,8 +561,11 @@ export async function runBatch(filePath: string, options: BatchRunOptions): Prom
 				output: plan.output,
 				presets: plan.combination.resolved.chain,
 				values: effective.snapshot.model,
-				generation: effective.snapshot.generation,
-				libraries: effective.snapshot.libraries,
+				globals: resolvedManifestGlobals(
+					effective.snapshot.globals as ModuleGlobalValues,
+					preflightModuleConfig,
+					declaredModuleIds
+				),
 				sources: effective.sources,
 			})
 		} catch (error) {

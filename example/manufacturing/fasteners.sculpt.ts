@@ -12,10 +12,10 @@ import { fastenerSeat } from 'tsculpt/manufacturing'
  * Expect a tool access warning in **Status**. The neighboring wall deliberately blocks the driver from reaching the screw boss.
  */
 export default async function fasteners({
-	'Insert depth': insertDepth = 6 as Decimal<3, 8>,
-	'Pilot diameter': pilotDiameter = 3 as Decimal<2, 4>,
-	'Nut thickness': nutThickness = 3 as Decimal<2, 4>,
-	'Minimum wall': minWall = 1.2 as Decimal<0.8, 2>,
+	/** Insert depth */ insertDepth = 6 as Decimal<3, 8>,
+	/** Pilot diameter */ pilotDiameter = 3 as Decimal<2, 4>,
+	/** Nut thickness */ nutThickness = 3 as Decimal<2, 4>,
+	/** Minimum wall */ minWall = 1.2 as Decimal<0.8, 2>,
 } = {}) {
 	const obstacles = [
 		{

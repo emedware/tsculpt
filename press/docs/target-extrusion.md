@@ -118,9 +118,9 @@ export uses the world-Z height form.
 
 ```sh
 node bin/tsculpt.cjs compile example/features/extrude-to-face.sculpt.ts \
-  --params '{"Reference height":12,"Tilt (degrees)":8,"Setback":2}' -o inclined.stl
+  --params '{"height":12,"tiltDegrees":8,"setback":2}' -o inclined.stl
 node bin/tsculpt.cjs compile example/features/extrude-to-face.sculpt.ts \
-  --export horizontal --params '{"Reference height":14,"Setback":1}' -o horizontal.stl
+  --export horizontal --params '{"height":14,"setback":1}' -o horizontal.stl
 ```
 
 ## See also

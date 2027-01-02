@@ -92,9 +92,12 @@ import { type Decimal, circle, loftSolid, square, v3 } from 'tsculpt'
 // Excerpt of the named `squareToCircle` export linked above; the linked
 // file is the runnable source of record.
 export function squareToCircle({
-  'Circle diameter': diameter = 8 as Decimal<4, 12>,
-  'Tilt (degrees)': tilt = 12 as Decimal<-15, 15>,
-  'Seam twist (degrees)': twist = 0 as Decimal<0, 45>,
+  /** Circle diameter */
+  diameter = 8 as Decimal<4, 12>,
+  /** Tilt (degrees) */
+  tilt = 12 as Decimal<-15, 15>,
+  /** Seam twist (degrees) */
+  twist = 0 as Decimal<0, 45>,
 } = {}) {
   const segments = 32
   const step = segments / 4

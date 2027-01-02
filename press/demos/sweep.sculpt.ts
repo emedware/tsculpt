@@ -13,8 +13,8 @@ function sCurve(count = 24, amplitude = 1, length = 12) {
 }
 
 export default async function guidedSweepDemo({
-	Taper: taper = 0.75 as Decimal<0.5, 1>,
-	'Twist (degrees)': twistDegrees = 0 as Decimal<-45, 45>,
+	/** Taper */ taper = 0.75 as Decimal<0.5, 1>,
+	/** Twist (degrees) */ twistDegrees = 0 as Decimal<-45, 45>,
 } = {}) {
 	const path = sCurve()
 	const guide = path.map((point) => v3(point[0] + 3, point[1], point[2]))

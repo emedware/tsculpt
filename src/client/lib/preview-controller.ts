@@ -1,6 +1,12 @@
-import { isRawDefault, resolveQualityParameters, splitParameterConfigs } from '@tsculpt'
+import {
+	type ModuleGlobalValues,
+	globalAddressKey,
+	isRawDefault,
+	parseGlobalAddressKey,
+	resolveQualityParameters,
+	setModelPathValue,
+} from '@tsculpt'
 import type {
-	GenerationParameters,
 	GeometryStats,
 	ParametersConfig,
 	Printability,
@@ -8,6 +14,9 @@ import type {
 	QualityProfiles,
 } from '@tsculpt'
 import { type Ref, watch } from 'vue'
+
+/** Viewer parameter store: flat `model:` keys plus structured global address keys. */
+export type ParameterStore = Record<string, unknown>
 
 function cloneParamValue<T>(value: T): T {
 	return Array.isArray(value) ? ([...value] as T) : value
@@ -44,69 +53,118 @@ export function readsForEntry(
 	return [...state.reads]
 }
 
-/** Library controls are stored verbatim (`lib:<pkg>:<label>`), never under `model:`. */
-export const isLibraryParameterKey = (key: string) => key.startsWith('lib:')
+/** Stable store key for a structured global field address (canonical address key). */
+export const globalParameterKey = (module: string, path: readonly string[]): string =>
+	globalAddressKey({ module, path })
+
+/** True when a store key is a structured module-global field address. */
+export const isGlobalParameterKey = (key: string): boolean =>
+	parseGlobalAddressKey(key) !== undefined
 
 /**
  * Split the shared parameter store for worker dispatch: `model:` keys are
- * stripped into the model map, `lib:` keys pass through verbatim into the
- * model map (library scoped readers resolve them), and everything else is a
- * generation key with the requested quality profile applied (`preview` for
- * interactive previews, `final` for final/export renders — hosts pass
- * `kind: 'final'` so the final profile is actually applied, never the
- * preview pack).
+ * stripped into the model map, structured global address keys become module
+ * buckets keyed by module identity, and any remaining flat generation keys
+ * are placed in the built-in generation module with the requested quality
+ * profile applied (`preview` for interactive previews, `final` for
+ * final/export renders).
  */
 export function splitDispatchParameters(
-	parameters: GenerationParameters,
+	parameters: Record<string, unknown>,
 	profiles?: QualityProfiles,
 	kind: QualityKind = 'preview'
-): { generation: GenerationParameters; model: Record<string, unknown> } {
-	const generation: GenerationParameters = { ...parameters }
+): { globals: ModuleGlobalValues; model: Record<string, unknown> } {
+	const globals: ModuleGlobalValues = {}
 	const model: Record<string, unknown> = {}
-	for (const key of Object.keys(generation)) {
+	const legacyGeneration: Record<string, unknown> = {}
+	for (const [key, value] of Object.entries(parameters)) {
 		if (key.startsWith(modelParameterPrefix)) {
-			model[key.slice(modelParameterPrefix.length)] = generation[key]
-			delete generation[key]
-		} else if (isLibraryParameterKey(key)) {
-			model[key] = generation[key]
-			delete generation[key]
+			setModelPathValue(model, [...key.slice(modelParameterPrefix.length).split('.')], value)
+			continue
 		}
+		const address = parseGlobalAddressKey(key)
+		if (address) {
+			const bucket = globals[address.module] ?? {}
+			setModelPathValue(bucket, address.path, value)
+			globals[address.module] = bucket
+			continue
+		}
+		legacyGeneration[key] = value
 	}
-	return {
-		generation: profiles ? resolveQualityParameters(generation, profiles, kind) : generation,
-		model,
-	}
+	const generationBucket = globals['tsculpt/generation'] ?? {}
+	const merged = { ...(generationBucket as Record<string, unknown>), ...legacyGeneration }
+	const resolved = profiles
+		? resolveQualityParameters(
+				merged as ParametersConfig[string]['default'] as never,
+				profiles,
+				kind
+			)
+		: merged
+	if (Object.keys(resolved).length) globals['tsculpt/generation'] = resolved
+	return { globals, model }
 }
 
 /**
  * Build the viewer's dispatch/default config from the entry config, the union
- * config across exports and an optional separate library config. Library keys
- * (`lib:<pkg>:<label>`) merged into either config prop are preserved
- * namespaced; model keys are prefixed for the shared parameter store. A
- * separate libraryConfig wins on duplicate library keys.
+ * config across exports and optional module-global configs. Model keys are
+ * prefixed for the shared parameter store; structured global address keys
+ * pass through unchanged.
  */
 export function entryDispatchConfig(
 	parametersConfig: ParametersConfig | false | null | undefined,
 	allParametersConfig?: ParametersConfig,
-	libraryConfig?: ParametersConfig
+	globalConfig?: ParametersConfig
 ): ParametersConfig {
 	const all = allParametersConfig
 	const base: ParametersConfig =
 		all && Object.keys(all).length > 0
 			? { ...(parametersConfig || {}), ...all }
 			: parametersConfig || {}
-	const parts = splitParameterConfigs(base, libraryConfig)
 	const out: ParametersConfig = {}
-	for (const [label, config] of Object.entries(parts.model)) {
-		out[label.startsWith(modelParameterPrefix) ? label : modelParameterPrefix + label] = config
+	for (const [label, config] of Object.entries(base)) {
+		if (parseGlobalAddressKey(label)) out[label] = config
+		else out[label.startsWith(modelParameterPrefix) ? label : modelParameterPrefix + label] = config
 	}
-	for (const [key, config] of Object.entries(parts.library)) out[key] = config
+	for (const [key, config] of Object.entries(globalConfig ?? {})) out[key] = config
+	return out
+}
+
+/**
+ * Convert workspace module-global field configs (`module -> fields` including
+ * nested groups) into canonical structured-address-keyed viewer config
+ * entries. Each entry records its source and namespace module.
+ */
+export function globalConfigEntries(
+	globals: Record<string, ParametersConfig> | undefined
+): ParametersConfig {
+	const out: ParametersConfig = {}
+	const visit = (moduleId: string, fields: Record<string, unknown>, prefix: string[]): void => {
+		for (const [key, value] of Object.entries(fields)) {
+			if (
+				value &&
+				typeof value === 'object' &&
+				typeof (value as { type?: unknown }).type === 'string'
+			) {
+				const path = [...prefix, key]
+				const addressKey = globalAddressKey({ module: moduleId, path })
+				out[addressKey] = {
+					...(value as ParametersConfig[string]),
+					source: 'global',
+					namespace: moduleId,
+				}
+			} else if (value && typeof value === 'object') {
+				visit(moduleId, value as Record<string, unknown>, [...prefix, key])
+			}
+		}
+	}
+	for (const [moduleId, fields] of Object.entries(globals ?? {}))
+		visit(moduleId, fields as Record<string, unknown>, [])
 	return out
 }
 
 /** Defaults declared by an entry config, cloned so callers cannot mutate config arrays. */
-export function configDefaults(config: ParametersConfig | null | undefined): GenerationParameters {
-	const defaults: GenerationParameters = {} as GenerationParameters
+export function configDefaults(config: ParametersConfig | null | undefined): ParameterStore {
+	const defaults: ParameterStore = {} as ParameterStore
 	for (const [name, entry] of Object.entries(config ?? {})) {
 		// Unresolved {raw} defaults are skipped: seeding the store with the
 		// sentinel would corrupt reconstruction and the control itself.
@@ -123,11 +181,11 @@ export function configDefaults(config: ParametersConfig | null | undefined): Gen
  * what allows the viewer to submit once with the complete defaults.
  */
 export function mergePreviewParameters(
-	globals: GenerationParameters,
+	globals: ParameterStore,
 	config: ParametersConfig | null | undefined,
-	overrides?: Partial<GenerationParameters> | null
-): GenerationParameters {
-	const merged: GenerationParameters = { ...globals, ...configDefaults(config) }
+	overrides?: Partial<ParameterStore> | null
+): ParameterStore {
+	const merged: ParameterStore = { ...globals, ...configDefaults(config) }
 	for (const [name, value] of Object.entries(overrides ?? {})) {
 		if (
 			value !== undefined &&
@@ -143,12 +201,12 @@ export function mergePreviewParameters(
 
 /** Overrides = values that differ from the resolved defaults for `config`. */
 export function overridesFromParameters(
-	parameters: GenerationParameters,
-	globals: GenerationParameters,
+	parameters: ParameterStore,
+	globals: ParameterStore,
 	config: ParametersConfig | null | undefined
-): Partial<GenerationParameters> {
+): Partial<ParameterStore> {
 	const defaults = mergePreviewParameters(globals, config)
-	const overrides: Partial<GenerationParameters> = {}
+	const overrides: Partial<ParameterStore> = {}
 	for (const [name, value] of Object.entries(parameters)) {
 		if (!paramEquals(value, defaults[name])) overrides[name] = cloneParamValue(value)
 	}
@@ -692,13 +750,13 @@ export class PreviewSession<
 }
 
 export interface PreviewDispatchWiring {
-	parameters: Ref<GenerationParameters>
-	globals: GenerationParameters
+	parameters: Ref<ParameterStore>
+	globals: ParameterStore
 	/** Current entry config (may change identity on entry/file change). */
 	config: () => ParametersConfig
 	/** [module, entry, config] watch source for navigation/file changes. */
 	entrySource: () => readonly [string, string, ParametersConfig]
-	userOverrides: Ref<Partial<GenerationParameters>>
+	userOverrides: Ref<Partial<ParameterStore>>
 	submit: () => void
 	invalidate: () => void
 	onEntryChanged?: () => void
@@ -712,7 +770,7 @@ export interface PreviewDispatchWiring {
  * watch. Extracted so mount/initial-render counts are testable without a DOM.
  */
 export function wirePreviewDispatch(wiring: PreviewDispatchWiring): void {
-	const overridesByModule = new Map<string, Partial<GenerationParameters>>()
+	const overridesByModule = new Map<string, Partial<ParameterStore>>()
 	let snapshot = { module: wiring.entrySource()[0], entry: wiring.entrySource()[1] }
 	watch(
 		wiring.parameters,

@@ -22,8 +22,8 @@ function patchBoundaries(lift: number, sag: number, samples = 5) {
 }
 
 export default async function surfacePatchDemo({
-	Lift: lift = 4 as Decimal<2, 8>,
-	Sag: sag = 1 as Decimal<0, 2>,
+	/** Lift */ lift = 4 as Decimal<2, 8>,
+	/** Sag */ sag = 1 as Decimal<0, 2>,
 } = {}) {
 	const boundaries = patchBoundaries(lift, sag)
 	const neighbor = planarFace({

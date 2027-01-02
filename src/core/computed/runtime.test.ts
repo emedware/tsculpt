@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { generation, withGlobals } from '../globals'
+import { generation, setGenerationForTests, withGlobals } from '../globals'
 import { createComputation, invalidateComputations } from './base'
 import { computed } from './decorators'
 import { computedClass, lift } from './factories'
@@ -127,7 +127,7 @@ describe('computed runtime', () => {
 			invalidateComputations(readGrain)
 			expect(await withGlobals(() => readGrain.compute(), { grain: 0.25 })).toBe(0.25)
 		} finally {
-			generation.grain = previousGrain
+			setGenerationForTests({ grain: previousGrain })
 		}
 	})
 

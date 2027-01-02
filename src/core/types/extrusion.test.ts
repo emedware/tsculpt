@@ -174,20 +174,32 @@ describe('Extrusion Orientation', () => {
 		expect(mesh.vectors.length).toBe(40)
 	})
 
-	it('disabled maxEdgeLength (0 or invalid) preserves legacy grain behavior', async () => {
-		for (const maxEdgeLength of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
-			const mesh = await withGlobals(
-				() =>
-					extrude({
-						path: linearPath,
-						contour: squareContour,
-						sampling: { type: 'adaptive' },
-						caps: false,
-					}),
-				{ grain: 0.5, maxEdgeLength }
-			)
-			// Legacy grain count: ceil(1/grain 0.5)=2 samples * 4 vertices
-			expect(mesh.vectors.length).toBe(8)
+	it('disabled maxEdgeLength (0) preserves legacy grain behavior and invalid values reject', async () => {
+		const mesh = await withGlobals(
+			() =>
+				extrude({
+					path: linearPath,
+					contour: squareContour,
+					sampling: { type: 'adaptive' },
+					caps: false,
+				}),
+			{ grain: 0.5, maxEdgeLength: 0 }
+		)
+		// Legacy grain count: ceil(1/grain 0.5)=2 samples * 4 vertices
+		expect(mesh.vectors.length).toBe(8)
+		for (const maxEdgeLength of [-1, Number.NaN, Number.POSITIVE_INFINITY]) {
+			await expect(
+				withGlobals(
+					() =>
+						extrude({
+							path: linearPath,
+							contour: squareContour,
+							sampling: { type: 'adaptive' },
+							caps: false,
+						}),
+					{ grain: 0.5, maxEdgeLength }
+				)
+			).rejects.toThrow(/finite number|below the declared minimum|exceeds the declared maximum/)
 		}
 	})
 

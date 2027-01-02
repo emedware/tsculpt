@@ -197,22 +197,20 @@ describe('preview computation caching across parameters', () => {
 		expect(await render(derived, { grain: 0.5, maxEdgeLength: 0 })).toBe(1.5)
 	})
 
-	it('constant circle export observes changed grain and reuses when only unrelated parameters change', async () => {
+	it('constant circle export observes changed grain and reuses unchanged parameters', async () => {
 		const constant = circle({ radius: 1 })
-		// maxEdgeLength now bounds automatic circle sampling too, so it is no
-		// longer an unrelated parameter for a circle; use a key nothing reads.
-		const params = (grain: number, unrelated: number) => ({ grain, unrelatedParam: unrelated })
+		const params = (grain: number) => ({ grain })
 
-		const first = await render(constant, params(0.5, 0))
+		const first = await render(constant, params(0.5))
 		const firstCount = first[0].polygon.length
 
-		// Unrelated parameter: same cached geometry object.
-		const reused = await render(constant, params(0.5, 5))
+		// Same parameters: same cached geometry object.
+		const reused = await render(constant, params(0.5))
 		expect(reused).toBe(first)
 
 		// Changed grain: new tessellation, equivalent to a fresh constant at that grain.
-		const changed = await render(constant, params(0.1, 5))
-		const fresh = await withGlobals(() => circle({ radius: 1 }).compute(), params(0.1, 5))
+		const changed = await render(constant, params(0.1))
+		const fresh = await withGlobals(() => circle({ radius: 1 }).compute(), params(0.1))
 		expect(changed[0].polygon.length).toBe(fresh[0].polygon.length)
 		expect(changed[0].polygon.length).not.toBe(firstCount)
 		expect(changed).not.toBe(first)

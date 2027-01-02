@@ -1,5 +1,7 @@
 import {
 	PARAMETER_DOCUMENT_VERSION,
+	type ParameterFieldAddress,
+	type ParameterFieldLock,
 	type ParameterPresetDocument,
 	type ParameterSnapshot,
 	type ParameterSnapshotComparison,
@@ -12,18 +14,21 @@ import {
 	flattenModelValues,
 	flattenParameterSnapshot,
 	getModelPathValue,
+	globalAddressKey,
 	lastUsedParameterStorageKey,
-	modelPathSegments,
 	nestModelValues,
-	normalizeParameterFieldId,
+	normalizeParameterFieldAddress,
 	normalizeParameterSnapshot,
+	parameterFieldAddressKey,
 	parameterPresetMap,
-	parseParameterFieldId,
+	parseParameterFieldAddress,
 	parseParameterPresetDocumentText,
 	resetParameterSnapshot,
 	restoreLastUsedParameterState,
 } from '@tsculpt'
-import type { GenerationParameters, ParametersConfig } from '@tsculpt'
+import type { ParametersConfig } from '@tsculpt'
+
+type ParameterStore = Record<string, unknown>
 import { type ParameterBucket, applySnapshotToStore, snapshotFromStore } from './parameter-files'
 
 /**
@@ -64,14 +69,13 @@ function selectedBucketSnapshot(
 	bucket: ParameterBucket
 ): ParameterSnapshot {
 	if (bucket === 'full') return snapshot
-	if (bucket === 'model') return { model: snapshot.model, generation: {}, libraries: {} }
-	if (bucket === 'generation') return { model: {}, generation: snapshot.generation, libraries: {} }
-	return { model: {}, generation: {}, libraries: snapshot.libraries }
+	if (bucket === 'model') return { model: snapshot.model, globals: {} }
+	return { model: {}, globals: snapshot.globals }
 }
 
 /** Encode the current store (full or one bucket) as a one-preset document. */
 export function encodeStorePreset(
-	store: GenerationParameters,
+	store: ParameterStore,
 	name: string,
 	format: 'yaml' | 'json' = 'yaml',
 	bucket: ParameterBucket = 'full'
@@ -79,8 +83,7 @@ export function encodeStorePreset(
 	const snapshot = selectedBucketSnapshot(snapshotFromStore(store), bucket)
 	const body: ParameterPresetDocument['presets'][string] = {}
 	if (Object.keys(snapshot.model).length) body.model = snapshot.model
-	if (Object.keys(snapshot.generation).length) body.generation = snapshot.generation
-	if (Object.keys(snapshot.libraries).length) body.libraries = snapshot.libraries
+	if (Object.keys(snapshot.globals).length) body.globals = snapshot.globals
 	return encodeParameterPresetDocument(
 		{ version: PARAMETER_DOCUMENT_VERSION, presets: { [name]: body } },
 		format
@@ -93,16 +96,23 @@ export function decodeStorePresets(text: string, path: string): ParameterPresetD
 }
 
 export interface ApplyPresetsToStoreOptions {
-	/** Fields locked against preset writes (stable ids or bare model labels). */
-	locks?: Iterable<string>
+	/** Fields locked against preset writes (structured addresses or ids/bare model labels). */
+	locks?: Iterable<ParameterFieldLock>
 	/** Declared configs to validate/normalize preset values before applying. */
 	modelConfig?: ParametersConfig
-	libraryConfig?: Record<string, ParametersConfig> | ParametersConfig
-	generationConfig?: ParametersConfig
+	moduleConfigs?: Record<
+		string,
+		ParametersConfig | { fields: ParametersConfig | Record<string, unknown> }
+	>
+	/** Alias for `moduleConfigs`. */
+	globalsConfig?: Record<
+		string,
+		ParametersConfig | { fields: ParametersConfig | Record<string, unknown> }
+	>
 }
 
 export interface ApplyPresetsToStoreResult {
-	store: GenerationParameters
+	store: ParameterStore
 	applied: string[]
 	skipped: SkippedPresetField[]
 	comparison: ParameterSnapshotComparison
@@ -128,44 +138,31 @@ export interface ApplyPresetsToStoreResult {
  * reflects what the user actually sees today.
  */
 export function applyPresetNamesToStore(
-	store: GenerationParameters,
+	store: ParameterStore,
 	document: ParameterPresetDocument,
 	names: readonly string[],
 	options: ApplyPresetsToStoreOptions = {}
 ): ApplyPresetsToStoreResult {
 	const locks = [...(document.locks ?? []), ...(options.locks ?? [])]
 	const resolved = composeParameterPresets(names, parameterPresetMap(document), { locks })
+	const moduleConfigs = options.moduleConfigs ?? options.globalsConfig
 	const snapshotToApply =
-		options.modelConfig || options.generationConfig || options.libraryConfig
+		options.modelConfig || moduleConfigs
 			? normalizeParameterSnapshot(resolved.snapshot, options.modelConfig ?? {}, {
 					path: `preset:${resolved.name}`,
-					libraryConfig: options.libraryConfig,
-					generationConfig: options.generationConfig,
-					// Without any declared config, model values pass through
-					// unvalidated (like Load… with `validateModel: false`).
-					// When a config was supplied, model validation keeps its
-					// previous default.
-					validateModel:
-						options.modelConfig !== undefined ||
-						options.generationConfig !== undefined ||
-						options.libraryConfig !== undefined,
+					moduleConfigs,
+					validateModel: options.modelConfig !== undefined || moduleConfigs !== undefined,
 				})
 			: resolved.snapshot
 	const before = snapshotFromStore(store)
 	const applied = applyResolvedPreset(before, { ...resolved, snapshot: snapshotToApply })
-	// Resolution-time skips (locked fields excluded before validation) carry
-	// the attempted values; enrich them with the current store's kept values.
-	// Any additional skips `applyResolvedPreset` reports (none expected, since
-	// the applied snapshot is lock-free) are merged in, latest attempt winning.
 	const keptById = new Map<string, unknown>()
 	for (const skipped of resolved.skipped) {
-		const parsed = parseParameterFieldId(skipped.id)
-		const kept = parsed
-			? parsed.bucket === 'libraries'
-				? before.libraries[parsed.package!]?.[parsed.label]
-				: parsed.bucket === 'model'
-					? getModelPathValue(before.model, modelPathSegments(parsed.label))
-					: before[parsed.bucket][parsed.label]
+		const address = parseParameterFieldAddress(skipped.id)
+		const kept = address
+			? address.scope === 'global'
+				? getModelPathValue(before.globals[address.module] ?? {}, address.path)
+				: getModelPathValue(before.model, address.path)
 			: undefined
 		keptById.set(skipped.id, kept)
 	}
@@ -174,15 +171,14 @@ export function applyPresetNamesToStore(
 		skippedById.set(skipped.id, { ...skipped, keptValue: cloneValue(keptById.get(skipped.id)) })
 	for (const skipped of applied.skipped) skippedById.set(skipped.id, skipped)
 	const skipped = [...skippedById.values()].sort((a, b) => a.id.localeCompare(b.id))
-	const nextStore = applySnapshotToStore(store, applied.snapshot) as GenerationParameters
+	const nextStore = applySnapshotToStore(store, applied.snapshot) as ParameterStore
 	return {
 		store: nextStore,
 		applied: applied.applied,
 		skipped,
 		comparison: compareParameterSnapshots(before, applied.snapshot, {
 			config: options.modelConfig,
-			libraryConfig: options.libraryConfig,
-			generationConfig: options.generationConfig,
+			moduleConfigs,
 		}),
 	}
 }
@@ -194,11 +190,11 @@ export function applyPresetNamesToStore(
  * parameters.
  */
 export function resolveNamedPresetForExport(
-	store: GenerationParameters,
+	store: ParameterStore,
 	document: ParameterPresetDocument | null,
 	name: string,
 	options: ApplyPresetsToStoreOptions = {}
-): { store: GenerationParameters; skipped: SkippedPresetField[] } {
+): { store: ParameterStore; skipped: SkippedPresetField[] } {
 	if (!name) return { store, skipped: [] }
 	if (!document) throw new Error(`Preset "${name}" selected but no presets file is loaded.`)
 	if (!hasOwn(document.presets, name))
@@ -207,12 +203,11 @@ export function resolveNamedPresetForExport(
 	return { store: result.store, skipped: result.skipped }
 }
 
-/** Stable field id -> viewer store key. */
-export function storeKeyForFieldId(id: string): string {
-	const canonical = normalizeParameterFieldId(id)
-	if (canonical.startsWith('generation:')) return canonical.slice('generation:'.length)
-	if (canonical.startsWith('libraries:')) return `lib:${canonical.slice('libraries:'.length)}`
-	return canonical
+/** Structured field address -> viewer store key (model keys keep `model:` prefix, globals use address keys). */
+export function storeKeyForFieldId(id: string | ParameterFieldAddress): string {
+	const address = normalizeParameterFieldAddress(id)
+	if (address.scope === 'model') return `model:${address.path.join('.')}`
+	return globalAddressKey(address)
 }
 
 function cloneValue<T>(value: T): T {
@@ -226,19 +221,18 @@ function cloneValue<T>(value: T): T {
  * default are removed.
  */
 export function resetStoreParameters(
-	store: GenerationParameters,
-	scope: string | { bucket: 'model' | 'generation' | 'libraries' } | { kind: 'all' },
-	defaults: GenerationParameters
-): GenerationParameters {
+	store: ParameterStore,
+	scope:
+		| string
+		| ParameterFieldAddress
+		| { kind: 'field'; address?: ParameterFieldAddress; id?: ParameterFieldLock }
+		| { kind: 'bucket'; bucket: 'model' | 'globals'; module?: string }
+		| { bucket: 'model' | 'globals' }
+		| { kind: 'all' },
+	defaults: ParameterStore
+): ParameterStore {
 	const before = snapshotFromStore(store)
-	const reset = resetParameterSnapshot(
-		before,
-		typeof scope === 'string'
-			? scope
-			: 'kind' in scope
-				? scope
-				: { kind: 'bucket' as const, bucket: scope.bucket }
-	)
+	const reset = resetParameterSnapshot(before, typeof scope === 'string' ? scope : scope)
 	const next: Record<string, unknown> = { ...(store as Record<string, unknown>) }
 	const kept = flattenParameterSnapshot(reset)
 	for (const id of Object.keys(flattenParameterSnapshot(before))) {
@@ -247,7 +241,7 @@ export function resetStoreParameters(
 		if (hasOwn(defaults, storeKey)) next[storeKey] = cloneValue(defaults[storeKey])
 		else delete next[storeKey]
 	}
-	return next as GenerationParameters
+	return next as ParameterStore
 }
 
 // ---------------------------------------------------------------------------
@@ -259,7 +253,7 @@ export function saveLastUsedParameters(
 	storage: PresetStorageLike,
 	fileId: string,
 	schemaVersion: number | string,
-	store: GenerationParameters,
+	store: ParameterStore,
 	bucket: ParameterBucket = 'full'
 ): void {
 	const state = createLastUsedParameterState(
@@ -272,12 +266,12 @@ export function saveLastUsedParameters(
 
 export interface LastUsedKnownShape {
 	modelLabels?: Iterable<string>
-	libraryPackages?: Iterable<string>
+	globalModules?: Iterable<string>
 }
 
 /**
  * Load last-used state for this file/version (undefined on any scope
- * mismatch or corruption). When the known shape is supplied, labels/packages
+ * mismatch or corruption). When the known shape is supplied, labels/modules
  * the current file no longer declares are filtered out rather than restored.
  */
 export function loadLastUsedParameters(
@@ -303,10 +297,10 @@ export function loadLastUsedParameters(
 			if (labels.has(label)) kept[label] = value
 		restored.model = nestModelValues(kept)
 	}
-	if (known?.libraryPackages) {
-		const packages = new Set(known.libraryPackages)
-		for (const pkg of Object.keys(restored.libraries))
-			if (!packages.has(pkg)) delete restored.libraries[pkg]
+	if (known?.globalModules) {
+		const modules = new Set(known.globalModules)
+		for (const moduleId of Object.keys(restored.globals))
+			if (!modules.has(moduleId)) delete restored.globals[moduleId]
 	}
 	return restored
 }
@@ -328,15 +322,30 @@ export function presetLocksStorageKey(fileId: string): string {
 	return `tsculpt:preset-locks:${encodeURIComponent(fileId)}`
 }
 
-export function loadPresetLocks(storage: PresetStorageLike, fileId: string): string[] {
+/** Locks are persisted as structured address objects (global and model addresses). */
+export function loadPresetLocks(
+	storage: PresetStorageLike,
+	fileId: string
+): ParameterFieldAddress[] {
 	try {
 		const raw = storage.getItem(presetLocksStorageKey(fileId))
 		if (!raw) return []
 		const parsed = JSON.parse(raw) as unknown
 		if (!Array.isArray(parsed)) return []
-		return parsed
-			.filter((v): v is string => typeof v === 'string' && v !== '')
-			.map((id) => normalizeParameterFieldId(id))
+		const out: ParameterFieldAddress[] = []
+		for (const value of parsed) {
+			if (typeof value === 'string' && value !== '') {
+				try {
+					out.push(normalizeParameterFieldAddress(value))
+				} catch {
+					// skip legacy ids that no longer address a field
+				}
+			} else if (value && typeof value === 'object') {
+				const address = parseParameterFieldAddress(value)
+				if (address) out.push(address)
+			}
+		}
+		return out
 	} catch {
 		return []
 	}
@@ -345,10 +354,10 @@ export function loadPresetLocks(storage: PresetStorageLike, fileId: string): str
 export function savePresetLocks(
 	storage: PresetStorageLike,
 	fileId: string,
-	locks: Iterable<string>
+	locks: Iterable<ParameterFieldLock>
 ): void {
-	storage.setItem(
-		presetLocksStorageKey(fileId),
-		JSON.stringify([...new Set([...locks].map((id) => normalizeParameterFieldId(id)))])
-	)
+	const addresses = [...locks].map((lock) => normalizeParameterFieldAddress(lock))
+	const unique = new Map<string, ParameterFieldAddress>()
+	for (const address of addresses) unique.set(parameterFieldAddressKey(address), address)
+	storage.setItem(presetLocksStorageKey(fileId), JSON.stringify([...unique.values()]))
 }

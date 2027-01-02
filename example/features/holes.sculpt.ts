@@ -6,8 +6,8 @@
 import { type Decimal, box, v3 } from 'tsculpt'
 
 export default function mountingPlate({
-	'Bore diameter': bore = 8 as Decimal<4, 12>,
-	'Blind depth': blindDepth = 4 as Decimal<2, 5>,
+	/** Bore diameter */ bore = 8 as Decimal<4, 12>,
+	/** Blind depth */ blindDepth = 4 as Decimal<2, 5>,
 } = {}) {
 	return box({ radius: v3(40, 30, 3) }).holes([
 		// Blind tapered socket: Ø bore narrowing to the end diameter at the stop.

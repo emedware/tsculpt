@@ -31,7 +31,6 @@ import {
 	compensateMesh,
 	correctedHoleSizeMm,
 	fastenerSeat,
-	manufacturingParameters,
 	matingProfiles,
 	printJoint,
 	resolveMatingAllowance,
@@ -39,7 +38,6 @@ import {
 import fontBase64 from './features/font.mjs'
 
 export { calibrationRecords } from './integration-calibrations.mjs'
-export const libraryParameters = manufacturingParameters()
 
 type Fastening = 'insert' | 'snap'
 

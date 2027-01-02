@@ -13,9 +13,10 @@ import { serialize as serializeX3D } from '@jscad/x3d-serializer'
 import { algorithmModules } from '../algorithms/registry'
 import { type MeshType, type Vector3 } from '../core'
 import {
+	type ParameterFieldLock,
 	type ResolvedParameterPreset,
 	composeParameterPresets,
-	normalizeParameterFieldId,
+	parameterFieldAddressKey,
 	parameterPresetMap,
 	parseParameterPresetDocumentText,
 } from '../core/configuration-presets'
@@ -26,15 +27,16 @@ import {
 	withDiagnostics,
 	withModuleInitialization,
 } from '../core/diagnostics'
+import { globalsConfig } from '../core/globals'
 import {
 	calibrationRecordsFromModule,
-	implicitManufacturingParameters,
-	printingValuesFromValues,
+	manufacturingGlobalsConfig,
 	standardPrintFeatureDeclarationFromModule,
 	standardPrintFeatureHostReport,
 	standardPrintFeatureHostRequest,
 	withPrintingEvaluation,
 } from '../core/manufacturing'
+import { type ModuleGlobalValues, mergeModuleGlobalValues } from '../core/module-globals'
 import {
 	decodeParameterDocument,
 	encodeParameterDocument,
@@ -53,8 +55,11 @@ import {
 } from '../core/types/parameters'
 import { serializeBinaryStl } from '../io/binary-stl'
 import { type MultipartExportOptions, exportMultipart } from '../io/multipart-export'
-import { libraryDescriptorsFromModule } from '../meta'
-import { extractParameterMetadata } from '../vite/paramMetadata'
+import { moduleGlobalDescriptorsFromModule } from '../meta'
+import {
+	extractParameterMetadata,
+	injectGlobalRegistrationDescriptors,
+} from '../vite/paramMetadata'
 
 // The bundled CJS CLI and Vitest provide `__filename`; unbundled ESM (tsx,
 // tsc output) does not, so fall back to this module's file URL there.
@@ -103,17 +108,19 @@ export interface CompileOptions {
 	presetsFile?: string
 	/** Ordered preset names to compose from `presetsFile` (repeatable `--preset`). */
 	presetNames?: string[]
-	/** Fields locked against preset writes (stable ids or bare model labels). */
-	presetLocks?: string[]
+	/** Fields locked against preset writes (structured addresses or ids/bare model labels). */
+	presetLocks?: ParameterFieldLock[]
 	/** Pre-resolved preset snapshots (batch variants); skips file reading. */
 	presetSnapshots?: ResolvedParameterPreset[]
 	/**
-	 * Declared library configs used to validate library buckets (per-package
-	 * map or flat viewer-style `lib:<pkg>:<label>` keys). When omitted,
-	 * `compileMesh` uses the sculpt module's exported library descriptors; with
-	 * no declared descriptors an explicit empty config rejects library buckets.
+	 * Declared module-global field descriptors keyed by module identity. When
+	 * omitted, built-in registrations, statically extracted registrations and
+	 * runtime module metadata are used; unknown modules are rejected.
 	 */
-	libraryConfig?: Record<string, ParametersConfig> | ParametersConfig
+	moduleConfigs?: Record<
+		string,
+		ParametersConfig | { fields: ParametersConfig | Record<string, unknown> }
+	>
 	/** Minimum diagnostic severity printed to stderr (`--verbose`); defaults to `warn`. */
 	verbose?: DiagnosticVerbosity
 	/** Alias for `verbose`. */
@@ -160,62 +167,164 @@ export async function writeAtomicFile(target: string, buffer: Buffer | string): 
  * winning source per label is exposed so callers can display it.
  */
 export interface ResolvedCompileParameters {
-	/** Flat label map passed to per-export reconstruction. */
+	/** Flat model map passed to per-export reconstruction. */
 	params: Record<string, unknown>
-	/** Model-only values (never flattened with `lib:` keys); validated against the declared config. */
+	/** Model-only values, validated against the declared config. */
 	model: Record<string, unknown>
-	/** Validated generation overrides (empty when no document supplied one). */
-	generation: Record<string, unknown>
-	/** The normalized typed snapshot (`model` / `generation` / `libraries` kept separate). */
+	/** Validated structured module-global overrides keyed by module identity. */
+	globals: ModuleGlobalValues
+	/** The normalized typed snapshot (`model` / `globals` kept separate). */
 	snapshot: import('../core/parameter-files').ParameterSnapshot
 	/** Winning source per (canonical) label, lowest-to-highest layering. */
 	sources: Record<string, string>
-	/** Library values (`lib:<pkg>:<label>`) merged into the flat map. */
-	libraries: Record<string, Record<string, unknown>>
+}
+
+const BUILTIN_MODULE_CONFIGS: Record<string, ParametersConfig> = {
+	'tsculpt/generation': globalsConfig,
+	'tsculpt/manufacturing': manufacturingGlobalsConfig,
+}
+
+function staticModuleConfigs(
+	extracted: ReturnType<typeof extractParameterMetadata>
+): Record<string, ParametersConfig | { fields: ParametersConfig | Record<string, unknown> }> {
+	const out: Record<
+		string,
+		ParametersConfig | { fields: ParametersConfig | Record<string, unknown> }
+	> = {
+		...BUILTIN_MODULE_CONFIGS,
+	}
+	for (const [moduleId, descriptor] of Object.entries(extracted.globals ?? {}))
+		out[moduleId] = descriptor.fields
+	return out
 }
 
 /**
- * Library config usable for *preflight* validation (before the sculpt module
- * is imported/evaluated), resolved in order:
- *
- * 1. an explicit `libraryConfig` option (validated verbatim);
- * 2. the sculpt's statically extracted library descriptors — only when the
- *    static set is complete (`libraryDescriptorsOpaque === false`, so no
- *    hidden descriptors can slip through) and every known package's config
- *    is statically resolvable (an unresolvable config opts that package out
- *    of static validation rather than guessing). Statically extracted
- *    configs use the flat viewer keys (`lib:<pkg>:<label>`), which
- *    `normalizeParameterSnapshot` accepts directly. A sculpt with no static
- *    descriptors yields `{}` (any library bucket is an unknown package).
- *
- * Returns `undefined` only when descriptors are opaque or a known package's
- * config is statically unresolvable. Single compiles then skip library
- * validation in this static pass (portable-value checks only) and rely on
- * the runtime descriptor check after import, which still covers the case
- * before the selected export is called or anything is written. Batch
- * (`runBatch`) must not skip on this signal: it resolves descriptors fully
- * via `importSculptModule` before phase 1 (or fails closed for library
- * buckets if even that import fails), so no variant is written before an
- * incompatible library preset is detected.
+ * Module-global configs usable for preflight validation before the sculpt
+ * module is imported: explicit `moduleConfigs`, built-ins, and statically
+ * extracted registrations.
  */
-export function preflightLibraryConfig(
-	options: Pick<CompileOptions, 'libraryConfig'>,
+export function preflightModuleConfigs(
+	options: Pick<CompileOptions, 'moduleConfigs'>,
 	extracted: ReturnType<typeof extractParameterMetadata>
-): CompileOptions['libraryConfig'] {
-	if (options.libraryConfig !== undefined) return options.libraryConfig
-	if (extracted.libraryDescriptorsOpaque) return undefined
-	const config: ParametersConfig = {}
-	for (const descriptor of extracted.libraryDescriptors) {
-		if (descriptor.config === undefined) return undefined
-		Object.assign(config, descriptor.config)
+): Record<string, ParametersConfig | { fields: ParametersConfig | Record<string, unknown> }> {
+	return options.moduleConfigs ?? staticModuleConfigs(extracted)
+}
+
+const IMPORT_SPECIFIER =
+	/(?:^|\n)\s*(?:import\s+(?:[^'"]*?\s+from\s+)?|export\s+[^'"]*?\s+from\s+)['"]([^'"]+)['"]|import\s*\(\s*['"]([^'"]+)['"]\s*\)/g
+
+async function resolveImportTarget(
+	fromFile: string,
+	specifier: string
+): Promise<string | undefined> {
+	const stem = specifier.replace(/\.(js|mjs|cjs|jsx)$/, '')
+	const tryRead = async (candidate: string): Promise<boolean> => {
+		try {
+			await readFile(candidate, 'utf-8')
+			return true
+		} catch {
+			return false
+		}
 	}
-	const implicit = implicitManufacturingParameters(extracted.reachability)
+	if (specifier.startsWith('.')) {
+		const base = resolve(dirname(fromFile), specifier)
+		const candidates = [base]
+		if (base !== stem) candidates.push(resolve(dirname(fromFile), stem))
+		if (!/\.[a-z]+$/i.test(base)) {
+			for (const ext of ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs']) {
+				candidates.push(base + ext)
+				candidates.push(resolve(dirname(fromFile), stem) + ext)
+			}
+			for (const ext of ['.ts', '.tsx', '.js', '.mjs']) candidates.push(join(base, `index${ext}`))
+		}
+		for (const candidate of candidates) if (await tryRead(candidate)) return candidate
+		return undefined
+	}
+	if (specifier.startsWith('node:')) return undefined
+	try {
+		const require = createRequire(fromFile)
+		return require.resolve(specifier)
+	} catch {
+		return undefined
+	}
+}
+
+/**
+ * Statically discover module-global registrations in modules imported by a
+ * sculpt entry (relative modules and packaged providers), without executing
+ * geometry. Used so preflight validation accepts provider globals that are
+ * not re-exported by the sculpt file itself.
+ */
+export async function discoverImportedModuleConfigs(
+	entryPath: string,
+	source: string,
+	diagnostics: string[] = []
+): Promise<
+	Record<string, ParametersConfig | { fields: ParametersConfig | Record<string, unknown> }>
+> {
+	const out: Record<
+		string,
+		ParametersConfig | { fields: ParametersConfig | Record<string, unknown> }
+	> = {}
+	const seen = new Set<string>([resolve(entryPath)])
+	const visit = async (filePath: string, code: string): Promise<void> => {
+		const specifiers = new Set<string>()
+		for (const match of code.matchAll(IMPORT_SPECIFIER))
+			specifiers.add((match[1] ?? match[2] ?? '').trim())
+		for (const specifier of specifiers) {
+			if (
+				!specifier ||
+				specifier.endsWith('.css') ||
+				specifier.endsWith('.json') ||
+				specifier === 'tsculpt' ||
+				specifier.startsWith('tsculpt/') ||
+				specifier === '@tsculpt' ||
+				specifier.startsWith('@tsculpt/')
+			)
+				continue
+			const target = await resolveImportTarget(filePath, specifier)
+			if (!target || seen.has(target)) continue
+			seen.add(target)
+			let text: string
+			try {
+				text = await readFile(target, 'utf-8')
+			} catch {
+				continue
+			}
+			const imported = extractParameterMetadata(text, { filePath: target })
+			for (const diagnostic of imported.discoveryDiagnostics) diagnostics.push(diagnostic)
+			for (const [moduleId, descriptor] of Object.entries(imported.globals ?? {}))
+				out[moduleId] = descriptor.fields
+			await visit(target, text)
+		}
+	}
+	await visit(entryPath, source)
+	// Expose the full registration metadata too so caller can add field defaults if needed.
+	return out
+}
+
+/** Project defaults/profiles may supply a structured snapshot or model-only values. */
+function parameterDefaults(
+	values: Record<string, unknown>,
+	source: string
+): import('../core/parameter-files').ParameterSnapshot {
 	if (
-		implicit &&
-		!extracted.libraryDescriptors.some((descriptor) => descriptor.package === implicit.package)
+		!Object.prototype.hasOwnProperty.call(values, 'model') &&
+		!Object.prototype.hasOwnProperty.call(values, 'globals')
 	)
-		Object.assign(config, implicit.config)
-	return config
+		return { model: values, globals: {} }
+	for (const key of Object.keys(values))
+		if (key !== 'model' && key !== 'globals')
+			throw new Error(`${source}: unknown parameter bucket "${key}"`)
+	for (const key of ['model', 'globals']) {
+		const bucket = values[key]
+		if (bucket !== undefined && (!bucket || typeof bucket !== 'object' || Array.isArray(bucket)))
+			throw new Error(`${source}: "${key}" must be a mapping`)
+	}
+	return {
+		model: (values.model ?? {}) as Record<string, unknown>,
+		globals: (values.globals ?? {}) as ModuleGlobalValues,
+	}
 }
 
 export function resolveCompileParameters(
@@ -228,13 +337,15 @@ export function resolveCompileParameters(
 	// layering still resolves the document above it and the inline layer last
 	// (usually empty). Keeping the layers separate preserves winning-source
 	// provenance per property path.
-	const projectValues = options.params ?? {}
+	const projectDefaults = parameterDefaults(options.params ?? {}, 'project defaultParams')
+	const projectValues = projectDefaults.model
 	const documentValues = document?.model ?? {}
 	const inlineValues = options.inlineParams ?? {}
-	const profileLayers = (options.profiles ?? []).map((p) => ({
-		values: p.values,
+	const profileDefaults = (options.profiles ?? []).map((p) => ({
+		snapshot: parameterDefaults(p.values, p.source),
 		source: p.source,
 	}))
+	const profileLayers = profileDefaults.map((p) => ({ values: p.snapshot.model, source: p.source }))
 	// Resolved presets (--presets-file / batch variants) are named partial
 	// snapshots layered above profiles and below the document, exactly like
 	// profiles — locks were already applied during resolution, so a locked
@@ -260,111 +371,70 @@ export function resolveCompileParameters(
 			: []),
 		{ values: inlineValues, source: 'params (--params)' },
 	])
-	// Without a document or profiles, preserve the flat merge exactly:
-	// callers already merged defaultParams + --params. The snapshot model
-	// stays nested while `params` remains the flat reconstruction map.
-	if (!document && !profileLayers.length && !presetSnapshots.length) {
-		const flat = { ...flattenModelValues(projectValues), ...flattenModelValues(inlineValues) }
-		const model = nestModelValues(flat)
-		return {
-			params: { ...flat },
-			model,
-			generation: {},
-			snapshot: { model: nestModelValues(flat), generation: {}, libraries: {} },
-			sources: layered.sources,
-			libraries: {},
-		}
-	}
-	// Model values and library buckets stay separate through resolution:
-	// the model-only map is validated against the declared config and the
-	// libraries are validated/normalized as their own bucket. Flattening
-	// `lib:<pkg>:<label>` keys into the model map happens only for the flat
-	// reconstruction map below — never before validation (re-normalizing the
-	// flattened map as `model` would reject the library keys).
-	// Preset generation/library buckets merge in preset order underneath the
-	// document's buckets (document wins per key/label).
-	const mergeGeneration = (): Record<string, unknown> => {
-		const out: Record<string, unknown> = {}
-		for (const p of presetSnapshots) Object.assign(out, p.snapshot.generation)
-		Object.assign(out, document?.generation ?? {})
-		return out
-	}
-	const mergeLibraries = (): Record<string, Record<string, unknown>> => {
-		const out: Record<string, Record<string, unknown>> = {}
-		for (const p of presetSnapshots)
-			for (const [pkg, bucket] of Object.entries(p.snapshot.libraries))
-				out[pkg] = { ...(out[pkg] ?? {}), ...bucket }
-		for (const [pkg, bucket] of Object.entries(document?.libraries ?? {}))
-			out[pkg] = { ...(out[pkg] ?? {}), ...bucket }
+	const mergeGlobals = (): ModuleGlobalValues => {
+		let out: ModuleGlobalValues = projectDefaults.globals
+		for (const p of profileDefaults) out = mergeModuleGlobalValues(out, p.snapshot.globals)
+		for (const p of presetSnapshots) out = mergeModuleGlobalValues(out, p.snapshot.globals ?? {})
+		if (document?.globals) out = mergeModuleGlobalValues(out, document.globals)
 		return out
 	}
 	const snapshot = normalizeParameterSnapshot(
 		{
 			model: nestModelValues(layered.values),
-			generation: mergeGeneration(),
-			libraries: mergeLibraries(),
+			globals: mergeGlobals(),
 		},
 		config,
 		{
 			path: options.paramsFile ?? options.presetsFile ?? '<params>',
-			libraryConfig: options.libraryConfig,
+			moduleConfigs: options.moduleConfigs,
+			globalsConfig: options.moduleConfigs,
 		}
 	)
 	const params: Record<string, unknown> = { ...flattenModelValues(snapshot.model) }
-	for (const [pkg, bucket] of Object.entries(snapshot.libraries))
-		for (const [label, value] of Object.entries(bucket)) params[`lib:${pkg}:${label}`] = value
-	// With presets in play, expose the winning preset per key: model labels
-	// whose layer source is a preset layer are refined to the preset that
-	// supplied the value (parent provenance), and generation/library fields
-	// get stable-id sources (`generation:<key>`, `libraries:<pkg>:<label>`).
 	const sources: Record<string, string> = { ...layered.sources }
-	if (presetSnapshots.length) {
-		const documentSource = `params-file:${options.paramsFile ?? '<document>'}`
-		for (const p of presetSnapshots) {
-			for (const [id, presetName] of Object.entries(p.provenance)) {
-				const canonical = normalizeParameterFieldId(id)
-				if (canonical.startsWith('model:')) {
-					const label = canonical.slice('model:'.length)
-					if ((layered.sources[label] ?? '').startsWith('preset:'))
-						sources[label] = `preset:${presetName}`
-				} else if (canonical.startsWith('generation:')) {
-					const key = canonical.slice('generation:'.length)
-					sources[canonical] =
-						document?.generation && key in document.generation
-							? documentSource
-							: `preset:${presetName}`
-				} else if (canonical.startsWith('libraries:')) {
-					const rest = canonical.slice('libraries:'.length)
-					const sep = rest.indexOf(':')
-					const pkg = rest.slice(0, sep)
-					const label = rest.slice(sep + 1)
-					sources[canonical] =
-						document?.libraries?.[pkg] && label in document.libraries[pkg]!
-							? documentSource
-							: `preset:${presetName}`
-				}
-			}
+	for (const preset of presetSnapshots) {
+		for (const [id, name] of Object.entries(preset.provenance)) {
+			if (id.startsWith('model:') && sources[id.slice(6)]?.startsWith('preset:'))
+				sources[id.slice(6)] = `preset:${name}`
 		}
-		// Generation/library fields supplied only by the document (no preset
-		// provenance) still get their winning source.
-		for (const key of Object.keys(snapshot.generation)) {
-			const id = `generation:${key}`
-			if (!sources[id]) sources[id] = documentSource
+	}
+	for (const layer of [
+		{ values: projectDefaults.globals, source: 'project defaultParams' },
+		...profileDefaults.map((p) => ({ values: p.snapshot.globals, source: p.source })),
+		...presetSnapshots.map((p) => ({
+			values: p.snapshot.globals,
+			source: `preset:${p.name}`,
+			provenance: p.provenance,
+		})),
+		{
+			values: document?.globals ?? {},
+			source: `params-file:${options.paramsFile ?? '<document>'}`,
+		},
+	]) {
+		for (const id of Object.keys(flattenGlobals(layer.values))) {
+			const provenance =
+				'provenance' in layer ? (layer.provenance as Record<string, string>) : undefined
+			sources[id] = provenance?.[id] ? `preset:${provenance[id]}` : layer.source
 		}
-		for (const [pkg, bucket] of Object.entries(snapshot.libraries))
-			for (const label of Object.keys(bucket)) {
-				const id = `libraries:${pkg}:${label}`
-				if (!sources[id]) sources[id] = documentSource
-			}
 	}
 	return {
 		params,
 		model: snapshot.model,
-		generation: snapshot.generation,
+		globals: snapshot.globals as ModuleGlobalValues,
 		snapshot,
 		sources,
-		libraries: snapshot.libraries,
 	}
+}
+
+function flattenGlobals(globals: ModuleGlobalValues): Record<string, unknown> {
+	const out: Record<string, unknown> = {}
+	for (const [moduleId, bucket] of Object.entries(globals ?? {})) {
+		for (const [path, value] of Object.entries(flattenModelValues(bucket))) {
+			const address = { scope: 'global' as const, module: moduleId, path: path.split('.') }
+			out[parameterFieldAddressKey(address)] = value
+		}
+	}
+	return out
 }
 
 /**
@@ -377,10 +447,12 @@ export function resolveCompileParameters(
  */
 async function writeTranspiledSculptModule(
 	resolvedPath: string,
-	fileContent: string
+	fileContent: string,
+	inserts: readonly import('../vite/paramMetadata').GlobalRegistrationInsert[] = []
 ): Promise<string> {
 	// Transpile TypeScript to JavaScript
 	const ts = require('typescript')
+	fileContent = injectGlobalRegistrationDescriptors(fileContent, inserts)
 	const result = ts.transpileModule(fileContent, {
 		compilerOptions: {
 			module: ts.ModuleKind.ESNext,
@@ -425,7 +497,14 @@ export async function importSculptModule(
 	registerRuntimeAlgorithms(algorithmModules)
 	const resolvedPath = resolve(process.cwd(), filePath)
 	const source = fileContent ?? (await readFile(resolvedPath, 'utf-8'))
-	const tempModulePath = await writeTranspiledSculptModule(resolvedPath, source)
+	const extracted = extractParameterMetadata(source, { filePath: resolvedPath })
+	if (extracted.discoveryDiagnostics.length > 0)
+		throw new Error(`Parameter discovery failed:\n${extracted.discoveryDiagnostics.join('\n')}`)
+	const tempModulePath = await writeTranspiledSculptModule(
+		resolvedPath,
+		source,
+		extracted.globalRegistrationInserts ?? []
+	)
 	try {
 		// `pathToFileURL` percent-encodes characters such as spaces and `#`
 		// that would otherwise corrupt the URL.
@@ -513,7 +592,7 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 	const unionConfig: Record<string, import('../core/types/parameters').ParameterConfig> = {}
 	for (const fn of Object.values(extracted.functions))
 		for (const [label, cfg] of Object.entries(fn)) unionConfig[label] ??= cfg
-	const preflightLibConfig = preflightLibraryConfig(options, extracted)
+	const preflightModuleConfig = preflightModuleConfigs(options, extracted)
 	let parameterDocument: ReturnType<typeof decodeParameterDocument> | null = null
 	if (options.paramsFile) {
 		const docPath = resolve(process.cwd(), options.paramsFile)
@@ -561,7 +640,7 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 		)
 		normalizeParameterSnapshot(composed.snapshot, unionConfig, {
 			path: options.presetsFile,
-			libraryConfig: preflightLibConfig,
+			moduleConfigs: preflightModuleConfig,
 		})
 		for (const skipped of composed.skipped)
 			console.error(
@@ -571,27 +650,19 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 	}
 	const compileOptions: CompileOptions = {
 		...(presetSnapshots ? { ...options, presetSnapshots } : options),
-		libraryConfig: preflightLibConfig,
+		moduleConfigs: preflightModuleConfig,
 	}
 	// One typed snapshot via layered resolution (declaration defaults are
 	// supplied by reconstruction; project/profile/document/inline layers
 	// merge in order and each label keeps its winning source).
 	const resolved = resolveCompileParameters(compileOptions, unionConfig, parameterDocument)
-	const printingValuesFor = (snapshot: typeof resolved) => {
-		const values: Record<string, unknown> = { ...snapshot.model }
-		for (const [pkg, bucket] of Object.entries(snapshot.libraries))
-			for (const [label, value] of Object.entries(bucket)) values[`lib:${pkg}:${label}`] = value
-		return printingValuesFromValues(values)
-	}
+	const printingValuesFor = (_snapshot: typeof resolved) => ({})
 	const runWithPrintingContext = async <T>(
-		values: Record<string, unknown>,
+		_values: Record<string, unknown>,
 		fn: () => Promise<T>,
 		calibrationRecords: ReturnType<typeof calibrationRecordsFromModule> = []
 	): Promise<T> => {
-		const context = {
-			...(Object.keys(values).length > 0 ? { values } : {}),
-			...(calibrationRecords.length > 0 ? { calibrationRecords } : {}),
-		}
+		const context = calibrationRecords.length > 0 ? { calibrationRecords } : {}
 		return await withPrintingEvaluation(context, fn)
 	}
 
@@ -607,7 +678,11 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 	// resolve exactly as from the source, with an exclusively-created unique
 	// filename so concurrent compiles cannot clobber each other or serve a
 	// stale cached module after an edit.
-	const tempModulePath = await writeTranspiledSculptModule(resolvedPath, fileContent)
+	const tempModulePath = await writeTranspiledSculptModule(
+		resolvedPath,
+		fileContent,
+		extracted.globalRegistrationInserts ?? []
+	)
 
 	// From here the import, evaluation, and cleanup of exactly this file all
 	// happen in the try/finally below.
@@ -632,67 +707,48 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 							)
 							return { module: imported, calibrationRecords }
 						}),
-					{}
+					resolved.globals,
+					{ moduleConfigs: preflightModuleConfig }
 				)
 
 				// Semantic validation of the resolved snapshot including library
-				// buckets. Document model/generation and statically resolved library
-				// buckets were already validated before import; this pass covers the
-				// descriptors that could not be resolved statically (opaque exports,
-				// imported configs) using the module's declared descriptors (exported
-				// `libraryParameters` convention, same discovery as the viewer).
-				// With no declared descriptors an explicit empty config rejects any
-				// library package, so a typo or wrong type/bound cannot slip through
-				// unvalidated. Validation and `--save-params` encoding complete before
-				// the export is evaluated and before any output write. Errors name
-				// the presets file first (it is the layer whose library values are
-				// being rejected under the documented contract), then the params
-				// file / save path.
+				// global buckets. Model and statically resolved globals were
+				// already validated before import; this pass also covers
+				// registrations executed by imported package modules.
 				if (
 					parameterDocument !== null ||
 					presetSnapshots?.length ||
 					options.saveParams !== undefined
 				) {
-					const runtimeDescriptors = libraryDescriptorsFromModule(module)
-					const implicit = runtimeDescriptors.descriptors.some(
-						(descriptor) => descriptor.package === 'tsculpt/manufacturing'
-					)
-						? undefined
-						: implicitManufacturingParameters(extracted.reachability)
-					const libraryConfig =
-						compileOptions.libraryConfig ??
-						options.libraryConfig ??
-						(implicit
-							? { ...implicit.config, ...runtimeDescriptors.config }
-							: runtimeDescriptors.config)
+					const moduleConfigs: Record<
+						string,
+						ParametersConfig | { fields: ParametersConfig | Record<string, unknown> }
+					> = { ...preflightModuleConfig }
+					for (const [moduleId, descriptor] of Object.entries(
+						moduleGlobalDescriptorsFromModule(module as unknown as Record<string, unknown>)
+					))
+						moduleConfigs[moduleId] = descriptor.fields
+					if (options.moduleConfigs) Object.assign(moduleConfigs, options.moduleConfigs)
 					const validated = normalizeParameterSnapshot(
 						{
 							model: resolved.model,
-							generation: resolved.generation,
-							libraries: resolved.libraries,
+							globals: resolved.globals,
 						},
 						unionConfig,
 						{
 							path: options.presetsFile ?? options.paramsFile ?? options.saveParams ?? '<params>',
-							libraryConfig,
+							moduleConfigs,
 						}
 					)
-					// Evaluate with the validated snapshot (unit-qualified values are
-					// unwrapped to bare numbers by normalization).
 					resolved.model = validated.model
-					resolved.generation = validated.generation
-					resolved.libraries = validated.libraries
+					resolved.globals = validated.globals as ModuleGlobalValues
 					resolved.snapshot = validated
 					resolved.params = { ...flattenModelValues(validated.model) }
-					for (const [pkg, bucket] of Object.entries(validated.libraries))
-						for (const [label, value] of Object.entries(bucket))
-							resolved.params[`lib:${pkg}:${label}`] = value
 					if (options.saveParams) {
 						saveParamsText = encodeParameterDocument(
 							{
 								model: validated.model,
-								generation: validated.generation,
-								libraries: validated.libraries,
+								globals: validated.globals,
 							},
 							options.saveParams.toLowerCase().endsWith('.json') ? 'json' : 'yaml'
 						)
@@ -741,7 +797,7 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 				// geometry; the scoped (even empty) evaluation queues instead and
 				// reads the defaults.
 				const params = resolved.params
-				const generationOverrides = resolved.generation
+				const globalOverrides = resolved.globals
 				const evaluateScene = async () => {
 					const raw = await (sceneFn as (params: Record<string, unknown>) => unknown)(
 						bindings && bindings.length > 0
@@ -755,7 +811,8 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 				const evaluatedMesh = await scope.withGlobals(
 					() =>
 						runWithPrintingContext(printingValuesFor(resolved), evaluateScene, calibrationRecords),
-					generationOverrides as never
+					globalOverrides,
+					{ moduleConfigs: preflightModuleConfig }
 				)
 				const declaration = standardPrintFeatureDeclarationFromModule(
 					module as unknown as Record<string, unknown>
@@ -775,7 +832,7 @@ export async function compileMesh(filePath: string, options: CompileOptions): Pr
 								)
 							}))
 						: undefined
-				let hostRequest
+				let hostRequest: ReturnType<typeof standardPrintFeatureHostRequest>
 				if (declaration && profileBinding) {
 					const key = profileBinding.path.join('.')
 					let value = resolved.params[key] ?? resolved.params[profileBinding.label]

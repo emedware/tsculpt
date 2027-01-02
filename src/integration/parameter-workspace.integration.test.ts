@@ -26,7 +26,11 @@ describe('parameter-workspace demo (example/parameters/controls.sculpt.ts)', () 
 		expect(reachability.block!.labels.curveRadius).toBeUndefined()
 		expect(Object.keys(reachability.block!.globals)).toEqual([])
 		expect(reachability.withCurve!.labels.curveRadius).toBe('conditional')
-		expect(reachability.withCurve!.globals.grain).toBe('conditional')
+		expect(
+			reachability.withCurve!.globals[
+				JSON.stringify({ scope: 'global', module: 'tsculpt/generation', path: ['grain'] })
+			]
+		).toBe('conditional')
 	})
 
 	it('[round2] demo config: Curve radius stays conditional (not active) when Show curve is false', () => {

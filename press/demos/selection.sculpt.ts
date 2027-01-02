@@ -19,8 +19,8 @@ function topRimCriteria(segments: number) {
 }
 
 export default async function persistentSelection({
-	'Rim segments': segments = 16 as Integer<8, 32>,
-	'Flange thickness': flangeThickness = 1 as Decimal<0.5, 2>,
+	/** Rim segments */ segments = 16 as Integer<8, 32>,
+	/** Flange thickness */ flangeThickness = 1 as Decimal<0.5, 2>,
 } = {}) {
 	const coarse = cylinder({
 		radius: RIM_RADIUS,

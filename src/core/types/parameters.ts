@@ -44,9 +44,9 @@ export type ParameterConfig = {
 	caption?: string
 	/** Additional JSDoc prose shown as help text. */
 	help?: string
-	/** Owning bucket: 'model', 'builtin', or a library package name. */
+	/** Owning source: 'model', 'builtin' (generation), or 'global' (registered module). */
 	source?: string
-	/** Library namespace (`lib:<package>:` key prefix); unset for model/builtin controls. */
+	/** Module-global namespace (module identity); unset for model controls. */
 	namespace?: string
 	/** Conditional visibility: expression string or label comparison; hidden controls keep their values. */
 	visibleWhen?: ParameterVisibility

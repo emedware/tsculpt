@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { FakeContour, getOperationCount, resetOperationCount } from '../../algorithms/op2.tester'
-import { generation } from '../globals'
+import { generation, setGenerationForTests } from '../globals'
 import { circle, square } from '../shapes'
 import { v2 } from './builders'
 import { Vector2 } from './bunches'
@@ -796,13 +796,13 @@ describe('Polygon fillet', () => {
 		const polygon = squarePolygon()
 		const originalGrain = generation.grain
 		try {
-			generation.grain = 10
+			setGenerationForTests({ grain: 10 })
 			const coarse = polygon.fillet(0.5)
-			generation.grain = 0.1
+			setGenerationForTests({ grain: 0.1 })
 			const fine = polygon.fillet(0.5)
 			expect(fine.length).toBeGreaterThan(coarse.length)
 		} finally {
-			generation.grain = originalGrain
+			setGenerationForTests({ grain: originalGrain })
 		}
 	})
 

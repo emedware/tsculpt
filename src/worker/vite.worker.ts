@@ -2,26 +2,28 @@ import { modules } from 'virtual:sculpt-modules'
 import type { SourceFiles } from '@client/lib/source'
 import {
 	type Module,
-	libraryDescriptorsFromModule,
 	moduleDocumentation,
+	moduleGlobalDescriptorsFromModule,
 	moduleReachability,
 	parameterizedExports,
 	unionParametersConfig,
 } from '@meta'
 import {
 	AMesh,
-	GenerationParameters,
+	type GenerationParameters,
 	ModelDiagnostic,
 	ParametersConfig,
 	calibrationRecordsFromModule,
-	printingValuesFromValues,
+	globalsConfig,
+	manufacturingGlobalsConfig,
 	reconstructParameterArguments,
 	standardPrintFeatureDeclarationFromModule,
 	standardPrintFeatureHostReport,
 	standardPrintFeatureHostRequest,
+	validateModuleGlobalOverrides,
 	withPrintingEvaluation,
 } from '@tsculpt'
-import { invalidateComputationsForParameters, invalidatePreviewCache } from '@tsculpt/computed'
+import { invalidateComputationsForGlobalValues, invalidatePreviewCache } from '@tsculpt/computed'
 import {
 	type DiagnosticScope,
 	type DiagnosticsResult,
@@ -30,7 +32,11 @@ import {
 	withDiagnostics,
 	withModuleInitialization,
 } from '@tsculpt/diagnostics'
-import { trackGenerationReads } from '@tsculpt/globals'
+import {
+	type ModuleGlobalValues,
+	normalizeGlobalScopeOverrides,
+	trackGenerationReads,
+} from '@tsculpt/globals'
 import { registerRuntimeAlgorithms } from '@tsculpt/ts/algorithmOrder'
 import { MaybeComputable, isComputation, resolveComputable } from '@tsculpt/ts/async'
 import { algorithmModules } from '../algorithms/registry'
@@ -97,6 +103,7 @@ const logicalPath = (path: string) =>
 	path.startsWith('/') && isSculptFileName(path) ? stripSculptSuffix(path.slice(1)) : undefined
 
 const moduleCache = new Map<() => Promise<Module>, Promise<Module>>()
+const workspaceModuleConfigs = new Map<string, Record<string, ParametersConfig>>()
 /**
  * Retain findings from metadata- or render-initiated module loads until hot reload.
  * A render that initializes the module collects them directly; subsequent renders
@@ -177,23 +184,42 @@ expose<SourceFiles>({
 			])
 		)
 	},
-	/** Union config across exports + per-export reachability + library descriptors for viewer discovery. */
+	/** Union config across exports + per-export reachability + module-global descriptors for viewer discovery. */
 	async workspace(path: string): Promise<{
 		config: ParametersConfig
 		reachability: ReturnType<typeof moduleReachability>
+		globals: Record<string, ParametersConfig>
+		globalModules: string[]
 		libraryConfig: ParametersConfig
 		libraryPackages: string[]
 		notes: string[]
 		exportNotes: Record<string, string[]>
 	}> {
 		const module = await readModule(path)
-		const { descriptors, config: libraryConfig } = libraryDescriptorsFromModule(module)
 		const documentation = moduleDocumentation(module)
+		const reachability = moduleReachability(module)
+		const globals: Record<string, ParametersConfig> = {}
+		for (const [moduleId, descriptor] of Object.entries(moduleGlobalDescriptorsFromModule(module)))
+			globals[moduleId] = descriptor.fields
+		// Built-in module declarations are always present in the runtime and
+		// are filtered by per-export reachability; include their descriptors so
+		// viewer classification can resolve accessed built-ins without leaking
+		// registrations from unrelated entries.
+		if (!globals['tsculpt/generation']) globals['tsculpt/generation'] = globalsConfig
+		if (!globals['tsculpt/manufacturing']) {
+			const usesManufacturing = Object.values(reachability).some((entry) =>
+				Object.keys(entry.globals ?? {}).some((key) => key.includes('"tsculpt/manufacturing"'))
+			)
+			if (usesManufacturing) globals['tsculpt/manufacturing'] = manufacturingGlobalsConfig
+		}
+		workspaceModuleConfigs.set(actualPath(path), globals)
 		return {
 			config: unionParametersConfig(module),
-			reachability: moduleReachability(module),
-			libraryConfig,
-			libraryPackages: descriptors.map((d) => d.package),
+			reachability,
+			globals,
+			globalModules: Object.keys(globals).sort(),
+			libraryConfig: {},
+			libraryPackages: [],
 			notes: documentation.file,
 			exportNotes: documentation.exports,
 		}
@@ -201,7 +227,7 @@ expose<SourceFiles>({
 	async render(
 		path: string,
 		entry: string,
-		parameters: GenerationParameters,
+		parameters: ModuleGlobalValues | GenerationParameters,
 		model?: Record<string, unknown>
 	): Promise<MeshPack> {
 		const modulePath = actualPath(path)
@@ -209,136 +235,136 @@ expose<SourceFiles>({
 		// module so a later export evaluation still reports errors that were
 		// emitted while the module initialized. Hot reload clears the entry.
 		const pendingInit = moduleInitDiagnostics.get(modulePath)
+		const globals = normalizeGlobalScopeOverrides(parameters as never)
 		let outcome: DiagnosticsResult<{ pack: MeshPack; transfer: Transferable[] }>
 		try {
 			outcome = await withDiagnostics(async (scope) => {
-				return scope.withGlobalsRoot(async (ownedScope) => {
-					const modelValues = model ?? parameters
-					const printingValues = printingValuesFromValues(modelValues)
-					const hasPrintingValues = Object.keys(printingValues).length > 0
-					const { module, calibrationRecords } = await withPrintingEvaluation(
-						hasPrintingValues ? { values: printingValues } : {},
-						async () => {
+				return scope.withGlobalsRoot(
+					async (ownedScope) => {
+						const modelValues = model ?? {}
+						const { module, calibrationRecords } = await withPrintingEvaluation({}, async () => {
 							const loaded = await readModule(path, ownedScope)
 							const calibrationRecords = calibrationRecordsFromModule(
 								loaded as unknown as Record<string, unknown>
 							)
 							return { module: loaded, calibrationRecords }
+						})
+						const entryConfigs: Record<string, ParametersConfig> = {
+							'tsculpt/generation': globalsConfig,
+							'tsculpt/manufacturing': manufacturingGlobalsConfig,
 						}
-					)
-					entry ??= 'default'
-					if (!module[entry]) throw new Error(`Entry ${entry} not found in module ${path}`)
-					const generate = module[entry] as RenderableEntry
-					const renderKey = `${path}#${entry}`
-					const sortedEntries = (values: Record<string, unknown>) =>
-						Object.keys(values)
-							.sort()
-							.map((key) => [key, values[key]])
-					const parametersKey = JSON.stringify([
-						sortedEntries(parameters),
-						sortedEntries(modelValues),
-					])
-					// Parameter comparison + selective invalidation must happen inside
-					// the owner-bound root globals scope: it serializes renders, so an
-					// overlapping render cannot invalidate (or reuse a pending promise
-					// from) a render that is still in flight under different parameters.
-					// Function exports create fresh computations from the parameters
-					// argument; constant exports reuse cached ones, so selectively
-					// invalidate only branches whose recorded generation reads changed
-					// (ineligible/opaque branches are re-evaluated conservatively).
-					if (lastRenderParameters.get(renderKey) !== parametersKey) {
-						lastRenderParameters.set(renderKey, parametersKey)
-						if (isComputation(generate)) invalidateComputationsForParameters(generate, parameters)
-					}
-					const bindings = (
-						generate as unknown as { paramBindings?: import('@tsculpt').ParameterBinding[] }
-					).paramBindings
-					// Real per-evaluation read set: generation keys actually read while
-					// constructing *and* resolving this render (constructors may read
-					// generation eagerly), not static/config dependencies.
-					const evaluateRender = () =>
-						trackGenerationReads(() =>
-							resolveComputable(
-								typeof generate === 'function'
-									? bindings && bindings.length > 0
-										? generate(
-												reconstructParameterArguments(bindings, modelValues) as GenerationParameters
-											)
-										: generate({ ...parameters, ...model })
-									: generate
+						for (const [moduleId, descriptor] of Object.entries(
+							moduleGlobalDescriptorsFromModule(module as unknown as Record<string, unknown>)
+						))
+							entryConfigs[moduleId] = descriptor.fields
+						validateModuleGlobalOverrides(globals as ModuleGlobalValues, {
+							moduleConfigs: entryConfigs,
+						})
+						entry ??= 'default'
+						if (!module[entry]) throw new Error(`Entry ${entry} not found in module ${path}`)
+						const generate = module[entry] as RenderableEntry
+						const renderKey = `${path}#${entry}`
+						const sortedEntries = (values: Record<string, unknown>) =>
+							Object.keys(values)
+								.sort()
+								.map((key) => [key, values[key]])
+						const parametersKey = JSON.stringify([
+							sortedEntries(globals as Record<string, unknown>),
+							sortedEntries(modelValues),
+						])
+						if (lastRenderParameters.get(renderKey) !== parametersKey) {
+							lastRenderParameters.set(renderKey, parametersKey)
+							if (isComputation(generate))
+								invalidateComputationsForGlobalValues(generate, globals as ModuleGlobalValues)
+						}
+						const bindings = (
+							generate as unknown as { paramBindings?: import('@tsculpt').ParameterBinding[] }
+						).paramBindings
+						const evaluateRender = () =>
+							trackGenerationReads(() =>
+								resolveComputable(
+									typeof generate === 'function'
+										? bindings && bindings.length > 0
+											? generate(reconstructParameterArguments(bindings, modelValues) as never)
+											: generate({ ...modelValues } as never)
+										: generate
+								)
 							)
+						const tracked = await withPrintingEvaluation(
+							{
+								...(calibrationRecords.length > 0 ? { calibrationRecords } : {}),
+							},
+							evaluateRender
 						)
-					const tracked = await withPrintingEvaluation(
-						{
-							...(hasPrintingValues ? { values: printingValues } : {}),
-							...(calibrationRecords.length > 0 ? { calibrationRecords } : {}),
-						},
-						evaluateRender
-					)
-					const { mesh, generationReads } = {
-						mesh: tracked.value,
-						generationReads: [...tracked.reads.keys()],
-					}
-					const declaration = standardPrintFeatureDeclarationFromModule(
-						module as unknown as Record<string, unknown>
-					)
-					const profileBinding =
-						declaration !== undefined
-							? ((bindings ?? []).find(
-									(binding) => binding.path.join('.') === declaration.processProfile
-								) ??
-								(bindings ?? []).find((binding) => {
-									const leaf = binding.path[binding.path.length - 1]
-									return (
-										leaf === declaration.processProfile ||
-										binding.label === declaration.processProfile ||
-										binding.caption === declaration.processProfile ||
-										binding.binding === declaration.processProfile
-									)
-								}))
-							: undefined
-					let hostRequest
-					if (declaration && profileBinding) {
-						const key = profileBinding.path.join('.')
-						let value =
-							modelValues[key] ??
-							modelValues[profileBinding.label] ??
-							modelValues[declaration.processProfile]
-						if (
-							value === undefined &&
-							profileBinding.config.default !== undefined &&
-							!(
-								typeof profileBinding.config.default === 'object' &&
-								profileBinding.config.default !== null &&
-								'raw' in profileBinding.config.default &&
-								Object.keys(profileBinding.config.default).length === 1
+						const { mesh, generationReads } = {
+							mesh: tracked.value,
+							generationReads: [...tracked.reads.keys()],
+						}
+						const declaration = standardPrintFeatureDeclarationFromModule(
+							module as unknown as Record<string, unknown>
+						)
+						const profileBinding =
+							declaration !== undefined
+								? ((bindings ?? []).find(
+										(binding) => binding.path.join('.') === declaration.processProfile
+									) ??
+									(bindings ?? []).find((binding) => {
+										const leaf = binding.path[binding.path.length - 1]
+										return (
+											leaf === declaration.processProfile ||
+											binding.label === declaration.processProfile ||
+											binding.caption === declaration.processProfile ||
+											binding.binding === declaration.processProfile
+										)
+									}))
+								: undefined
+						let hostRequest: ReturnType<typeof standardPrintFeatureHostRequest>
+						if (declaration && profileBinding) {
+							const key = profileBinding.path.join('.')
+							let value =
+								modelValues[key] ??
+								modelValues[profileBinding.label] ??
+								modelValues[declaration.processProfile]
+							if (
+								value === undefined &&
+								profileBinding.config.default !== undefined &&
+								!(
+									typeof profileBinding.config.default === 'object' &&
+									profileBinding.config.default !== null &&
+									'raw' in profileBinding.config.default &&
+									Object.keys(profileBinding.config.default).length === 1
+								)
 							)
-						)
-							value = profileBinding.config.default
-						const hostValues =
-							value !== undefined
-								? {
-										...modelValues,
-										[key]: value,
-										[declaration.processProfile]: value,
-									}
-								: modelValues
-						hostRequest = standardPrintFeatureHostRequest(
-							declaration,
-							hostValues,
-							entry ?? 'default'
-						)
-					}
-					// Worker-owned copies, transferred zero-copy; source mesh/cache
-					// buffers are never detached, so consecutive renders/export stay
-					// correct. Geometry first: canonical stats and the optional host
-					// print-feature report are computed later by analyzePack below
-					// (separate worker instance) so analysis never delays the first frame.
-					const { pack, transfer } = packMeshForTransfer(mesh, { analyze: false })
-					pack.reads = generationReads
-					if (hostRequest) pack.hostAnalysis = hostRequest
-					return { pack, transfer }
-				}, parameters)
+								value = profileBinding.config.default
+							const hostValues =
+								value !== undefined
+									? {
+											...modelValues,
+											[key]: value,
+											[declaration.processProfile]: value,
+										}
+									: modelValues
+							hostRequest = standardPrintFeatureHostRequest(
+								declaration,
+								hostValues,
+								entry ?? 'default'
+							)
+						}
+						// Worker-owned copies, transferred zero-copy; source mesh/cache
+						// buffers are never detached, so consecutive renders/export stay
+						// correct. Geometry first: canonical stats and the optional host
+						// print-feature report are computed later by analyzePack below
+						// (separate worker instance) so analysis never delays the first frame.
+						const { pack, transfer } = packMeshForTransfer(mesh, { analyze: false })
+						pack.reads = generationReads
+						if (hostRequest) pack.hostAnalysis = hostRequest
+						return { pack, transfer }
+					},
+					globals as ModuleGlobalValues,
+					workspaceModuleConfigs.has(modulePath)
+						? { moduleConfigs: workspaceModuleConfigs.get(modulePath)! }
+						: { allowUnknownModule: true }
+				)
 			})
 		} catch (error) {
 			if (pendingInit?.length) attachErrorDiagnostics(error, pendingInit)

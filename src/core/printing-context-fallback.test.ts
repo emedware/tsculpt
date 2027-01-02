@@ -17,7 +17,7 @@ afterAll(() => {
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 const values = (material: string, extra: Record<string, unknown> = {}) => ({
-	'lib:tsculpt/manufacturing:Material': material,
+	material: material,
 	...extra,
 })
 
@@ -68,7 +68,7 @@ describe('printing context fallback host contract', () => {
 	it('serializes independent roots launched after a held turn begins (different context, no outer inheritance)', async () => {
 		const events: string[] = []
 		const first = mod.withPrintingEvaluation(
-			{ values: values('pla', { 'lib:tsculpt/manufacturing:Printer': 'bambu-a1' }) },
+			{ values: values('pla', { printer: 'bambu-a1' }) },
 			async () => {
 				events.push('a-start')
 				expect(mod.currentPrintingSelection()?.printer.id).toBe('bambu-a1')
@@ -217,8 +217,8 @@ describe('printing context fallback host contract', () => {
 		const first = mod.withPrintingEvaluation({}, async () => {
 			events.push('empty-start')
 			await delay(10)
-			expect(mod.currentPrintingSelection()).toBeUndefined()
-			expect(mod.resolveInputAllowance({})).toEqual({ perSideMm: 0, source: 'none' })
+			expect(mod.currentPrintingSelection()?.material.id).toBe('pla')
+			expect(mod.resolveInputAllowance({})).toMatchObject({ perSideMm: 0, source: 'none' })
 			events.push('empty-end')
 		})
 		const second = mod.withPrintingEvaluation({ values: values('pla') }, async () => {

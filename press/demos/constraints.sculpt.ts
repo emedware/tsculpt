@@ -31,9 +31,9 @@ function combine(...meshes: AMesh[]): MeshBase {
 }
 
 export default async function constraintsDemo({
-	'Shaft diameter': shaftDiameter = 10 as Decimal<4, 16>,
-	'Radial gap': radialGap = 2 as Decimal<0.5, 4>,
-	'Sleeve wall': sleeveWall = 3 as Decimal<1, 6>,
+	/** Shaft diameter */ shaftDiameter = 10 as Decimal<4, 16>,
+	/** Radial gap */ radialGap = 2 as Decimal<0.5, 4>,
+	/** Sleeve wall */ sleeveWall = 3 as Decimal<1, 6>,
 } = {}) {
 	const system = createConstraintSystem({
 		variables: {

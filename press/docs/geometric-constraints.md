@@ -133,7 +133,7 @@ failure.
 
 ```sh
 node bin/tsculpt.cjs compile example/features/constraints.sculpt.ts \
-  --params '{"Shaft diameter":12,"Radial gap":2,"Sleeve wall":3}' -o constrained.stl
+  --params '{"shaftDiameter":12,"radialGap":2,"sleeveWall":3}' -o constrained.stl
 node bin/tsculpt.cjs compile example/features/constraints.sculpt.ts \
   --export free -o free.stl
 node bin/tsculpt.cjs compile example/features/constraints.sculpt.ts \

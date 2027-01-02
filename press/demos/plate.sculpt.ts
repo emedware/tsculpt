@@ -16,15 +16,15 @@ import {
 
 export default function plate({
 	// @group Plate
-	'Plate width': width = 60 as Decimal<30, 90>,
-	'Plate depth': depth = 40 as Decimal<20, 70>,
-	'Plate thickness': thickness = 6 as Decimal<2, 12>,
+	/** Plate width */ width = 60 as Decimal<30, 90>,
+	/** Plate depth */ depth = 40 as Decimal<20, 70>,
+	/** Plate thickness */ thickness = 6 as Decimal<2, 12>,
 	// @group Holes
-	'Hole diameter': hole = 8 as Decimal<3, 16>,
-	'Hole inset': inset = 10 as Decimal<6, 20>,
+	/** Hole diameter */ hole = 8 as Decimal<3, 16>,
+	/** Hole inset */ inset = 10 as Decimal<6, 20>,
 	// @group Axle
-	'Axle radius': axleRadius = 6 as Decimal<2, 12>,
-	'Axle height': axleHeight = 24 as Decimal<8, 40>,
+	/** Axle radius */ axleRadius = 6 as Decimal<2, 12>,
+	/** Axle height */ axleHeight = 24 as Decimal<8, 40>,
 } = {}) {
 	const w = width / 2
 	const d = depth / 2

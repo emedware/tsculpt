@@ -67,10 +67,10 @@ function buildDuct(p: Params) {
 }
 
 export function manifold({
-	'Outlet angle': outletAngle = 25 as Decimal<15, 50>,
-	'Section size': sectionSize = 24 as Decimal<16, 40>,
-	'Wall thickness': wall = 3 as Decimal<1.5, 6>,
-	'Branch gap': branchGap = 2 as Decimal<1, 8>,
+	/** Outlet angle */ outletAngle = 25 as Decimal<15, 50>,
+	/** Section size */ sectionSize = 24 as Decimal<16, 40>,
+	/** Wall thickness */ wall = 3 as Decimal<1.5, 6>,
+	/** Branch gap */ branchGap = 2 as Decimal<1, 8>,
 } = {}): Computed<AMesh> {
 	return buildDuct({ outletAngle, sectionSize, wall, branchGap })
 }
@@ -80,10 +80,10 @@ export const duct = manifold
 export const complete = manifold
 
 export function inspection({
-	'Outlet angle': outletAngle = 25 as Decimal<15, 50>,
-	'Section size': sectionSize = 24 as Decimal<16, 40>,
-	'Wall thickness': wall = 3 as Decimal<1.5, 6>,
-	'Branch gap': branchGap = 2 as Decimal<1, 8>,
+	/** Outlet angle */ outletAngle = 25 as Decimal<15, 50>,
+	/** Section size */ sectionSize = 24 as Decimal<16, 40>,
+	/** Wall thickness */ wall = 3 as Decimal<1.5, 6>,
+	/** Branch gap */ branchGap = 2 as Decimal<1, 8>,
 } = {}): Computed<AMesh> {
 	return buildDuct({ outletAngle, sectionSize, wall, branchGap }).cutByPlane(
 		v3(0, 1, 0),

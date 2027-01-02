@@ -16,6 +16,7 @@ import {
 	type EntryRenderReads,
 	PreviewSession,
 	entryDispatchConfig,
+	globalConfigEntries,
 	mergePreviewParameters,
 	modelParameterPrefix,
 	printabilityWarning,
@@ -24,10 +25,9 @@ import {
 	wirePreviewDispatch,
 } from '@client/lib/preview-controller'
 import { localStored } from '@client/lib/stores'
-import { mergeNotes, repairReportText, splitParameterConfigs } from '@tsculpt'
+import { mergeNotes, repairReportText } from '@tsculpt'
 import type {
 	AMesh,
-	GenerationParameters,
 	GeometryStats,
 	ModelDiagnostic,
 	ParameterPresetDocument,
@@ -36,7 +36,6 @@ import type {
 	RepairReport,
 	SkippedPresetField,
 } from '@tsculpt'
-import { defaultGlobals, globalsConfig } from '@tsculpt/globals'
 import Splitter from 'primevue/splitter'
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { getHandler } from '../../io/index'
@@ -48,8 +47,8 @@ const props = defineProps<{
 	parametersConfig: ParametersConfig
 	/** Union across exports (discovery); falls back to the selected entry's config. */
 	allParametersConfig?: ParametersConfig
-	/** Namespaced library controls (`lib:<pkg>:<label>`) discovered by the worker. */
-	libraryConfig?: ParametersConfig
+	/** Module-global field configs keyed by module identity (discovered by the worker). */
+	globalConfigs?: Record<string, ParametersConfig>
 	/** Independent preview/final quality profiles; preview is applied to dispatched previews. */
 	qualityProfiles?: QualityProfiles
 	/** File-wide JSDoc descriptions. */
@@ -96,14 +95,13 @@ watch(
 // wins on duplicate library keys); keeping them in one config prevents
 // defaults from being omitted while `Parameters` still splits model/library
 // controls source-aware.
+const globalConfig = computed<ParametersConfig>(() => globalConfigEntries(props.globalConfigs))
 const dispatchConfig = computed<ParametersConfig>(() =>
-	entryDispatchConfig(props.parametersConfig, props.allParametersConfig, props.libraryConfig)
+	entryDispatchConfig(props.parametersConfig, props.allParametersConfig, globalConfig.value)
 )
 // Resolve complete defaults before dispatching the first preview.
-const parameters = ref<GenerationParameters>(
-	mergePreviewParameters(defaultGlobals, dispatchConfig.value)
-)
-const userOverrides = ref<Partial<GenerationParameters>>({})
+const parameters = ref<Record<string, unknown>>(mergePreviewParameters({}, dispatchConfig.value))
+const userOverrides = ref<Partial<Record<string, unknown>>>({})
 //watch(() => [props.module, props.entry], ()=> setTimeout(goHome), { immediate: true })
 // TODO: remember cameras per model/entry
 function goHome() {
@@ -226,7 +224,7 @@ const exportPresetNames = computed(() => Object.keys(presetDocument.value?.prese
 interface RenderSnapshot {
 	module: string
 	entry: string
-	parameters: GenerationParameters
+	parameters: Record<string, unknown>
 }
 
 /** Host/locally-stored quality profiles; the preview profile is applied per dispatch below. */
@@ -257,12 +255,12 @@ function effectiveQualityProfiles(): QualityProfiles {
 // session drops late stats/results; this component only mirrors refs.
 const session = new PreviewSession<RenderSnapshot, MeshPack, GeometryStats, AMesh>(
 	(snapshot) => {
-		const { generation, model } = splitDispatchParameters(
+		const { globals, model } = splitDispatchParameters(
 			{ ...snapshot.parameters },
 			effectiveQualityProfiles(),
 			'preview'
 		)
-		return render(snapshot.module, snapshot.entry, generation, model)
+		return render(snapshot.module, snapshot.entry, globals, model)
 	},
 	(pack) => analyzePackRemote(pack),
 	{
@@ -383,7 +381,7 @@ function submitPreview() {
 	// Reads describe the previous evaluation; clear before dispatching so the
 	// panel never classifies the pending render with stale read keys.
 	clearRenderReads()
-	const snapshotParameters: GenerationParameters = { ...parameters.value }
+	const snapshotParameters: Record<string, unknown> = { ...parameters.value }
 	for (const [name, value] of Object.entries(snapshotParameters)) {
 		if (Array.isArray(value)) snapshotParameters[name] = [...value]
 	}
@@ -393,7 +391,7 @@ function submitPreview() {
 
 wirePreviewDispatch({
 	parameters,
-	globals: defaultGlobals,
+	globals: {},
 	config: () => dispatchConfig.value,
 	entrySource: () => [props.module, props.entry, props.parametersConfig] as const,
 	userOverrides,
@@ -480,26 +478,24 @@ watch(showExportDialog, (visible) => {
 	if (!visible) exportPreviewRevision++
 })
 
-/** Bare model + library configs for validating preset values before export. */
+/** Bare model config + module-global configs for validating preset values before export. */
 function exportPresetConfigs(): {
 	modelConfig: ParametersConfig
-	libraryConfig: ParametersConfig
+	moduleConfigs: Record<string, ParametersConfig>
 } {
-	const parts = splitParameterConfigs(dispatchConfig.value, props.libraryConfig)
 	const modelConfig: ParametersConfig = {}
-	for (const [key, cfg] of Object.entries(parts.model)) {
-		modelConfig[
-			key.startsWith(modelParameterPrefix) ? key.slice(modelParameterPrefix.length) : key
-		] = cfg
+	for (const [key, cfg] of Object.entries(dispatchConfig.value)) {
+		if (key.startsWith(modelParameterPrefix))
+			modelConfig[key.slice(modelParameterPrefix.length)] = cfg
 	}
-	return { modelConfig, libraryConfig: parts.library }
+	return { modelConfig, moduleConfigs: props.globalConfigs ?? {} }
 }
 
 /** Resolve the store to export, applying the selected named preset when one is chosen. */
-function resolveExportParameters(): GenerationParameters {
+function resolveExportParameters(): Record<string, unknown> {
 	if (!exportPreset.value) return { ...parameters.value }
 	const storage = browserPresetStorage()
-	const { modelConfig, libraryConfig } = exportPresetConfigs()
+	const { modelConfig, moduleConfigs } = exportPresetConfigs()
 	const result = resolveNamedPresetForExport(
 		parameters.value,
 		presetDocument.value,
@@ -507,21 +503,20 @@ function resolveExportParameters(): GenerationParameters {
 		{
 			locks: storage ? loadPresetLocks(storage, props.module) : [],
 			modelConfig,
-			libraryConfig,
-			generationConfig: globalsConfig,
+			moduleConfigs,
 		}
 	)
 	exportPresetSkipped.value = result.skipped
 	return result.store
 }
 
-async function renderFinalExport(store: GenerationParameters): Promise<MeshPack> {
-	const { generation, model } = splitDispatchParameters(
+async function renderFinalExport(store: Record<string, unknown>): Promise<MeshPack> {
+	const { globals, model } = splitDispatchParameters(
 		{ ...store },
 		effectiveQualityProfiles(),
 		'final'
 	)
-	return render(props.module, props.entry, generation, model)
+	return render(props.module, props.entry, globals, model)
 }
 
 function triggerDownload(data: ArrayBuffer | string, extension: string) {
@@ -563,7 +558,7 @@ function exportBlockingErrors(
 async function doExport() {
 	exportPresetError.value = null
 	exportPresetSkipped.value = []
-	let exportStore: GenerationParameters
+	let exportStore: Record<string, unknown>
 	try {
 		exportStore = resolveExportParameters()
 	} catch (error) {
@@ -650,7 +645,7 @@ async function onExportPresetChange() {
 	exportError.value = null
 	const revision = ++exportPreviewRevision
 	try {
-		let exportStore: GenerationParameters
+		let exportStore: Record<string, unknown>
 		try {
 			exportStore = resolveExportParameters()
 		} catch (error) {
@@ -856,7 +851,7 @@ if (extraMenuItems) {
 					v-model:parameters="parameters"
 					:file-id="props.module"
 					:parameters-config="dispatchConfig"
-					:library-config="libraryConfig"
+					:global-config="globalConfig"
 					:selected-export="entry"
 					:reachability="reachability"
 					:read-keys="renderReadKeys"

@@ -10,7 +10,7 @@ Look up signatures, option types, and methods in the local [tsculpt API referenc
 Run in the consuming project. Check `tsculpt.config.json` for default parameters. Create output directories first. Specify both format and filename. Avoid redirecting binary stdout into logs.
 
 ```sh
-npx tsculpt compile src/part.sculpt.ts -e small --params '{"Radius":4}' -f stl -o small.stl
+npx tsculpt compile src/part.sculpt.ts -e small --params '{"radius":4}' -f stl -o small.stl
 npx tsculpt compile src/part.sculpt.ts -f obj -o main.obj
 npx tsculpt dev -d . -e small
 ```
@@ -26,13 +26,16 @@ Before delivering, validate the built mesh, not just the file: resolve it and ru
 Save as `src/part.sculpt.ts` in the project and run `npx tsculpt compile src/part.sculpt.ts -f stl -o part.stl`. Use a fresh filename when needed.
 
 ```ts
-import { sphere } from 'tsculpt'
+import { type Decimal, sphere } from 'tsculpt'
 
 export default function main() {
   return sphere({ radius: 8 })
 }
 
-export function small({ Radius = 3 } = {}) {
-  return sphere({ radius: Radius })
+export function small({
+  /** Radius */
+  radius = 3 as Decimal<0.1, 100>,
+} = {}) {
+  return sphere({ radius })
 }
 ```

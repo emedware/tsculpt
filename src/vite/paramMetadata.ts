@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, statSync } from 'node:fs'
-import { dirname, isAbsolute, resolve } from 'node:path'
+import { createRequire } from 'node:module'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { Node, Project, SyntaxKind } from 'ts-morph'
 import type {
 	ArrowFunction,
@@ -13,6 +14,7 @@ import type {
 } from 'ts-morph'
 import { Plugin } from 'vite'
 import { normalizeNoteMarkdown } from '../core/diagnostics'
+import { globalAddressKey } from '../core/module-globals'
 import { expressionDependencies } from '../core/parameter-workspace'
 import type {
 	ParameterBinding,
@@ -261,241 +263,970 @@ function listExportNames(sourceFile: SourceFile): {
 	return { names: [...names].sort(), star, starSpecifiers }
 }
 
-/**
- * Statically resolve one library-config value (the second argument of
- * `libraryParameterDescriptor(pkg, config)` or the `config` property of a
- * `{ package, config }` object literal) into a flat config keyed by the
- * labels as written (bare labels for `libraryParameterDescriptor`, which
- * namespaces them at runtime; callers prefix accordingly).
- *
- * Each property must already look like a declared `ParameterConfig`
- * (`{ default, type, args }`); values are resolved through the same constant
- * resolver the parameter extractor uses, so literal bounds/types/defaults
- * and arithmetic over numeric constants work. `undefined` is returned when
- * any part cannot be proven statically (a non-literal config value, a
- * spread, a computed key, a `{raw}` sentinel, …) — callers then skip that
- * package's static validation instead of guessing.
- */
-function staticLibraryConfig(
+/** A module-global registration resolved statically from source. */
+export interface ExtractedModuleGlobal {
+	module: string
+	defaults: Record<string, unknown>
+	fields: ParametersConfig
+	/** Canonical declaration origin (`file:line:column`), used for dedupe/collision diagnostics. */
+	origin?: string
+}
+
+export interface GlobalRegistrationInsert {
+	module: string
+	descriptor: { fields: ParametersConfig }
+	insertAt: number
+}
+
+function staticValue(node: Node, resolveConstant: (value: any) => any): unknown {
+	const value = resolveConstant(node)
+	if (!isRawDefault(value)) return value
+	if (Node.isObjectLiteralExpression(node)) {
+		const out: Record<string, unknown> = {}
+		for (const prop of node.getProperties()) {
+			if (!Node.isPropertyAssignment(prop)) return value
+			const keyNode = prop.getNameNode()
+			const key = Node.isStringLiteral(keyNode)
+				? keyNode.getLiteralText()
+				: Node.isIdentifier(keyNode)
+					? keyNode.getText()
+					: undefined
+			if (key === undefined) return value
+			const child = staticValue(prop.getInitializer()!, resolveConstant)
+			if (isRawDefault(child)) return value
+			out[key] = child
+		}
+		return out
+	}
+	return value
+}
+
+function staticConfigEntry(
 	node: Node | undefined,
 	resolveConstant: (value: any) => any
-): ParametersConfig | undefined {
+): ParameterConfig | undefined {
 	if (!node || !Node.isObjectLiteralExpression(node)) return undefined
+	const out: Record<string, unknown> = {}
+	let hasType = false
+	for (const prop of node.getProperties()) {
+		if (!Node.isPropertyAssignment(prop)) return undefined
+		const keyNode = prop.getNameNode()
+		const key = Node.isStringLiteral(keyNode)
+			? keyNode.getLiteralText()
+			: Node.isIdentifier(keyNode)
+				? keyNode.getText()
+				: undefined
+		if (key === undefined) return undefined
+		const resolved = staticValue(prop.getInitializer()!, resolveConstant)
+		if (key === 'type' && typeof resolved === 'string') hasType = true
+		if (isRawDefault(resolved) && !['caption', 'help', 'group', 'unit'].includes(key)) continue
+		out[key] = resolved
+	}
+	if (!hasType) return undefined
+	return out as unknown as ParameterConfig
+}
+
+function staticFieldConfigs(
+	node: Node,
+	resolveConstant: (value: any) => any
+): ParametersConfig | undefined {
+	if (Node.isIdentifier(node)) {
+		const declaration = node.getSymbol()?.getValueDeclaration()
+		if (declaration && Node.isVariableDeclaration(declaration)) {
+			const initializer = declaration.getInitializer()
+			if (initializer) return staticFieldConfigs(initializer, resolveConstant)
+		}
+		return undefined
+	}
+	if (Node.isAsExpression(node) || Node.isParenthesizedExpression(node))
+		return staticFieldConfigs(node.getExpression(), resolveConstant)
+	if (!Node.isObjectLiteralExpression(node)) return undefined
 	const out: ParametersConfig = {}
 	for (const prop of node.getProperties()) {
 		if (!Node.isPropertyAssignment(prop)) return undefined
 		const keyNode = prop.getNameNode()
-		let label: string
-		if (Node.isStringLiteral(keyNode)) label = keyNode.getLiteralText()
-		else if (Node.isIdentifier(keyNode)) label = keyNode.getText()
-		else return undefined
-		const valueNode = prop.getInitializer()
-		if (!valueNode || !Node.isObjectLiteralExpression(valueNode)) return undefined
-		const entry: Record<string, unknown> = {}
-		let hasType = false
-		for (const field of valueNode.getProperties()) {
-			if (!Node.isPropertyAssignment(field)) return undefined
-			const fieldKey = field.getNameNode()
-			const fieldName = Node.isStringLiteral(fieldKey)
-				? fieldKey.getLiteralText()
-				: Node.isIdentifier(fieldKey)
-					? fieldKey.getText()
-					: undefined
-			if (!fieldName) return undefined
-			const resolved = resolveConstant(field.getInitializer())
-			if (resolved === undefined || (resolved && typeof resolved === 'object' && 'raw' in resolved))
-				return undefined
-			entry[fieldName] = resolved
-			if (fieldName === 'type' && typeof resolved === 'string') hasType = true
+		const key = Node.isStringLiteral(keyNode)
+			? keyNode.getLiteralText()
+			: Node.isIdentifier(keyNode)
+				? keyNode.getText()
+				: undefined
+		if (key === undefined) return undefined
+		const initializer = prop.getInitializer()
+		if (!initializer) return undefined
+		const entry = staticConfigEntry(initializer, resolveConstant)
+		if (entry) {
+			out[key] = entry
+			continue
 		}
-		if (!hasType) return undefined
-		out[label] = entry as ParameterConfig
+		const nested = staticFieldConfigs(initializer, resolveConstant)
+		if (!nested) return undefined
+		out[key] = nested as unknown as ParameterConfig
 	}
 	return out
 }
 
-/**
- * Statically find the library parameter descriptors this module exports —
- * the static counterpart of `libraryDescriptorsFromModule` (src/meta.ts).
- * Recognized shapes (all with a statically known package):
- *
- * - `export const libraryParameters = libraryParameterDescriptor('<pkg>', { … })`
- *   (also wrapped in an array, or exported later via `export { … }`)
- * - `export const x = { package: '<pkg>', config: { … } }` (bare labels, or
- *   already-namespaced `lib:<pkg>:<label>` keys)
- *
- * Anything else that could carry a descriptor at runtime (re-exports, call
- * results with an unresolvable package, imported values, exported
- * identifiers that resolve to nothing statically) sets `opaque`, telling
- * the caller the static set may be incomplete and library validation must
- * fall back to the runtime check after import.
- */
-function extractLibraryDescriptors(
-	sourceFile: SourceFile,
-	resolveConstant: (value: any) => any
-): { descriptors: ExtractedLibraryDescriptor[]; opaque: boolean } {
-	const byPackage = new Map<string, ExtractedLibraryDescriptor>()
-	let opaque = false
-	const note = (pkg: string, config: ParametersConfig | undefined) => {
-		const existing = byPackage.get(pkg)
-		if (existing?.config && !config) return
-		byPackage.set(pkg, { package: pkg, config })
+function setNestedValue(target: Record<string, unknown>, path: string[], value: unknown): void {
+	let current = target
+	for (const segment of path.slice(0, -1)) {
+		const next = current[segment]
+		if (typeof next !== 'object' || next === null || Array.isArray(next)) current[segment] = {}
+		current = current[segment] as Record<string, unknown>
 	}
-	const considerValue = (value: Node | undefined, depth = 0): void => {
-		if (!value || depth > 4) return
-		// Arrays of descriptors (the usual `libraryParameters` export shape).
-		if (Node.isArrayLiteralExpression(value)) {
-			for (const el of value.getElements()) considerValue(el, depth + 1)
-			return
-		}
-		// Plain literal exports (`export const label = 'x'`, numbers,
-		// booleans, null, template strings, negated numeric literals) can
-		// never be or contain a descriptor object, so they do not make the
-		// static descriptor set opaque.
-		if (
-			Node.isLiteralExpression(value) ||
-			value.getKind() === SyntaxKind.TrueKeyword ||
-			value.getKind() === SyntaxKind.FalseKeyword ||
-			value.getKind() === SyntaxKind.NullKeyword
-		)
-			return
-		if (
-			Node.isPrefixUnaryExpression(value) &&
-			(Node.isLiteralExpression(value.getOperand()) ||
-				value.getOperand().getKind() === SyntaxKind.TrueKeyword ||
-				value.getOperand().getKind() === SyntaxKind.FalseKeyword)
-		)
-			return
-		if (Node.isTemplateExpression(value)) return
-		// `libraryParameterDescriptor('<pkg>', { … })` calls. The helper
-		// namespaces bare labels at runtime; mirror that here.
-		if (
-			Node.isCallExpression(value) &&
-			value.getExpression().getText().endsWith('libraryParameterDescriptor')
-		) {
-			const args = value.getArguments()
-			const pkg = args[0] && resolveConstant(args[0])
-			if (typeof pkg !== 'string' || pkg === '') {
-				opaque = true
-				return
-			}
-			const config = staticLibraryConfig(args[1], resolveConstant)
-			note(
-				pkg,
-				config
-					? Object.fromEntries(
-							Object.entries(config).map(([label, cfg]) => [
-								label.startsWith(`lib:${pkg}:`) ? label : `lib:${pkg}:${label}`,
-								cfg,
-							])
-						)
-					: undefined
-			)
-			return
-		}
-		// `{ package: '<pkg>', config: { … } }` literals.
-		if (Node.isObjectLiteralExpression(value)) {
-			let pkg: unknown
-			let configNode: Node | undefined
-			let sawShape = false
-			for (const prop of value.getProperties()) {
-				if (!Node.isPropertyAssignment(prop)) continue
-				const keyNode = prop.getNameNode()
-				const key = Node.isStringLiteral(keyNode)
-					? keyNode.getLiteralText()
-					: Node.isIdentifier(keyNode)
-						? keyNode.getText()
-						: undefined
-				if (key === 'package' || key === 'config') sawShape = true
-				if (key === 'package') pkg = resolveConstant(prop.getInitializer())
-				else if (key === 'config') configNode = prop.getInitializer()
-				else if (key === undefined) opaque = true
-			}
-			if (!sawShape) return
-			if (typeof pkg === 'string' && pkg !== '') {
-				const config = configNode ? staticLibraryConfig(configNode, resolveConstant) : undefined
-				// Accept already-namespaced flat keys as-is; bare labels get prefixed.
-				const flat: ParametersConfig | undefined = config
-					? Object.fromEntries(
-							Object.entries(config).map(([label, cfg]) => [
-								label.startsWith(`lib:${pkg}:`) ? label : `lib:${pkg}:${label}`,
-								cfg,
-							])
-						)
-					: undefined
-				note(pkg, flat)
-			} else opaque = true
-			return
-		}
-		// Parenthesized / asserted wrappers: look through them.
-		if (Node.isParenthesizedExpression(value)) {
-			considerValue(value.getExpression(), depth + 1)
-			return
-		}
-		if (Node.isAsExpression(value)) {
-			considerValue(value.getExpression(), depth + 1)
-			return
-		}
-		// Identifiers resolving to a top-level const are followed.
-		if (Node.isIdentifier(value)) {
-			if (value.getText() === 'undefined') return
-			const declaration = value.getSymbol()?.getValueDeclaration()
-			if (
-				declaration &&
-				Node.isVariableDeclaration(declaration) &&
-				declaration.getSourceFile() === sourceFile &&
-				declaration.getVariableStatement()?.getParent() === sourceFile
-			) {
-				considerValue(declaration.getInitializer(), depth + 1)
-				return
-			}
-			// A plain local function/class identifier is a scene export, never
-			// a descriptor; anything else unresolved might carry descriptors.
-			if (
-				declaration &&
-				(Node.isFunctionDeclaration(declaration) || Node.isClassDeclaration(declaration))
-			)
-				return
-			opaque = true
-			return
-		}
-		opaque = true
-	}
-	for (const [name, value] of listExports(sourceFile)) {
-		if (name === 'tsculptMetadata') continue
-		// Function/class exports are scene code, never descriptors.
-		if (
-			Node.isFunctionDeclaration(value) ||
-			Node.isArrowFunction(value) ||
-			Node.isFunctionExpression(value) ||
-			Node.isClassDeclaration(value)
-		)
-			continue
-		considerValue(value)
-	}
-	// Re-exports / star exports may carry descriptors we cannot see statically.
-	// Type-only re-exports carry no runtime value, so they cannot either.
-	for (const stmt of sourceFile.getStatements()) {
-		if (Node.isExportDeclaration(stmt) && stmt.getModuleSpecifier() && !stmt.isTypeOnly())
-			opaque = true
-		if (Node.isImportEqualsDeclaration(stmt)) opaque = true
-	}
-	return { descriptors: [...byPackage.values()], opaque }
+	current[path[path.length - 1]!] = value
 }
 
-/** A library descriptor resolved statically from the sculpt source. */
-export interface ExtractedLibraryDescriptor {
-	package: string
-	/**
-	 * Namespaced flat config (`lib:<package>:<label>` keys, same shape
-	 * `libraryDescriptorsFromModule` returns at runtime), or `undefined` when
-	 * the package is known but its config object is not statically resolvable
-	 * (e.g. an imported config value) — static preflight cannot validate
-	 * that package, so batch resolves it from evaluated module metadata
-	 * before phase 1 (failing closed if that too is impossible) and single
-	 * compiles leave it to the post-import runtime check.
-	 */
-	config: ParametersConfig | undefined
+function getNestedValue(target: unknown, path: string[]): unknown {
+	let current = target
+	for (const segment of path) {
+		if (typeof current !== 'object' || current === null || Array.isArray(current)) return undefined
+		current = (current as Record<string, unknown>)[segment]
+	}
+	return current
+}
+
+/** Resolve declaration types without executing providers or erasing numeric aliases. */
+function registrationTypeMembers(
+	type: Node | undefined,
+	seen = new Set<Node>()
+): Map<string, import('ts-morph').PropertySignature> {
+	const members = new Map<string, import('ts-morph').PropertySignature>()
+	if (!type || seen.has(type)) return members
+	seen.add(type)
+	if (Node.isTypeLiteral(type) || Node.isInterfaceDeclaration(type)) {
+		if (Node.isInterfaceDeclaration(type)) {
+			for (const base of type.getExtends()) {
+				const name = base.getExpression().getText()
+				const source = type.getSourceFile()
+				for (const [key, value] of registrationTypeMembers(
+					source.getInterface(name) ?? source.getTypeAlias(name)?.getTypeNode(),
+					seen
+				))
+					members.set(key, value)
+			}
+		}
+		for (const property of type.getProperties()) members.set(property.getName(), property)
+	} else if (Node.isTypeReference(type)) {
+		const source = type.getSourceFile()
+		const name = type.getTypeName().getText()
+		const local = source.getTypeAlias(name)?.getTypeNode() ?? source.getInterface(name)
+		if (local) return registrationTypeMembers(local, seen)
+		for (const decl of source.getImportDeclarations()) {
+			const binding = decl
+				.getNamedImports()
+				.find((item) => (item.getAliasNode()?.getText() ?? item.getName()) === name)
+			if (!binding) continue
+			const target = resolveEntryImport(source.getFilePath(), decl.getModuleSpecifierValue())
+			if (!target) continue
+			const imported =
+				source.getProject().getSourceFile(target) ?? source.getProject().addSourceFileAtPath(target)
+			return registrationTypeMembers(
+				imported.getTypeAlias(binding.getName())?.getTypeNode() ??
+					imported.getInterface(binding.getName()),
+				seen
+			)
+		}
+	} else if (Node.isIntersectionTypeNode(type)) {
+		for (const part of type.getTypeNodes())
+			for (const [key, value] of registrationTypeMembers(part, seen)) members.set(key, value)
+	}
+	return members
+}
+
+function parseRegistrationDefaults(
+	node: Node,
+	resolveConstant: (value: any) => any,
+	moduleId: string,
+	descriptorFields: ParametersConfig | undefined,
+	diagnostics: string[],
+	defaultsPrefix: string,
+	sourceFile: SourceFile,
+	declaredType?: Node
+): { defaults: Record<string, unknown>; fields: ParametersConfig } {
+	const findVariable = (name: string): Node | undefined =>
+		sourceFile
+			.getDescendantsOfKind(SyntaxKind.VariableDeclaration)
+			.find((decl) => decl.getName() === name)
+	let current = node
+	if (
+		Node.isAsExpression(current) ||
+		Node.isSatisfiesExpression(current) ||
+		Node.isParenthesizedExpression(current)
+	) {
+		if (Node.isAsExpression(current) || Node.isSatisfiesExpression(current))
+			declaredType ??= current.getTypeNode()
+		current = current.getExpression()
+	}
+	if (Node.isIdentifier(current)) {
+		const declaration = findVariable(current.getText())
+		if (declaration && Node.isVariableDeclaration(declaration)) {
+			const initializer = declaration.getInitializer()
+			if (initializer)
+				return parseRegistrationDefaults(
+					initializer,
+					resolveConstant,
+					moduleId,
+					descriptorFields,
+					diagnostics,
+					defaultsPrefix,
+					sourceFile,
+					declaredType ?? declaration.getTypeNode()
+				)
+		}
+		diagnostics.push(
+			`${defaultsPrefix}: registerGlobalParameters(${JSON.stringify(moduleId)}) defaults must be a statically written object literal or top-level const`
+		)
+		return { defaults: {}, fields: descriptorFields ?? {} }
+	}
+	if (!Node.isObjectLiteralExpression(current)) {
+		diagnostics.push(
+			`${defaultsPrefix}: registerGlobalParameters(${JSON.stringify(moduleId)}) defaults must be a statically written object literal`
+		)
+		return { defaults: {}, fields: descriptorFields ?? {} }
+	}
+	const defaults: Record<string, unknown> = {}
+	const inferredFields: ParametersConfig = {}
+	const currentGroup = ''
+	const visit = (obj: Node, prefix: string[], type?: Node): void => {
+		if (!Node.isObjectLiteralExpression(obj)) return
+		const typeMembers = registrationTypeMembers(type)
+		let group = currentGroup
+		for (const prop of obj.getProperties()) {
+			const isShort = Node.isShorthandPropertyAssignment(prop)
+			if (!isShort && !Node.isPropertyAssignment(prop)) {
+				diagnostics.push(
+					`${defaultsPrefix}: registerGlobalParameters(${JSON.stringify(moduleId)}) fields must be plain property assignments`
+				)
+				continue
+			}
+			const keyNode = prop.getNameNode()
+			const key = propertyNameText(keyNode, resolveConstant)
+			if (key === undefined || !isSafeParameterKey(key)) {
+				diagnostics.push(
+					`${defaultsPrefix}: global field key "${key ?? prop.getName()}" must be a safe identifier segment`
+				)
+				continue
+			}
+			const typedProperty = typeMembers.get(key)
+			group = nextGroup(typedProperty ?? prop, group)
+			const initializer = isShort ? prop.getNameNode() : prop.getInitializer()
+			if (!initializer) continue
+			const unwrapped = unwrapParameterExpression(initializer)
+			let declaration: Node | undefined
+			if (Node.isIdentifier(unwrapped)) {
+				declaration = findVariable(unwrapped.getText())
+			}
+			const configNode =
+				(declaration && Node.isVariableDeclaration(declaration)
+					? declaration.getInitializer()
+					: undefined) ?? initializer
+			const unwrappedConfig = unwrapParameterExpression(configNode)
+			const isUnitLeaf =
+				Node.isObjectLiteralExpression(unwrappedConfig) &&
+				unwrappedConfig
+					.getProperties()
+					.some(
+						(p) =>
+							Node.isPropertyAssignment(p) &&
+							propertyNameText(p.getNameNode(), resolveConstant) === 'value'
+					)
+			if (Node.isObjectLiteralExpression(unwrappedConfig) && !isUnitLeaf) {
+				visit(unwrappedConfig, [...prefix, key], typedProperty?.getTypeNode())
+				continue
+			}
+			const path = [...prefix, key]
+			const dotted = path.join('.')
+			const explicitConfig = descriptorFields
+				? ((getNestedValue(descriptorFields, path) as ParameterConfig | undefined) ??
+					descriptorFields[dotted])
+				: undefined
+			const unit =
+				elementUnit(declaration ?? prop) ??
+				elementUnit(prop) ??
+				(typedProperty ? elementUnit(typedProperty) : undefined)
+			const captionNode = declaration ?? prop
+			const fieldType = typedProperty?.getTypeNode()
+			const reflectedInitializer = fieldType
+				? new Project({ useInMemoryFileSystem: true })
+						.createSourceFile(
+							'field.ts',
+							`const field = (${configNode.getText()}) as ${fieldType.getText()}`
+						)
+						.getVariableDeclarationOrThrow('field')
+						.getInitializerOrThrow()
+				: configNode
+			const config = leafConfig(
+				reflectedInitializer,
+				resolveConstant,
+				descriptorFields ? undefined : group || undefined,
+				descriptorFields ? undefined : unit,
+				descriptorFields ? undefined : elementWorkspaceDirectives(prop),
+				descriptorFields
+					? undefined
+					: {
+							...(typedProperty ? fieldCaptionHelp(typedProperty) : {}),
+							...fieldCaptionHelp(captionNode),
+						},
+				false
+			)
+			if (config?.type === 'number') config.type = 'Decimal'
+			const fieldConfig = explicitConfig ?? config
+			if (!fieldConfig) {
+				diagnostics.push(
+					`${defaultsPrefix}: registerGlobalParameters(${JSON.stringify(moduleId)}) field "${dotted}" has no discoverable reflection metadata; annotate its default with a parameter type (e.g. \`as Decimal<0, 100>\`) or pass a serializable descriptor as the third argument`
+				)
+			} else {
+				setNestedValue(inferredFields as Record<string, unknown>, path, fieldConfig)
+			}
+			const resolvedDefault = staticValue(configNode, resolveConstant)
+			if (!isRawDefault(resolvedDefault)) {
+				setNestedValue(defaults, path, resolvedDefault)
+			} else if (fieldConfig && fieldConfig.default !== undefined) {
+				setNestedValue(defaults, path, fieldConfig.default)
+			} else if (!descriptorFields) {
+				diagnostics.push(
+					`${defaultsPrefix}: cannot statically resolve default for global field "${dotted}" of ${JSON.stringify(moduleId)}`
+				)
+			}
+		}
+	}
+	visit(current, [], declaredType)
+	return { defaults, fields: descriptorFields ?? inferredFields }
+}
+
+function collectReaderLocals(
+	sourceFile: SourceFile,
+	resolveConstant: (value: any) => any
+): Map<string, string> {
+	const locals = new Map<string, string>()
+	const declarations = sourceFile.getDescendantsOfKind(SyntaxKind.VariableDeclaration)
+	let changed = true
+	while (changed) {
+		changed = false
+		for (const decl of declarations) {
+			const name = decl.getName()
+			if (locals.has(name)) continue
+			const init = decl.getInitializer()
+			if (!init) continue
+			const unwrapped = unwrapParameterExpression(init)
+			let moduleId: string | undefined
+			if (
+				Node.isCallExpression(unwrapped) &&
+				unwrapped.getExpression().getText().endsWith('registerGlobalParameters')
+			) {
+				const first = unwrapped.getArguments()[0]
+				const resolved = first ? resolveConstant(first) : undefined
+				if (typeof resolved === 'string' && resolved.trim() !== '') moduleId = resolved
+			} else if (Node.isIdentifier(unwrapped)) {
+				moduleId = locals.get(unwrapped.getText())
+			}
+			if (moduleId !== undefined) {
+				locals.set(name, moduleId)
+				changed = true
+			}
+		}
+	}
+	return locals
+}
+
+function readerExportMap(
+	sourceFile: SourceFile,
+	readerLocals: ReadonlyMap<string, string>
+): Record<string, string> {
+	const out: Record<string, string> = {}
+	for (const [exportName, decls] of sourceFile.getExportedDeclarations()) {
+		for (const decl of decls) {
+			if (Node.isVariableDeclaration(decl)) {
+				const moduleId = readerLocals.get(decl.getName())
+				if (moduleId) {
+					out[exportName] = moduleId
+					break
+				}
+			} else if (Node.isExportAssignment(decl)) {
+				const expr = unwrapParameterExpression(decl.getExpression())
+				if (Node.isIdentifier(expr)) {
+					const moduleId = readerLocals.get(expr.getText())
+					if (moduleId) {
+						out[exportName] = moduleId
+						break
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
+function extractGlobalRegistrations(
+	sourceFile: SourceFile,
+	resolveConstant: (value: any) => any,
+	diagnostics: string[],
+	filePath: string | undefined
+): {
+	globals: Record<string, ExtractedModuleGlobal>
+	inserts: GlobalRegistrationInsert[]
+	readerLocals: Map<string, string>
+	readerExports: Record<string, string>
+} {
+	const registrationLocals = new Set<string>(['registerGlobalParameters'])
+	for (const decl of sourceFile.getImportDeclarations()) {
+		const moduleName = decl.getModuleSpecifierValue()
+		if (
+			moduleName !== 'tsculpt' &&
+			moduleName !== '@tsculpt' &&
+			moduleName !== 'tsculpt/core' &&
+			!moduleName.endsWith('/tsculpt')
+		)
+			continue
+		for (const named of decl.getNamedImports()) {
+			if (named.getName() === 'registerGlobalParameters')
+				registrationLocals.add(named.getAliasNode()?.getText() ?? named.getName())
+		}
+	}
+	const globals: Record<string, ExtractedModuleGlobal> = {}
+	const inserts: GlobalRegistrationInsert[] = []
+	const prefix = filePath ?? 'sculpt.ts'
+	const readerLocals = collectReaderLocals(sourceFile, resolveConstant)
+	sourceFile.forEachDescendant((node) => {
+		if (!Node.isCallExpression(node)) return
+		const callee = unwrapParameterExpression(node.getExpression())
+		if (!Node.isIdentifier(callee) || !registrationLocals.has(callee.getText())) return
+		const args = node.getArguments()
+		if (args.length < 2) {
+			diagnostics.push(
+				`${prefix}: registerGlobalParameters requires (moduleId, defaults, descriptor?)`
+			)
+			return
+		}
+		const moduleId = resolveConstant(args[0]!)
+		if (typeof moduleId !== 'string' || moduleId.trim() === '') {
+			diagnostics.push(
+				`${prefix}: registerGlobalParameters module identity must be a statically resolvable non-empty string`
+			)
+			return
+		}
+		let descriptorFields: ParametersConfig | undefined
+		const descriptorArg = args[2]
+		if (descriptorArg) {
+			const descriptorNode = unwrapParameterExpression(descriptorArg)
+			let fieldsNode: Node | undefined
+			if (Node.isObjectLiteralExpression(descriptorNode)) {
+				for (const prop of descriptorNode.getProperties()) {
+					if (
+						Node.isPropertyAssignment(prop) &&
+						propertyNameText(prop.getNameNode(), resolveConstant) === 'fields'
+					)
+						fieldsNode = unwrapParameterExpression(prop.getInitializer()!)
+				}
+			}
+			if (!fieldsNode) {
+				diagnostics.push(
+					`${prefix}: registerGlobalParameters(${JSON.stringify(moduleId)}) descriptor must be an object literal with a serializable "fields" descriptor`
+				)
+				return
+			}
+			descriptorFields = staticFieldConfigs(fieldsNode, resolveConstant)
+			if (!descriptorFields) {
+				diagnostics.push(
+					`${prefix}: registerGlobalParameters(${JSON.stringify(moduleId)}) descriptor fields must be statically serializable`
+				)
+				return
+			}
+		}
+		const diagnosticsBefore = diagnostics.length
+		const parsed = parseRegistrationDefaults(
+			args[1]!,
+			resolveConstant,
+			moduleId,
+			descriptorFields,
+			diagnostics,
+			prefix,
+			sourceFile
+		)
+		if (diagnostics.length > diagnosticsBefore) return
+		// Fill missing defaults from descriptor field defaults.
+		const fillDefaults = (fields: ParametersConfig, prefixPath: string[]): void => {
+			for (const [key, value] of Object.entries(fields)) {
+				if (isRawDefault(value)) continue
+				const path = [...prefixPath, ...key.split('.')]
+				if (
+					getNestedValue(parsed.defaults, path) === undefined &&
+					(value as ParameterConfig).default !== undefined
+				)
+					setNestedValue(parsed.defaults, path, (value as ParameterConfig).default)
+			}
+		}
+		if (descriptorFields) fillDefaults(descriptorFields, [])
+		const start = node.getStart()
+		const lineAndColumn = sourceFile.getLineAndColumnAtPos(start)
+		const origin = `${prefix}:${lineAndColumn.line}:${lineAndColumn.column}`
+		const existing = globals[moduleId]
+		if (existing) {
+			if (
+				existing.origin === origin &&
+				JSON.stringify(existing.fields) === JSON.stringify(parsed.fields)
+			)
+				return
+			diagnostics.push(
+				`${prefix}: module global registration collision for ${JSON.stringify(moduleId)}: declarations at ${existing.origin ?? 'unknown'} and ${origin} claim the same module identity`
+			)
+			return
+		}
+		globals[moduleId] = {
+			module: moduleId,
+			defaults: parsed.defaults,
+			fields: parsed.fields,
+			origin,
+		}
+		if (!descriptorArg) {
+			const insertAt = node.getEnd() - 1
+			inserts.push({
+				module: moduleId,
+				descriptor: { fields: parsed.fields },
+				insertAt,
+			})
+		}
+	})
+	const readerExports = readerExportMap(sourceFile, readerLocals)
+	for (const assignment of sourceFile.getExportAssignments()) {
+		const expr = unwrapParameterExpression(assignment.getExpression())
+		if (
+			Node.isCallExpression(expr) &&
+			expr.getExpression().getText().endsWith('registerGlobalParameters')
+		) {
+			const first = expr.getArguments()[0]
+			const moduleId = first ? resolveConstant(first) : undefined
+			if (typeof moduleId === 'string' && moduleId.trim() !== '') readerExports.default = moduleId
+		}
+	}
+	return {
+		globals,
+		inserts,
+		readerLocals,
+		readerExports,
+	}
+}
+
+function packageConditionsTarget(value: unknown): string | undefined {
+	if (typeof value === 'string') return value
+	if (Array.isArray(value)) {
+		for (const item of value) {
+			const resolved = packageConditionsTarget(item)
+			if (resolved) return resolved
+		}
+		return undefined
+	}
+	if (value && typeof value === 'object') {
+		const record = value as Record<string, unknown>
+		for (const condition of ['import', 'node', 'default', 'require']) {
+			if (Object.prototype.hasOwnProperty.call(record, condition)) {
+				const resolved = packageConditionsTarget(record[condition])
+				if (resolved) return resolved
+			}
+		}
+	}
+	return undefined
+}
+
+function findPackageRoot(fromFile: string, packageName: string): string | undefined {
+	let dir = dirname(fromFile)
+	const parts = packageName.split('/')
+	while (true) {
+		const direct = join(dir, 'node_modules', ...parts, 'package.json')
+		const self = join(dir, 'package.json')
+		for (const candidate of [direct, self]) {
+			if (!existsSync(candidate)) continue
+			try {
+				const data = JSON.parse(readFileSync(candidate, 'utf-8')) as { name?: unknown }
+				if (data.name === packageName) return dirname(candidate)
+			} catch {
+				// keep walking
+			}
+		}
+		const parent = dirname(dir)
+		if (parent === dir) return undefined
+		dir = parent
+	}
+}
+
+function resolvePackageImport(fromFile: string, specifier: string): string | undefined {
+	const parts = specifier.split('/')
+	const packageName = specifier.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0]!
+	const rest = specifier.slice(packageName.length)
+	const subpath = rest ? `./${rest.replace(/^\//, '')}` : '.'
+	const root = findPackageRoot(fromFile, packageName)
+	if (!root) return undefined
+	let pkg: {
+		exports?: unknown
+		module?: unknown
+		main?: unknown
+	} = {}
+	try {
+		pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf-8'))
+	} catch {
+		return undefined
+	}
+	let target: string | undefined
+	if (pkg.exports !== undefined) {
+		if (typeof pkg.exports === 'string' || Array.isArray(pkg.exports)) {
+			if (subpath === '.') target = packageConditionsTarget(pkg.exports)
+		} else if (pkg.exports && typeof pkg.exports === 'object') {
+			const exportsRecord = pkg.exports as Record<string, unknown>
+			const keys = Object.keys(exportsRecord)
+			if (keys.some((key) => key.startsWith('.'))) {
+				target = packageConditionsTarget(exportsRecord[subpath])
+			} else if (subpath === '.') {
+				target = packageConditionsTarget(exportsRecord)
+			}
+		}
+	}
+	if (!target && subpath === '.') {
+		if (typeof pkg.module === 'string') target = pkg.module
+		else if (typeof pkg.main === 'string') target = pkg.main
+	}
+	const candidates: string[] = []
+	if (target) candidates.push(resolve(root, target))
+	if (subpath === '.') {
+		for (const field of [pkg.module, pkg.main]) {
+			if (typeof field === 'string') candidates.push(resolve(root, field))
+		}
+		candidates.push(join(root, 'index.mjs'), join(root, 'index.js'))
+	}
+	for (const candidate of candidates) {
+		if (!existsSync(candidate)) continue
+		try {
+			if (statSync(candidate).isFile()) return candidate
+		} catch {
+			// try next candidate
+		}
+	}
+	return undefined
+}
+
+function resolveEntryImport(fromFile: string, specifier: string): string | undefined {
+	if (
+		specifier.startsWith('node:') ||
+		specifier.endsWith('.css') ||
+		specifier.endsWith('.json') ||
+		specifier === 'tsculpt' ||
+		specifier.startsWith('tsculpt/') ||
+		specifier === '@tsculpt' ||
+		specifier.startsWith('@tsculpt/')
+	)
+		return undefined
+	const stemSpec = specifier.replace(/\.(js|mjs|cjs|jsx)$/, '')
+	const candidates: string[] = []
+	if (specifier.startsWith('.')) {
+		const base = resolve(dirname(fromFile), specifier)
+		const stem = resolve(dirname(fromFile), stemSpec)
+		candidates.push(base)
+		if (stem !== base) candidates.push(stem)
+		if (!/\.[a-z]+$/i.test(base)) {
+			for (const ext of ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs']) {
+				candidates.push(base + ext, stem + ext)
+			}
+			for (const ext of ['.ts', '.tsx', '.js', '.mjs']) candidates.push(join(base, `index${ext}`))
+		}
+	} else {
+		const packageResolved = resolvePackageImport(fromFile, specifier)
+		if (packageResolved) candidates.push(packageResolved)
+		try {
+			const req = createRequire(fromFile)
+			const reqResolved = req.resolve(specifier)
+			if (!candidates.includes(reqResolved)) candidates.push(reqResolved)
+		} catch {
+			// ESM-only packages may not resolve through require conditions
+		}
+	}
+	for (const candidate of candidates) {
+		if (!existsSync(candidate)) continue
+		try {
+			if (statSync(candidate).isFile()) return candidate
+		} catch {
+			// try next
+		}
+	}
+	return undefined
+}
+
+export interface EntryGlobalDiscovery {
+	globals: Record<string, ExtractedModuleGlobal>
+	readerImports: Record<string, string>
+}
+
+function mergeGlobalDescriptor(
+	out: Record<string, ExtractedModuleGlobal>,
+	descriptor: ExtractedModuleGlobal,
+	filePath: string,
+	diagnostics: string[]
+): void {
+	const existing = out[descriptor.module]
+	if (existing) {
+		if (
+			existing.origin === descriptor.origin &&
+			JSON.stringify(existing.fields) === JSON.stringify(descriptor.fields)
+		)
+			return
+		diagnostics.push(
+			`${filePath}: module global registration collision for ${JSON.stringify(descriptor.module)}: declarations at ${existing.origin ?? 'unknown'} and ${descriptor.origin ?? 'unknown'} claim the same module identity`
+		)
+		return
+	}
+	out[descriptor.module] = descriptor
+}
+
+interface ModuleDiscoveryParts {
+	readerLocals: Map<string, string>
+	ownReaderExports: Record<string, string>
+	localExports: Array<{ local: string; exported: string }>
+	imports: Array<{ specifier: string; importedName: string; localName: string }>
+	reexports: Array<{
+		specifier: string
+		star: boolean
+		items: Array<{ name: string; exported: string }>
+	}>
+	variableAliases: Array<{ name: string; ident?: string }>
+}
+
+function parseModuleForDiscovery(code: string): ModuleDiscoveryParts {
+	const project = new Project()
+	const sourceFile = project.createSourceFile('sculpt.ts', code, { overwrite: true })
+	const resolveConstant = constantResolver(sourceFile)
+	const readerLocals = collectReaderLocals(sourceFile, resolveConstant)
+	const imports: ModuleDiscoveryParts['imports'] = []
+	const reexports: ModuleDiscoveryParts['reexports'] = []
+	const localExports: ModuleDiscoveryParts['localExports'] = []
+	const ownReaderExports: Record<string, string> = {}
+	const variableAliases: ModuleDiscoveryParts['variableAliases'] = []
+
+	for (const decl of sourceFile.getImportDeclarations()) {
+		const specifier = decl.getModuleSpecifierValue()
+		let sawBinding = false
+		for (const named of decl.getNamedImports()) {
+			if (named.isTypeOnly()) continue
+			sawBinding = true
+			imports.push({
+				specifier,
+				importedName: named.getName(),
+				localName: named.getAliasNode()?.getText() ?? named.getName(),
+			})
+		}
+		const def = decl.getDefaultImport()
+		if (def) {
+			sawBinding = true
+			imports.push({ specifier, importedName: 'default', localName: def.getText() })
+		}
+		const ns = decl.getNamespaceImport()
+		if (ns) {
+			sawBinding = true
+			imports.push({ specifier, importedName: '*', localName: ns.getText() })
+		}
+		if (!sawBinding) imports.push({ specifier, importedName: '*', localName: '' })
+	}
+
+	for (const decl of sourceFile.getVariableStatements()) {
+		const exported = decl.hasExportKeyword()
+		for (const variable of decl.getDeclarations()) {
+			const name = variable.getName()
+			const init = variable.getInitializer()
+			if (init) {
+				const unwrapped = unwrapParameterExpression(init)
+				if (Node.isIdentifier(unwrapped)) variableAliases.push({ name, ident: unwrapped.getText() })
+			}
+			if (exported) localExports.push({ local: name, exported: name })
+		}
+	}
+
+	for (const decl of sourceFile.getExportDeclarations()) {
+		const specifier = decl.getModuleSpecifierValue()
+		const named = decl.getNamedExports()
+		if (specifier) {
+			if (named.length === 0 && !decl.getNamespaceExport()) {
+				reexports.push({ specifier, star: true, items: [] })
+			} else if (named.length > 0) {
+				reexports.push({
+					specifier,
+					star: false,
+					items: named.map((spec) => ({
+						name: spec.getName(),
+						exported: spec.getAliasNode()?.getText() ?? spec.getName(),
+					})),
+				})
+			}
+		} else {
+			for (const spec of named) {
+				const local = spec.getName()
+				const exported = spec.getAliasNode()?.getText() ?? local
+				localExports.push({ local, exported })
+			}
+		}
+	}
+
+	for (const assignment of sourceFile.getExportAssignments()) {
+		const expr = unwrapParameterExpression(assignment.getExpression())
+		if (Node.isIdentifier(expr)) {
+			localExports.push({ local: expr.getText(), exported: 'default' })
+		} else if (
+			Node.isCallExpression(expr) &&
+			expr.getExpression().getText().endsWith('registerGlobalParameters')
+		) {
+			const first = expr.getArguments()[0]
+			const resolved = first ? resolveConstant(first) : undefined
+			if (typeof resolved === 'string' && resolved.trim() !== '')
+				ownReaderExports.default = resolved
+		}
+	}
+
+	// Exported aliases declared via `export default` are handled as export
+	// assignments above; exported consts/lets are in localExports.
+	return {
+		readerLocals,
+		ownReaderExports,
+		localExports,
+		imports,
+		reexports,
+		variableAliases,
+	}
+}
+
+/**
+ * Discover module-global registrations and imported reader bindings for one
+ * entry's import graph without evaluating geometry. Cached/shared imports are
+ * visited once; different declarations claiming one module identity in the
+ * same entry graph produce collision diagnostics.
+ */
+export function discoverEntryLocalModuleGlobals(
+	entryPath: string,
+	source: string,
+	diagnostics: string[]
+): EntryGlobalDiscovery {
+	interface AnalyzedModule {
+		globals: Record<string, ExtractedModuleGlobal>
+		readerExports: Record<string, string>
+		readerImports: Record<string, string>
+	}
+	const cache = new Map<string, AnalyzedModule>()
+	const analyzing = new Set<string>()
+
+	const analyze = (filePath: string, code: string, includeOwnGlobals: boolean): AnalyzedModule => {
+		const key = resolve(filePath)
+		const cached = cache.get(key)
+		if (cached) return cached
+		const result: AnalyzedModule = { globals: {}, readerExports: {}, readerImports: {} }
+		cache.set(key, result)
+		analyzing.add(key)
+		if (includeOwnGlobals) {
+			const extracted = extractParameterMetadata(code, {
+				filePath,
+				collectImports: false,
+			})
+			diagnostics.push(...extracted.discoveryDiagnostics)
+			for (const descriptor of Object.values(extracted.globals ?? {}))
+				mergeGlobalDescriptor(result.globals, descriptor, filePath, diagnostics)
+		}
+		const parts = parseModuleForDiscovery(code)
+		const targets = new Map<string, AnalyzedModule | undefined>()
+		const targetFor = (specifier: string): AnalyzedModule | undefined => {
+			if (targets.has(specifier)) return targets.get(specifier)
+			const target = resolveEntryImport(filePath, specifier)
+			if (!target) {
+				targets.set(specifier, undefined)
+				return undefined
+			}
+			let targetResult = cache.get(resolve(target))
+			if (!targetResult) {
+				let text: string
+				try {
+					text = readFileSync(target, 'utf-8')
+				} catch {
+					targets.set(specifier, undefined)
+					return undefined
+				}
+				targetResult = analyze(target, text, true)
+			}
+			targets.set(specifier, targetResult)
+			for (const descriptor of Object.values(targetResult.globals))
+				mergeGlobalDescriptor(result.globals, descriptor, target, diagnostics)
+			return targetResult
+		}
+
+		for (const binding of parts.imports) targetFor(binding.specifier)
+		for (const reexport of parts.reexports) targetFor(reexport.specifier)
+
+		const localModules = new Map(parts.readerLocals)
+		for (const binding of parts.imports) {
+			const target = targets.get(binding.specifier)
+			if (!target || binding.importedName === '*') continue
+			const moduleId = target.readerExports[binding.importedName]
+			if (moduleId) {
+				localModules.set(binding.localName, moduleId)
+				result.readerImports[binding.localName] = moduleId
+			}
+		}
+		let changed = true
+		while (changed) {
+			changed = false
+			for (const alias of parts.variableAliases) {
+				if (localModules.has(alias.name) || !alias.ident) continue
+				const moduleId = localModules.get(alias.ident)
+				if (moduleId) {
+					localModules.set(alias.name, moduleId)
+					changed = true
+				}
+			}
+		}
+		for (const [name, moduleId] of Object.entries(parts.ownReaderExports))
+			result.readerExports[name] ??= moduleId
+		for (const local of parts.localExports) {
+			const moduleId = localModules.get(local.local)
+			if (moduleId) result.readerExports[local.exported] ??= moduleId
+		}
+		for (const reexport of parts.reexports) {
+			const target = targets.get(reexport.specifier)
+			if (!target) continue
+			if (reexport.star) {
+				for (const [exportName, moduleId] of Object.entries(target.readerExports)) {
+					if (exportName === 'default') continue
+					if (!(exportName in result.readerExports)) result.readerExports[exportName] = moduleId
+				}
+				continue
+			}
+			for (const item of reexport.items) {
+				const moduleId = target.readerExports[item.name]
+				if (moduleId) result.readerExports[item.exported] = moduleId
+			}
+		}
+		analyzing.delete(key)
+		return result
+	}
+
+	const entry = analyze(entryPath, source, false)
+	return { globals: entry.globals, readerImports: entry.readerImports }
+}
+
+/** Collect registrations declared by modules imported by one entry (no geometry evaluation). */
+export function collectEntryLocalGlobals(
+	entryPath: string,
+	source: string,
+	diagnostics: string[]
+): Record<string, ExtractedModuleGlobal> {
+	return discoverEntryLocalModuleGlobals(entryPath, source, diagnostics).globals
+}
+
+/** Insert resolved field descriptors into registration calls whose source types are erased at transpile time. */
+export function injectGlobalRegistrationDescriptors(
+	code: string,
+	inserts: readonly GlobalRegistrationInsert[]
+): string {
+	if (inserts.length === 0) return code
+	let out = code
+	for (const insert of [...inserts].sort((a, b) => b.insertAt - a.insertAt)) {
+		const before = out.slice(0, insert.insertAt)
+		const after = out.slice(insert.insertAt)
+		const trimmedBefore = before.replace(/\s+$/, '')
+		const comma = trimmedBefore.endsWith(',') ? '' : ', '
+		out = `${trimmedBefore}${before.length !== trimmedBefore.length ? before.slice(trimmedBefore.length) : ''}${comma}${JSON.stringify(insert.descriptor)}${after}`
+	}
+	return out
 }
 
 export interface ExtractedParameterMetadata {
@@ -523,26 +1254,12 @@ export interface ExtractedParameterMetadata {
 	 * (relative targets) instead of skipping export validation.
 	 */
 	starExports: string[]
-	/**
-	 * Library descriptors (`libraryParameterDescriptor('<pkg>', { … })` calls
-	 * and equivalent `{ package, config }` object literals) exported by this
-	 * module, resolved statically so CLI preflight can validate library
-	 * buckets before the sculpt module is evaluated.
-	 */
-	libraryDescriptors: ExtractedLibraryDescriptor[]
-	/**
-	 * True when some export could statically be (or contain) a library
-	 * descriptor this extractor cannot resolve — a re-export, a call result,
-	 * an imported value, … — so the statically found descriptor set may be
-	 * incomplete. Plain literal exports do not set this flag (they cannot be
-	 * descriptors). Consumers must then resolve descriptors fully before
-	 * validating library buckets — batch preflight evaluates module metadata
-	 * once before phase 1 (or fails closed for library buckets when even
-	 * that is impossible); single compiles fall back to the runtime check,
-	 * which still runs before evaluation of the selected export and names
-	 * the presets/params path.
-	 */
-	libraryDescriptorsOpaque: boolean
+	/** Module-global registrations resolved statically, keyed by module identity. */
+	globals: Record<string, ExtractedModuleGlobal>
+	/** Exported reader bindings (export name -> module identity) for imported-provider discovery. */
+	globalReaderExports?: Record<string, string>
+	/** Source edits used by hosts to carry descriptors into transpiled runtime registrations. */
+	globalRegistrationInserts?: GlobalRegistrationInsert[]
 	/** File-wide JSDoc description blocks (leading JSDoc before an initial import). */
 	notes: string[]
 	/** Per-export JSDoc description blocks keyed by runtime export name (`default` included). */
@@ -596,7 +1313,8 @@ function nextGroup(el: Node, currentGroup: string): string {
 
 /** Leading `// @unit <name>` comment (e.g. `@unit mm`) — part of a shared declaration's identity. */
 function elementUnit(el: Node): string | undefined {
-	for (const c of el.getLeadingCommentRanges() ?? []) {
+	const owner = Node.isVariableDeclaration(el) ? (el.getVariableStatement() ?? el) : el
+	for (const c of owner.getLeadingCommentRanges() ?? []) {
 		const m = c.getText().match(/@unit\s+(\S+)/)
 		if (m) return m[1]
 	}
@@ -634,7 +1352,11 @@ function elementWorkspaceDirectives(el: Node): {
 
 /** Field caption from the first JSDoc summary line and help from additional prose. */
 function fieldCaptionHelp(node: Node): { caption?: string; help?: string } {
-	const docs = docsForNode(node)
+	let docs = docsForNode(node)
+	if (docs.length === 0 && Node.isVariableDeclaration(node)) {
+		const statement = node.getVariableStatement()
+		if (statement) docs = docsForNode(statement)
+	}
 	if (docs.length === 0) return {}
 	const [first, ...rest] = docs
 	const lines = first!.split('\n')
@@ -789,7 +1511,7 @@ function collectBindings(
 export interface ExportReachability {
 	/** Label -> static status within this export ('active' unconditional, 'conditional' behind a branch). */
 	labels: Record<string, 'active' | 'conditional'>
-	/** Built-in generation keys this export can consume, with the same status split. */
+	/** Structured global addresses (canonical address keys) this export can consume, with the same status split. */
 	globals: Record<string, 'active' | 'conditional'>
 	/** Local names of imports actually referenced from reachable code. */
 	imports: string[]
@@ -797,39 +1519,37 @@ export interface ExportReachability {
 	sources: string[]
 	/** Derived expression labels declared by this export -> labels they read. */
 	derived: Record<string, string[]>
-	/** Namespaced library controls reached by calls to known library operations. */
-	libraryLabels?: Record<string, 'active' | 'conditional'>
 	/** True when opaque/dynamic calls prevent certainty — uncertain paths stay conditional. */
 	uncertain: boolean
 }
 
-const MANUFACTURING_LIBRARY_PREFIX = 'lib:tsculpt/manufacturing:'
+const MANUFACTURING_MODULE = 'tsculpt/manufacturing'
 const FIT_SHARED_CONTROLS = [
-	'Printer',
-	'Material',
-	'Fit',
-	'Input allowance mode',
-	'Input allowance per side',
-	'Orientation',
-	'Feature class',
+	'printer',
+	'material',
+	'fit',
+	'inputAllowanceMode',
+	'inputAllowancePerSide',
+	'orientation',
+	'featureClass',
 ] as const
 // printThread/threadPair always default featureClass to 'thread' (or an
-// explicit option), so shared Feature class is not consumed and must not be
+// explicit option), so shared featureClass is not consumed and must not be
 // advertised as active reachability for them.
 const THREAD_SHARED_CONTROLS = [
-	'Printer',
-	'Material',
-	'Fit',
-	'Input allowance mode',
-	'Input allowance per side',
-	'Orientation',
+	'printer',
+	'material',
+	'fit',
+	'inputAllowanceMode',
+	'inputAllowancePerSide',
+	'orientation',
 ] as const
 const COMPENSATION_CONTROLS = [
-	'Compensation enabled',
-	'XY shrinkage',
-	'Z shrinkage',
-	'Hole correction per side',
-	'First-layer relief',
+	'compensationEnabled',
+	'xyShrinkage',
+	'zShrinkage',
+	'holeCorrectionPerSide',
+	'firstLayerRelief',
 ] as const
 const MANUFACTURING_OPERATION_CONTROLS: Record<string, readonly string[]> = {
 	matingPair: FIT_SHARED_CONTROLS,
@@ -845,18 +1565,13 @@ const MANUFACTURING_OPERATION_CONTROLS: Record<string, readonly string[]> = {
 	splitToBuildVolume: FIT_SHARED_CONTROLS,
 	splitBuildVolume: FIT_SHARED_CONTROLS,
 	buildVolumeSplit: FIT_SHARED_CONTROLS,
-	materialMassGrams: ['Material', 'Material density'],
+	materialMassGrams: ['material', 'materialDensity'],
 	applyManufacturingCompensation: COMPENSATION_CONTROLS,
 	compensateMesh: COMPENSATION_CONTROLS,
-	correctedHoleSizeMm: ['Compensation enabled', 'Hole correction per side'],
-	boreFrameMesh: ['Compensation enabled', 'Hole correction per side'],
-	analyzePrintFeatures: [
-		'Material',
-		'Minimum wall',
-		'Minimum wall guidance',
-		'Minimum feature size',
-	],
-	drainCavities: ['Material', 'Minimum wall', 'Minimum wall guidance'],
+	correctedHoleSizeMm: ['compensationEnabled', 'holeCorrectionPerSide'],
+	boreFrameMesh: ['compensationEnabled', 'holeCorrectionPerSide'],
+	analyzePrintFeatures: ['material', 'minimumWall', 'minimumWallGuidance', 'minimumFeatureSize'],
+	drainCavities: ['material', 'minimumWall', 'minimumWallGuidance'],
 }
 
 const CURVED_BUILTINS = new Set([
@@ -894,7 +1609,8 @@ function computeReachability(
 	sourceFile: SourceFile,
 	exportedFns: Record<string, FunctionExpression | ArrowFunction | FunctionDeclaration>,
 	bindings: Record<string, ParameterBinding[]>,
-	bucketHelpers: ReadonlySet<string> = new Set()
+	bucketHelpers: ReadonlySet<string> = new Set(),
+	providedReaderModules: ReadonlyMap<string, string> = new Map()
 ): Record<string, ExportReachability> {
 	// Local helper functions reachable through plain calls.
 	const localFns = new Map<string, FunctionExpression | ArrowFunction | FunctionDeclaration>()
@@ -905,6 +1621,39 @@ function computeReachability(
 				const init = decl.getInitializer()
 				if (init && (Node.isArrowFunction(init) || Node.isFunctionExpression(init)))
 					localFns.set(decl.getName(), init)
+			}
+		}
+	}
+	const registeredReaders = new Map<string, string>(providedReaderModules)
+	const variableDeclarations = sourceFile.getDescendantsOfKind(SyntaxKind.VariableDeclaration)
+	for (const decl of variableDeclarations) {
+		const init = decl.getInitializer()
+		if (!init) continue
+		const unwrapped = unwrapParameterExpression(init)
+		if (
+			Node.isCallExpression(unwrapped) &&
+			unwrapped.getExpression().getText().endsWith('registerGlobalParameters')
+		) {
+			const first = unwrapped.getArguments()[0]
+			if (first && Node.isStringLiteral(first))
+				registeredReaders.set(decl.getName(), first.getLiteralText())
+		}
+	}
+	// Propagate local aliases (`const r = reader`) to imported/direct readers.
+	let aliasesChanged = true
+	while (aliasesChanged) {
+		aliasesChanged = false
+		for (const decl of variableDeclarations) {
+			const name = decl.getName()
+			if (registeredReaders.has(name)) continue
+			const init = decl.getInitializer()
+			if (!init) continue
+			const unwrapped = unwrapParameterExpression(init)
+			if (!Node.isIdentifier(unwrapped)) continue
+			const moduleId = registeredReaders.get(unwrapped.getText())
+			if (moduleId) {
+				registeredReaders.set(name, moduleId)
+				aliasesChanged = true
 			}
 		}
 	}
@@ -1112,7 +1861,6 @@ function computeReachability(
 			imports: [],
 			sources: [],
 			derived,
-			libraryLabels: {},
 			uncertain: false,
 		}
 		const visited = new Set<string>()
@@ -1135,22 +1883,27 @@ function computeReachability(
 			if (!Array.isArray(controls)) return
 			const localFit =
 				call !== undefined ? fitDispositionForCall(call, operation) : ('none' as const)
-			for (const label of controls) {
-				const key = MANUFACTURING_LIBRARY_PREFIX + label
-				if (label === 'Fit') {
-					if (localFit === 'fixed') continue
-					const status = conditional || localFit === 'maybe' ? 'conditional' : 'active'
-					if (reach.libraryLabels![key] !== 'active') reach.libraryLabels![key] = status
-					continue
-				}
-				if (reach.libraryLabels![key] !== 'active')
-					reach.libraryLabels![key] = conditional ? 'conditional' : 'active'
+			for (const name of controls) {
+				if (name === 'fit' && localFit === 'fixed') continue
+				const key = globalAddressKey({ module: MANUFACTURING_MODULE, path: [name] })
+				const status =
+					name === 'fit' && localFit === 'maybe'
+						? 'conditional'
+						: conditional
+							? 'conditional'
+							: 'active'
+				if (reach.globals[key] !== 'active') reach.globals[key] = status
 			}
 		}
-		const markGlobal = (name: string, conditional: boolean) => {
-			if (!ALL_GLOBALS.includes(name)) return
-			if (reach.globals[name] !== 'active')
-				reach.globals[name] = conditional ? 'conditional' : 'active'
+		const markGlobal = (
+			name: string | readonly string[],
+			conditional: boolean,
+			module = 'tsculpt/generation'
+		) => {
+			const path = typeof name === 'string' ? [name] : [...name]
+			const key = globalAddressKey({ module, path })
+			if (reach.globals[key] !== 'active')
+				reach.globals[key] = conditional ? 'conditional' : 'active'
 		}
 		const walk = (node: Node, conditional: boolean): void => {
 			const kind = node.getKind()
@@ -1284,9 +2037,25 @@ function computeReachability(
 				return
 			}
 			if (Node.isPropertyAccessExpression(node)) {
-				const obj = node.getExpression()
-				if (Node.isIdentifier(obj) && obj.getText() === 'generation')
-					markGlobal(node.getName(), conditional)
+				const parent = node.getParent()
+				// Only the leaf of a reader property chain records the field path.
+				if (Node.isPropertyAccessExpression(parent) && parent.getExpression() === node) {
+					// intermediate segment of reader.group.field
+				} else {
+					const path: string[] = []
+					let current: Node = node
+					while (Node.isPropertyAccessExpression(current)) {
+						path.unshift(current.getName())
+						current = current.getExpression()
+					}
+					if (Node.isIdentifier(current)) {
+						const root = current.getText()
+						if (root === 'generation') markGlobal(path, conditional)
+						else if (root === 'manufacturing') markGlobal(path, conditional, MANUFACTURING_MODULE)
+						else if (registeredReaders.has(root))
+							markGlobal(path, conditional, registeredReaders.get(root)!)
+					}
+				}
 			}
 			if (Node.isIdentifier(node)) {
 				markLabel(node.getText(), conditional)
@@ -2328,10 +3097,12 @@ function aliasSetIsDifferent(previous: string[] | undefined, next: Set<string>):
 
 export function extractParameterMetadata(
 	code: string,
-	options: { filePath?: string } = {}
+	options: { filePath?: string; collectImports?: boolean } = {}
 ): ExtractedParameterMetadata {
 	const project = new Project()
-	const sourceFile = project.createSourceFile('sculpt.ts', code, { overwrite: true })
+	const sourceFile = project.createSourceFile(options.filePath ?? 'sculpt.ts', code, {
+		overwrite: true,
+	})
 	const resolveConstant = constantResolver(sourceFile)
 	const notes = collectFileNotes(sourceFile)
 	const exportNotes = collectExportNotes(sourceFile)
@@ -2423,12 +3194,28 @@ export function extractParameterMetadata(
 		...bucketModule.local.keys(),
 		...bucketFactoryLocalNames(sourceFile),
 	])
-	const reachability = computeReachability(sourceFile, exportedFns, bindings, bucketHelpers)
-	const { names: exportsList, star, starSpecifiers } = listExportNames(sourceFile)
-	const { descriptors: libraryDescriptors, opaque } = extractLibraryDescriptors(
+	const { globals, inserts, readerLocals, readerExports } = extractGlobalRegistrations(
 		sourceFile,
-		resolveConstant
+		resolveConstant,
+		discoveryDiagnostics,
+		options.filePath
 	)
+	const readerModules = new Map(readerLocals)
+	if (options.collectImports !== false && options.filePath) {
+		const discovered = discoverEntryLocalModuleGlobals(options.filePath, code, discoveryDiagnostics)
+		for (const descriptor of Object.values(discovered.globals))
+			mergeGlobalDescriptor(globals, descriptor, options.filePath, discoveryDiagnostics)
+		for (const [localName, moduleId] of Object.entries(discovered.readerImports))
+			readerModules.set(localName, moduleId)
+	}
+	const reachability = computeReachability(
+		sourceFile,
+		exportedFns,
+		bindings,
+		bucketHelpers,
+		readerModules
+	)
+	const { names: exportsList, star, starSpecifiers } = listExportNames(sourceFile)
 	return {
 		functions,
 		bindings,
@@ -2436,8 +3223,9 @@ export function extractParameterMetadata(
 		reachability,
 		exports: star ? [...exportsList, '*'] : exportsList,
 		starExports: starSpecifiers,
-		libraryDescriptors,
-		libraryDescriptorsOpaque: opaque || star,
+		globals,
+		globalReaderExports: readerExports,
+		globalRegistrationInserts: inserts,
 		notes,
 		exportNotes,
 		buckets: bucketModule.descriptors,
@@ -2452,6 +3240,12 @@ export default function paramMetadataInjector(): Plugin {
 		async transform(code, id) {
 			if (!isSculptFileName(id)) return
 
+			const entryPath = id
+				.replace(/\0/g, '')
+				.split('?')[0]!
+				.replace(/^\/@fs\//, '/')
+				.replace(/^@fs\//, '/')
+			const extracted = extractParameterMetadata(code, { filePath: entryPath })
 			const {
 				functions,
 				bindings,
@@ -2460,17 +3254,21 @@ export default function paramMetadataInjector(): Plugin {
 				notes,
 				exportNotes,
 				buckets,
+				globals,
+				globalRegistrationInserts,
 				discoveryDiagnostics,
-			} = extractParameterMetadata(code, { filePath: id })
+			} = extracted
 			if (conflicts.length > 0) throw new Error(formatParameterConflicts(conflicts))
 			if (discoveryDiagnostics.length > 0)
 				throw new Error(`Parameter discovery failed:\n${discoveryDiagnostics.join('\n')}`)
+			code = injectGlobalRegistrationDescriptors(code, globalRegistrationInserts ?? [])
 			if (
 				Object.keys(functions).length > 0 ||
 				Object.keys(reachability).length > 0 ||
 				notes.length > 0 ||
 				Object.keys(exportNotes).length > 0 ||
 				Object.keys(buckets).length > 0 ||
+				Object.keys(globals).length > 0 ||
 				discoveryDiagnostics.length > 0
 			) {
 				const json = JSON.stringify({
@@ -2480,6 +3278,7 @@ export default function paramMetadataInjector(): Plugin {
 					notes,
 					exportNotes,
 					buckets,
+					globals,
 					discoveryDiagnostics,
 				})
 				code += `\nexport const tsculptMetadata = JSON.parse(${JSON.stringify(json)});\n`

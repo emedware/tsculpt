@@ -96,9 +96,9 @@ export starts and stops two separate blind cavities between section stations.
 
 ```sh
 node bin/tsculpt.cjs compile example/features/branching-loft.sculpt.ts \
-  --params '{"Outlet offset":5.5,"Bore size":2}' -o branch.stl
+  --params '{"offset":5.5,"bore":2}' -o branch.stl
 node bin/tsculpt.cjs compile example/features/branching-loft.sculpt.ts \
-  --export sealedPassage --params '{"Cavity diameter":4}' -o sealed.stl
+  --export sealedPassage --params '{"diameter":4}' -o sealed.stl
 ```
 
 ## See also

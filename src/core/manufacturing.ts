@@ -17,13 +17,13 @@ import {
 } from './diagnostics'
 import { box as boxBase } from './geometries'
 import { analyzeGeometry } from './geometry-utils'
+import { currentModuleGlobalOverrides, registerGlobalParameters } from './module-globals'
 import { type NamedCollection, normalizeNamedCollection } from './named-collections'
-import { type LibraryParameterDescriptor, libraryParameterDescriptor } from './parameter-workspace'
 import { Semaphore } from './ts/semaphore'
 import { Vector2, Vector3, v2, v3 } from './types'
 import { AContour, Contour, Polygon } from './types/contour'
 import { AMesh, Mesh } from './types/mesh'
-import type { ParametersConfig } from './types/parameters'
+import type { Decimal, ParametersConfig } from './types/parameters'
 export type { NamedCollection, NamedOrAnonymousCollection } from './named-collections'
 export * from './assembly-checks'
 export * from './print-joints'
@@ -233,7 +233,7 @@ export function editableMaterialCopy(
 /** Mass in grams for a volume in mm3: `volumeMm3 / 1000 * densityGPerCm3`. */
 export function materialMassGrams(volumeMm3: number, material?: MaterialProfile | string): number {
 	if (material === undefined) {
-		const selection = currentPrintingSelection()
+		const selection = effectivePrintingSelection()
 		if (!selection)
 			throw new Error(
 				'materialMassGrams requires a material argument when no printing context is active'
@@ -410,7 +410,7 @@ export function resolveCalibration(
 
 /** Printing selection supplied to an evaluation (viewer/CLI or explicit scope). */
 export interface PrintingContext {
-	/** Library/model values, keyed by bare or `lib:tsculpt/manufacturing:*` labels. */
+	/** Explicit manufacturing identifier-field overrides for this evaluation. */
 	values?: Record<string, unknown>
 	/** Pre-resolved selection (mostly for explicit fixtures). */
 	selection?: ManufacturingSelection
@@ -489,15 +489,68 @@ function activePrintingContext(): ResolvedPrintingContext | undefined {
 	return fallbackPrintingContext
 }
 
+function readManufacturingGlobals(): Record<string, unknown> {
+	const m = manufacturing
+	// Read every control so dependency tracking observes all relevant fields,
+	// but forward only explicitly scoped overrides to the selection resolver;
+	// omitted controls fall back to catalog guidance for the selected
+	// material/printer (matching the declaration defaults for the defaults).
+	const read: Record<string, unknown> = {
+		printer: m.printer,
+		printerModel: m.printerModel,
+		nozzleDiameter: m.nozzleDiameter,
+		layerHeight: m.layerHeight,
+		buildVolumeX: m.buildVolumeX,
+		buildVolumeY: m.buildVolumeY,
+		buildVolumeZ: m.buildVolumeZ,
+		material: m.material,
+		materialDensity: m.materialDensity,
+		materialShrinkageXy: m.materialShrinkageXy,
+		materialShrinkageZ: m.materialShrinkageZ,
+		minimumWallGuidance: m.minimumWallGuidance,
+		fit: m.fit,
+		inputAllowanceMode: m.inputAllowanceMode,
+		inputAllowancePerSide: m.inputAllowancePerSide,
+		orientation: m.orientation,
+		featureClass: m.featureClass,
+		compensationEnabled: m.compensationEnabled,
+		xyShrinkage: m.xyShrinkage,
+		zShrinkage: m.zShrinkage,
+		holeCorrectionPerSide: m.holeCorrectionPerSide,
+		firstLayerRelief: m.firstLayerRelief,
+		minimumWall: m.minimumWall,
+		minimumFeatureSize: m.minimumFeatureSize,
+		overhangThreshold: m.overhangThreshold,
+	}
+	const overrides = currentModuleGlobalOverrides(MANUFACTURING_PACKAGE)
+	const out: Record<string, unknown> = {}
+	for (const key of Object.keys(read)) {
+		const override = overrides[key]
+		if (override !== undefined) out[key] = override
+	}
+	return out
+}
+
 function selectionOfPrintingContext(
 	context: ResolvedPrintingContext | undefined
 ): ManufacturingSelection | undefined {
 	if (!context) return undefined
 	if (context.selection) return context.selection
-	if (context.resolvedSelection) return context.resolvedSelection
-	if (context.values === undefined) return undefined
-	context.resolvedSelection = manufacturingSelectionFromValues(context.values)
-	return context.resolvedSelection
+	const base = readManufacturingGlobals()
+	const values = { ...base, ...(context.values ?? {}) }
+	return manufacturingSelectionFromValues(values)
+}
+
+/** Current selection from the printing context or registered global overrides (used by operations). */
+function effectivePrintingSelection(
+	context: ResolvedPrintingContext | undefined = activePrintingContext()
+): ManufacturingSelection | undefined {
+	const contextual = selectionOfPrintingContext(context)
+	if (contextual) return contextual
+	const overrides = currentModuleGlobalOverrides(MANUFACTURING_PACKAGE)
+	const base = readManufacturingGlobals()
+	if (Object.keys(overrides).length === 0) return undefined
+	return manufacturingSelectionFromValues(base)
 }
 
 function valuesEqual(
@@ -673,14 +726,6 @@ export function currentPrintingCalibrationRecords(): readonly CalibrationRecord[
 	return activePrintingContext()?.calibrationRecords ?? []
 }
 
-/** Whether a value record contains any manufacturing library-bucket entries. */
-export function printingValuesFromValues(values: Record<string, unknown>): Record<string, unknown> {
-	const prefix = `lib:${MANUFACTURING_PACKAGE}:`
-	const out: Record<string, unknown> = {}
-	for (const [key, value] of Object.entries(values)) if (key.startsWith(prefix)) out[key] = value
-	return out
-}
-
 /** Validate and read the optional `calibrationRecords` module export. */
 export function calibrationRecordsFromModule(module: Record<string, unknown>): CalibrationRecord[] {
 	const raw = module.calibrationRecords
@@ -749,9 +794,9 @@ function explicitAllowanceFromSelection(
  */
 export function resolveInputAllowance(request: InputAllowanceRequest): InputAllowance {
 	const context = activePrintingContext()
-	const selection = selectionOfPrintingContext(context)
+	const selection = effectivePrintingSelection(context)
 	const selectedExplicit = explicitAllowanceFromSelection(selection)
-	if (context) {
+	{
 		const fit = request.fit ?? selection?.fit
 		if (fit !== undefined) assertFitKind(fit)
 		let explicitPerSideMm = request.explicitPerSideMm
@@ -765,7 +810,7 @@ export function resolveInputAllowance(request: InputAllowanceRequest): InputAllo
 			...request,
 			fit,
 			explicitPerSideMm,
-			calibrationRecords: request.calibrationRecords ?? context.calibrationRecords,
+			calibrationRecords: request.calibrationRecords ?? context?.calibrationRecords,
 			printerId: request.printerId ?? selection?.printer.id,
 			materialId: request.materialId ?? selection?.material.id,
 			process: request.process ?? selection?.printer.process,
@@ -1071,7 +1116,7 @@ export function correctedHoleSizeMm(
 ): number {
 	assertFinite('nominalSizeMm', nominalSizeMm)
 	if (nominalSizeMm <= 0) throw new Error('nominalSizeMm must be positive')
-	const effective = compensation ?? currentPrintingSelection()?.compensation ?? {}
+	const effective = compensation ?? effectivePrintingSelection()?.compensation ?? {}
 	const corrected = nominalSizeMm + 2 * holeCorrectionPerSideMmOf(effective)
 	if (corrected <= 0)
 		throw new Error(
@@ -1108,7 +1153,7 @@ export function boreFrameMesh(options: BoreFrameOptions): Mesh {
 	const hole =
 		options.holeCorrectionPerSideMm ??
 		options.compensation?.holeCorrectionPerSideMm ??
-		currentPrintingSelection()?.compensation.holeCorrectionPerSideMm ??
+		effectivePrintingSelection()?.compensation.holeCorrectionPerSideMm ??
 		0
 	assertFinite('holeCorrectionPerSideMm', hole)
 	assertFinite('lengthMm', lengthMm)
@@ -1261,7 +1306,7 @@ export function applyManufacturingCompensation(
 ): { mesh: Mesh; report: CompensationReport } {
 	if (!options || typeof options !== 'object')
 		throw new Error('manufacturing compensation: options must be an object')
-	const effective = compensation ?? currentPrintingSelection()?.compensation ?? {}
+	const effective = compensation ?? effectivePrintingSelection()?.compensation ?? {}
 	const diagnosticsMode = normalizeDiagnosticMode(options.diagnostics)
 	const xy = effective.xyShrinkage ?? 0
 	const z = effective.zShrinkage ?? 0
@@ -1394,7 +1439,7 @@ export function compensateMesh(
 	// A constant export can outlive its printing evaluation. Make the effective
 	// profile a lazy, fingerprinted input so even cached parents notice changes
 	// when generation globals and the source mesh are unchanged.
-	const profile = () => compensation ?? currentPrintingSelection()?.compensation ?? {}
+	const profile = () => compensation ?? effectivePrintingSelection()?.compensation ?? {}
 	const effective = createComputation(profile, [], {
 		previewEligible: true,
 		previewInputKey: () => JSON.stringify(profile()),
@@ -1411,26 +1456,6 @@ export function compensateMesh(
 			{ previewEligible: true }
 		)
 	) as Computed<AMesh>
-}
-
-/** Infer the standard manufacturing descriptor for reachable library operations. */
-export function implicitManufacturingParameters(
-	reachability:
-		| Record<
-				string,
-				{
-					libraryLabels?: Record<string, 'active' | 'conditional'>
-					sources?: string[]
-				}
-		  >
-		| undefined
-): LibraryParameterDescriptor | undefined {
-	if (!reachability) return undefined
-	const prefix = `lib:${MANUFACTURING_PACKAGE}:`
-	const reachable = Object.values(reachability).some((entry) =>
-		Object.keys(entry?.libraryLabels ?? {}).some((key) => key.startsWith(prefix))
-	)
-	return reachable ? manufacturingParameters() : undefined
 }
 
 /** Human-readable compensation summary (nominal vs compensated, warnings). */
@@ -1460,195 +1485,288 @@ export function manufacturingReportText(report: CompensationReport): string {
 }
 
 // ---------------------------------------------------------------------------
-// Library descriptor contract: printer/material/fit/compensation/validation
+// Registered manufacturing globals: printer/material/fit/compensation/validation
 // ---------------------------------------------------------------------------
-
-type MensConfig = ParametersConfig
 
 const dec = (
 	value: Partial<ParametersConfig[string]> & { default: number }
 ): ParametersConfig[string] =>
 	({ type: 'Decimal', args: [0, 1000], ...value }) as ParametersConfig[string]
 
-function printerConfig(): MensConfig {
-	const defaultPrinter = getPrinter('generic-fdm-220')
-	return {
-		Printer: {
-			default: defaultPrinter.id,
-			type: 'Union',
-			args: Object.keys(PRINTER_CATALOG),
-			group: 'Printer',
-		},
-		'Printer model': {
-			default: defaultPrinter.model,
-			type: 'Union',
-			args: Object.values(PRINTER_CATALOG).map((p) => p.model),
-			group: 'Printer',
-		},
-		'Nozzle diameter': dec({ default: 0.4, args: [0.1, 2], unit: 'mm', group: 'Printer' }),
-		'Layer height': dec({ default: 0.2, args: [0.05, 1], unit: 'mm', group: 'Printer' }),
-		'Build volume X': dec({ default: 220, args: [10, 2000], unit: 'mm', group: 'Printer' }),
-		'Build volume Y': dec({ default: 220, args: [10, 2000], unit: 'mm', group: 'Printer' }),
-		'Build volume Z': dec({ default: 250, args: [10, 2000], unit: 'mm', group: 'Printer' }),
-	}
-}
-
-function materialConfig(): MensConfig {
-	const pla = getMaterial('pla')
-	return {
-		Material: {
-			default: 'pla',
-			type: 'Union',
-			args: Object.keys(MATERIAL_CATALOG),
-			group: 'Material',
-			unit: 'catalog id',
-		},
-		'Material density': dec({
-			default: pla.densityGPerCm3,
-			args: [0.1, 20],
-			unit: 'g/cm3',
-			group: 'Material',
-		}),
-		'Material shrinkage XY': dec({ default: pla.shrinkage.xy, args: [0, 0.1], group: 'Material' }),
-		'Material shrinkage Z': dec({ default: pla.shrinkage.z, args: [0, 0.1], group: 'Material' }),
-		'Minimum wall guidance': dec({
-			default: pla.minWallMm,
-			args: [0.1, 20],
-			unit: 'mm',
-			group: 'Material',
-		}),
-	}
-}
-
 export type InputAllowanceMode = 'automatic' | 'explicit'
 
-function fitConfig(): MensConfig {
-	return {
-		Fit: {
-			default: 'sliding',
-			type: 'Union',
-			args: [...FIT_KINDS],
-			group: 'Fit',
+/**
+ * Typed manufacturing defaults, registered at module load under the stable
+ * `tsculpt/manufacturing` identity. Field identifiers are the managed schema;
+ * JSDoc captions are presentation only.
+ */
+export const defaultGlobals = {
+	/** Printer */
+	printer: getPrinter('generic-fdm-220').id,
+	/** Printer model */
+	printerModel: getPrinter('generic-fdm-220').model,
+	/** Nozzle diameter */
+	nozzleDiameter: 0.4 as Decimal<0.1, 2>,
+	/** Layer height */
+	layerHeight: 0.2 as Decimal<0.05, 1>,
+	/** Build volume X */
+	buildVolumeX: 220 as Decimal<10, 2000>,
+	/** Build volume Y */
+	buildVolumeY: 220 as Decimal<10, 2000>,
+	/** Build volume Z */
+	buildVolumeZ: 250 as Decimal<10, 2000>,
+	/** Material */
+	material: 'pla',
+	/** Material density */
+	materialDensity: getMaterial('pla').densityGPerCm3 as Decimal<0.1, 20>,
+	/** Material shrinkage XY */
+	materialShrinkageXy: getMaterial('pla').shrinkage.xy as Decimal<0, 0.1>,
+	/** Material shrinkage Z */
+	materialShrinkageZ: getMaterial('pla').shrinkage.z as Decimal<0, 0.1>,
+	/** Minimum wall guidance */
+	minimumWallGuidance: getMaterial('pla').minWallMm as Decimal<0.1, 20>,
+	/** Fit */
+	fit: 'sliding',
+	/** Input allowance mode */
+	inputAllowanceMode: 'automatic' as InputAllowanceMode,
+	/** Input allowance per side */
+	inputAllowancePerSide: 0 as Decimal<-2, 2>,
+	/** Orientation */
+	orientation: 'vertical',
+	/** Feature class */
+	featureClass: 'bore',
+	/** Compensation enabled */
+	compensationEnabled: false,
+	/** XY shrinkage */
+	xyShrinkage: getMaterial('pla').shrinkage.xy as Decimal<0, 0.1>,
+	/** Z shrinkage */
+	zShrinkage: getMaterial('pla').shrinkage.z as Decimal<0, 0.1>,
+	/** Hole correction per side */
+	holeCorrectionPerSide: 0 as Decimal<-2, 2>,
+	/** First-layer relief */
+	firstLayerRelief: 0 as Decimal<0, 2>,
+	/** Effective XY shrinkage */
+	effectiveXyShrinkage: 0 as Decimal<0, 0.1>,
+	/** Effective Z shrinkage */
+	effectiveZShrinkage: 0 as Decimal<0, 0.1>,
+	/** Minimum wall */
+	minimumWall: getMaterial('pla').minWallMm as Decimal<0, 50>,
+	/** Minimum feature size */
+	minimumFeatureSize: 0.4 as Decimal<0, 50>,
+	/** Overhang threshold */
+	overhangThreshold: 45 as Decimal<0, 90>,
+}
+
+export type ManufacturingGlobals = typeof defaultGlobals
+
+export const manufacturingGlobalsConfig: ParametersConfig = {
+	printer: {
+		default: defaultGlobals.printer,
+		type: 'Union',
+		args: Object.keys(PRINTER_CATALOG),
+		group: 'Printer',
+		caption: 'Printer',
+	},
+	printerModel: {
+		default: defaultGlobals.printerModel,
+		type: 'Union',
+		args: Object.values(PRINTER_CATALOG).map((p) => p.model),
+		group: 'Printer',
+		caption: 'Printer model',
+	},
+	nozzleDiameter: dec({
+		default: defaultGlobals.nozzleDiameter,
+		args: [0.1, 2],
+		unit: 'mm',
+		group: 'Printer',
+		caption: 'Nozzle diameter',
+	}),
+	layerHeight: dec({
+		default: defaultGlobals.layerHeight,
+		args: [0.05, 1],
+		unit: 'mm',
+		group: 'Printer',
+		caption: 'Layer height',
+	}),
+	buildVolumeX: dec({
+		default: defaultGlobals.buildVolumeX,
+		args: [10, 2000],
+		unit: 'mm',
+		group: 'Printer',
+		caption: 'Build volume X',
+	}),
+	buildVolumeY: dec({
+		default: defaultGlobals.buildVolumeY,
+		args: [10, 2000],
+		unit: 'mm',
+		group: 'Printer',
+		caption: 'Build volume Y',
+	}),
+	buildVolumeZ: dec({
+		default: defaultGlobals.buildVolumeZ,
+		args: [10, 2000],
+		unit: 'mm',
+		group: 'Printer',
+		caption: 'Build volume Z',
+	}),
+	material: {
+		default: defaultGlobals.material,
+		type: 'Union',
+		args: Object.keys(MATERIAL_CATALOG),
+		group: 'Material',
+		unit: 'catalog id',
+		caption: 'Material',
+	},
+	materialDensity: dec({
+		default: defaultGlobals.materialDensity,
+		args: [0.1, 20],
+		unit: 'g/cm3',
+		group: 'Material',
+		caption: 'Material density',
+	}),
+	materialShrinkageXy: dec({
+		default: defaultGlobals.materialShrinkageXy,
+		args: [0, 0.1],
+		group: 'Material',
+		caption: 'Material shrinkage XY',
+	}),
+	materialShrinkageZ: dec({
+		default: defaultGlobals.materialShrinkageZ,
+		args: [0, 0.1],
+		group: 'Material',
+		caption: 'Material shrinkage Z',
+	}),
+	minimumWallGuidance: dec({
+		default: defaultGlobals.minimumWallGuidance,
+		args: [0.1, 20],
+		unit: 'mm',
+		group: 'Material',
+		caption: 'Minimum wall guidance',
+	}),
+	fit: {
+		default: defaultGlobals.fit,
+		type: 'Union',
+		args: [...FIT_KINDS],
+		group: 'Fit',
+		caption: 'Fit',
+	},
+	inputAllowanceMode: {
+		default: defaultGlobals.inputAllowanceMode,
+		type: 'Union',
+		args: ['automatic', 'explicit'],
+		group: 'Fit',
+		caption: 'Input allowance mode',
+	},
+	inputAllowancePerSide: dec({
+		default: defaultGlobals.inputAllowancePerSide,
+		args: [-2, 2],
+		unit: 'mm',
+		group: 'Fit',
+		caption: 'Input allowance per side',
+		visibleWhen: { label: 'inputAllowanceMode', equals: 'explicit' },
+	}),
+	orientation: {
+		default: defaultGlobals.orientation,
+		type: 'Union',
+		args: [...ORIENTATIONS],
+		group: 'Fit',
+		caption: 'Orientation',
+	},
+	featureClass: {
+		default: defaultGlobals.featureClass,
+		type: 'Union',
+		args: [...FEATURE_CLASSES],
+		group: 'Fit',
+		caption: 'Feature class',
+	},
+	compensationEnabled: {
+		default: defaultGlobals.compensationEnabled,
+		type: 'boolean',
+		args: [],
+		group: 'Compensation',
+		caption: 'Compensation enabled',
+	},
+	xyShrinkage: dec({
+		default: defaultGlobals.xyShrinkage,
+		args: [0, 0.1],
+		group: 'Compensation',
+		caption: 'XY shrinkage',
+	}),
+	zShrinkage: dec({
+		default: defaultGlobals.zShrinkage,
+		args: [0, 0.1],
+		group: 'Compensation',
+		caption: 'Z shrinkage',
+	}),
+	holeCorrectionPerSide: dec({
+		default: defaultGlobals.holeCorrectionPerSide,
+		args: [-2, 2],
+		unit: 'mm',
+		group: 'Compensation',
+		caption: 'Hole correction per side',
+		visibleWhen: 'compensationEnabled',
+	}),
+	firstLayerRelief: dec({
+		default: defaultGlobals.firstLayerRelief,
+		args: [0, 2],
+		unit: 'mm',
+		group: 'Compensation',
+		caption: 'First-layer relief',
+		visibleWhen: 'compensationEnabled',
+	}),
+	effectiveXyShrinkage: dec({
+		default: defaultGlobals.effectiveXyShrinkage,
+		args: [0, 0.1],
+		group: 'Compensation',
+		caption: 'Effective XY shrinkage',
+		readOnly: true,
+		derived: {
+			expression: 'compensationEnabled * xyShrinkage',
+			dependsOn: ['compensationEnabled', 'xyShrinkage'],
 		},
-		'Input allowance mode': {
-			default: 'automatic',
-			type: 'Union',
-			args: ['automatic', 'explicit'],
-			group: 'Fit',
+	}),
+	effectiveZShrinkage: dec({
+		default: defaultGlobals.effectiveZShrinkage,
+		args: [0, 0.1],
+		group: 'Compensation',
+		caption: 'Effective Z shrinkage',
+		readOnly: true,
+		derived: {
+			expression: 'compensationEnabled * zShrinkage',
+			dependsOn: ['compensationEnabled', 'zShrinkage'],
 		},
-		'Input allowance per side': dec({
-			default: 0,
-			args: [-2, 2],
-			unit: 'mm',
-			group: 'Fit',
-			visibleWhen: { label: 'Input allowance mode', equals: 'explicit' },
-		}),
-		Orientation: {
-			default: 'vertical',
-			type: 'Union',
-			args: [...ORIENTATIONS],
-			group: 'Fit',
-		},
-		'Feature class': {
-			default: 'bore',
-			type: 'Union',
-			args: [...FEATURE_CLASSES],
-			group: 'Fit',
-		},
-	}
+	}),
+	minimumWall: dec({
+		default: defaultGlobals.minimumWall,
+		args: [0, 50],
+		unit: 'mm',
+		group: 'Validation',
+		caption: 'Minimum wall',
+	}),
+	minimumFeatureSize: dec({
+		default: defaultGlobals.minimumFeatureSize,
+		args: [0, 50],
+		unit: 'mm',
+		group: 'Validation',
+		caption: 'Minimum feature size',
+	}),
+	overhangThreshold: dec({
+		default: defaultGlobals.overhangThreshold,
+		args: [0, 90],
+		unit: 'deg',
+		group: 'Validation',
+		caption: 'Overhang threshold',
+	}),
 }
 
-function compensationConfig(): MensConfig {
-	const pla = getMaterial('pla')
-	return {
-		'Compensation enabled': { default: false, type: 'boolean', args: [], group: 'Compensation' },
-		'XY shrinkage': dec({ default: pla.shrinkage.xy, args: [0, 0.1], group: 'Compensation' }),
-		'Z shrinkage': dec({ default: pla.shrinkage.z, args: [0, 0.1], group: 'Compensation' }),
-		'Hole correction per side': dec({
-			default: 0,
-			args: [-2, 2],
-			unit: 'mm',
-			group: 'Compensation',
-			visibleWhen: `'Compensation enabled'`,
-		}),
-		'First-layer relief': dec({
-			default: 0,
-			args: [0, 2],
-			unit: 'mm',
-			group: 'Compensation',
-			visibleWhen: `'Compensation enabled'`,
-		}),
-		// Effective (derived) corrections shown read-only in the profile editor.
-		'Effective XY shrinkage': dec({
-			default: 0,
-			args: [0, 0.1],
-			group: 'Compensation',
-			readOnly: true,
-			derived: {
-				expression: `'Compensation enabled' * 'XY shrinkage'`,
-				dependsOn: ['Compensation enabled', 'XY shrinkage'],
-			},
-		} as ParametersConfig[string]),
-		'Effective Z shrinkage': dec({
-			default: 0,
-			args: [0, 0.1],
-			group: 'Compensation',
-			readOnly: true,
-			derived: {
-				expression: `'Compensation enabled' * 'Z shrinkage'`,
-				dependsOn: ['Compensation enabled', 'Z shrinkage'],
-			},
-		} as ParametersConfig[string]),
-	}
-}
+/** Typed readonly manufacturing globals reader (evaluation-scoped). */
+export const manufacturing = registerGlobalParameters<ManufacturingGlobals>(
+	MANUFACTURING_PACKAGE,
+	defaultGlobals,
+	{ fields: manufacturingGlobalsConfig }
+)
 
-function validationConfig(): MensConfig {
-	const pla = getMaterial('pla')
-	return {
-		'Minimum wall': dec({ default: pla.minWallMm, args: [0, 50], unit: 'mm', group: 'Validation' }),
-		'Minimum feature size': dec({ default: 0.4, args: [0, 50], unit: 'mm', group: 'Validation' }),
-		'Overhang threshold': dec({ default: 45, args: [0, 90], unit: 'deg', group: 'Validation' }),
-	}
-}
-
-/** Printer controls only (model/nozzle/layer height/build volume). */
-export function printerParameters(): LibraryParameterDescriptor {
-	return libraryParameterDescriptor(MANUFACTURING_PACKAGE, printerConfig())
-}
-
-/** Material controls only (selection/density/shrinkage/wall guidance). */
-export function materialParameters(): LibraryParameterDescriptor {
-	return libraryParameterDescriptor(MANUFACTURING_PACKAGE, materialConfig())
-}
-
-/** Fit controls only (press/snug/sliding/loose, allowance, orientation, feature). */
-export function fitParameters(): LibraryParameterDescriptor {
-	return libraryParameterDescriptor(MANUFACTURING_PACKAGE, fitConfig())
-}
-
-/** Compensation controls only (opt-in shrinkage/hole/first-layer + effective readouts). */
-export function compensationParameters(): LibraryParameterDescriptor {
-	return libraryParameterDescriptor(MANUFACTURING_PACKAGE, compensationConfig())
-}
-
-/** Validation limits only (overridable wall/feature/overhang). */
-export function validationParameters(): LibraryParameterDescriptor {
-	return libraryParameterDescriptor(MANUFACTURING_PACKAGE, validationConfig())
-}
-
-/** Full manufacturing descriptor: printer + material + fit + compensation + validation. */
-export function manufacturingParameters(): LibraryParameterDescriptor {
-	return libraryParameterDescriptor(MANUFACTURING_PACKAGE, {
-		...printerConfig(),
-		...materialConfig(),
-		...fitConfig(),
-		...compensationConfig(),
-		...validationConfig(),
-	})
-}
-
-/** Convention export for sculpt files that use all manufacturing concerns. */
-export const libraryParameters: LibraryParameterDescriptor = manufacturingParameters()
+export const defaultManufacturingGlobals = defaultGlobals
 
 export interface ManufacturingSelection {
 	/** Automatic resolution or an explicit per-side value (including zero). */
@@ -1664,87 +1782,76 @@ export interface ManufacturingSelection {
 }
 
 /**
- * Resolve a library-bucket snapshot (bare labels, as from
- * `createScopedParameterReader(...).snapshot()`, or namespaced
- * `lib:tsculpt/manufacturing:<label>` keys) against the catalogs. Catalog
- * fields present in the snapshot override the catalog copy; unknown ids
- * and unknown fits throw.
+ * Resolve a manufacturing identifier-field snapshot against the catalogs.
+ * Catalog fields present in the snapshot override the catalog copy; unknown
+ * ids and unknown fits throw.
  */
 export function manufacturingSelectionFromValues(
 	values: Record<string, unknown>
 ): ManufacturingSelection {
-	const prefix = `lib:${MANUFACTURING_PACKAGE}:`
-	const read = (label: string): unknown =>
-		values[prefix + label] !== undefined ? values[prefix + label] : values[label]
+	const read = (label: string): unknown => values[label]
 	const num = (label: string): number | undefined => {
 		const v = read(label)
 		return typeof v === 'number' ? v : undefined
 	}
 	const defaultPrinterId = 'generic-fdm-220'
-	const printerRaw = typeof read('Printer') === 'string' ? (read('Printer') as string) : ''
+	const printerRaw = typeof read('printer') === 'string' ? (read('printer') as string) : ''
 	const selectedPrinter = printerRaw ? getPrinter(printerRaw) : getPrinter(defaultPrinterId)
 	let printerId = selectedPrinter.id
-	// `Printer model` is an editable alias for the same catalog choice. If it
-	// names a different catalog printer, let it win when the id is still the
-	// default/unset (model edited) but keep an explicit non-default id (id
-	// edited, model readout left at its default).
-	const modelRaw =
-		typeof read('Printer model') === 'string' ? (read('Printer model') as string) : ''
+	const modelRaw = typeof read('printerModel') === 'string' ? (read('printerModel') as string) : ''
 	const modelPrinter = modelRaw
 		? Object.values(PRINTER_CATALOG).find((p) => p.model === modelRaw)
 		: undefined
 	if (modelPrinter && modelPrinter.id !== printerId && printerId === defaultPrinterId)
 		printerId = modelPrinter.id
-	const materialId = typeof read('Material') === 'string' ? (read('Material') as string) : 'pla'
+	const materialId = typeof read('material') === 'string' ? (read('material') as string) : 'pla'
 	const printer = editablePrinterCopy(getPrinter(printerId), {
-		...(num('Nozzle diameter') !== undefined ? { nozzleDiameterMm: num('Nozzle diameter')! } : {}),
-		...(num('Layer height') !== undefined ? { layerHeightMm: num('Layer height')! } : {}),
-		...(num('Build volume X') !== undefined ||
-		num('Build volume Y') !== undefined ||
-		num('Build volume Z') !== undefined
+		...(num('nozzleDiameter') !== undefined ? { nozzleDiameterMm: num('nozzleDiameter')! } : {}),
+		...(num('layerHeight') !== undefined ? { layerHeightMm: num('layerHeight')! } : {}),
+		...(num('buildVolumeX') !== undefined ||
+		num('buildVolumeY') !== undefined ||
+		num('buildVolumeZ') !== undefined
 			? {
 					buildVolumeMm: [
-						num('Build volume X') ?? getPrinter(printerId).buildVolumeMm[0],
-						num('Build volume Y') ?? getPrinter(printerId).buildVolumeMm[1],
-						num('Build volume Z') ?? getPrinter(printerId).buildVolumeMm[2],
+						num('buildVolumeX') ?? getPrinter(printerId).buildVolumeMm[0],
+						num('buildVolumeY') ?? getPrinter(printerId).buildVolumeMm[1],
+						num('buildVolumeZ') ?? getPrinter(printerId).buildVolumeMm[2],
 					] as [number, number, number],
 				}
 			: {}),
 	})
 	const material = editableMaterialCopy(getMaterial(materialId), {
-		...(num('Material density') !== undefined ? { densityGPerCm3: num('Material density')! } : {}),
-		...(num('Minimum wall guidance') !== undefined
-			? { minWallMm: num('Minimum wall guidance')! }
-			: {}),
-		...(num('Material shrinkage XY') !== undefined || num('Material shrinkage Z') !== undefined
+		...(num('materialDensity') !== undefined ? { densityGPerCm3: num('materialDensity')! } : {}),
+		...(num('minimumWallGuidance') !== undefined ? { minWallMm: num('minimumWallGuidance')! } : {}),
+		...(num('materialShrinkageXy') !== undefined || num('materialShrinkageZ') !== undefined
 			? {
 					shrinkage: {
-						xy: num('Material shrinkage XY') ?? getMaterial(materialId).shrinkage.xy,
-						z: num('Material shrinkage Z') ?? getMaterial(materialId).shrinkage.z,
+						xy: num('materialShrinkageXy') ?? getMaterial(materialId).shrinkage.xy,
+						z: num('materialShrinkageZ') ?? getMaterial(materialId).shrinkage.z,
 					},
 				}
 			: {}),
 	})
-	const fitRaw = typeof read('Fit') === 'string' ? (read('Fit') as string) : 'sliding'
-	const modeRaw = read('Input allowance mode')
+	const fitRaw = typeof read('fit') === 'string' ? (read('fit') as string) : 'sliding'
+	const modeRaw = read('inputAllowanceMode')
 	if (modeRaw !== undefined && modeRaw !== 'automatic' && modeRaw !== 'explicit')
 		throw new Error(
 			`unknown input allowance mode ${JSON.stringify(modeRaw)} (expected "automatic" or "explicit")`
 		)
-	const inputAllowancePerSideMm = num('Input allowance per side') ?? 0
+	const inputAllowancePerSideMm = num('inputAllowancePerSide') ?? 0
 	const inputAllowanceMode: InputAllowanceMode =
 		modeRaw === 'automatic' || modeRaw === 'explicit'
 			? modeRaw
 			: inputAllowancePerSideMm !== 0
 				? 'explicit'
 				: 'automatic'
-	const enabled = read('Compensation enabled') === true
+	const enabled = read('compensationEnabled') === true
 	const compensation: ManufacturingCompensation = enabled
 		? {
-				xyShrinkage: num('XY shrinkage') ?? material.shrinkage.xy,
-				zShrinkage: num('Z shrinkage') ?? material.shrinkage.z,
-				holeCorrectionPerSideMm: num('Hole correction per side') ?? 0,
-				firstLayerReliefMm: num('First-layer relief') ?? 0,
+				xyShrinkage: num('xyShrinkage') ?? material.shrinkage.xy,
+				zShrinkage: num('zShrinkage') ?? material.shrinkage.z,
+				holeCorrectionPerSideMm: num('holeCorrectionPerSide') ?? 0,
+				firstLayerReliefMm: num('firstLayerRelief') ?? 0,
 			}
 		: {}
 	return {
@@ -1752,18 +1859,18 @@ export function manufacturingSelectionFromValues(
 		material,
 		fit: assertFitKind(fitRaw),
 		orientation: assertOrientation(
-			typeof read('Orientation') === 'string' ? (read('Orientation') as string) : 'vertical'
+			typeof read('orientation') === 'string' ? (read('orientation') as string) : 'vertical'
 		),
-		featureClass: (typeof read('Feature class') === 'string'
-			? (read('Feature class') as string)
+		featureClass: (typeof read('featureClass') === 'string'
+			? (read('featureClass') as string)
 			: 'bore') as ManufacturingFeatureClass,
 		compensation,
 		inputAllowancePerSideMm,
 		inputAllowanceMode,
 		validation: {
-			minWallMm: num('Minimum wall') ?? material.minWallMm,
-			minFeatureSizeMm: num('Minimum feature size') ?? 0.4,
-			overhangThresholdDeg: num('Overhang threshold') ?? 45,
+			minWallMm: num('minimumWall') ?? material.minWallMm,
+			minFeatureSizeMm: num('minimumFeatureSize') ?? 0.4,
+			overhangThresholdDeg: num('overhangThreshold') ?? 45,
 		},
 	}
 }

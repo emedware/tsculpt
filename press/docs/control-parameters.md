@@ -28,7 +28,7 @@ Remove `segments: 4` to let the viewer’s generation controls set the resolutio
 | `minEdgeLength` | Reduce oversampling by capping the sample count. The constructor still keeps its minimum number of segments. |
 | `maxEdgeLength` | Limit the distance between adaptive extrusion samples and bound chord lengths on supported curved primitives. |
 
-The last four controls default to zero, which disables them. Negative and non-finite values also disable them. Set controls in the viewer’s generation parameters or use `withGlobals` to scope overrides to a model computation. Previous values are restored when the scope ends.
+The last four controls default to zero, which disables them. Out-of-range, negative or non-finite overrides are rejected by explicit scope validation. Set controls in the viewer’s generation parameters or use `withGlobalParameters(generation, { grain: 0.25 }, fn)` (or `withGlobals(fn, { grain: 0.25 })`) to scope typed overrides to a model computation. Previous values are restored when the scope ends, and reads outside a managed evaluation return the registered declaration defaults.
 
 ## Sampling precedence
 

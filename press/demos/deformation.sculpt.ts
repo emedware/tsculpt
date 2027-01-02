@@ -9,8 +9,8 @@ const DEPTH = 12
 const HEIGHT = 8
 
 export default async function deformationDemo({
-	'Bend radius': bendRadius = 60 as Decimal<20, 200>,
-	'Twist (degrees)': twistDegrees = 30 as Decimal<0, 180>,
+	/** Bend radius */ bendRadius = 60 as Decimal<20, 200>,
+	/** Twist (degrees) */ twistDegrees = 30 as Decimal<0, 180>,
 } = {}) {
 	const part = box({
 		radius: v3(WIDTH / 2, DEPTH / 2, HEIGHT / 2),

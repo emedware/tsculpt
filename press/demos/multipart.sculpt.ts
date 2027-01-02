@@ -20,8 +20,8 @@ import {
 } from 'tsculpt'
 
 export default async function multipartExportDemo({
-	'Assembly spacing': spacing = 14 as Decimal<10, 24>,
-	'Print rotation': rotation = 0 as Decimal<0, 90>,
+	/** Assembly spacing */ spacing = 14 as Decimal<10, 24>,
+	/** Print rotation */ rotation = 0 as Decimal<0, 90>,
 } = {}) {
 	const body = (await box({ radius: v3(4, 3, 2) }).compute()) as AMesh
 	const second = (await box({ radius: v3(2, 2, 5) }).compute()) as AMesh

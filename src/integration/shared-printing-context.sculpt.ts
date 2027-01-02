@@ -2,7 +2,7 @@
  * Consumer acceptance fixture for evaluation-scoped printing parameters.
  *
  * The build controls come from the shared manufacturing library descriptor.
- * The export functions never declare `lib:` labels or map them by hand: they
+ * The export functions never declare manufacturing globals or map them by hand: they
  * pass relationship fit intent to the manufacturing operations and let the
  * active evaluation context supply printer/material/orientation/feature class
  * and calibration records. Calibrations are explicit fixture records.
@@ -14,12 +14,9 @@ import {
 	createCalibrationRecord,
 	currentPrintingSelection,
 	generateLabeledCoupons,
-	manufacturingParameters,
 	materialMassGrams,
 	matingPair,
 } from 'tsculpt/manufacturing'
-
-export const libraryParameters = manufacturingParameters()
 
 const FIXTURE_CONTEXT = {
 	printerId: 'bambu-a1',
@@ -82,9 +79,9 @@ export async function fixtureCompensation() {
 }
 
 export default function sharedPrintingContext({
-	'Pin diameter': pinDiameter = 10 as Decimal<4, 30>,
-	'Socket length': length = 12 as Decimal<4, 40>,
-}: { 'Pin diameter'?: number; 'Socket length'?: number } = {}) {
+	/** Pin diameter */ pinDiameter = 10 as Decimal<4, 30>,
+	/** Socket length */ length = 12 as Decimal<4, 40>,
+}: { pinDiameter?: number; length?: number } = {}) {
 	const pair = evaluateFixturePair({ pinDiameter, length, wall: 3 })
 	// Keep the default export focused on the calibrated pair; the local helper
 	// is also used by acceptance tests to read report source/allowance.

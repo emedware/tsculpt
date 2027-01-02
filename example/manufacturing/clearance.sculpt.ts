@@ -7,8 +7,8 @@ import { type AMesh, ContourBase, type Decimal, union, v2, v3 } from 'tsculpt'
 import { matingPair } from 'tsculpt/manufacturing'
 
 export default function matingFits({
-	'Clearance per side': clearance = 0.15 as Decimal<-0.2, 0.5>,
-	'Axial play': axialClearance = 0.3 as Decimal<0, 1>,
+	/** Clearance per side */ clearance = 0.15 as Decimal<-0.2, 0.5>,
+	/** Axial play */ axialClearance = 0.3 as Decimal<0, 1>,
 } = {}) {
 	const lengthTitles = 12
 	// Build profiles concretely from plain numbers (as the coupon demo does)

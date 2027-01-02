@@ -19,8 +19,8 @@ The CLI accepts the `svg` format name, but compiling a sculpt to SVG fails becau
 With the [Quickstart](./quickstart.md) washer open, choose **Export → Export STL** to download the preview. From your project root, run either command to export a washer with an 8-unit bore:
 
 ```bash
-npx tsculpt compile src/parts/washer.sculpt.ts --params '{"Bore diameter":8}' -o washer.stl
-npx tsculpt compile src/parts/washer.sculpt.ts --params '{"Bore diameter":8}' -f obj -o washer.obj
+npx tsculpt compile src/parts/washer.sculpt.ts --params '{"bore":8}' -o washer.stl
+npx tsculpt compile src/parts/washer.sculpt.ts --params '{"bore":8}' -f obj -o washer.obj
 ```
 
 Open the file in a slicer or mesh viewer. The washer has a 30-unit outer diameter and is 4 units thick.

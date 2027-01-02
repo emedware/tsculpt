@@ -9,8 +9,8 @@ const ARC_KNOTS = [0, 0, 0, 1, 1, 1]
 const SWEEP_KNOTS = [0, 0, 0, 0.5, 1, 1, 1]
 
 export default async function nurbsSurfaceDemo({
-	'Middle weight': weight = Math.SQRT1_2 as Decimal<0.5, 1>,
-	Height: height = 10 as Decimal<4, 16>,
+	/** Middle weight */ weight = Math.SQRT1_2 as Decimal<0.5, 1>,
+	/** Height */ height = 10 as Decimal<4, 16>,
 } = {}) {
 	const weights = [1, weight, 1]
 	const levels = [0, height * 0.4, height * 0.7, height]

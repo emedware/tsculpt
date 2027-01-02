@@ -314,12 +314,22 @@ describe('2D shapes with tessellation controls', () => {
 			{ tolerance: 0.001 }
 		)
 		const def = circleSegments(circle({ radius: 10 }))
-		const invalid = await withGlobals(() => circleSegments(circle({ radius: 10 })), {
-			tolerance: -1,
-			angleTolerance: Number.NaN,
-			minEdgeLength: Number.POSITIVE_INFINITY,
-		})
-		expect(invalid).toBe(def)
+		await expect(
+			withGlobals(() => circleSegments(circle({ radius: 10 })), {
+				tolerance: -1,
+			})
+		).rejects.toThrow(/below the declared minimum/)
+		await expect(
+			withGlobals(() => circleSegments(circle({ radius: 10 })), {
+				angleTolerance: Number.NaN,
+			})
+		).rejects.toThrow(/finite number/)
+		await expect(
+			withGlobals(() => circleSegments(circle({ radius: 10 })), {
+				minEdgeLength: Number.POSITIVE_INFINITY,
+			})
+		).rejects.toThrow(/finite number/)
+		expect(def).toBeGreaterThan(0)
 	})
 })
 
@@ -468,7 +478,7 @@ describe('round-1 regression: actual bounds on non-circular and inner runs', () 
 					const pts = outerPts(ellipse({ radius }))
 					expect(maxChordTurn(pts)).toBeLessThanOrEqual(Math.PI / 8 + 1e-9)
 				},
-				{ grain: 10000, angleTolerance: Math.PI / 8 }
+				{ grain: 20, angleTolerance: Math.PI / 8 }
 			)
 		}
 	})
@@ -606,7 +616,7 @@ describe('round-2 regression: minEdgeLength enforced on every sampled run', () =
 	it('rotateExtrude minEdgeLength is governed by the smallest positive |x|', async () => {
 		const profile = Contour.from([v2(1, -1), v2(2, -1), v2(2, 1), v2(1, 1)])
 		const mesh: any = await withGlobals(() => rotateExtrudeBase(profile, { angle: Math.PI / 2 }), {
-			grain: 0.01,
+			grain: 0.05,
 			minEdgeLength: 0.1,
 		})
 		// Chord cap at radius 1 (x=1): floor((π/2)/(2·asin(0.05))) = 15 facets.
@@ -654,7 +664,7 @@ describe('round-2 regression: minEdgeLength enforced on every sampled run', () =
 		// instead of the grain estimate's 10 tiny vertical steps at the axis.
 		const clamped: any = await withGlobals(
 			() => linearExtrudeBase(contour, { height: 0.1, twist: Math.PI }),
-			{ grain: 0.01, minEdgeLength: 2 }
+			{ grain: 0.05, minEdgeLength: 2 }
 		)
 		expect(ringZs(clamped).length - 1).toBe(1)
 
@@ -662,7 +672,7 @@ describe('round-2 regression: minEdgeLength enforced on every sampled run', () =
 		// keeping the vertical axis edges at least minEdgeLength.
 		const capped: any = await withGlobals(
 			() => linearExtrudeBase(contour, { height: 0.2, twist: Math.PI }),
-			{ grain: 0.01, minEdgeLength: 0.1 }
+			{ grain: 0.05, minEdgeLength: 0.1 }
 		)
 		const zs = ringZs(capped)
 		expect(zs.length - 1).toBe(2)
@@ -674,7 +684,7 @@ describe('round-2 regression: minEdgeLength enforced on every sampled run', () =
 	it('linearExtrude twist minEdgeLength uses the twist chord relation', async () => {
 		const mesh: any = await withGlobals(
 			() => linearExtrudeBase(square({ size: 2 }), { height: 0.1, twist: 2 * Math.PI }),
-			{ grain: 0.01, minEdgeLength: 2.1 }
+			{ grain: 0.05, minEdgeLength: 2.1 }
 		)
 		// Rings clustered by z; chord cap at ρ=√2: floor(2π/(2·asin(2.1/(2√2)))) = 3 steps.
 		const ringOf = (z: number) => Math.round(z * 1e6) / 1e6
@@ -792,7 +802,7 @@ describe('maxEdgeLength on automatic curved sampling', () => {
 				const pts = outerPts(ellipse({ radius: v2(20, 3) }))
 				expect(maxChordLength(pts)).toBeLessThanOrEqual(2 + 1e-9)
 			},
-			{ grain: 100, maxEdgeLength: 2 }
+			{ grain: 20, maxEdgeLength: 2 }
 		)
 	})
 
@@ -828,7 +838,7 @@ describe('maxEdgeLength on automatic curved sampling', () => {
 				expect(maxMeshEdge(m)).toBeLessThanOrEqual(0.2 + 1e-9)
 				expect(m.faces.length).toBeGreaterThan(plainFaces)
 			},
-			{ grain: 100, maxEdgeLength: 0.2 }
+			{ grain: 20, maxEdgeLength: 0.2 }
 		)
 	})
 
@@ -841,7 +851,7 @@ describe('maxEdgeLength on automatic curved sampling', () => {
 				expect(m.faces.length).toBe(5120)
 				expect(maxMeshEdge(m)).toBeLessThanOrEqual(0.26275 + 1e-9)
 			},
-			{ grain: 100, maxEdgeLength: 0.26275 }
+			{ grain: 20, maxEdgeLength: 0.26275 }
 		)
 	})
 
@@ -868,7 +878,7 @@ describe('maxEdgeLength on automatic curved sampling', () => {
 	it('rotateExtrude maxEdgeLength uses the segments-to-samples conversion', async () => {
 		const profile = Contour.from([v2(1, -1), v2(2, -1), v2(2, 1), v2(1, 1)])
 		const mesh: any = await withGlobals(() => rotateExtrudeBase(profile, { angle: Math.PI / 2 }), {
-			grain: 100,
+			grain: 20,
 			maxEdgeLength: 0.3,
 		})
 		// Largest trajectory radius is |x|=2: ceil((π/2)/(2·asin(0.3/4))) = 11 facets
@@ -876,7 +886,7 @@ describe('maxEdgeLength on automatic curved sampling', () => {
 		expect(rotateRingAngles(mesh).length - 1).toBe(11)
 		const explicit: any = await withGlobals(
 			() => rotateExtrudeBase(profile, { angle: Math.PI / 2, segments: 5 }),
-			{ grain: 100, maxEdgeLength: 0.3 }
+			{ grain: 20, maxEdgeLength: 0.3 }
 		)
 		// Explicit segments keep legacy samples semantics: 5 samples = 4 facets.
 		expect(rotateRingAngles(explicit).length - 1).toBe(4)
@@ -918,17 +928,21 @@ describe('maxEdgeLength on automatic curved sampling', () => {
 		}
 	})
 
-	it('disabled/invalid maxEdgeLength preserves legacy grain counts', async () => {
+	it('disabled maxEdgeLength preserves legacy grain counts and invalid values reject', async () => {
 		const plain = circleSegments(circle({ radius: 10 }))
-		for (const maxEdgeLength of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
-			const n = await withGlobals(() => circleSegments(circle({ radius: 10 })), {
-				grain: 10,
-				maxEdgeLength,
-			})
-			// grain 10 alone: max(8, ceil(2π·10/10)) = 8 (structural) — the plain
-			// default-grain count is only a sanity reference for explicit wins.
-			expect(n).toBe(8)
-			expect(plain).toBeGreaterThan(8)
+		const n = await withGlobals(() => circleSegments(circle({ radius: 10 })), {
+			grain: 10,
+			maxEdgeLength: 0,
+		})
+		expect(n).toBe(8)
+		expect(plain).toBeGreaterThan(8)
+		for (const maxEdgeLength of [-1, Number.NaN, Number.POSITIVE_INFINITY]) {
+			await expect(
+				withGlobals(() => circleSegments(circle({ radius: 10 })), {
+					grain: 10,
+					maxEdgeLength,
+				})
+			).rejects.toThrow(/finite number|below the declared minimum|exceeds the declared maximum/)
 		}
 	})
 })

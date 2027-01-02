@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { FakeContour } from '../algorithms/op2.tester'
 import { isComputed } from './computed/base'
 import { MAX_CURVE_SEGMENTS } from './curves'
-import { generation } from './globals'
+import { generation, setGenerationForTests } from './globals'
 import { textContour } from './public'
 import { glyphShapes, textContourBase } from './text'
 import { Polygon } from './types/contour'
@@ -60,11 +60,11 @@ function signedArea(ring: { x: number; y: number }[]) {
 
 async function withGrain<T>(grain: number, fn: () => Promise<T>): Promise<T> {
 	const original = generation.grain
-	generation.grain = grain
+	setGenerationForTests({ grain })
 	try {
 		return await fn()
 	} finally {
-		generation.grain = original
+		setGenerationForTests({ grain: original })
 	}
 }
 
@@ -79,12 +79,14 @@ async function withControls<T>(
 ): Promise<T> {
 	const keys = ['tolerance', 'angleTolerance', 'maxEdgeLength', 'minEdgeLength'] as const
 	const original: Partial<TessellationControls> = {}
-	for (const key of keys) original[key] = generation[key]
-	for (const key of keys) if (controls[key] !== undefined) generation[key] = controls[key]!
+	for (const key of keys) (original as Record<string, unknown>)[key] = generation[key]
+	const overrides: Record<string, unknown> = {}
+	for (const key of keys) if (controls[key] !== undefined) overrides[key] = controls[key]!
+	setGenerationForTests(overrides)
 	try {
 		return await fn()
 	} finally {
-		for (const key of keys) generation[key] = original[key]!
+		setGenerationForTests(original)
 	}
 }
 

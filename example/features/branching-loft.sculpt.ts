@@ -11,8 +11,8 @@ const sq = (size: number, cx = 0, cy = 0) => square({ size, center: v2(cx, cy) }
  * bore.
  */
 export default function branchingDuct({
-	'Outlet offset': offset = 5 as Decimal<4.5, 6.5>,
-	'Bore size': bore = 2 as Decimal<1, 3>,
+	/** Outlet offset */ offset = 5 as Decimal<4.5, 6.5>,
+	/** Bore size */ bore = 2 as Decimal<1, 3>,
 } = {}) {
 	const inlet = {
 		contour: sq(16),
@@ -58,7 +58,7 @@ const slab = (z: number, holes: Record<string, { contour: ReturnType<typeof sq> 
 })
 
 /** The first cavity ends before the second begins. A solid partition separates them. */
-export function sealedPassage({ 'Cavity diameter': diameter = 4 as Decimal<2, 6> } = {}) {
+export function sealedPassage({ /** Cavity diameter */ diameter = 4 as Decimal<2, 6> } = {}) {
 	return loftSolid(
 		[
 			slab(0),

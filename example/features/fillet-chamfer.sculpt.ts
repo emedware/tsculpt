@@ -16,8 +16,8 @@ import {
 
 /** Compare the original, flat bevel and circular rounding from left to right. */
 export default function compare({
-	'Edge size': size = 2 as Decimal<0, 4>,
-	'Arc segments': segments = 5 as Integer<2, 10>,
+	/** Edge size */ size = 2 as Decimal<0, 4>,
+	/** Arc segments */ segments = 5 as Integer<2, 10>,
 } = {}) {
 	const cube = box({ radius: 5 })
 	return union(
@@ -37,8 +37,8 @@ export function narrow({ Bevel: bevel = 5 as Decimal<0, 5> } = {}) {
  * `connected` follows the rim.
  */
 export function selected({
-	'Rim radius': radius = 3 as Decimal<0, 3>,
-	'Rim arc segments': segments = 4 as Integer<1, 8>,
+	/** Rim radius */ radius = 3 as Decimal<0, 3>,
+	/** Rim arc segments */ segments = 4 as Integer<1, 8>,
 } = {}) {
 	return cylinder({ radius: 25, height: 8, segments: 96 }).fillet(radius, {
 		segments,
@@ -53,8 +53,8 @@ export function selected({
  * sharp.
  */
 export function recessed({
-	'Edge radius': radius = 0.5 as Decimal<0, 1>,
-	'Recess arc segments': segments = 3 as Integer<1, 8>,
+	/** Edge radius */ radius = 0.5 as Decimal<0, 1>,
+	/** Recess arc segments */ segments = 3 as Integer<1, 8>,
 } = {}) {
 	const outline = ContourBase.from([v2(0, 0), v2(30, 0), v2(30, 8), v2(8, 8), v2(8, 24), v2(0, 24)])
 	return linearExtrude(outline, { height: 6 }).fillet(radius, {

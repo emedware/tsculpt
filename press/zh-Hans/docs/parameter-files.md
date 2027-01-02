@@ -1,5 +1,6 @@
 ---
 title: 参数文件
+translationPending: true
 ---
 
 # 参数文件

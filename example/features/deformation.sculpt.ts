@@ -56,19 +56,19 @@ async function runDeformation({
  * to keep the surface smooth.
  */
 export default async function deformationDemo({
-	'Bend radius': bendRadius = 60 as Decimal<20, 200>,
-	'Twist (degrees)': twistDegrees = 30 as Decimal<0, 180>,
+	/** Bend radius */ bendRadius = 60 as Decimal<20, 200>,
+	/** Twist (degrees) */ twistDegrees = 30 as Decimal<0, 180>,
 } = {}) {
 	return runDeformation({ bendRadius, twistDegrees, taper: true })
 }
 
 /** The top follows the bend radius. */
-export async function bend({ 'Bend radius': bendRadius = 60 as Decimal<20, 200> } = {}) {
+export async function bend({ /** Bend radius */ bendRadius = 60 as Decimal<20, 200> } = {}) {
 	return runDeformation({ bendRadius })
 }
 
 /** The top rotates by the selected angle. */
-export async function twist({ 'Twist (degrees)': twistDegrees = 30 as Decimal<0, 180> } = {}) {
+export async function twist({ /** Twist (degrees) */ twistDegrees = 30 as Decimal<0, 180> } = {}) {
 	return runDeformation({ twistDegrees })
 }
 

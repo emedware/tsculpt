@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { generation, withGlobals } from '../globals'
+import { generation, setGenerationForTests, withGlobals } from '../globals'
 import { isComputation, isPromiseLike, maybeAwait, resolveComputable } from './async'
 
 describe('async helpers', () => {
@@ -36,6 +36,6 @@ describe('async helpers', () => {
 		const grain = await withGlobals(() => resolveComputable(computation), { grain: 0.125 })
 		expect(grain).toBe(0.125)
 		expect(generation.grain).toBe(previousGrain)
-		generation.grain = previousGrain
+		setGenerationForTests({ grain: previousGrain })
 	})
 })

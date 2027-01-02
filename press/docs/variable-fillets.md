@@ -115,9 +115,9 @@ corner trims.
 
 ```sh
 node bin/tsculpt.cjs compile example/features/variable-fillet.sculpt.ts \
-  --params '{"Base radius":1,"Tip radius":3,"Arc segments":4}' -o rib.stl
+  --params '{"baseRadius":1,"tipRadius":3,"segments":4}' -o rib.stl
 node bin/tsculpt.cjs compile example/features/variable-fillet.sculpt.ts \
-  --export junction --params '{"Corner radius":1.5,"Arc segments":4}' -o junction.stl
+  --export junction --params '{"cornerRadius":1.5,"segments":4}' -o junction.stl
 ```
 
 ## See also

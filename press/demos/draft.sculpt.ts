@@ -28,12 +28,12 @@ async function draftEnclosure(draftDegrees: number, pull: Vec3Input) {
 
 /** The four enclosure walls pivot about the bottom plane. */
 export default async function wallDraft({
-	'Draft (degrees)': draftDegrees = 5 as Decimal<0, 15>,
+	/** Draft (degrees) */ draftDegrees = 5 as Decimal<0, 15>,
 } = {}) {
 	return draftEnclosure(draftDegrees, v3(0, 0, 1))
 }
 
 /** Reversing the pull direction reverses the slope of all four walls. */
-export async function reversed({ 'Draft (degrees)': draftDegrees = 5 as Decimal<0, 15> } = {}) {
+export async function reversed({ /** Draft (degrees) */ draftDegrees = 5 as Decimal<0, 15> } = {}) {
 	return draftEnclosure(draftDegrees, v3(0, 0, -1))
 }

@@ -39,6 +39,10 @@
 	"linter": {
 		"rules": {
 			"style": {
+				"noUnusedTemplateLiteral": {
+					"level": "warn",
+					"fix": "safe"
+				},
 				"noNonNullAssertion": "off",
 				"useSingleVarDeclarator": {
 					"level": "warn",
@@ -57,7 +61,8 @@
 				"noConsole": "off"
 			},
 			"performance": {
-				"noAccumulatingSpread": "off"
+				"noAccumulatingSpread": "off",
+				"noDelete": "off"
 			},
 			"complexity": {
 				"noBannedTypes": "off"

@@ -6,7 +6,7 @@ import {
 	catmullRom as catmullRomBase,
 } from './curves'
 import { contour as contourExpr } from './expression/linear'
-import { generation } from './globals'
+import { generation, setGenerationForTests } from './globals'
 import { bezier, bspline, catmullRom, circle } from './public'
 import { v2 } from './types/builders'
 import type { Vector2 } from './types/bunches'
@@ -45,12 +45,12 @@ describe('bezier', () => {
 	describe('grain density', () => {
 		const orig = generation.grain
 		afterEach(() => {
-			generation.grain = orig
+			setGenerationForTests({ grain: orig })
 		})
 		it('smaller grain yields more vertices', () => {
-			generation.grain = 1
+			setGenerationForTests({ grain: 1 })
 			const coarse = polygonOf(bezierBase(cubic)).length
-			generation.grain = 0.05
+			setGenerationForTests({ grain: 0.05 })
 			const fine = polygonOf(bezierBase(cubic)).length
 			expect(fine).toBeGreaterThan(coarse)
 		})

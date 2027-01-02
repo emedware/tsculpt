@@ -108,9 +108,9 @@ boundary sample count.
 
 ```sh
 node bin/tsculpt.cjs compile example/features/nurbs.sculpt.ts \
-  --params '{"Middle weight":0.7071067811865476,"Height":10}' -o nurbs.stl
+  --params '{"weight":0.7071067811865476,"height":10}' -o nurbs.stl
 node bin/tsculpt.cjs compile example/features/nurbs.sculpt.ts \
-  --export arc --params '{"Middle weight":0.7071067811865476,"Height":10}' -o arc.stl
+  --export arc --params '{"weight":0.7071067811865476,"height":10}' -o arc.stl
 ```
 
 ## See also

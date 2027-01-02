@@ -11,11 +11,11 @@ import { printThread } from 'tsculpt/manufacturing'
  * Compare the right-handed and left-handed thread pairs in **Status**. The messages report pitch, lead (one-turn advance), measured flank gap past the lead-in and engagement.
  */
 export default function threads({
-	Pitch: pitch = 1.5 as Decimal<1.2, 2>,
-	Starts: starts = 2 as Integer<1, 3>,
-	'Lead-in': leadIn = 0.6 as Decimal<0.2, 1>,
-	'Flank clearance': flankClearance = 0.15 as Decimal<0.05, 0.22>,
-	Engagement: engagement = 6 as Decimal<4, 10>,
+	/** Pitch */ pitch = 1.5 as Decimal<1.2, 2>,
+	/** Starts */ starts = 2 as Integer<1, 3>,
+	/** Lead-in */ leadIn = 0.6 as Decimal<0.2, 1>,
+	/** Flank clearance */ flankClearance = 0.15 as Decimal<0.05, 0.22>,
+	/** Engagement */ engagement = 6 as Decimal<4, 10>,
 } = {}) {
 	const right = printThread({
 		pitch,

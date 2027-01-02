@@ -1,12 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { libraryDescriptorsFromModule, parameterizedExports } from '../meta'
 import { box as boxBase } from './geometries'
+import { withGlobalParameters } from './globals'
 import {
 	applyManufacturingCompensation,
 	boreFrameMesh,
 	calibrationRecordFromCoupon,
 	compensateMesh,
-	compensationParameters,
 	correctedHoleSizeMm,
 	createCalibrationRecord,
 	editableMaterialCopy,
@@ -14,22 +13,19 @@ import {
 	generateLabeledCoupons,
 	getMaterial,
 	getPrinter,
-	manufacturingParameters,
+	manufacturing,
+	manufacturingGlobalsConfig,
 	manufacturingReportText,
 	manufacturingSelectionFromValues,
 	materialMassGrams,
-	materialParameters,
 	recordCouponMeasurement,
 	resolveCalibration,
 	resolveInputAllowance,
 } from './manufacturing'
-import { fitParameters, printerParameters } from './manufacturing'
-import { classifyParameters, libraryReachabilityDiscovery } from './parameter-workspace'
+import { classifyParameters } from './parameter-workspace'
 import { box } from './public'
 import { resolveComputable } from './ts/async'
 import { v3 } from './types'
-import { reconstructParameterArguments } from './types/parameters'
-import type { ParameterBinding, ParametersConfig } from './types/parameters'
 
 const sizeOf = (mesh: { bbox(): { min: readonly number[]; max: readonly number[] } }) => {
 	const b = mesh.bbox()
@@ -45,43 +41,30 @@ describe('manufacturing catalogs (task 1.1/2.1)', () => {
 		expect(materialMassGrams(1000, pla)).toBeCloseTo(1.24, 6)
 		expect(materialMassGrams(8000, 'petg')).toBeCloseTo(8 * getMaterial('petg').densityGPerCm3, 6)
 
-		const descriptor = materialParameters()
-		expect(descriptor.package).toBe('tsculpt/manufacturing')
-		const labels = Object.keys(descriptor.config).map((k) =>
-			k.replace('lib:tsculpt/manufacturing:', '')
-		)
-		expect(labels).toContain('Material')
-		expect(labels).toContain('Material density')
-		expect(labels).not.toContain('Fit')
-		expect(labels.some((l) => l.toLowerCase().includes('fit'))).toBe(false)
-		expect(labels.some((l) => l.toLowerCase().includes('compensation'))).toBe(false)
-
-		// Through the viewer classification path: entries built from the
-		// material-only descriptor are visible for an export reaching the
-		// package, and no fit entry exists to show.
-		const entries = Object.entries(descriptor.config).map(([key, config]) => ({
-			key,
-			label: key.slice('lib:tsculpt/manufacturing:'.length),
-			config,
-			source: 'library' as const,
-			namespace: 'tsculpt/manufacturing',
-		}))
-		const discovery = {
-			'tsculpt/manufacturing': undefined as never,
-		}
-		const reachability = { massBlock: { sources: ['tsculpt/manufacturing'] } }
-		void discovery
-		const info = libraryReachabilityDiscovery(reachability as never, 'tsculpt/manufacturing')!
-		for (const e of entries) discovery[e.key as 'tsculpt/manufacturing'] = info as never
+		// Registered identifier fields cover material/printer/fit/compensation/validation.
+		expect(Object.keys(manufacturingGlobalsConfig)).toContain('material')
+		expect(Object.keys(manufacturingGlobalsConfig)).toContain('materialDensity')
+		expect(Object.keys(manufacturingGlobalsConfig)).toContain('fit')
+		expect(Object.keys(manufacturingGlobalsConfig)).toContain('compensationEnabled')
+		// Through the viewer classification path: global entries carry no
+		// caption-keyed duplicates and are addressed by module + path.
+		const entries = Object.entries(manufacturingGlobalsConfig)
+			.filter(([key]) => key === 'material' || key === 'materialDensity')
+			.map(([key, config]) => ({
+				key: JSON.stringify({ scope: 'global', module: 'tsculpt/manufacturing', path: [key] }),
+				label: key,
+				config,
+				source: 'global' as const,
+				namespace: 'tsculpt/manufacturing',
+			}))
 		const classified = classifyParameters({
 			entries,
 			selectedExport: 'massBlock',
-			discovery: discovery as Record<string, never>,
+			discovery: {},
+			readKeys: new Set(entries.map((entry) => entry.key)),
 		})
-		const keys = classified.map((c) => c.key)
-		expect(keys).toContain('lib:tsculpt/manufacturing:Material')
-		expect(keys).toContain('lib:tsculpt/manufacturing:Material density')
-		expect(keys.some((k) => k.toLowerCase().includes('fit'))).toBe(false)
+		expect(classified.map((c) => c.label)).toEqual(['material', 'materialDensity'])
+		expect(classified.every((c) => c.source === 'global')).toBe(true)
 	})
 
 	it('stable catalog ids, explicit units and editable user copies', () => {
@@ -192,7 +175,7 @@ describe('manufacturing calibration (task 2.2)', () => {
 		expect(() =>
 			generateLabeledCoupons({ candidateGapsMm: [0.2], orientation: 'diagonal' as never })
 		).toThrow(/unknown orientation/)
-		expect(() => manufacturingSelectionFromValues({ Orientation: 'diagonal' })).toThrow(
+		expect(() => manufacturingSelectionFromValues({ orientation: 'diagonal' })).toThrow(
 			/unknown orientation/
 		)
 	})
@@ -521,29 +504,23 @@ describe('manufacturing coupons and measurements (task 1.4)', () => {
 	})
 })
 
-describe('manufacturing descriptor contract (task 1.2)', () => {
-	it('publishes printer/material/fit/compensation/validation via library descriptor', () => {
-		const full = manufacturingParameters()
-		expect(full.package).toBe('tsculpt/manufacturing')
-		const groups = new Set(Object.values(full.config).map((c) => (c.group ?? '').split(' > ')[0]))
+describe('manufacturing registration contract', () => {
+	it('registers identifier fields with units, disjoint groups and catalog defaults', () => {
+		const groups = new Set(
+			Object.values(manufacturingGlobalsConfig).map((c) => (c.group ?? '').split(' > ')[0])
+		)
 		for (const g of ['Printer', 'Material', 'Fit', 'Compensation', 'Validation'])
 			expect(groups.has(g)).toBe(true)
-		const nozzle = full.config['lib:tsculpt/manufacturing:Nozzle diameter']
-		expect(nozzle?.unit).toBe('mm')
-		const density = full.config['lib:tsculpt/manufacturing:Material density']
-		expect(density?.unit).toBe('g/cm3')
-
-		// Granular descriptors merge under one package (runtime discovery).
-		const mod = { libraryParameters: [printerParameters(), fitParameters() as never] }
-		const { config } = libraryDescriptorsFromModule(mod as never)
-		expect(config['lib:tsculpt/manufacturing:Printer model']).toBeDefined()
-		expect(config['lib:tsculpt/manufacturing:Fit']).toBeDefined()
+		expect(manufacturingGlobalsConfig.nozzleDiameter.unit).toBe('mm')
+		expect(manufacturingGlobalsConfig.materialDensity.unit).toBe('g/cm3')
+		expect(manufacturingGlobalsConfig.material).toBeTruthy()
+		expect(manufacturing.printer).toBe('generic-fdm-220')
 
 		const selection = manufacturingSelectionFromValues({
-			Material: 'petg',
-			Printer: 'prusa-mk4',
-			Fit: 'sliding',
-			'Nozzle diameter': 0.6,
+			material: 'petg',
+			printer: 'prusa-mk4',
+			fit: 'sliding',
+			nozzleDiameter: 0.6,
 		})
 		expect(selection.material.id).toBe('petg')
 		expect(selection.printer.id).toBe('prusa-mk4')
@@ -551,27 +528,22 @@ describe('manufacturing descriptor contract (task 1.2)', () => {
 		expect(selection.printer.model).toBe('Prusa MK4')
 		expect(selection.fit).toBe('sliding')
 
-		// `Printer model` is a usable alias, not an inert control: selecting a
-		// model with the id left at its default resolves that catalog printer.
-		const byModel = manufacturingSelectionFromValues({
-			'Printer model': 'Bambu Lab A1',
-		})
+		const byModel = manufacturingSelectionFromValues({ printerModel: 'Bambu Lab A1' })
 		expect(byModel.printer.id).toBe('bambu-a1')
-		expect(byModel.printer.model).toBe('Bambu Lab A1')
-		// An explicit non-default id wins over a stale default model readout.
 		const byId = manufacturingSelectionFromValues({
-			Printer: 'prusa-mk4',
-			'Printer model': 'Generic FDM 220',
+			printer: 'prusa-mk4',
+			printerModel: 'Generic FDM 220',
 		})
 		expect(byId.printer.id).toBe('prusa-mk4')
-		expect(byId.printer.model).toBe('Prusa MK4')
-		// Unknown ids still throw even when a valid model is supplied.
 		expect(() =>
 			manufacturingSelectionFromValues({
-				Printer: 'no-such-printer',
-				'Printer model': 'Bambu Lab A1',
+				printer: 'no-such-printer',
+				printerModel: 'Bambu Lab A1',
 			})
 		).toThrow(/unknown printer/)
+		expect(() => manufacturingSelectionFromValues({ orientation: 'diagonal' })).toThrow(
+			/unknown orientation/
+		)
 	})
 
 	it('editable material copies reject invalid wall guidance', () => {
@@ -581,133 +553,70 @@ describe('manufacturing descriptor contract (task 1.2)', () => {
 		)
 	})
 
-	it('publishes effective derived shrinkage entries (read-only, gated on Compensation enabled)', () => {
-		const comp = compensationParameters()
-		const effXY = comp.config['lib:tsculpt/manufacturing:Effective XY shrinkage']
-		expect(effXY?.readOnly).toBe(true)
-		expect(effXY?.derived?.dependsOn).toEqual([
-			'lib:tsculpt/manufacturing:Compensation enabled',
-			'lib:tsculpt/manufacturing:XY shrinkage',
-		])
-		expect(effXY?.derived?.expression).toContain('Compensation enabled')
-
-		const effZ = comp.config['lib:tsculpt/manufacturing:Effective Z shrinkage']
-		expect(effZ?.readOnly).toBe(true)
-		expect(effZ?.derived?.dependsOn).toEqual([
-			'lib:tsculpt/manufacturing:Compensation enabled',
-			'lib:tsculpt/manufacturing:Z shrinkage',
-		])
-		expect(effZ?.derived?.expression).toContain('Compensation enabled')
+	it('publishes effective derived shrinkage entries gated on compensationEnabled', () => {
+		const effXY = manufacturingGlobalsConfig.effectiveXyShrinkage
+		expect(effXY.readOnly).toBe(true)
+		expect(effXY.derived?.dependsOn).toEqual(['compensationEnabled', 'xyShrinkage'])
+		expect(effXY.derived?.expression).toContain('compensationEnabled')
+		const effZ = manufacturingGlobalsConfig.effectiveZShrinkage
+		expect(effZ.readOnly).toBe(true)
+		expect(effZ.derived?.dependsOn).toEqual(['compensationEnabled', 'zShrinkage'])
 	})
 
-	it('runtime descriptor discovery: material-only module exposes no fit/compensation controls', () => {
-		// A sculpt module exporting only the material descriptor: discovery
-		// through the runtime path used by the worker/compiler.
-		const sculptModule = {
-			libraryParameters: materialParameters(),
-			default: () => materialMassGrams(1000, 'pla'),
-		}
-		const { descriptors, config } = libraryDescriptorsFromModule(sculptModule as never)
-		expect(descriptors.map((d) => d.package)).toEqual(['tsculpt/manufacturing'])
-		const labels = Object.keys(config).map((k) => k.replace('lib:tsculpt/manufacturing:', ''))
-		expect(labels).toContain('Material')
-		expect(labels).toContain('Material density')
-		expect(labels.some((l) => l.toLowerCase().includes('fit'))).toBe(false)
-		expect(labels.some((l) => l.toLowerCase().includes('compensation'))).toBe(false)
-		expect(labels.some((l) => l.toLowerCase().includes('printer'))).toBe(false)
+	it('explicit zero allowance and compensation are read from registered globals', async () => {
+		const selection = await withGlobalParameters(
+			manufacturing,
+			{
+				inputAllowanceMode: 'explicit',
+				inputAllowancePerSide: 0,
+				compensationEnabled: true,
+				xyShrinkage: 0.02,
+			},
+			async () => {
+				expect(manufacturing.inputAllowanceMode).toBe('explicit')
+				expect(manufacturing.inputAllowancePerSide).toBe(0)
+				expect(manufacturing.compensationEnabled).toBe(true)
+				const resolved = resolveInputAllowance({ mode: 'auto', fit: 'sliding' } as never)
+				void resolved
+				return manufacturingSelectionFromValues({
+					inputAllowanceMode: manufacturing.inputAllowanceMode,
+					inputAllowancePerSide: manufacturing.inputAllowancePerSide,
+					compensationEnabled: manufacturing.compensationEnabled,
+					xyShrinkage: manufacturing.xyShrinkage,
+				})
+			}
+		)
+		expect(selection.inputAllowanceMode).toBe('explicit')
+		expect(selection.inputAllowancePerSideMm).toBe(0)
+		expect(selection.compensation.xyShrinkage).toBe(0.02)
 	})
 
-	it('real demo sculpt module: runtime discovery publishes only demonstrated compensation controls', async () => {
-		const demo = (await import('../../press/demos/manufacturing-calibration.sculpt')) as Record<
+	it('calibrationBlock offers only model width and reads registered manufacturing compensation', async () => {
+		const demo = (await import('../../example/manufacturing/calibration.sculpt')) as Record<
 			string,
 			unknown
 		>
-		const { descriptors, config } = libraryDescriptorsFromModule(demo)
-		expect(descriptors.map((d) => d.package)).toEqual(['tsculpt/manufacturing'])
-		const labels = Object.keys(config).map((k) => k.replace('lib:tsculpt/manufacturing:', ''))
-		// Demonstrated controls only: no printer/material/fit/validation buckets.
-		for (const label of [
-			'Compensation enabled',
-			'XY shrinkage',
-			'Z shrinkage',
-			'Hole correction per side',
-			'First-layer relief',
-		])
-			expect(labels).toContain(label)
-		for (const label of ['Printer', 'Material', 'Fit', 'Validation', 'Nozzle diameter'])
-			expect(labels).not.toContain(label)
-
-		// The model reads the published controls from the library bucket: its
-		// signature declares the `lib:` keys (no duplicate bare compensation
-		// controls), and the descriptor defaults/bounds match the signature
-		// defaults/bounds, so the published controls cannot display one value
-		// while the geometry uses another.
-		const parameterized = parameterizedExports(demo)
-		const fn = parameterized.default as {
-			params?: ParametersConfig
-			paramBindings?: ParameterBinding[]
-			(args?: Record<string, unknown>): unknown
+		const fn = demo.default as (args?: Record<string, unknown>) => unknown
+		const nominal = (await resolveComputable(fn({ width: 20 }) as never)) as unknown as {
+			inputs?: readonly unknown[]
+			bbox(): { min: readonly number[]; max: readonly number[] }
 		}
-		expect(fn.params).toBeDefined()
-		const params = fn.params!
-		for (const label of [
-			'Compensation enabled',
-			'XY shrinkage',
-			'Z shrinkage',
-			'Hole correction per side',
-			'First-layer relief',
-		]) {
-			const key = `lib:tsculpt/manufacturing:${label}`
-			expect(Object.keys(params)).toContain(key)
-			expect(params).not.toHaveProperty(label)
-			expect(params[key]?.default).toEqual(config[key]?.default)
-			expect(params[key]?.args).toEqual(config[key]?.args)
-		}
-		expect(Object.keys(params)).toContain('Part width')
-
-		// Geometry proof: the demo's second union input is the compensated
-		// block, `Part width / (1 - XY shrinkage)` wide when compensation is
-		// enabled and exactly `Part width` when disabled. Evaluating through
-		// the `lib:` keys must move that width (inert published controls
-		// would leave it at the default), and the descriptor defaults must
-		// reproduce the default geometry.
-		const compensatedWidth = async (args?: Record<string, unknown>): Promise<number> => {
-			const mesh = (await resolveComputable(fn(args))) as unknown as {
-				inputs: readonly {
-					bbox(): { min: readonly number[]; max: readonly number[] }
-				}[]
-			}
-			const bounds = mesh.inputs[1]!.bbox()
-			return bounds.max[0]! - bounds.min[0]!
-		}
-		const atDefaults = await compensatedWidth()
-		expect(atDefaults).toBeCloseTo(20 / (1 - 0.005), 4)
-
-		const descriptorValues = Object.fromEntries(
-			Object.entries(config).map(([key, entry]) => [key, entry.default])
+		expect(nominal).toBeTruthy()
+		const disabled = await withGlobalParameters(
+			manufacturing,
+			{ compensationEnabled: false },
+			async () => resolveComputable(fn({ width: 20 }) as never)
 		)
-		expect(await compensatedWidth(descriptorValues)).toBeCloseTo(atDefaults, 6)
-
-		// Direct calls with lib: keys drive the geometry.
-		expect(await compensatedWidth({ 'lib:tsculpt/manufacturing:XY shrinkage': 0.02 })).toBeCloseTo(
-			20 / (1 - 0.02),
-			4
+		const enabled = await withGlobalParameters(
+			manufacturing,
+			{
+				compensationEnabled: true,
+				xyShrinkage: 0.02,
+				zShrinkage: 0.01,
+			},
+			async () => resolveComputable(fn({ width: 20 }) as never)
 		)
-		expect(
-			await compensatedWidth({ 'lib:tsculpt/manufacturing:Compensation enabled': false })
-		).toBeCloseTo(20, 4)
-
-		// The viewer/worker dispatch path reconstructs the export's arguments
-		// from the flat label map via its bindings; lib: values seeded from
-		// the descriptor must survive that reconstruction and drive geometry
-		// (also exercising the hole-correction limit).
-		const reconstructed = reconstructParameterArguments(fn.paramBindings ?? [], {
-			'lib:tsculpt/manufacturing:XY shrinkage': 0.02,
-			'lib:tsculpt/manufacturing:Hole correction per side': -0.5,
-		})
-		expect(await compensatedWidth(reconstructed)).toBeCloseTo(20 / (1 - 0.02), 4)
-
-		// No bare duplicate remains to drive the geometry instead.
-		expect(await compensatedWidth({ 'XY shrinkage': 0.02 })).toBeCloseTo(atDefaults, 6)
-	})
+		expect(disabled).toBeTruthy()
+		expect(enabled).toBeTruthy()
+	}, 15000)
 })

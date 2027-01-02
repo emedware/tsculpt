@@ -15,7 +15,7 @@ import { type AMesh, type Decimal, box, info, subtract, v3 } from 'tsculpt'
 import { drainCavities } from 'tsculpt/manufacturing'
 
 export default async function cavityDrainageDemo({
-	'Build rotation': buildRotation = 0 as Decimal<0, 180>,
+	/** Build rotation */ buildRotation = 0 as Decimal<0, 180>,
 } = {}) {
 	const outer = await box({ radius: v3(20, 12, 6) }).compute()
 	const chamberA = await box({ radius: v3(6, 6, 4), center: v3(-8, 0, 0) }).compute()

@@ -26,8 +26,8 @@ function patchBoundaries(lift: number, sag: number, samples = 5) {
  * tangent plane. Shared boundary samples stay locked.
  */
 export default async function surfacePatchDemo({
-	Lift: lift = 4 as Decimal<2, 8>,
-	Sag: sag = 1 as Decimal<0, 2>,
+	/** Lift */ lift = 4 as Decimal<2, 8>,
+	/** Sag */ sag = 1 as Decimal<0, 2>,
 } = {}) {
 	const boundaries = patchBoundaries(lift, sag)
 	const neighbor = planarFace({
@@ -53,8 +53,8 @@ export default async function surfacePatchDemo({
  * ruled interpolation bridges the stations smoothly.
  */
 export async function ruled({
-	Lift: lift = 4 as Decimal<2, 8>,
-	Sag: sag = 1 as Decimal<0, 2>,
+	/** Lift */ lift = 4 as Decimal<2, 8>,
+	/** Sag */ sag = 1 as Decimal<0, 2>,
 } = {}) {
 	const first = Array.from({ length: 5 }, (_, i) => v3(WIDTH * (i / 4), 0, 0))
 	const second = [v3(0, DEPTH, lift), v3(WIDTH / 2, DEPTH, lift + sag), v3(WIDTH, DEPTH, lift)]

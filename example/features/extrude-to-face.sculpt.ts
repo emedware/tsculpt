@@ -55,17 +55,17 @@ async function extrude(
 
 /** The target plane extends beyond the edges of the inclined reference face. */
 export default async function extrudeToFace({
-	'Reference height': height = 12 as Decimal<6, 20>,
-	'Tilt (degrees)': tiltDegrees = 8 as Decimal<0, 20>,
-	Setback: setback = 2 as Decimal<-4, 4>,
+	/** Reference height */ height = 12 as Decimal<6, 20>,
+	/** Tilt (degrees) */ tiltDegrees = 8 as Decimal<0, 20>,
+	/** Setback */ setback = 2 as Decimal<-4, 4>,
 } = {}) {
 	return extrude('face', height, tiltDegrees, setback)
 }
 
 /** The same profile extruded to a horizontal world-Z reference height. */
 export async function horizontal({
-	'Reference height': height = 12 as Decimal<6, 20>,
-	Setback: setback = 2 as Decimal<-4, 4>,
+	/** Reference height */ height = 12 as Decimal<6, 20>,
+	/** Setback */ setback = 2 as Decimal<-4, 4>,
 } = {}) {
 	return extrude('height', height, 0, setback)
 }

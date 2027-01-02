@@ -72,7 +72,8 @@ Save this as `src/parts/washer.sculpt.ts`. Open **parts → washer** in the dev 
 import { circle, contour, type Decimal, linearExtrude } from 'tsculpt'
 
 export default function washer({
-  'Bore diameter': bore = 6 as Decimal<2, 12>,
+  /** Bore diameter */
+  bore = 6 as Decimal<2, 12>,
 } = {}) {
   const rim = circle({ radius: 10 })
   const hole = circle({ radius: bore / 2 })
@@ -81,10 +82,10 @@ export default function washer({
 }
 ```
 
-The two circles define a flat profile. Subtraction cuts the bore, and extrusion gives the washer its thickness. The literal property name supplies the viewer label and CLI parameter key. To export an 8-unit bore from the same file, run:
+The two circles define a flat profile. Subtraction cuts the bore, and extrusion gives the washer its thickness. The property identifier (`bore`) supplies the CLI parameter key while its JSDoc supplies the viewer label. To export an 8-unit bore from the same file, run:
 
 ```sh
-npx tsculpt compile src/parts/washer.sculpt.ts --params '{"Bore diameter":8}' -o washer.stl
+npx tsculpt compile src/parts/washer.sculpt.ts --params '{"bore":8}' -o washer.stl
 ```
 
 ### Read and write DSL expressions
@@ -449,8 +450,10 @@ import { box, sphere, mesh, type Decimal } from 'tsculpt'
 
 // Using default export
 export default ({
-  'Box size': size = 5 as Decimal<1, 10>,
-  'Sphere radius': radius = 3 as Decimal<1, 5>,
+  /** Box size */
+  size = 5 as Decimal<1, 10>,
+  /** Sphere radius */
+  radius = 3 as Decimal<1, 5>,
 }) => {
   const b = box({ radius: size })
   const s = sphere({ radius })
@@ -460,7 +463,8 @@ export default ({
 
 // Or using named exports
 export const myShape = ({
-  'Box size': size = 5 as Decimal<1, 10>,
+  /** Box size */
+  size = 5 as Decimal<1, 10>,
 }) => {
   return box({ radius: size })
 }

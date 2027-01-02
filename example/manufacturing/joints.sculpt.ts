@@ -12,12 +12,12 @@ import { printJoint } from 'tsculpt/manufacturing'
  * Expect a dovetail access warning in **Status**. The surrounding bracket deliberately blocks the insertion path.
  */
 export default async function printJoints({
-	'Dovetail length': engagement = 12 as Decimal<8, 22>,
-	'Stop gap': stopAllowance = 0.4 as Decimal<0.1, 1>,
-	'Lead-in': leadIn = 0.8 as Decimal<0.1, 1>,
-	'Root relief': rootRelief = 0.3 as Decimal<0, 0.8>,
-	'Entry chamfer': entryChamfer = 1 as Decimal<0.2, 2>,
-	'Root radius': rootRadius = 1 as Decimal<0.2, 2>,
+	/** Dovetail length */ engagement = 12 as Decimal<8, 22>,
+	/** Stop gap */ stopAllowance = 0.4 as Decimal<0.1, 1>,
+	/** Lead-in */ leadIn = 0.8 as Decimal<0.1, 1>,
+	/** Root relief */ rootRelief = 0.3 as Decimal<0, 0.8>,
+	/** Entry chamfer */ entryChamfer = 1 as Decimal<0.2, 2>,
+	/** Root radius */ rootRadius = 1 as Decimal<0.2, 2>,
 } = {}) {
 	const clearance = 0.12
 	const common = {

@@ -2,8 +2,8 @@
 import { type Decimal, frameBase, planarFace, v3 } from 'tsculpt'
 
 export default function panel({
-	'Tilt (degrees)': tilt = 25 as Decimal<0, 60>,
-	'Opening width': width = 4 as Decimal<2, 6>,
+	/** Tilt (degrees) */ tilt = 25 as Decimal<0, 60>,
+	/** Opening width */ width = 4 as Decimal<2, 6>,
 } = {}) {
 	const angle = (tilt * Math.PI) / 180
 	const placement = frameBase({

@@ -5,29 +5,29 @@ translationPending: true
 
 # Parameter files
 
-Save a whole configuration — or a single bucket — as a portable version-1 YAML or JSON document and replay it unchanged from the viewer or the CLI. Inactive values (fields belonging to other exports) are preserved, nested arguments are reconstructed per export, and library settings stay namespaced by package.
+Save a whole configuration — or a single bucket — as a portable version-2 YAML or JSON document and replay it unchanged from the viewer or the CLI. Inactive values (fields belonging to other exports) are preserved, nested arguments are reconstructed per export, and module-global settings stay keyed by module identity.
 
 ## Format
 
 ```yaml
-version: 1
+version: 2
 model:
   rodDiameter: 19
   board:
     length: 60
     width: 40
-generation:
-  grain: 0.25
-libraries:
-  gear-lib:
-    Tooth count: 12
+globals:
+  tsculpt/generation:
+    grain: 0.25
+  tsculpt/manufacturing:
+    printer: generic-fdm-220
+    fit: sliding
 ```
 
-- `version` is required and must be `1`.
+- `version` is required and must be `2`. Version 1 and legacy `generation:` / `libraries:` buckets or encoded `lib:…` keys fail with an actionable migration error.
 - `model` is a nested object keyed by case-sensitive input property paths (`rodDiameter`, `board.length`), one leaf per declared field regardless of export. Keys are safe identifier segments (no literal dotted keys), so nesting cannot collide.
 - Values are bare numbers/booleans in the unit declared by the parameter (its presentation unit, e.g. `mm`). A unit-qualified `{value: 19, unit: mm}` object is also accepted — it normalizes to the bare value — but a mismatched unit, a unit where none is declared, or a unit-suffixed string such as `"19mm"` is rejected.
-- `generation` is keyed by control (`grain`, `tolerance`, `angleTolerance`, `maxEdgeLength`, `minEdgeLength`); `grain` is exponential and must lie in roughly `0.05..20`.
-- `libraries` is keyed by package, then label: `lib:<package>:<label>` in the viewer store. Legacy documents without a `libraries` bucket still load unchanged; shared printing parameters are supplied through this bucket when present. Legacy printing documents that set `Input allowance per side: 0` without `Input allowance mode` keep resolving it as automatic; set mode to `explicit` to request a numeric zero allowance.
+- `globals` maps a module identity (for example `tsculpt/generation` or `tsculpt/manufacturing`) to a bucket of identifier fields. Every bucket is validated against its registered module declaration; unknown modules and fields are rejected. `grain` is exponential and must lie in roughly `0.05..20`.
 - Buckets may be omitted. A partial document supplies only the values it lists; everything else keeps its current (declaration or earlier-layer) value. The JSON form encodes the same document.
 
 ## Layering and precedence
@@ -42,7 +42,7 @@ Later sources override earlier ones, lowest to highest:
 4. Document values (`--params-file`).
 5. Explicit inline `--params`.
 
-Resolution merges nested model objects by leaf (a partial `board: { length: 80 }` keeps the other board fields) and exposes the winning source per property path — pass `--save-params` to write the effective normalized snapshot, or inspect `resolveParameterLayers` / `resolveParameterSources` from `tsculpt` in code. Inline `--params` JSON uses the same nested object shape as the function input. `--config` project discovery, `--export` selection, and legacy `--params` behave exactly as before when no document is supplied.
+Resolution merges nested model objects by leaf (a partial `board: { length: 80 }` keeps the other board fields) and exposes the winning source per property path — pass `--save-params` to write the effective normalized snapshot, or inspect `resolveParameterLayers` / `resolveParameterSources` from `tsculpt` in code. Inline `--params` JSON uses the same nested object shape as the function input. Project `defaultParams` accepts `{ model: { width: 20 }, globals: { "tsculpt/generation": { grain: 0.25 } } }`; model-only defaults can remain a plain model object. Plain inline overrides are validated against the declared model schema even without a document.
 
 ## Loading, saving and failure behavior
 
@@ -52,7 +52,7 @@ Both hosts share one strict data-only decoder:
 - Loading is atomic: the viewer retains its prior settings and the CLI exits unsuccessfully leaving a preexisting output file untouched. Geometry and settings are written on separate paths (output STL vs. `--save-params`), each atomically; if both paths resolve to the same file the compile is rejected before anything is written.
 - Model identity is the input property path, so moving a field into another object deliberately changes its path; there are no label aliases to migrate old captions. Declarations with conflicting metadata at a shared path fail before evaluation.
 
-In the viewer, **Save…** downloads the current store as YAML or JSON and **Load…** opens a document; the scope selectors beside them choose the full document or a single bucket (`model` / `generation` / `libraries`) to save or apply. A load either applies completely or reports the error and keeps the last valid values. On the CLI:
+In the viewer, **Save…** downloads the current store as YAML or JSON and **Load…** opens a document; the scope selectors beside them choose the full document or a single bucket (**Full** / **Model** / **Globals**) to save or apply. A load either applies completely or reports the error and keeps the last valid values. On the CLI:
 
 ```sh
 tsculpt compile example/coat-rack.sculpt.ts -e hub --params-file rack.yaml -o hub.stl
@@ -61,14 +61,14 @@ tsculpt compile example/coat-rack.sculpt.ts -e hub --params-file rack.json --par
 
 ## Presets and batches
 
-A **preset** is a named partial parameter document: a subset of the model,
-generation and library values above, optionally inheriting from other
-presets. A presets file (version 1, YAML or JSON) collects named presets,
-finite named **axes** for batch expansion, explicit named **variants**, and
-default batch exports/locks:
+A **preset** is a named partial parameter document: a subset of the model
+and globals values above, optionally inheriting from other presets. A presets
+file (version 2, YAML or JSON) collects named presets, finite named **axes**
+for batch expansion, explicit named **variants**, and default batch
+exports/locks:
 
 ```yaml
-version: 1
+version: 2
 presets:
   base:
     model:
@@ -77,14 +77,16 @@ presets:
     parents: [base]          # parents expand first; later entries win
     model:
       materialDensity: 1.24
-  abs:
-    parents: [base]
-    model:
-      materialDensity: 1.05
+    globals:
+      tsculpt/manufacturing:
+        compensationEnabled: true
+        xyShrinkage: 0.01
 axes:
   material: [pla, abs]
 exports: [pin, socket]
-locks: [model:clearance]    # optional document-wide locks
+locks:
+  - { scope: model, path: [clearance] }
+  - { scope: global, module: tsculpt/manufacturing, path: [compensationEnabled] }
 ```
 
 Resolution is part-level composition with per-key provenance: parents expand
@@ -96,13 +98,14 @@ violate declarations (unknown property path, wrong type, out of range, library
 mismatch) all fail with the presets path before evaluation — an incompatible
 profile never writes output.
 
-**Locks** block preset writes per field. Fields are named by stable id
-(`model:<property.path>`, `generation:<key>`, `libraries:<package>:<label>`; a
-bare property path means the model field). In the viewer, each parameter has a Lock
-button; applying a preset keeps locked values and lists the skips (attempted
-and kept values) above the parameter list. On the CLI, repeat
-`--lock model:clearance` or `--lock model:board.length` (locked fields are reported on stderr). Locks never
-block document or inline values — presets are the layer they guard.
+**Locks** block preset writes per field. Fields use structured addresses
+(`{ scope: 'model', path: [...] }`, `{ scope: 'global', module, path: [...] }`)
+persisted as objects; CLI locks also accept `model:<path>` or a JSON-encoded
+address. In the viewer, each parameter has a Lock button; applying a preset
+keeps locked values and lists the skips (attempted and kept values) above the
+parameter list. On the CLI, repeat `--lock model:clearance` or
+`--lock model:board.length` (locked fields are reported on stderr). Locks
+never block document or inline values — presets are the layer they guard.
 
 **Compare and reset.** Snapshots compare by stable id and declared unit, so
 reordered-but-equal settings are identical. Resetting a field, a bucket, or
@@ -113,7 +116,7 @@ In the viewer, open the **Parameter actions** menu beside search and choose
 **Presets**. Use **Load presets…** to open a presets file, then choose a
 preset to apply it immediately. Use **Save preset…** to save the current
 settings as a named preset. The scope comes from the **Save parameters**
-mode (Full, Model, Generation, or Libraries).
+mode (Full, Model, or Globals).
 
 **Last-used (viewer only).** The opt-in *Restore last-used* toggle stores
 your current overrides in browser storage scoped to the sculpt file and the

@@ -311,6 +311,15 @@
     ],
     "demos": []
   },
+  "module-global-parameters": {
+    "title": "module-global-parameters",
+    "pages": [
+      "docs/parameter-workspace.md",
+      "docs/control-parameters.md",
+      "docs/parameter-files.md"
+    ],
+    "demos": []
+  },
   "parameter-files": {
     "title": "parameter-files",
     "pages": [

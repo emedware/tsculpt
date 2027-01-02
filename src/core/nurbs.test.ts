@@ -2,7 +2,7 @@ import { Triangle, Vector3 } from 'three'
 import { afterEach, describe, expect, it } from 'vitest'
 import { isComputed } from './computed/base'
 import { analyzeGeometry } from './geometry-utils'
-import { generation } from './globals'
+import { generation, setGenerationForTests } from './globals'
 import { type NurbsSurfaceOptions, nurbsCurveBase, nurbsSurfaceBase } from './nurbs'
 import { nurbsCurve, nurbsSurface } from './public'
 import type { ContourBase } from './types'
@@ -71,13 +71,13 @@ describe('nurbs curves', () => {
 		})
 		const originalGrain = generation.grain
 		try {
-			generation.grain = 1
+			setGenerationForTests({ grain: 1 })
 			const coarse = polygonOf(
 				nurbsCurveBase([v2(0, 0), v2(1, 1), v2(2, 1), v2(3, 0), v2(4, 0)], {
 					knots: [0, 0, 0, 0, 0.5, 1, 1, 1, 1],
 				})
 			).length
-			generation.grain = 0.1
+			setGenerationForTests({ grain: 0.1 })
 			const fine = polygonOf(
 				nurbsCurveBase([v2(0, 0), v2(1, 1), v2(2, 1), v2(3, 0), v2(4, 0)], {
 					knots: [0, 0, 0, 0, 0.5, 1, 1, 1, 1],
@@ -85,7 +85,7 @@ describe('nurbs curves', () => {
 			).length
 			expect(fine).toBeGreaterThan(coarse)
 		} finally {
-			generation.grain = originalGrain
+			setGenerationForTests({ grain: originalGrain })
 		}
 		const points = polygonOf(combined)
 		expect(Math.hypot(points[0].x, points[0].y)).toBeCloseTo(0, 10)
@@ -304,7 +304,7 @@ describe('nurbs surfaces', () => {
 			maxEdgeLength: generation.maxEdgeLength,
 		}
 		afterEach(() => {
-			Object.assign(generation, original)
+			setGenerationForTests(original)
 		})
 		const options: NurbsSurfaceOptions = {
 			controls: QUARTER_CIRCLE_CONTROLS.map((point) => [
@@ -320,21 +320,21 @@ describe('nurbs surfaces', () => {
 				QUARTER_CIRCLE_WEIGHTS[i],
 			]),
 		}
-		generation.grain = 10
-		generation.tolerance = 0
-		generation.angleTolerance = 0
-		generation.maxEdgeLength = 0
+		setGenerationForTests({ grain: 10 })
+		setGenerationForTests({ tolerance: 0 })
+		setGenerationForTests({ angleTolerance: 0 })
+		setGenerationForTests({ maxEdgeLength: 0 })
 		const coarse = nurbsSurfaceBase(options)
-		generation.tolerance = 0.01
-		generation.angleTolerance = 0.2
+		setGenerationForTests({ tolerance: 0.01 })
+		setGenerationForTests({ angleTolerance: 0.2 })
 		const refined = nurbsSurfaceBase(options)
 		expect(refined.mesh.vectors.length).toBeGreaterThan(coarse.mesh.vectors.length)
 		for (const vertex of refined.mesh.vectors) {
 			expect(Math.hypot(vertex.x, vertex.y)).toBeCloseTo(1, 6)
 		}
-		generation.tolerance = 0
-		generation.angleTolerance = 0
-		generation.maxEdgeLength = 0.2
+		setGenerationForTests({ tolerance: 0 })
+		setGenerationForTests({ angleTolerance: 0 })
+		setGenerationForTests({ maxEdgeLength: 0.2 })
 		const capped = nurbsSurfaceBase(options)
 		for (const face of capped.mesh.faces) {
 			for (let k = 0; k < 3; k++) {
@@ -365,11 +365,11 @@ describe('nurbs surfaces', () => {
 			const weights = QUARTER_CIRCLE_CONTROLS.map((_, u) =>
 				Array.from({ length: vCount }, () => QUARTER_CIRCLE_WEIGHTS[u])
 			)
-			generation.grain = 1000
-			generation.tolerance = 0
-			generation.angleTolerance = 0
-			generation.maxEdgeLength = 0.5
-			generation.minEdgeLength = 0
+			setGenerationForTests({ grain: 20 })
+			setGenerationForTests({ tolerance: 0 })
+			setGenerationForTests({ angleTolerance: 0 })
+			setGenerationForTests({ maxEdgeLength: 0.5 })
+			setGenerationForTests({ minEdgeLength: 0 })
 			const result = nurbsSurfaceBase({ controls, degreeU: 2, degreeV: 1, weights })
 			expect(result.report.segments.u).toBeLessThan(1000)
 			expect(result.report.segments.v).toBeLessThan(1000)
@@ -381,7 +381,7 @@ describe('nurbs surfaces', () => {
 				}
 			}
 		} finally {
-			Object.assign(generation, original)
+			setGenerationForTests(original)
 		}
 	})
 
@@ -394,11 +394,11 @@ describe('nurbs surfaces', () => {
 			minEdgeLength: generation.minEdgeLength,
 		}
 		try {
-			generation.grain = 1000
-			generation.tolerance = 0
-			generation.angleTolerance = 0
-			generation.maxEdgeLength = 0.2
-			generation.minEdgeLength = 0
+			setGenerationForTests({ grain: 20 })
+			setGenerationForTests({ tolerance: 0 })
+			setGenerationForTests({ angleTolerance: 0 })
+			setGenerationForTests({ maxEdgeLength: 0.2 })
+			setGenerationForTests({ minEdgeLength: 0 })
 			const result = nurbsSurfaceBase({
 				controls: [
 					[v3(0, 0, 0), v3(1, 1, 0)],
@@ -415,14 +415,14 @@ describe('nurbs surfaces', () => {
 				}
 			}
 		} finally {
-			Object.assign(generation, original)
+			setGenerationForTests(original)
 		}
 	})
 
 	it('bounds diagonals near a fixed chord limit without chasing an impossible equality', () => {
 		const original = { ...generation }
 		try {
-			Object.assign(generation, {
+			setGenerationForTests({
 				grain: 0.5,
 				tolerance: 0,
 				angleTolerance: 0,
@@ -435,7 +435,7 @@ describe('nurbs surfaces', () => {
 			for (const fixed of ['u', 'v'] as const) {
 				const free = fixed === 'u' ? 'v' : 'u'
 				const options = fixed === 'u' ? { segmentsU: 1 } : { segmentsV: 1 }
-				generation.maxEdgeLength = 1.00001
+				setGenerationForTests({ maxEdgeLength: 1.00001 })
 				const { mesh, report } = nurbsSurfaceBase({ controls, ...options })
 				expect(report.segments[fixed]).toBe(1)
 				let longest = 0
@@ -449,13 +449,13 @@ describe('nurbs surfaces', () => {
 				expect(longest).toBeLessThanOrEqual(generation.maxEdgeLength)
 				expect(report.segments[free]).toBeLessThan(448)
 
-				generation.maxEdgeLength = 1
+				setGenerationForTests({ maxEdgeLength: 1 })
 				const limited = nurbsSurfaceBase({ controls, ...options })
 				expect(limited.report.segments[fixed]).toBe(1)
 				expect(limited.report.segments[free]).toBe(2)
 			}
 		} finally {
-			Object.assign(generation, original)
+			setGenerationForTests(original)
 		}
 	})
 
@@ -468,11 +468,11 @@ describe('nurbs surfaces', () => {
 			minEdgeLength: generation.minEdgeLength,
 		}
 		try {
-			generation.grain = 1000
-			generation.tolerance = 0
-			generation.angleTolerance = 0.1
-			generation.maxEdgeLength = 0
-			generation.minEdgeLength = 0
+			setGenerationForTests({ grain: 20 })
+			setGenerationForTests({ tolerance: 0 })
+			setGenerationForTests({ angleTolerance: 0.1 })
+			setGenerationForTests({ maxEdgeLength: 0 })
+			setGenerationForTests({ minEdgeLength: 0 })
 			const curve = nurbsCurveBase([v2(0, 0), v2(0.5, 0.5), v2(1, 0)], {
 				degree: 1,
 				knots: [0, 0, 0.5, 1, 1],
@@ -492,7 +492,7 @@ describe('nurbs surfaces', () => {
 			expect(surface.report.segments.v).toBeLessThan(100)
 			expect(surface.mesh.vectors.length).toBeLessThan(10000)
 		} finally {
-			Object.assign(generation, original)
+			setGenerationForTests(original)
 		}
 	})
 
@@ -505,11 +505,11 @@ describe('nurbs surfaces', () => {
 			minEdgeLength: generation.minEdgeLength,
 		}
 		try {
-			generation.grain = 1000
-			generation.tolerance = 0
-			generation.angleTolerance = 0.05
-			generation.maxEdgeLength = 0
-			generation.minEdgeLength = 0
+			setGenerationForTests({ grain: 20 })
+			setGenerationForTests({ tolerance: 0 })
+			setGenerationForTests({ angleTolerance: 0.05 })
+			setGenerationForTests({ maxEdgeLength: 0 })
+			setGenerationForTests({ minEdgeLength: 0 })
 			const curve = nurbsCurveBase([v2(0, 0), v2(0.5, 1), v2(1, 0)], { degree: 2 })
 			expect(polygonOf(curve).length).toBeGreaterThan(3)
 			const surface = nurbsSurfaceBase({
@@ -524,15 +524,15 @@ describe('nurbs surfaces', () => {
 			expect(surface.report.segments.u).toBeGreaterThan(1)
 			expect(surface.report.segments.v).toBeGreaterThan(1)
 		} finally {
-			Object.assign(generation, original)
+			setGenerationForTests(original)
 		}
 	})
 
 	it('bounds all adjacent facet angles on a twisted span with straight grid lines', () => {
 		const original = { ...generation }
 		try {
-			Object.assign(generation, {
-				grain: 1000,
+			setGenerationForTests({
+				grain: 20,
 				tolerance: 0,
 				angleTolerance: 0.05,
 				maxEdgeLength: 0,
@@ -561,7 +561,7 @@ describe('nurbs surfaces', () => {
 			expect(worst).toBeGreaterThan(0)
 			expect(worst).toBeLessThanOrEqual(0.05)
 		} finally {
-			Object.assign(generation, original)
+			setGenerationForTests(original)
 		}
 	})
 
@@ -572,20 +572,20 @@ describe('nurbs surfaces', () => {
 				controls: QUARTER_CIRCLE_CONTROLS.map(({ x, y }) => [v3(x, y, 0), v3(x, y, 1)]),
 				weights: QUARTER_CIRCLE_WEIGHTS.map((w) => [w, w]),
 			}
-			Object.assign(generation, {
-				grain: 1000,
+			setGenerationForTests({
+				grain: 20,
 				tolerance: 0.01,
 				angleTolerance: 0,
 				maxEdgeLength: 0,
 				minEdgeLength: 1,
 			})
 			expect(nurbsSurfaceBase(options).report.segments).toEqual({ u: 1, v: 1 })
-			generation.tolerance = 0
-			generation.angleTolerance = 0.05
-			generation.minEdgeLength = 0.6
+			setGenerationForTests({ tolerance: 0 })
+			setGenerationForTests({ angleTolerance: 0.05 })
+			setGenerationForTests({ minEdgeLength: 0.6 })
 			expect(nurbsSurfaceBase(options).report.segments).toEqual({ u: 2, v: 1 })
 			expect(nurbsSurfaceBase({ ...options, segmentsU: 8 }).report.segments.u).toBe(8)
-			generation.maxEdgeLength = 0.5
+			setGenerationForTests({ maxEdgeLength: 0.5 })
 			const { mesh } = nurbsSurfaceBase(options)
 			for (const face of mesh.faces) {
 				for (let k = 0; k < 3; k++) {
@@ -595,7 +595,7 @@ describe('nurbs surfaces', () => {
 				}
 			}
 		} finally {
-			Object.assign(generation, original)
+			setGenerationForTests(original)
 		}
 	})
 
@@ -608,11 +608,11 @@ describe('nurbs surfaces', () => {
 			minEdgeLength: generation.minEdgeLength,
 		}
 		try {
-			generation.grain = 1000
-			generation.tolerance = 0.01
-			generation.angleTolerance = 0
-			generation.maxEdgeLength = 0
-			generation.minEdgeLength = 0
+			setGenerationForTests({ grain: 20 })
+			setGenerationForTests({ tolerance: 0.01 })
+			setGenerationForTests({ angleTolerance: 0 })
+			setGenerationForTests({ maxEdgeLength: 0 })
+			setGenerationForTests({ minEdgeLength: 0 })
 			const result = nurbsSurfaceBase({
 				controls: [
 					[v3(0, 0, 0), v3(0, 1, 0)],
@@ -643,15 +643,15 @@ describe('nurbs surfaces', () => {
 				}
 			}
 		} finally {
-			Object.assign(generation, original)
+			setGenerationForTests(original)
 		}
 	})
 
 	it('does not explode a free axis when the other axis is explicit under angleTolerance', () => {
 		const original = { ...generation }
 		try {
-			Object.assign(generation, {
-				grain: 1000,
+			setGenerationForTests({
+				grain: 20,
 				tolerance: 0,
 				angleTolerance: 0.05,
 				maxEdgeLength: 0,
@@ -668,15 +668,15 @@ describe('nurbs surfaces', () => {
 			expect(explicitV.report.segments).toEqual({ u: 2, v: 1 })
 			expect(explicitV.mesh.vectors).toHaveLength(6)
 		} finally {
-			Object.assign(generation, original)
+			setGenerationForTests(original)
 		}
 	})
 
 	it('caps minEdgeLength against every emitted triangle edge including diagonals', () => {
 		const original = { ...generation }
 		try {
-			Object.assign(generation, {
-				grain: 1000,
+			setGenerationForTests({
+				grain: 20,
 				tolerance: 0.002,
 				angleTolerance: 0,
 				maxEdgeLength: 0,
@@ -701,7 +701,7 @@ describe('nurbs surfaces', () => {
 				}
 			}
 		} finally {
-			Object.assign(generation, original)
+			setGenerationForTests(original)
 		}
 	})
 })

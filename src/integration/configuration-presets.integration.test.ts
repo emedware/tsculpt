@@ -59,8 +59,7 @@ describe('configuration-presets demo (example/parameters/presets.sculpt.ts)', ()
 	it('material preset vs locked clearance change geometry exactly as skipped', async () => {
 		const current = {
 			model: { clearance: 0.2, materialDensity: 1.2, partSize: 20 },
-			generation: {},
-			libraries: {},
+			globals: {},
 		}
 		const resolved = resolveParameterPreset('pla', {
 			pla: { model: { clearance: 0.9, materialDensity: 2 } },

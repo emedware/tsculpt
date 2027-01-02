@@ -1,3 +1,4 @@
+import { globalAddressKey } from '@tsculpt'
 import { describe, expect, it, vi } from 'vitest'
 import { nextTick, ref } from 'vue'
 import {
@@ -1158,62 +1159,69 @@ describe('entryDispatchConfig (merged library config)', () => {
 		angleTolerance: 0,
 		minEdgeLength: 0,
 	}
-	it('keeps library keys merged into parametersConfig when libraryConfig is absent', () => {
+	it('keeps structured global address keys merged into parametersConfig', () => {
+		const teethKey = globalAddressKey({ module: 'gear-lib', path: ['teeth'] })
 		const parametersConfig = {
 			Width: { default: 10, type: 'Decimal' as const, args: [] },
-			'lib:gear-lib:Teeth': { default: 12, type: 'Decimal' as const, args: [] },
+			[teethKey]: { default: 12, type: 'Decimal' as const, args: [] },
 		}
 		const dispatch = entryDispatchConfig(parametersConfig)
 		expect(dispatch).toHaveProperty('model:Width')
-		expect(dispatch).toHaveProperty('lib:gear-lib:Teeth')
+		expect(dispatch).toHaveProperty(teethKey)
 		expect(dispatch).not.toHaveProperty('Width')
 		const merged = mergePreviewParameters(globals, dispatch)
 		expect(merged['model:Width']).toBe(10)
-		expect(merged['lib:gear-lib:Teeth']).toBe(12)
+		expect(merged[teethKey]).toBe(12)
 	})
 
-	it('accepts library keys from the union config and prefers separate libraryConfig values', () => {
+	it('accepts structured globals from the union config and prefers separate globalConfig values', () => {
+		const teethKey = globalAddressKey({ module: 'gear-lib', path: ['teeth'] })
+		const gapKey = globalAddressKey({ module: 'other', path: ['gap'] })
 		const parametersConfig = {
 			Width: { default: 10, type: 'Decimal' as const, args: [] },
-			'lib:gear-lib:Teeth': { default: 12, type: 'Decimal' as const, args: [] },
+			[teethKey]: { default: 12, type: 'Decimal' as const, args: [] },
 		}
 		const allParametersConfig = {
 			Height: { default: 5, type: 'Decimal' as const, args: [] },
-			'lib:gear-lib:Teeth': { default: 14, type: 'Decimal' as const, args: [] },
+			[teethKey]: { default: 14, type: 'Decimal' as const, args: [] },
 		}
-		const libraryConfig = {
-			'lib:gear-lib:Teeth': { default: 16, type: 'Decimal' as const, args: [] },
-			'lib:other:Gap': { default: 2, type: 'Decimal' as const, args: [] },
+		const globalConfig = {
+			[teethKey]: { default: 16, type: 'Decimal' as const, args: [] },
+			[gapKey]: { default: 2, type: 'Decimal' as const, args: [] },
 		}
-		const dispatch = entryDispatchConfig(parametersConfig, allParametersConfig, libraryConfig)
+		const dispatch = entryDispatchConfig(parametersConfig, allParametersConfig, globalConfig)
 		expect(dispatch['model:Width']?.default).toBe(10)
 		expect(dispatch['model:Height']?.default).toBe(5)
-		expect(dispatch['lib:gear-lib:Teeth']?.default).toBe(16)
-		expect(dispatch['lib:other:Gap']?.default).toBe(2)
+		expect(dispatch[teethKey]?.default).toBe(16)
+		expect(dispatch[gapKey]?.default).toBe(2)
 		const merged = mergePreviewParameters(globals, dispatch)
 		expect(merged['model:Height']).toBe(5)
-		expect(merged['lib:gear-lib:Teeth']).toBe(16)
-		expect(merged['lib:other:Gap']).toBe(2)
+		expect(merged[teethKey]).toBe(16)
+		expect(merged[gapKey]).toBe(2)
 	})
 })
 
-describe('splitDispatchParameters (library + quality wiring)', () => {
-	it('strips model: keys, passes lib: keys verbatim to model, applies preview profile only', () => {
-		const { generation, model } = splitDispatchParameters(
+describe('splitDispatchParameters (globals + quality wiring)', () => {
+	it('strips model: keys, builds structured globals, and applies the requested profile', () => {
+		const teethKey = globalAddressKey({ module: 'gear-lib', path: ['teeth'] })
+		const { globals, model } = splitDispatchParameters(
 			{
 				grain: 0.5,
 				'model:Width': 10,
-				'lib:gear-lib:Teeth': 24,
+				[teethKey]: 24,
 			} as never,
 			{ preview: { grain: 0.25 }, final: { grain: 0.05 } }
 		)
-		expect(generation).toEqual({ grain: 0.25 })
-		expect(model).toEqual({ Width: 10, 'lib:gear-lib:Teeth': 24 })
+		expect(globals).toEqual({
+			'tsculpt/generation': { grain: 0.25 },
+			'gear-lib': { teeth: 24 },
+		})
+		expect(model).toEqual({ Width: 10 })
 		const final = splitDispatchParameters(
 			{ grain: 0.5, 'model:Width': 10 } as never,
 			{ preview: { grain: 0.25 }, final: { grain: 0.05 } },
 			'final'
 		)
-		expect(final.generation).toEqual({ grain: 0.05 })
+		expect(final.globals['tsculpt/generation']).toEqual({ grain: 0.05 })
 	})
 })

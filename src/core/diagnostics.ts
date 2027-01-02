@@ -1,4 +1,7 @@
-import type { GenerationParameters } from './globals'
+import type { GenerationParameters, GlobalScopeOptions } from './globals'
+import type { ModuleGlobalValues } from './module-globals'
+
+type ScopedGlobalOverrides = Partial<GenerationParameters> | ModuleGlobalValues
 import type { MaybePromise } from './ts/async'
 
 export type DiagnosticSeverity = 'error' | 'warning' | 'info'
@@ -100,12 +103,14 @@ export interface DiagnosticScope {
 	 */
 	withGlobals<T>(
 		fn: (scope: DiagnosticScope) => MaybePromise<T>,
-		overrides: Partial<GenerationParameters>
+		overrides: ScopedGlobalOverrides,
+		options?: GlobalScopeOptions
 	): Promise<T>
 	/** Owner-bound root globals scope for evaluation hosts. */
 	withGlobalsRoot<T>(
 		fn: (scope: DiagnosticScope) => MaybePromise<T>,
-		overrides: Partial<GenerationParameters>
+		overrides: ScopedGlobalOverrides,
+		options?: GlobalScopeOptions
 	): Promise<T>
 }
 
@@ -903,10 +908,11 @@ class DiagnosticScopeImpl implements DiagnosticScope {
 
 	withGlobals<T>(
 		fn: (scope: DiagnosticScope) => MaybePromise<T>,
-		overrides: Partial<GenerationParameters>
+		overrides: ScopedGlobalOverrides,
+		options?: GlobalScopeOptions
 	): Promise<T> {
 		if (this.isExpired()) return Promise.reject(new DiagnosticScopeExpiredError())
-		const promise = this.#withGlobalsInternal(fn, overrides, false)
+		const promise = this.#withGlobalsInternal(fn, overrides, false, options)
 		trackDiagnosticWork(promise, { parent: this.token })
 		trackModuleInitWork(promise)
 		return promise
@@ -914,10 +920,11 @@ class DiagnosticScopeImpl implements DiagnosticScope {
 
 	withGlobalsRoot<T>(
 		fn: (scope: DiagnosticScope) => MaybePromise<T>,
-		overrides: Partial<GenerationParameters>
+		overrides: ScopedGlobalOverrides,
+		options?: GlobalScopeOptions
 	): Promise<T> {
 		if (this.isExpired()) return Promise.reject(new DiagnosticScopeExpiredError())
-		const promise = this.#withGlobalsInternal(fn, overrides, true)
+		const promise = this.#withGlobalsInternal(fn, overrides, true, options)
 		trackDiagnosticWork(promise, { parent: this.token })
 		trackModuleInitWork(promise)
 		return promise
@@ -925,14 +932,15 @@ class DiagnosticScopeImpl implements DiagnosticScope {
 
 	async #withGlobalsInternal<T>(
 		fn: (scope: DiagnosticScope) => MaybePromise<T>,
-		overrides: Partial<GenerationParameters>,
-		root: boolean
+		overrides: ScopedGlobalOverrides,
+		root: boolean,
+		options?: GlobalScopeOptions
 	): Promise<T> {
 		const { withGlobalsForDiagnosticScope } = await import('./globals')
 		this.assertActivePublic()
 		return runInScopeImpl(this, async () => {
 			try {
-				return await withGlobalsForDiagnosticScope(this, fn, overrides, root)
+				return await withGlobalsForDiagnosticScope(this, fn, overrides, root, options)
 			} catch (err) {
 				throw attachErrorDiagnostics(err, this.collector.diagnostics)
 			}

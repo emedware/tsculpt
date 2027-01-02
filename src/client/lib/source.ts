@@ -19,7 +19,7 @@ export function module(path: string) {
 */
 
 import type { AnalyzedGeometryStats, MeshPack } from '@client/lib/pack'
-import type { GenerationParameters, ParametersConfig } from '@tsculpt'
+import type { ParametersConfig } from '@tsculpt'
 import ViteWorker from '../../worker/vite.worker?worker'
 import { WorkerCancelledError, WorkerManager } from './worker-manager'
 
@@ -40,7 +40,10 @@ export type SourceFiles = {
 				uncertain: boolean
 			}
 		>
-		/** Namespaced library controls discovered from exported descriptors (`lib:<pkg>:<label>`). */
+		/** Module-global field configs keyed by module identity. */
+		globals: Record<string, ParametersConfig>
+		globalModules: string[]
+		/** Legacy namespaced library controls (empty; structured globals replace them). */
 		libraryConfig: ParametersConfig
 		libraryPackages: string[]
 		/** File-wide JSDoc descriptions. */
@@ -52,7 +55,7 @@ export type SourceFiles = {
 	render(
 		module: string,
 		entry: string,
-		parameters: GenerationParameters,
+		globals: import('@tsculpt').ModuleGlobalValues,
 		model?: Record<string, unknown>
 	): Promise<MeshPack>
 	analyzePack(pack: MeshPack): Promise<AnalyzedGeometryStats>

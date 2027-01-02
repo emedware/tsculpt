@@ -14,8 +14,8 @@ import { type Decimal, type Integer, MeshBase, Vector3, box, v3 } from 'tsculpt'
 // on the underlying base class.
 
 export default function scene({
-	Size: size = 10 as Decimal<1, 20>,
-	Mode: mode = 0 as Integer<0, 4>,
+	/** Size */ size = 10 as Decimal<1, 20>,
+	/** Mode */ mode = 0 as Integer<0, 4>,
 } = {}) {
 	if (mode === 4) {
 		// Worker-level crash, not a render error: __worker_error makes

@@ -126,7 +126,7 @@ test.describe('viewer export diagnostic gating', () => {
 		await page.getByTestId('preset-file').setInputFiles({
 			name: 'presets.yaml',
 			mimeType: 'text/yaml',
-			buffer: Buffer.from('version: 1\npresets:\n  bad:\n    model:\n      Fail: true\n'),
+			buffer: Buffer.from('version: 2\npresets:\n  bad:\n    model:\n      fail: true\n'),
 		})
 		await openExport(page)
 		await page.getByTestId('export-preset-select').selectOption('bad')

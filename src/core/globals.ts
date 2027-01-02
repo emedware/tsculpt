@@ -12,182 +12,203 @@ import {
 	trackDiagnosticWork,
 	trackModuleInitWork,
 } from './diagnostics'
+import {
+	type GlobalParameterAddress,
+	type GlobalParameterOverrides,
+	type GlobalParameterReader,
+	type ModuleGlobalValues,
+	globalAddressKey,
+	globalReadsChanged,
+	globalReadsMatchCurrent,
+	mergeModuleGlobalValues,
+	parseGlobalAddressKey,
+	readModuleGlobalValue,
+	readerGlobalOverrides,
+	registerGlobalParameters,
+	setModuleGlobalValuesProvider,
+	trackGlobalReads,
+	validateModuleGlobalOverrides,
+} from './module-globals'
 import { MaybePromise } from './ts/async'
 import { Semaphore } from './ts/semaphore'
-import { ParametersConfig } from './types/parameters'
-export type GenerationParameters = {
+import type { ParametersConfig } from './types/parameters'
+
+export type { GlobalParameterAddress, ModuleGlobalValues } from './module-globals'
+
+export const GENERATION_MODULE = 'tsculpt/generation'
+
+/**
+ * Built-in generation defaults. Module inputs are never passed as sculpt
+ * arguments: operations read the registered globals from the active
+ * evaluation (or declaration defaults outside managed evaluation).
+ */
+export const defaultGlobals = {
 	/**
 	 * The grain of the generated geometry.
 	 * Curves are approximated by smallest straight lines bigger than this value.
 	 * @default 0.5
 	 */
-	grain: number
+	grain: 0.5,
 	/**
 	 * Maximum edge length for automatic sampling.
-	 * Positive finite values cap consecutive sampled chords on automatically
-	 * sampled curved constructors (primitives, contours and curves) and the
-	 * distance between consecutive sampled path origins in adaptive extrusion
-	 * sampling; they win over `minEdgeLength` when the two conflict. Flat
-	 * interior edges of flat faces are outside this sampled-chord guarantee.
-	 * 0 (or non-positive/non-finite) disables the control and preserves legacy
-	 * grain sampling. Explicit per-constructor `segments` always win.
 	 * @default 0
 	 */
-	maxEdgeLength: number
+	maxEdgeLength: 0,
 	/**
 	 * Chordal deviation (sagitta) bound for tessellation.
-	 * Positive finite values raise segment counts so straight segments stay
-	 * within this distance of the curve/surface approximated; 0 (or
-	 * non-positive/non-finite) disables the control.
 	 * @default 0
 	 */
-	tolerance: number
+	tolerance: 0,
 	/**
-	 * Maximum angle (radians) between adjacent facets/segments around a
-	 * curved direction. Positive finite values raise segment counts;
-	 * 0 (or non-positive/non-finite) disables the control.
+	 * Maximum angle (radians) between adjacent facets/segments.
 	 * @default 0
 	 */
-	angleTolerance: number
+	angleTolerance: 0,
 	/**
-	 * Minimum sampled edge length. Positive finite values cap segment counts
-	 * so sampled edges are not shorter than this, down to each constructor's
-	 * structural minimum; 0 (or non-positive/non-finite) disables the control.
+	 * Minimum sampled edge length.
 	 * @default 0
 	 */
-	minEdgeLength: number
-	[key: string]: any
+	minEdgeLength: 0,
 }
+
+export type GenerationParameters = typeof defaultGlobals
 
 export const globalsConfig: ParametersConfig = {
 	grain: {
-		default: 0.5,
+		default: defaultGlobals.grain,
 		type: 'Exponential',
 		args: [20],
+		caption: 'Grain',
+		help: 'The grain of the generated geometry. Curves are approximated by smallest straight lines bigger than this value.',
+		group: 'Generation',
 	},
 	tolerance: {
-		default: 0,
+		default: defaultGlobals.tolerance,
 		type: 'Decimal',
 		args: [0, 1],
+		caption: 'Tolerance',
+		help: 'Chordal deviation (sagitta) bound for tessellation. 0 disables the control.',
+		group: 'Generation',
 	},
 	angleTolerance: {
-		default: 0,
+		default: defaultGlobals.angleTolerance,
 		type: 'Decimal',
 		args: [0, 3.14],
+		caption: 'Angle tolerance',
+		help: 'Maximum angle (radians) between adjacent facets/segments. 0 disables the control.',
+		group: 'Generation',
 	},
 	maxEdgeLength: {
-		default: 0,
+		default: defaultGlobals.maxEdgeLength,
 		type: 'Decimal',
 		args: [0, 100],
+		caption: 'Max edge length',
+		help: 'Maximum edge length for automatic sampling. 0 disables the control.',
+		group: 'Generation',
 	},
 	minEdgeLength: {
-		default: 0,
+		default: defaultGlobals.minEdgeLength,
 		type: 'Decimal',
 		args: [0, 100],
+		caption: 'Min edge length',
+		help: 'Minimum sampled edge length. 0 disables the control.',
+		group: 'Generation',
 	},
 }
 
-export const defaultGlobals: GenerationParameters = {
-	grain: 0.5,
-	tolerance: 0,
-	angleTolerance: 0,
-	maxEdgeLength: 0,
-	minEdgeLength: 0,
-}
-const generationTarget: GenerationParameters = { ...defaultGlobals }
+const generationRegistration = registerGlobalParameters(GENERATION_MODULE, defaultGlobals, {
+	fields: globalsConfig,
+})
 
-/**
- * Scoped generation-read tracking (see computed/preview cache).
- *
- * Every active collector receives every read. Attributing only to the
- * innermost collector misattributes reads when concurrent async
- * computations interleave across awaits (a resumed computation's reads
- * would land on whichever sibling collector is currently on top, and its
- * own read set would miss them — a stale-reuse hazard). Recording on all
- * active collectors can only over-invalidate (a parent inherits its
- * children's reads, overlapping siblings share reads), never miss a read.
- * Collectors are removed by identity, so overlapping executions that
- * finish out of order cannot pop each other's collector.
- */
-const generationReadCollectors: Array<Map<string, unknown>> = []
+/** Typed readonly generation reader (evaluation-scoped). */
+export const generation = generationRegistration
+
+function usesLegacyGenerationShape(overrides: Record<string, unknown>): boolean {
+	const keys = Object.keys(overrides)
+	if (keys.length === 0) return false
+	// Structured module overrides map module identities to field buckets
+	// (plain objects). Legacy generation partials map bare field names to
+	// scalar values. Module identities need not contain '/'.
+	return keys.every((key) => {
+		const value = overrides[key]
+		return !(value && typeof value === 'object' && !Array.isArray(value))
+	})
+}
+
+export type GlobalScopeOverrides = Partial<GenerationParameters> | ModuleGlobalValues
+
+export function normalizeGlobalScopeOverrides(
+	overrides: GlobalScopeOverrides | undefined
+): ModuleGlobalValues {
+	if (!overrides) return {}
+	if (
+		typeof overrides === 'object' &&
+		'globals' in (overrides as Record<string, unknown>) &&
+		typeof (overrides as { globals?: unknown }).globals === 'object'
+	) {
+		return (overrides as { globals: ModuleGlobalValues }).globals
+	}
+	const record = overrides as Record<string, unknown>
+	if (usesLegacyGenerationShape(record)) {
+		return { [GENERATION_MODULE]: record as Record<string, unknown> }
+	}
+	return record as ModuleGlobalValues
+}
 
 export function trackGenerationReads<T>(
 	fn: () => MaybePromise<T>
 ): Promise<{ value: T; reads: Map<string, unknown> }> {
-	const reads = new Map<string, unknown>()
-	generationReadCollectors.push(reads)
-	const remove = () => {
-		const index = generationReadCollectors.lastIndexOf(reads)
-		if (index >= 0) generationReadCollectors.splice(index, 1)
-	}
-	let result: Promise<T>
-	try {
-		// Invoke synchronously so the synchronous segment of the computer
-		// (where built-in operations read generation) is attributed to this
-		// collector before any sibling computation starts.
-		result = Promise.resolve(fn())
-	} catch (error) {
-		result = Promise.reject(error)
-	}
-	return result.then(
-		(value) => {
-			remove()
-			return { value, reads }
-		},
-		(error: unknown) => {
-			remove()
-			throw error
-		}
-	)
+	return trackGlobalReads(fn)
 }
 
-/** True when any recorded read differs from the given (partial) parameters. */
+export { trackGlobalReads }
+
+/** True when any recorded read differs from the given (partial) generation parameters. */
 export function generationReadsChanged(
 	reads: ReadonlyMap<string, unknown>,
-	parameters: Partial<GenerationParameters>
+	parameters: Partial<GenerationParameters>,
+	otherGlobals: ModuleGlobalValues = {}
 ): boolean {
-	const next: GenerationParameters = { ...defaultGlobals, ...parameters }
-	for (const [key, value] of reads) {
-		if (!Object.is(value, next[key])) return true
-	}
-	return false
+	return globalReadsChanged(reads, {
+		...otherGlobals,
+		[GENERATION_MODULE]: {
+			...(otherGlobals[GENERATION_MODULE] ?? {}),
+			...parameters,
+		},
+	})
 }
 
 /** True when the current generation values still match every recorded read. */
 export function generationReadsMatchCurrent(reads: ReadonlyMap<string, unknown>): boolean {
-	for (const [key, value] of reads) {
-		if (!Object.is(value, generationTarget[key])) return false
-	}
-	return true
+	return globalReadsMatchCurrent(reads)
 }
 
-export const generation: GenerationParameters = new Proxy(generationTarget, {
-	get(target, property, receiver) {
-		if (typeof property === 'string') {
-			for (const collector of generationReadCollectors) {
-				collector.set(property, target[property])
-			}
-		}
-		return Reflect.get(target, property, receiver)
-	},
-	has(target, property) {
-		if (typeof property === 'string') {
-			for (const collector of generationReadCollectors) {
-				collector.set(property, target[property])
-			}
-		}
-		return Reflect.has(target, property)
-	},
-})
+export function globalReadKeysForModule(
+	reads: ReadonlyMap<string, unknown> | readonly string[],
+	module: string
+): string[] {
+	const out = new Set<string>()
+	const entries = Symbol.iterator in Object(reads) ? reads : []
+	for (const entry of entries as Iterable<string | [string, unknown]>) {
+		const key = typeof entry === 'string' ? entry : entry[0]
+		const address = parseGlobalAddressKey(key)
+		if (address?.module === module) out.add(address.path.join('.'))
+	}
+	return [...out]
+}
+
+export function globalAddressValue(address: GlobalParameterAddress): unknown {
+	return readModuleGlobalValue(address.module, address.path)
+}
+
+export { globalAddressKey }
+
+// ---------------------------------------------------------------------------
+// Evaluation-scoped diagnostics/nesting
+// ---------------------------------------------------------------------------
 
 const globalUsage = new Semaphore()
-function replaceGlobals(next: Partial<GenerationParameters>) {
-	for (const key of Object.keys(generationTarget)) delete generationTarget[key]
-	Object.assign(generationTarget, next)
-}
-function useGlobals(usedGlobals: Partial<GenerationParameters>) {
-	Object.assign(generationTarget, { ...defaultGlobals, ...generationTarget, ...usedGlobals })
-}
+const syncGlobalsStack: ModuleGlobalValues[] = []
 
 interface ScopeNode {
 	parent: ScopeNode | undefined
@@ -198,17 +219,15 @@ interface ScopeNode {
 	/** Stable generation entry node for ordinary post-await overrides. */
 	generationEntry: ScopeNode
 	isGenerationEntry: boolean
+	/** Effective module-global overrides for this node. */
+	moduleGlobals: ModuleGlobalValues
 }
+
 interface ScopeContext {
 	getStore(): ScopeNode | undefined
 	run<T>(store: ScopeNode, fn: () => T): T
 }
 
-/**
- * Async-local nesting context, available under Node. Browser hosts have no
- * async-context primitive, so they use the explicit fallback below.
- * Loading is lazy so browser bundles never pull in `node:async_hooks`.
- */
 let scopeContextPromise: Promise<ScopeContext | null> | undefined
 let loadedScopeContext: ScopeContext | null | undefined
 function getScopeContext(): Promise<ScopeContext | null> {
@@ -233,7 +252,6 @@ function getScopeContext(): Promise<ScopeContext | null> {
 	return scopeContextPromise
 }
 
-/** Current globals node owning newly tracked framework work. */
 function currentDiagnosticOwnerNode(): ScopeNode | undefined {
 	if ((globalThis as any).__TSCULPT_FORCE_GLOBALS_FALLBACK__ || loadedScopeContext === null) {
 		return fallbackSettingsOwner
@@ -244,6 +262,31 @@ function currentDiagnosticOwnerNode(): ScopeNode | undefined {
 	return undefined
 }
 
+let testGenerationOverrides: ModuleGlobalValues = {}
+
+function currentModuleGlobalsForRead(): ModuleGlobalValues | undefined {
+	let merged: ModuleGlobalValues | undefined = testGenerationOverrides
+	const nodeGlobals = currentDiagnosticOwnerNode()?.moduleGlobals
+	if (nodeGlobals) merged = merged ? mergeModuleGlobalValues(merged, nodeGlobals) : nodeGlobals
+	for (const layer of syncGlobalsStack)
+		merged = merged ? mergeModuleGlobalValues(merged, layer) : layer
+	return merged
+}
+
+/** Test-only helper: merge generation overrides outside managed evaluation scopes. */
+export function setGenerationForTests(values: Partial<GenerationParameters>): void {
+	const validated = validateModuleGlobalOverrides({
+		[GENERATION_MODULE]: values as Record<string, unknown>,
+	})
+	testGenerationOverrides = mergeModuleGlobalValues(testGenerationOverrides, validated)
+}
+
+export function resetGenerationForTests(): void {
+	testGenerationOverrides = {}
+}
+
+setModuleGlobalValuesProvider(currentModuleGlobalsForRead)
+
 function nearestActiveScope(scope: ScopeNode | undefined): ScopeNode | undefined {
 	let current = scope
 	while (current) {
@@ -253,37 +296,17 @@ function nearestActiveScope(scope: ScopeNode | undefined): ScopeNode | undefined
 	return undefined
 }
 
-/**
- * Fallback scope tracking without async context.
- *
- * - `fallbackSyncScopes` captures the immediate parent while a callback's
- *   synchronous invocation segment runs, preserving synchronous implicit
- *   nesting.
- * - `fallbackCurrentEntry` is the stable generation entry for the active
- *   evaluation. Ordinary free overrides after await target this entry, never
- *   the most recently active override. Advanced deeper overrides use the
- *   immediate parent's callback handle (`parent.withGlobals`), which targets
- *   that exact node's child semaphore.
- * - Each parent node has its own child semaphore; siblings serialize on it,
- *   and descendants acquire their own parent's semaphore rather than an
- *   ancestor-held one.
- */
 const fallbackSyncScopes: ScopeNode[] = []
 let fallbackCurrentEntry: ScopeNode | undefined
-// Computations pin the settings installed when compute() starts, even after
-// suspension. This binding must never select the parent of an override.
 let fallbackSettingsOwner: ScopeNode | undefined
 
 async function runWithGlobalsImpl<T>(
 	fn: (scope: DiagnosticScope) => MaybePromise<T>,
-	usedGlobals: Partial<GenerationParameters>,
 	handle: DiagnosticScope,
 	drainNode: ScopeNode,
 	fallbackSync: boolean
 ): Promise<T> {
-	const previousGlobals = { ...generation }
 	const previousOwner = fallbackSettingsOwner
-	useGlobals(usedGlobals)
 	if (fallbackSync) fallbackSettingsOwner = drainNode
 	try {
 		if (fallbackSync) fallbackSyncScopes.push(drainNode)
@@ -295,27 +318,30 @@ async function runWithGlobalsImpl<T>(
 		}
 		return await result
 	} finally {
-		// Even a synchronous throw can leave computations in flight.
 		try {
 			await drainDiagnosticWorkForNode(drainNode)
 		} finally {
 			if (fallbackSync) fallbackSettingsOwner = previousOwner
-			replaceGlobals(previousGlobals)
 		}
 	}
 }
 
 function makeScopeNode(
 	parentNode: ScopeNode | undefined,
-	parentHandle: DiagnosticScope
+	parentHandle: DiagnosticScope,
+	overrides: ModuleGlobalValues
 ): { node: ScopeNode; expire: () => void } {
-	const node = {
+	const moduleGlobals: ModuleGlobalValues = parentNode
+		? mergeModuleGlobalValues(parentNode.moduleGlobals, overrides)
+		: { ...overrides }
+	const node: ScopeNode = {
 		parent: parentNode,
 		active: true,
 		children: new Semaphore(),
 		handle: undefined as unknown as DiagnosticScope,
 		generationEntry: undefined as unknown as ScopeNode,
 		isGenerationEntry: parentNode === undefined,
+		moduleGlobals,
 	}
 	node.generationEntry = parentNode ? parentNode.generationEntry : node
 	const created = createCallbackScope(parentHandle, node)
@@ -338,13 +364,12 @@ async function executeNativeNode<T>(
 	context: ScopeContext,
 	node: ScopeNode,
 	expire: () => void,
-	fn: (scope: DiagnosticScope) => MaybePromise<T>,
-	usedGlobals: Partial<GenerationParameters>
+	fn: (scope: DiagnosticScope) => MaybePromise<T>
 ): Promise<T> {
 	const execution = context.run(node, async () => {
 		try {
 			return await runInDiagnosticScope(node.handle, () =>
-				runWithGlobalsImpl(fn, usedGlobals, node.handle, node, false)
+				runWithGlobalsImpl(fn, node.handle, node, false)
 			)
 		} finally {
 			node.active = false
@@ -358,15 +383,14 @@ async function executeNativeNode<T>(
 async function executeFallbackNode<T>(
 	node: ScopeNode,
 	expire: () => void,
-	fn: (scope: DiagnosticScope) => MaybePromise<T>,
-	usedGlobals: Partial<GenerationParameters>
+	fn: (scope: DiagnosticScope) => MaybePromise<T>
 ): Promise<T> {
 	const execution = (async () => {
 		const previousEntry = fallbackCurrentEntry
 		if (node.isGenerationEntry) fallbackCurrentEntry = node
 		try {
 			return await runInDiagnosticScope(node.handle, () =>
-				runWithGlobalsImpl(fn, usedGlobals, node.handle, node, true)
+				runWithGlobalsImpl(fn, node.handle, node, true)
 			)
 		} finally {
 			node.active = false
@@ -378,24 +402,11 @@ async function executeFallbackNode<T>(
 	return execution
 }
 
-/**
- * Ordinary free globals entry.
- *
- * Native hosts inherit the immediate ALS parent; a standalone root creates a
- * fresh diagnostic owner. Fallback captures the synchronous parent at
- * invocation, otherwise targets the stable generation entry; a standalone
- * root creates a fresh diagnostic owner and enters a generation entry.
- */
 async function runScopedEntry<T>(
 	fn: (scope: DiagnosticScope) => MaybePromise<T>,
-	usedGlobals: Partial<GenerationParameters>,
+	usedGlobals: ModuleGlobalValues,
 	root: boolean
 ): Promise<T> {
-	// Unbound withGlobalsRoot always enters as an independent root entry;
-	// only ordinary public withGlobals participates in implicit nesting.
-	// During sculpt module initialization a root override belongs to the
-	// module's tracked owner so its diagnostics/notes remain file-wide rather
-	// than being discarded with a fresh collector.
 	const independentRoot = root && !isModuleInitializationActive()
 	const syncParentAtEntry = independentRoot
 		? undefined
@@ -407,15 +418,15 @@ async function runScopedEntry<T>(
 		if (parent) {
 			return parent.children.execute(async () => {
 				assertParentAvailable(parent, parent.handle)
-				const { node, expire } = makeScopeNode(parent, parent.handle)
-				return executeNativeNode(context, node, expire, fn, usedGlobals)
+				const { node, expire } = makeScopeNode(parent, parent.handle, usedGlobals)
+				return executeNativeNode(context, node, expire, fn)
 			})
 		}
 		const outcome = await runDiagnosticRoot(async (rootHandle) =>
 			globalUsage.execute(async () => {
 				assertDiagnosticScopeActive(rootHandle)
-				const { node, expire } = makeScopeNode(undefined, rootHandle)
-				return executeNativeNode(context, node, expire, fn, usedGlobals)
+				const { node, expire } = makeScopeNode(undefined, rootHandle, usedGlobals)
+				return executeNativeNode(context, node, expire, fn)
 			})
 		)
 		return outcome.value
@@ -424,30 +435,24 @@ async function runScopedEntry<T>(
 	if (fallbackParent) {
 		return fallbackParent.children.execute(async () => {
 			assertParentAvailable(fallbackParent, fallbackParent.handle)
-			const { node, expire } = makeScopeNode(fallbackParent, fallbackParent.handle)
-			return executeFallbackNode(node, expire, fn, usedGlobals)
+			const { node, expire } = makeScopeNode(fallbackParent, fallbackParent.handle, usedGlobals)
+			return executeFallbackNode(node, expire, fn)
 		})
 	}
 	const outcome = await runDiagnosticRoot(async (rootHandle) =>
 		globalUsage.execute(async () => {
 			assertDiagnosticScopeActive(rootHandle)
-			const { node, expire } = makeScopeNode(undefined, rootHandle)
-			return executeFallbackNode(node, expire, fn, usedGlobals)
+			const { node, expire } = makeScopeNode(undefined, rootHandle, usedGlobals)
+			return executeFallbackNode(node, expire, fn)
 		})
 	)
 	return outcome.value
 }
 
-/**
- * Owner-bound globals entry for `DiagnosticScope.withGlobals*`. The exact
- * parent is the handle's generation node token (or a new generation entry for
- * a root handle). Never starts a new diagnostic root or reacquires the turn;
- * takes the parent node's child semaphore or `globalUsage` for an entry.
- */
 async function runOwnedScoped<T>(
 	parentHandle: DiagnosticScope,
 	fn: (scope: DiagnosticScope) => MaybePromise<T>,
-	usedGlobals: Partial<GenerationParameters>,
+	usedGlobals: ModuleGlobalValues,
 	_root: boolean
 ): Promise<T> {
 	const token = diagnosticScopeToken(parentHandle) as ScopeNode | undefined
@@ -456,50 +461,114 @@ async function runOwnedScoped<T>(
 	if (context) {
 		const invoke = async () => {
 			assertParentAvailable(token, parentHandle)
-			const { node, expire } = makeScopeNode(token, parentHandle)
-			return executeNativeNode(context, node, expire, fn, usedGlobals)
+			const { node, expire } = makeScopeNode(token, parentHandle, usedGlobals)
+			return executeNativeNode(context, node, expire, fn)
 		}
 		return token ? token.children.execute(invoke) : globalUsage.execute(invoke)
 	}
 	const invoke = async () => {
 		assertParentAvailable(token, parentHandle)
-		const { node, expire } = makeScopeNode(token, parentHandle)
-		return executeFallbackNode(node, expire, fn, usedGlobals)
+		const { node, expire } = makeScopeNode(token, parentHandle, usedGlobals)
+		return executeFallbackNode(node, expire, fn)
 	}
 	return token ? token.children.execute(invoke) : globalUsage.execute(invoke)
+}
+
+export interface GlobalScopeOptions {
+	/** Explicit entry-local module descriptors used for validation instead of the process registry. */
+	moduleConfigs?: Record<
+		string,
+		ParametersConfig | { fields: ParametersConfig | Record<string, unknown> }
+	>
+	/** Defer unknown-module errors until the host can supply module metadata (worker import path). */
+	allowUnknownModule?: boolean
+}
+
+function prepareOverrides(
+	overrides: GlobalScopeOverrides | undefined,
+	options?: GlobalScopeOptions
+): ModuleGlobalValues {
+	return validateModuleGlobalOverrides(normalizeGlobalScopeOverrides(overrides), {
+		moduleConfigs: options?.moduleConfigs,
+		allowUnknownModule: options?.allowUnknownModule,
+	})
 }
 
 /** Internal owner-bound entry used by `DiagnosticScope.withGlobals*`. */
 export function withGlobalsForDiagnosticScope<T>(
 	parentHandle: DiagnosticScope,
 	fn: (scope: DiagnosticScope) => MaybePromise<T>,
-	usedGlobals: Partial<GenerationParameters>,
-	root: boolean
+	usedGlobals: GlobalScopeOverrides,
+	root: boolean,
+	options?: GlobalScopeOptions
 ): Promise<T> {
-	return runOwnedScoped(parentHandle, fn, usedGlobals, root)
+	const normalized = prepareOverrides(usedGlobals, options)
+	return runOwnedScoped(parentHandle, fn, normalized, root)
 }
 
 export function withGlobals<T>(
 	fn: (scope: DiagnosticScope) => MaybePromise<T>,
-	usedGlobals: Partial<GenerationParameters>
+	usedGlobals: GlobalScopeOverrides,
+	options?: GlobalScopeOptions
 ): Promise<T> {
-	const promise = runScopedEntry(fn, usedGlobals, false)
+	let promise: Promise<T>
+	try {
+		const normalized = prepareOverrides(usedGlobals, options)
+		promise = runScopedEntry(fn, normalized, false)
+	} catch (error) {
+		promise = Promise.reject(error)
+	}
 	trackModuleInitWork(promise)
 	return promise
 }
 
-/**
- * Root-scope entry for hosts that already own a serialized render scope.
- * Nested public `withGlobals` calls inside the callback run reentrantly in
- * browsers too, where no async-local context exists.
- */
 export function withGlobalsRoot<T>(
 	fn: (scope: DiagnosticScope) => MaybePromise<T>,
-	usedGlobals: Partial<GenerationParameters>
+	usedGlobals: GlobalScopeOverrides,
+	options?: GlobalScopeOptions
 ): Promise<T> {
-	const promise = runScopedEntry(fn, usedGlobals, true)
+	let promise: Promise<T>
+	try {
+		const normalized = prepareOverrides(usedGlobals, options)
+		promise = runScopedEntry(fn, normalized, true)
+	} catch (error) {
+		promise = Promise.reject(error)
+	}
 	trackModuleInitWork(promise)
 	return promise
+}
+
+/** Typed explicit scope for one registered module. Nest scopes to override more modules. */
+export function withGlobalParameters<R extends GlobalParameterReader<any>, T>(
+	reader: R,
+	overrides: GlobalParameterOverrides<R>,
+	fn: (scope: DiagnosticScope) => MaybePromise<T>
+): Promise<T> {
+	return withGlobals(fn, readerGlobalOverrides(reader, overrides))
+}
+
+/** Synchronous scope for direct callers; restored in finally. */
+export function withGlobalParametersSync<R extends GlobalParameterReader<any>, T>(
+	reader: R,
+	overrides: GlobalParameterOverrides<R>,
+	fn: () => T
+): T {
+	const validated = validateModuleGlobalOverrides(readerGlobalOverrides(reader, overrides))
+	syncGlobalsStack.push(validated)
+	try {
+		return fn()
+	} finally {
+		syncGlobalsStack.pop()
+	}
+}
+
+/** Independent root scope, without inheriting an outer evaluation's values. */
+export function withGlobalParametersRoot<R extends GlobalParameterReader<any>, T>(
+	reader: R,
+	overrides: GlobalParameterOverrides<R>,
+	fn: (scope: DiagnosticScope) => MaybePromise<T>
+): Promise<T> {
+	return withGlobalsRoot(fn, readerGlobalOverrides(reader, overrides))
 }
 
 registerDiagnosticWorkOwnerProvider(currentDiagnosticOwnerNode)

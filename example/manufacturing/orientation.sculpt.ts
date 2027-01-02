@@ -21,8 +21,8 @@ import {
 } from 'tsculpt/manufacturing'
 
 export default async function buildOrientation({
-	'Hole diameter': holeDiameter = 4 as Decimal<2, 6>,
-	'Plate thickness': plateThickness = 10 as Decimal<8, 12>,
+	/** Hole diameter */ holeDiameter = 4 as Decimal<2, 6>,
+	/** Plate thickness */ plateThickness = 10 as Decimal<8, 12>,
 } = {}) {
 	const plateHalf = 10
 	const base = await box({

@@ -1,15 +1,15 @@
-version: 1
+version: 2
 model:
   rodDiameter: 22
   socketDepth: 28
   footAngle: 34
   showRods: false
-libraries:
+globals:
   tsculpt/manufacturing:
-    Printer: generic-fdm-220
-    Material: petg
-    Fit: loose
-    Input allowance mode: automatic
-    Input allowance per side: 0
-    Orientation: vertical
-    Feature class: bore
+    printer: generic-fdm-220
+    material: petg
+    fit: loose
+    inputAllowanceMode: automatic
+    inputAllowancePerSide: 0
+    orientation: vertical
+    featureClass: bore

@@ -146,8 +146,8 @@ function tileSelection(tileIndex: number, tileCount: number) {
  * outer rectangle boundary edges, preserving remote faces, vertices and handles.
  */
 export default async function localEdits({
-	'Pocket diameter': diameter = 8 as Decimal<3, 11>,
-	'Remote pockets': remote = 2 as Integer<1, 5>,
+	/** Pocket diameter */ diameter = 8 as Decimal<3, 11>,
+	/** Remote pockets */ remote = 2 as Integer<1, 5>,
 } = {}) {
 	const tileCount = remote + 1
 	const radii = Array.from({ length: tileCount }, () => BASE_DIAMETER / 2)
@@ -180,8 +180,8 @@ export default async function localEdits({
 
 /** This version rebuilds the entire plate when the diameter changes. */
 export async function fullRebuild({
-	'Pocket diameter': diameter = 8 as Decimal<3, 11>,
-	'Remote pockets': remote = 2 as Integer<1, 5>,
+	/** Pocket diameter */ diameter = 8 as Decimal<3, 11>,
+	/** Remote pockets */ remote = 2 as Integer<1, 5>,
 } = {}) {
 	const tileCount = remote + 1
 	const radii = Array.from({ length: tileCount }, (_, i) =>

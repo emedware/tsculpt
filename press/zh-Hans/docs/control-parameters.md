@@ -1,5 +1,6 @@
 ---
 title: 细分控制
+translationPending: true
 ---
 
 # 细分控制

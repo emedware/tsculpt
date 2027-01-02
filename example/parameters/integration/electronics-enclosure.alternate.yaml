@@ -1,4 +1,4 @@
-version: 1
+version: 2
 model:
   board:
     length: 80
@@ -18,18 +18,18 @@ model:
   gasketThickness: 1.5
   engraveDepth: 0.4
   exploded: 12
-libraries:
+globals:
   tsculpt/manufacturing:
-    Printer: generic-fdm-220
-    Material: pla
-    Fit: loose
-    Input allowance per side: 0
-    Orientation: vertical
-    Feature class: bore
-    Compensation enabled: true
-    XY shrinkage: 0.003
-    Z shrinkage: 0.002
-    Hole correction per side: 0.05
-    First-layer relief: 0
-    Minimum wall: 0.8
-    Minimum feature size: 0.4
+    printer: generic-fdm-220
+    material: pla
+    fit: loose
+    inputAllowancePerSide: 0
+    orientation: vertical
+    featureClass: bore
+    compensationEnabled: true
+    xyShrinkage: 0.003
+    zShrinkage: 0.002
+    holeCorrectionPerSide: 0.05
+    firstLayerRelief: 0
+    minimumWall: 0.8
+    minimumFeatureSize: 0.4

@@ -59,8 +59,8 @@ function combine(...meshes: AMesh[]): MeshBase {
  * mesh.
  */
 export default async function compare({
-	'Subdivide iterations': iterations = 1 as Integer<0, 2>,
-	'Target triangles': target = 24 as Integer<4, 192>,
+	/** Subdivide iterations */ iterations = 1 as Integer<0, 2>,
+	/** Target triangles */ target = 24 as Integer<4, 192>,
 } = {}) {
 	const source = await closedBox()
 	const refined = refine(source, iterations)
@@ -69,22 +69,24 @@ export default async function compare({
 }
 
 /** Each iteration of Loop subdivision quadruples the triangle count. */
-export async function refined({ 'Subdivide iterations': iterations = 1 as Integer<0, 2> } = {}) {
+export async function refined({
+	/** Subdivide iterations */ iterations = 1 as Integer<0, 2>,
+} = {}) {
 	return refine(await closedBox(), iterations)
 }
 
 /** The console reports how many triangles remain after simplification. */
 export async function simplified({
-	'Subdivide iterations': iterations = 1 as Integer<0, 2>,
-	'Target triangles': target = 24 as Integer<4, 192>,
+	/** Subdivide iterations */ iterations = 1 as Integer<0, 2>,
+	/** Target triangles */ target = 24 as Integer<4, 192>,
 } = {}) {
 	return simplify(refine(await closedBox(), iterations), target)
 }
 
 /** Simplification preserves the open rim and can stop above the target triangle count. */
 export async function openBox({
-	'Subdivide iterations': iterations = 1 as Integer<0, 2>,
-	'Target triangles': target = 24 as Integer<4, 192>,
+	/** Subdivide iterations */ iterations = 1 as Integer<0, 2>,
+	/** Target triangles */ target = 24 as Integer<4, 192>,
 } = {}) {
 	const refinedOpen = refine(await openBoxSource(), iterations)
 	const simplifiedOpen = simplify(refinedOpen, target)

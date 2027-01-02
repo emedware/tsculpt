@@ -23,8 +23,8 @@ function topRimCriteria(segments: number) {
  * resolves to new edges after each rebuild.
  */
 export default async function persistentSelection({
-	'Rim segments': segments = 16 as Integer<8, 32>,
-	'Flange thickness': flangeThickness = 1 as Decimal<0.5, 2>,
+	/** Rim segments */ segments = 16 as Integer<8, 32>,
+	/** Flange thickness */ flangeThickness = 1 as Decimal<0.5, 2>,
 } = {}) {
 	const coarse = cylinder({
 		radius: RIM_RADIUS,
@@ -60,7 +60,7 @@ export default async function persistentSelection({
  * Trimming removes the named top vertex. Resolving the handle reports a lost reference
  * instead of silently redirecting to a nearby surviving vertex.
  */
-export async function trimmed({ 'Trim depth': trimDepth = 4 as Decimal<1, 6> } = {}) {
+export async function trimmed({ /** Trim depth */ trimDepth = 4 as Decimal<1, 6> } = {}) {
 	const source = cylinder({ radius: RIM_RADIUS, height: RIM_HEIGHT, segments: 16 })
 	const topVertex = source.select('top vertex', {
 		kind: 'vertex',

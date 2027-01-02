@@ -104,9 +104,9 @@ names an 8-segment cylinder's top rim, resolves it on a body controlled by
 
 ```sh
 node bin/tsculpt.cjs compile example/features/selection.sculpt.ts \
-  --params '{"Rim segments":16,"Flange thickness":1}' -o selection.stl
+  --params '{"segments":16,"flangeThickness":1}' -o selection.stl
 node bin/tsculpt.cjs compile example/features/selection.sculpt.ts \
-  --export trimmed --params '{"Trim depth":4}' -o selection-trimmed.stl
+  --export trimmed --params '{"trimDepth":4}' -o selection-trimmed.stl
 ```
 
 ## See also

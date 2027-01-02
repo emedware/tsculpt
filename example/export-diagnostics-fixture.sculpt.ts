@@ -41,9 +41,12 @@ export function finalThrow() {
 	return block()
 }
 
-/** Clean preview; a preset setting Fail true introduces an export error. */
-export function preset({ Fail = false as boolean } = {}) {
-	assert(!Fail).error`preset requested failure`
+/** Clean preview; a preset setting fail true introduces an export error. */
+export function preset({
+	/** Fail */
+	fail = false as boolean,
+} = {}) {
+	assert(!fail).error`preset requested failure`
 	return block()
 }
 

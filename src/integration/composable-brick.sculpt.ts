@@ -10,6 +10,7 @@ import {
 	type AMesh,
 	type Computable,
 	type Computed,
+	type Decimal,
 	box,
 	cylinder,
 	intersect,
@@ -106,7 +107,8 @@ export function stacked() {
 }
 
 export default function composedBrick({
-	Height: height = COMPOSED_BRICK_HEIGHT,
-}: { Height?: number } = {}) {
+	/** Height */
+	height = COMPOSED_BRICK_HEIGHT as Decimal<1, 20>,
+}: { height?: number } = {}) {
 	return brick(height)
 }

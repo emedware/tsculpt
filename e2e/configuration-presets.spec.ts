@@ -2,14 +2,16 @@ import { readFileSync } from 'node:fs'
 import { type Page, expect, test } from '@playwright/test'
 
 /**
- * Viewer configuration-presets regression (add-configuration-presets): the
- * Parameters toolbar loads a presets document, locks a field against preset
- * writes (visible skip), applies a preset with parents, saves the current
- * settings as a named preset, and optionally restores last-used values
- * scoped to this file. The CLI path never reads that viewer history.
+ * Viewer configuration-presets regression: the Parameters toolbar loads a
+ * v2 presets document, locks a field against preset writes (visible skip),
+ * applies a preset with parents, saves the current settings as a named
+ * preset, and optionally restores last-used values scoped to this file. The
+ * CLI path never reads that viewer history.
  *
  * Fixture: `example/parameters/parameter-file-scopes.sculpt.ts`
- * (`Rod diameter` Decimal<10,30> default 18, `Show block` boolean).
+ * (`rodDiameter` Decimal<10,30> default 18 caption Rod diameter,
+ * `showBlock` boolean caption Show block, plus registered generation and
+ * `gear-lib` module globals).
  */
 
 const URL = '/module/parameters/parameter-file-scopes'
@@ -67,7 +69,7 @@ test.describe('viewer configuration presets', () => {
 		await expect(page.getByTestId('preset-locks')).toContainText('1 locked')
 
 		const presets =
-			'version: 1\npresets:\n  base:\n    model:\n      Rod diameter: 20\n  big:\n    parents: [base]\n    model:\n      Rod diameter: 26\n      Show block: true\n'
+			'version: 2\npresets:\n  base:\n    model:\n      rodDiameter: 20\n  big:\n    parents: [base]\n    model:\n      rodDiameter: 26\n      showBlock: true\n'
 		await page.getByTestId('preset-file').setInputFiles({
 			name: 'presets.yaml',
 			mimeType: 'text/yaml',
@@ -99,20 +101,20 @@ test.describe('viewer configuration presets', () => {
 
 		// Locked Rod diameter keeps 18; unlocked Show block flips on.
 		await expect(rodControl(page).getByRole('spinbutton')).toHaveValue('18')
-		await expect(page.getByTestId('preset-skipped')).toContainText('model:Rod diameter')
+		await expect(page.getByTestId('preset-skipped')).toContainText('model:rodDiameter')
 		await expect(page.getByTestId('preset-skipped')).toContainText('26')
-		await expect(page.locator('.parameter-preset-message')).toContainText('model:Show block')
+		await expect(page.locator('.parameter-preset-message')).toContainText('model:showBlock')
 	})
 
 	test('export dialog chooses a named preset for the exported mesh', async ({ page }) => {
 		await openFixture(page)
-		const presets = 'version: 1\npresets:\n  big:\n    model:\n      Rod diameter: 26\n'
+		const presets = 'version: 2\npresets:\n  big:\n    model:\n      rodDiameter: 26\n'
 		await page.getByTestId('preset-file').setInputFiles({
 			name: 'presets.yaml',
 			mimeType: 'text/yaml',
 			buffer: Buffer.from(presets),
 		})
-		// Current defaults: box 18 x 18 x 10 = 3240.
+		// Current defaults: radius 18/2 + 12/100 = 9.12 => box 18.24 cubed.
 		await expect(page.locator('.export-stats')).toBeHidden()
 		await page.getByText('Export', { exact: true }).first().click()
 		await page.getByText('Export STL', { exact: true }).click()
@@ -121,12 +123,12 @@ test.describe('viewer configuration presets', () => {
 			.locator('.export-stats .stat-row')
 			.filter({ hasText: 'Volume:' })
 			.locator('.stat-value')
-		await expect(volume).toHaveText('3240.000')
+		await expect(volume).toHaveText('6068.404')
 		const picker = page.getByTestId('export-preset-select')
 		await expect(picker).toBeEnabled()
 		await picker.selectOption('big')
-		// Preset Rod diameter 26: box 26 x 26 x 10 = 6760.
-		await expect(volume).toHaveText('6760.000')
+		// Preset rodDiameter 26: radius 13 + 0.12 => box 26.24 cubed.
+		await expect(volume).toHaveText('18067.227')
 		await expect(page.getByText('Export applies preset "big"')).toBeVisible()
 	})
 
@@ -136,7 +138,7 @@ test.describe('viewer configuration presets', () => {
 		await page.getByLabel('Parameter file', { exact: true }).setInputFiles({
 			name: 'load.yaml',
 			mimeType: 'text/yaml',
-			buffer: Buffer.from('version: 1\nmodel:\n  Rod diameter: 22\n'),
+			buffer: Buffer.from('version: 2\nmodel:\n  rodDiameter: 22\n'),
 		})
 		await expect(rodControl(page).getByRole('spinbutton')).toHaveValue('22')
 
@@ -151,9 +153,9 @@ test.describe('viewer configuration presets', () => {
 		])
 		expect(download.suggestedFilename()).toBe('mine.presets.yaml')
 		const text = readFileSync((await download.path())!, 'utf-8')
-		expect(text).toContain('version: 1')
+		expect(text).toContain('version: 2')
 		expect(text).toContain('mine:')
-		expect(text).toContain('Rod diameter: 22')
+		expect(text).toContain('rodDiameter: 22')
 	})
 
 	test('last-used restore brings back this file values after reload (opt-in)', async ({ page }) => {
@@ -167,7 +169,7 @@ test.describe('viewer configuration presets', () => {
 		await page.getByLabel('Parameter file', { exact: true }).setInputFiles({
 			name: 'set.yaml',
 			mimeType: 'text/yaml',
-			buffer: Buffer.from('version: 1\nmodel:\n  Rod diameter: 24\n'),
+			buffer: Buffer.from('version: 2\nmodel:\n  rodDiameter: 24\n'),
 		})
 		await expect(rodControl(page).getByRole('spinbutton')).toHaveValue('24')
 		await page.reload()
@@ -181,7 +183,7 @@ test.describe('viewer configuration presets', () => {
 		await page.getByLabel('Parameter file', { exact: true }).setInputFiles({
 			name: 'edit.yaml',
 			mimeType: 'text/yaml',
-			buffer: Buffer.from('version: 1\nmodel:\n  Rod diameter: 24\n'),
+			buffer: Buffer.from('version: 2\nmodel:\n  rodDiameter: 24\n'),
 		})
 		await expect(rodControl(page).getByRole('spinbutton')).toHaveValue('24')
 		// …then opt in. The toggle-on handler must snapshot the current

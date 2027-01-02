@@ -15,11 +15,11 @@ import {
 	materialMassGrams,
 	matingOptionsFromSelection,
 	printThread,
-	printingValuesFromValues,
 	resolveInputAllowance,
 	threadPair,
 	withPrintingContext,
 } from './manufacturing'
+import { globalAddressKey } from './module-globals'
 import { v3 } from './types/builders'
 import { type AMesh, MeshBase } from './types/mesh'
 
@@ -45,11 +45,11 @@ const petgRecord = createCalibrationRecord({
 })
 
 const valuesFor = (material: string, extra: Record<string, unknown> = {}) => ({
-	'lib:tsculpt/manufacturing:Printer': 'bambu-a1',
-	'lib:tsculpt/manufacturing:Material': material,
-	'lib:tsculpt/manufacturing:Orientation': 'vertical',
-	'lib:tsculpt/manufacturing:Feature class': 'bore',
-	'lib:tsculpt/manufacturing:Fit': 'sliding',
+	printer: 'bambu-a1',
+	material: material,
+	orientation: 'vertical',
+	featureClass: 'bore',
+	fit: 'sliding',
 	...extra,
 })
 
@@ -81,7 +81,7 @@ describe('evaluation-scoped printing context', () => {
 		})
 		await withPrintingContext(
 			{
-				values: valuesFor('pla', { 'lib:tsculpt/manufacturing:Fit': 'press' }),
+				values: valuesFor('pla', { fit: 'press' }),
 				calibrationRecords: [plaRecord, pressRecord],
 			},
 			() => {
@@ -103,7 +103,7 @@ describe('evaluation-scoped printing context', () => {
 		await withPrintingContext(
 			{
 				values: valuesFor('petg', {
-					'lib:tsculpt/manufacturing:Input allowance per side': 0.4,
+					inputAllowancePerSide: 0.4,
 				}),
 				calibrationRecords: [petgRecord],
 			},
@@ -123,7 +123,7 @@ describe('evaluation-scoped printing context', () => {
 	it('diagnoses a missing calibration without synthesizing a record', async () => {
 		await withPrintingContext(
 			{
-				values: valuesFor('pla', { 'lib:tsculpt/manufacturing:Fit': 'press' }),
+				values: valuesFor('pla', { fit: 'press' }),
 				calibrationRecords: [plaRecord],
 			},
 			() => {
@@ -181,24 +181,21 @@ describe('evaluation-scoped printing context', () => {
 		await withPrintingContext(
 			{
 				values: valuesFor('pla', {
-					'lib:tsculpt/manufacturing:Printer': 'bambu-a1',
+					printer: 'bambu-a1',
 				}),
 				calibrationRecords: [plaRecord, petgRecord],
 			},
 			async () => {
 				await delay(2)
-				const inner = await withPrintingContext(
-					{ values: { 'lib:tsculpt/manufacturing:Material': 'petg' } },
-					async () => {
-						await delay(2)
-						return {
-							printer: currentPrintingSelection()!.printer.id,
-							material: currentPrintingSelection()!.material.id,
-							records: currentPrintingCalibrationRecords().length,
-							allowance: resolveInputAllowance({}),
-						}
+				const inner = await withPrintingContext({ values: { material: 'petg' } }, async () => {
+					await delay(2)
+					return {
+						printer: currentPrintingSelection()!.printer.id,
+						material: currentPrintingSelection()!.material.id,
+						records: currentPrintingCalibrationRecords().length,
+						allowance: resolveInputAllowance({}),
 					}
-				)
+				})
 				expect(inner.printer).toBe('generic-fdm-220')
 				expect(inner.material).toBe('petg')
 				expect(inner.records).toBe(0)
@@ -225,9 +222,9 @@ describe('evaluation-scoped printing context', () => {
 		const taskA = withPrintingContext(
 			{
 				values: {
-					'lib:tsculpt/manufacturing:Printer': 'bambu-a1',
-					'lib:tsculpt/manufacturing:Material': 'pla',
-					'lib:tsculpt/manufacturing:Fit': 'sliding',
+					printer: 'bambu-a1',
+					material: 'pla',
+					fit: 'sliding',
 				},
 			},
 			async () => {
@@ -238,7 +235,7 @@ describe('evaluation-scoped printing context', () => {
 		await delay(1)
 		const taskB = withPrintingContext(
 			{
-				values: { 'lib:tsculpt/manufacturing:Material': 'petg' },
+				values: { material: 'petg' },
 				calibrationRecords: [genericPetg],
 			},
 			async () => {
@@ -290,8 +287,8 @@ describe('evaluation-scoped printing context', () => {
 		await withPrintingContext(
 			{
 				values: {
-					'lib:tsculpt/manufacturing:Material': 'abs',
-					'lib:tsculpt/manufacturing:Minimum feature size': 0.25,
+					material: 'abs',
+					minimumFeatureSize: 0.25,
 				},
 			},
 			async () => {
@@ -326,9 +323,9 @@ describe('evaluation-scoped printing context', () => {
 		await withPrintingContext(
 			{
 				values: valuesFor('pla', {
-					'lib:tsculpt/manufacturing:Compensation enabled': true,
-					'lib:tsculpt/manufacturing:XY shrinkage': 0.01,
-					'lib:tsculpt/manufacturing:Hole correction per side': 0.1,
+					compensationEnabled: true,
+					xyShrinkage: 0.01,
+					holeCorrectionPerSide: 0.1,
 				}),
 			},
 			async () => {
@@ -349,9 +346,9 @@ describe('evaluation-scoped printing context', () => {
 		await withPrintingContext(
 			{
 				values: valuesFor('pla', {
-					'lib:tsculpt/manufacturing:Input allowance per side': 0.4,
-					'lib:tsculpt/manufacturing:Compensation enabled': true,
-					'lib:tsculpt/manufacturing:Hole correction per side': 0.1,
+					inputAllowancePerSide: 0.4,
+					compensationEnabled: true,
+					holeCorrectionPerSide: 0.1,
 				}),
 			},
 			() => {
@@ -373,8 +370,8 @@ describe('evaluation-scoped printing context', () => {
 		await withPrintingContext(
 			{
 				values: valuesFor('pla', {
-					'lib:tsculpt/manufacturing:Compensation enabled': true,
-					'lib:tsculpt/manufacturing:XY shrinkage': 0.01,
+					compensationEnabled: true,
+					xyShrinkage: 0.01,
 				}),
 			},
 			async () => {
@@ -394,15 +391,15 @@ describe('evaluation-scoped printing context', () => {
 			export function namespace(p) { return mfg.matingPair(p) }
 			export function optional(p) { return p ? mfg.matingPair(p) : null }
 		`)
-		const expected = reachability.direct!.libraryLabels!
-		expect(expected['lib:tsculpt/manufacturing:Material']).toBe('active')
-		expect(expected).not.toHaveProperty('lib:tsculpt/manufacturing:Compensation enabled')
-		expect(expected).not.toHaveProperty('lib:tsculpt/manufacturing:Minimum wall')
-		expect(reachability.alias!.libraryLabels).toEqual(expected)
-		expect(reachability.namespace!.libraryLabels).toEqual(expected)
-		expect(reachability.optional!.libraryLabels!['lib:tsculpt/manufacturing:Fit']).toBe(
-			'conditional'
-		)
+		const expected = reachability.direct!.globals
+		const key = (path: string) =>
+			globalAddressKey({ module: 'tsculpt/manufacturing', path: [path] })
+		expect(expected[key('material')]).toBe('active')
+		expect(expected).not.toHaveProperty(key('compensationEnabled'))
+		expect(expected).not.toHaveProperty(key('minimumWall'))
+		expect(reachability.alias!.globals).toEqual(expected)
+		expect(reachability.namespace!.globals).toEqual(expected)
+		expect(reachability.optional!.globals[key('fit')]).toBe('conditional')
 	})
 
 	it('does not advertise shared Feature class for printThread/threadPair reachability', () => {
@@ -412,27 +409,25 @@ describe('evaluation-scoped printing context', () => {
 			export function aliased() { return threadPair({ pitch: 1.5 }) }
 		`)
 		for (const name of ['threaded', 'aliased']) {
-			const labels = meta.reachability[name]?.libraryLabels ?? {}
-			expect(labels['lib:tsculpt/manufacturing:Fit']).toBe('active')
-			expect(labels['lib:tsculpt/manufacturing:Material']).toBe('active')
-			expect(labels).not.toHaveProperty('lib:tsculpt/manufacturing:Feature class')
+			const globals = meta.reachability[name]?.globals ?? {}
+			const key = (path: string) =>
+				globalAddressKey({ module: 'tsculpt/manufacturing', path: [path] })
+			expect(globals[key('fit')]).toBe('active')
+			expect(globals[key('material')]).toBe('active')
+			expect(globals).not.toHaveProperty(key('featureClass'))
 		}
 		const mating = extractParameterMetadata(`
 			import { matingPair } from 'tsculpt/manufacturing'
 			export function joined(p) { return matingPair(p, { fit: 'sliding' }) }
 		`)
 		expect(
-			mating.reachability.joined?.libraryLabels?.['lib:tsculpt/manufacturing:Feature class']
+			mating.reachability.joined?.globals?.[
+				globalAddressKey({ module: 'tsculpt/manufacturing', path: ['featureClass'] })
+			]
 		).toBe('active')
 	})
 
-	it('filters manufacturing values and validates the calibrationRecords module export', () => {
-		const values = printingValuesFromValues({
-			Pin: 10,
-			'lib:tsculpt/manufacturing:Material': 'pla',
-			'lib:other-lib:Depth': 4,
-		})
-		expect(values).toEqual({ 'lib:tsculpt/manufacturing:Material': 'pla' })
+	it('validates the calibrationRecords module export', () => {
 		expect(calibrationRecordsFromModule({})).toEqual([])
 		expect(calibrationRecordsFromModule({ calibrationRecords: [plaRecord] })).toHaveLength(1)
 		expect(() => calibrationRecordsFromModule({ calibrationRecords: [{}] })).toThrow(

@@ -26,10 +26,9 @@ import {
 	v2,
 	v3,
 } from 'tsculpt'
-import { manufacturingParameters, matingPair, matingProfiles } from 'tsculpt/manufacturing'
+import { matingPair, matingProfiles } from 'tsculpt/manufacturing'
 
 export { calibrationRecords } from './integration-calibrations.mjs'
-export const libraryParameters = manufacturingParameters()
 
 const BOTTOM_WALL = 8
 const ROD_EXPOSURE = 80

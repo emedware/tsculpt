@@ -322,6 +322,57 @@ try {
 	)
 	assert.ok(existsSync(join(escDir, 'out.stl')), 'escaped-path: output exists')
 
+	// Packaged provider package globals (register-module-global-parameters):
+	// a provider importing its own installed `tsculpt` copy must still observe
+	// the CLI evaluation's validated active overrides (shared module-global
+	// state across bundled CLI and installed package instances).
+	write(
+		'provider.mjs',
+		[
+			"import { registerGlobalParameters } from 'tsculpt'",
+			"export const reader = registerGlobalParameters('pkg/box', { size: 20 }, {",
+			"  fields: { size: { default: 20, type: 'Decimal', args: [5, 30], unit: 'mm' } },",
+			'})',
+			'',
+		].join('\n')
+	)
+	write(
+		'provider-entry.sculpt.ts',
+		[
+			"import { box, v3 } from 'tsculpt'",
+			"import { reader } from './provider.mjs'",
+			'export default () => box({ radius: v3(reader.size / 2, reader.size / 2, 2) })',
+			'',
+		].join('\n')
+	)
+	write('provider-params.yaml', 'version: 2\nglobals:\n  pkg/box:\n    size: 26\n')
+	const providerDefaultRun = runCli([
+		'compile',
+		'provider-entry.sculpt.ts',
+		'-o',
+		'provider-default.stl',
+	])
+	assertSuccessfulCompile(providerDefaultRun, 'provider-default')
+	const providerDefault = checkStl(join(cwd, 'provider-default.stl'))
+	assert.ok(
+		Math.abs(providerDefault.size[0] - 20) < 1e-3,
+		`provider default size ~20, got ${providerDefault.size[0]}`
+	)
+	const providerRun = runCli([
+		'compile',
+		'provider-entry.sculpt.ts',
+		'--params-file',
+		'provider-params.yaml',
+		'-o',
+		'provider.stl',
+	])
+	assertSuccessfulCompile(providerRun, 'provider-globals')
+	const provider = checkStl(join(cwd, 'provider.stl'))
+	assert.ok(
+		Math.abs(provider.size[0] - 26) < 1e-3,
+		`provider resolved global size ~26, got ${provider.size[0]}`
+	)
+
 	// ts-csg backend quality metrics (asserted above — see header).
 	console.log(
 		`ts-csg metrics for subtraction STL: degenerate=${stl.degenerate}, badEdges=${stl.badEdges}`

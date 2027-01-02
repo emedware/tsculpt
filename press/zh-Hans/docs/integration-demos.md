@@ -1,5 +1,6 @@
 ---
 title: 集成示例
+translationPending: true
 ---
 
 # 集成示例

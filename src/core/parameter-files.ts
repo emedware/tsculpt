@@ -1,5 +1,5 @@
 import { type Document, isAlias, isSeq, parseDocument, stringify as yamlStringify } from 'yaml'
-import { globalsConfig } from './globals'
+import { getModuleGlobalRegistration, listModuleGlobalRegistrations } from './module-globals'
 import {
 	type ParameterConfig,
 	type ParametersConfig,
@@ -10,19 +10,17 @@ import {
 } from './types/parameters'
 
 /**
- * Portable parameter documents (version 1): one value per exact label,
- * generation keys, and library buckets namespaced by package then label.
+ * Portable parameter documents (version 2): one value per model identifier
+ * path, plus module-global buckets keyed by module identity.
  *
  * ```yaml
- * version: 1
+ * version: 2
  * model:
- *   Rod diameter: 19
- *   Show rods: true
- * generation:
- *   grain: 0.25
- * libraries:
- *   gear-lib:
- *     Tooth count: 12
+ *   rodDiameter: 19
+ *   showRods: true
+ * globals:
+ *   tsculpt/generation:
+ *     grain: 0.25
  * ```
  *
  * YAML and JSON share one strict decoder. Duplicate keys are detected while
@@ -30,29 +28,26 @@ import {
  * non-finite numbers and unsafe keys are rejected, and every failure names
  * the document path so callers can leave prior state and output files
  * untouched (atomic load). Missing buckets default to empty maps (partial
- * documents); unspecified labels keep their declaration defaults. Values
+ * documents); unspecified fields keep their declaration defaults. Values
  * are bare numbers/booleans in the unit declared by the config; an optional
  * unit-qualified `{value, unit}` object is accepted only when its unit
  * exactly matches the declared unit and normalizes to the bare value.
  */
 
-export const PARAMETER_DOCUMENT_VERSION = 1
+export const PARAMETER_DOCUMENT_VERSION = 2
 
 export interface ParameterDocument {
 	version: typeof PARAMETER_DOCUMENT_VERSION
-	/** Model values keyed by exact label. */
+	/** Model values keyed by identifier path. */
 	model: Record<string, unknown>
-	/** Built-in generation keys (see `globalsConfig`). */
-	generation: Record<string, unknown>
-	/** Library buckets: package -> label -> value. */
-	libraries: Record<string, Record<string, unknown>>
+	/** Module-global buckets: module identity -> identifier path -> value. */
+	globals: Record<string, Record<string, unknown>>
 }
 
 /** Typed value buckets before validation against a declaration config. */
 export interface ParameterSnapshot {
 	model: Record<string, unknown>
-	generation: Record<string, unknown>
-	libraries: Record<string, Record<string, unknown>>
+	globals: Record<string, Record<string, unknown>>
 }
 
 export type ParameterDocumentFormat = 'yaml' | 'json'
@@ -73,13 +68,67 @@ export interface ResolvedParameterSource {
 	source: string
 }
 
-/** Declared generation keys validated against `globalsConfig`. */
-const GENERATION_KEYS = new Set(Object.keys(globalsConfig))
-
 /** Keys that must never become object properties from a document. */
 const UNSAFE_KEYS = new Set(['__proto__', 'prototype', 'constructor'])
 
-const TOP_LEVEL_KEYS = new Set(['version', 'model', 'generation', 'libraries'])
+const TOP_LEVEL_KEYS = new Set(['version', 'model', 'globals'])
+
+/** Removed caption spellings for built-in module-global fields (diagnostic only; never accepted). */
+const LEGACY_CAPTION_FIELDS: Record<string, string> = {
+	Printer: 'printer',
+	'Printer model': 'printerModel',
+	'Nozzle diameter': 'nozzleDiameter',
+	'Layer height': 'layerHeight',
+	'Build volume X': 'buildVolumeX',
+	'Build volume Y': 'buildVolumeY',
+	'Build volume Z': 'buildVolumeZ',
+	Material: 'material',
+	'Material density': 'materialDensity',
+	'Material shrinkage XY': 'materialShrinkageXy',
+	'Material shrinkage Z': 'materialShrinkageZ',
+	'Minimum wall guidance': 'minimumWallGuidance',
+	Fit: 'fit',
+	'Input allowance mode': 'inputAllowanceMode',
+	'Input allowance per side': 'inputAllowancePerSide',
+	Orientation: 'orientation',
+	'Feature class': 'featureClass',
+	'Compensation enabled': 'compensationEnabled',
+	'XY shrinkage': 'xyShrinkage',
+	'Z shrinkage': 'zShrinkage',
+	'Hole correction per side': 'holeCorrectionPerSide',
+	'First-layer relief': 'firstLayerRelief',
+	'Effective XY shrinkage': 'effectiveXyShrinkage',
+	'Effective Z shrinkage': 'effectiveZShrinkage',
+	'Minimum wall': 'minimumWall',
+	'Minimum feature size': 'minimumFeatureSize',
+	'Overhang threshold': 'overhangThreshold',
+	Grain: 'grain',
+	Tolerance: 'tolerance',
+	'Angle tolerance': 'angleTolerance',
+	'Max edge length': 'maxEdgeLength',
+	'Min edge length': 'minEdgeLength',
+}
+
+function legacyGlobalModuleMessage(moduleId: string): string | undefined {
+	if (!moduleId.startsWith('lib:')) return undefined
+	const rest = moduleId.slice('lib:'.length)
+	const sep = rest.lastIndexOf(':')
+	if (sep > 0) {
+		const moduleName = rest.slice(0, sep)
+		const caption = rest.slice(sep + 1)
+		const identifier = LEGACY_CAPTION_FIELDS[caption]
+		return identifier
+			? `removed encoded library module "${moduleId}"; use globals.${moduleName}.${identifier} (module "${moduleName}", identifier "${identifier}")`
+			: `removed encoded library module "${moduleId}"; use globals keyed by module "${moduleName}" with identifier field paths`
+	}
+	return `removed encoded library module "${moduleId}"; use globals keyed by module "${rest}" with identifier field paths`
+}
+
+function legacyCaptionFieldMessage(moduleId: string, fieldPath: string): string | undefined {
+	const identifier = LEGACY_CAPTION_FIELDS[fieldPath]
+	if (!identifier) return undefined
+	return `legacy caption-keyed global field "${fieldPath}" in module "${moduleId}"; use identifier "${identifier}" at globals.${moduleId}.${identifier}`
+}
 
 function documentError(path: string, detail: string): Error {
 	return new Error(`${path}: ${detail}`)
@@ -288,7 +337,7 @@ function assertSafeModelKeys(value: unknown, path: string, prefix: string[] = []
 
 function requireBucket(
 	root: Record<string, unknown>,
-	key: 'model' | 'generation',
+	key: 'model' | 'globals',
 	path: string
 ): Record<string, unknown> {
 	const value = root[key]
@@ -298,9 +347,17 @@ function requireBucket(
 	return value
 }
 
-/** Decode plain parsed data into a version-1 document, rejecting unknown keys. */
+/** Decode plain parsed data into a version-2 document, rejecting unknown keys. */
 export function decodeParameterDocument(parsed: unknown, path: string): ParameterDocument {
 	if (!isPlainRecord(parsed)) throw documentError(path, 'parameter document must be a mapping')
+	if (hasOwn(parsed, 'generation') || hasOwn(parsed, 'libraries'))
+		throw documentError(
+			path,
+			`removed version 1 parameter buckets (${['generation', 'libraries']
+				.filter((key) => hasOwn(parsed, key))
+				.map((key) => `"${key}"`)
+				.join('/')}); use version 2 "globals" keyed by module identity with identifier field paths`
+		)
 	for (const key of Object.keys(parsed)) {
 		if (!TOP_LEVEL_KEYS.has(key) && !UNSAFE_KEYS.has(key))
 			throw documentError(path, `unknown key "${key}"`)
@@ -316,24 +373,23 @@ export function decodeParameterDocument(parsed: unknown, path: string): Paramete
 		)
 	const model = requireBucket(parsed, 'model', path)
 	assertSafeModelKeys(model, path)
-	const generation = requireBucket(parsed, 'generation', path)
-	// `libraries` uses an explicit undefined check (not `?? {}`) so an
-	// explicit null (YAML `libraries:` or JSON `"libraries": null`) is
-	// rejected like `model: null` / `generation: null` instead of silently
-	// becoming an empty map.
-	const rawLibraries = parsed.libraries === undefined ? {} : parsed.libraries
-	if (!isPlainRecord(rawLibraries))
-		throw documentError(path, '"libraries" must be a mapping of package to bucket')
-	const libraries: Record<string, Record<string, unknown>> = {}
-	for (const [pkg, bucket] of Object.entries(rawLibraries)) {
-		if (UNSAFE_KEYS.has(pkg)) throw documentError(path, `unsafe library package "${pkg}"`)
+	const rawGlobals = parsed.globals === undefined ? {} : parsed.globals
+	if (!isPlainRecord(rawGlobals))
+		throw documentError(path, '"globals" must be a mapping of module identity to bucket')
+	const globals: Record<string, Record<string, unknown>> = {}
+	for (const [moduleId, bucket] of Object.entries(rawGlobals)) {
+		if (UNSAFE_KEYS.has(moduleId)) throw documentError(path, `unsafe module identity "${moduleId}"`)
+		const legacyModule = legacyGlobalModuleMessage(moduleId)
+		if (legacyModule) throw documentError(path, legacyModule)
+		if (moduleId.trim() === '') throw documentError(path, 'module identity must not be empty')
 		if (!isPlainRecord(bucket))
-			throw documentError(path, `library "${pkg}" must be a mapping of label to value`)
-		setOwn(libraries, pkg, bucket)
+			throw documentError(
+				path,
+				`global module "${moduleId}" must be a mapping of identifier path to value`
+			)
+		assertSafeModelKeys(bucket, path, [`globals.${moduleId}`])
+		setOwn(globals, moduleId, bucket)
 	}
-	// Non-finite values can also arrive via JSON.parse overflow (1e999 ->
-	// Infinity); the YAML walker rejects literal .inf/.nan, so check the
-	// decoded plain values again for both formats.
 	const checkFinite = (value: unknown, where: string): void => {
 		if (typeof value === 'number' && !Number.isFinite(value))
 			throw documentError(path, `non-finite value at ${where}`)
@@ -342,10 +398,10 @@ export function decodeParameterDocument(parsed: unknown, path: string): Paramete
 			for (const [k, v] of Object.entries(value)) checkFinite(v, `${where}.${k}`)
 	}
 	for (const [key, value] of Object.entries(model)) checkFinite(value, `model.${key}`)
-	for (const [key, value] of Object.entries(generation)) checkFinite(value, `generation.${key}`)
-	for (const [pkg, bucket] of Object.entries(libraries))
-		for (const [key, value] of Object.entries(bucket)) checkFinite(value, `libraries.${pkg}.${key}`)
-	return { version: PARAMETER_DOCUMENT_VERSION, model, generation, libraries }
+	for (const [moduleId, bucket] of Object.entries(globals))
+		for (const [key, value] of Object.entries(bucket))
+			checkFinite(value, `globals.${moduleId}.${key}`)
+	return { version: PARAMETER_DOCUMENT_VERSION, model, globals }
 }
 
 function assertPortableValue(value: unknown, where: string, path: string): void {
@@ -379,7 +435,7 @@ function sortedRecord(values: Record<string, unknown>): Record<string, unknown> 
 	return out
 }
 
-/** Encode a snapshot as a complete version-1 document (empty buckets omitted for readability, always decodable). */
+/** Encode a snapshot as a complete version-2 document (empty buckets omitted for readability, always decodable). */
 export function encodeParameterDocument(
 	snapshot: ParameterSnapshot,
 	format: ParameterDocumentFormat = 'yaml'
@@ -387,16 +443,19 @@ export function encodeParameterDocument(
 	const path = format === 'json' ? '<json>' : '<yaml>'
 	assertSafeModelKeys(snapshot.model, path)
 	assertPortableValue(snapshot.model, 'model', path)
-	assertPortableValue(snapshot.generation, 'generation', path)
-	assertPortableValue(snapshot.libraries, 'libraries', path)
+	for (const [moduleId, bucket] of Object.entries(snapshot.globals ?? {})) {
+		if (UNSAFE_KEYS.has(moduleId)) throw documentError(path, `unsafe module identity "${moduleId}"`)
+		assertSafeModelKeys(bucket, path, [`globals.${moduleId}`])
+		assertPortableValue(bucket, `globals.${moduleId}`, path)
+	}
 	const doc: Record<string, unknown> = { version: PARAMETER_DOCUMENT_VERSION }
 	if (Object.keys(snapshot.model).length) doc.model = sortedRecord(snapshot.model)
-	if (Object.keys(snapshot.generation).length) doc.generation = sortedRecord(snapshot.generation)
-	if (Object.keys(snapshot.libraries).length) {
-		const libs: Record<string, unknown> = {}
-		for (const pkg of Object.keys(snapshot.libraries).sort())
-			setOwn(libs, pkg, sortedRecord(snapshot.libraries[pkg]!))
-		doc.libraries = libs
+	const globals = snapshot.globals ?? {}
+	if (Object.keys(globals).length) {
+		const out: Record<string, unknown> = {}
+		for (const moduleId of Object.keys(globals).sort())
+			setOwn(out, moduleId, sortedRecord(globals[moduleId]!))
+		doc.globals = out
 	}
 	return format === 'json' ? `${JSON.stringify(doc, null, 2)}\n` : yamlStringify(doc)
 }
@@ -415,8 +474,7 @@ export function formatParameterDocument(
 	return encodeParameterDocument(
 		{
 			model: document.model ?? {},
-			generation: document.generation ?? {},
-			libraries: document.libraries ?? {},
+			globals: document.globals ?? {},
 		},
 		format
 	)
@@ -589,28 +647,29 @@ export interface NormalizeParameterSnapshotOptions {
 	/** Document path named in every error. */
 	path?: string
 	/**
-	 * Declared library configs used to validate library buckets. Either a
-	 * per-package map (`package -> label -> config`, bare labels) or a flat
-	 * viewer-style config keyed by `lib:<package>:<label>`. When omitted,
-	 * library buckets pass through (only unsafe keys / non-finite values are
-	 * refused); when supplied (even `{}`), unknown packages/labels reject.
+	 * Declared module-global field configs keyed by module identity. When
+	 * omitted, the active runtime registration for each module is used;
+	 * unknown modules are always rejected.
 	 */
-	libraryConfig?: Record<string, ParametersConfig> | ParametersConfig
-	/** Alias for `libraryConfig`. */
-	librariesConfig?: Record<string, ParametersConfig> | ParametersConfig
-	/** Generation config (defaults to `globalsConfig`). */
-	generationConfig?: ParametersConfig
-	/** Alias for `generationConfig`. */
-	globalConfig?: ParametersConfig
-	/** Alias for `generationConfig`. */
-	globalsConfig?: ParametersConfig
-	/** Alias for `generationConfig`. */
-	globals?: ParametersConfig
+	moduleConfigs?: Record<
+		string,
+		ParametersConfig | { fields: ParametersConfig | Record<string, unknown> }
+	>
+	/** Alias for `moduleConfigs`. */
+	globalsConfig?: Record<
+		string,
+		ParametersConfig | { fields: ParametersConfig | Record<string, unknown> }
+	>
+	/** Alias for `moduleConfigs`. */
+	globalConfigs?: Record<
+		string,
+		ParametersConfig | { fields: ParametersConfig | Record<string, unknown> }
+	>
 	/**
 	 * When false, model values are not checked against `config` (unsafe keys
-	 * and non-finite/non-portable values are still refused); generation and
-	 * library validation still apply. Used by the viewer load path when no
-	 * model config is available.
+	 * and non-finite/non-portable values are still refused); globals
+	 * validation still applies. Used by the viewer load path when no model
+	 * config is available.
 	 */
 	validateModel?: boolean
 }
@@ -623,60 +682,52 @@ function isParameterConfigLike(value: unknown): value is ParameterConfig {
 	)
 }
 
-/** Normalize a library config (per-package or flat `lib:` keys) to per-package bare-label configs. */
-function normalizeLibraryConfig(
-	input: Record<string, ParametersConfig> | ParametersConfig
-): Record<string, ParametersConfig> {
-	const out: Record<string, ParametersConfig> = {}
-	const wildcard: ParametersConfig = {}
-	let hasWildcard = false
-	for (const [key, value] of Object.entries(input)) {
-		if (isParameterConfigLike(value)) {
-			// Flat viewer key `lib:<pkg>:<label>`, or a bare label applying to any package.
-			if (key.startsWith('lib:')) {
-				const rest = key.slice('lib:'.length)
-				const sep = rest.indexOf(':')
-				if (sep > 0) {
-					const pkg = rest.slice(0, sep)
-					const label = rest.slice(sep + 1)
-					const bucket = hasOwn(out, pkg) ? out[pkg]! : {}
-					setOwn(bucket as Record<string, unknown>, label, value)
-					out[pkg] = bucket
-					continue
-				}
-			}
-			setOwn(wildcard as Record<string, unknown>, key, value)
-			hasWildcard = true
-			continue
-		}
-		if (isPlainRecord(value)) {
-			// Per-package bucket: package -> label -> config.
-			const bucket: ParametersConfig = {}
-			for (const [label, cfg] of Object.entries(value)) {
-				if (isParameterConfigLike(cfg)) bucket[label] = cfg
-			}
-			out[key] = bucket
-		}
-	}
-	if (hasWildcard) out['*'] = wildcard
-	return out
-}
-
 function declaredConfig(config: ParametersConfig, key: string): ParameterConfig | undefined {
 	if (!hasOwn(config, key)) return undefined
 	const declared = config[key]
 	return declared && typeof declared === 'object' ? declared : undefined
 }
 
+function normalizeModuleFieldConfigs(
+	input: ParametersConfig | { fields: ParametersConfig | Record<string, unknown> }
+): ParametersConfig {
+	const raw =
+		'fields' in input && isPlainRecord(input.fields)
+			? (input.fields as Record<string, unknown>)
+			: (input as Record<string, unknown>)
+	const out: ParametersConfig = {}
+	const visit = (value: Record<string, unknown>, prefix: string[]) => {
+		for (const [key, child] of Object.entries(value)) {
+			if (isParameterConfigLike(child)) {
+				setOwn(out, [...prefix, key].join('.'), child)
+			} else if (isPlainRecord(child)) {
+				visit(child, [...prefix, key])
+			}
+		}
+	}
+	visit(raw, [])
+	return out
+}
+
+function moduleFieldConfigs(
+	moduleId: string,
+	options: NormalizeParameterSnapshotOptions
+): ParametersConfig | undefined {
+	const supplied = options.moduleConfigs ?? options.globalsConfig ?? options.globalConfigs
+	if (supplied !== undefined) {
+		if (hasOwn(supplied, moduleId)) return normalizeModuleFieldConfigs(supplied[moduleId]!)
+		return undefined
+	}
+	const registration = getModuleGlobalRegistration(moduleId)
+	return registration?.fields
+}
+
 /**
  * Normalize a document/snapshot into one typed snapshot before any export:
- * unknown labels/keys, type/unit/bound violations throw with the document
- * path and nothing is partially applied. Generation keys are checked
- * against `globalsConfig` (or a supplied generation config); library
- * buckets are checked against a supplied library config, or pass through
- * (unsafe keys and non-finite values are still refused) when none is given.
- *
- * `path` names the document in every error.
+ * unknown identifiers/keys, type/unit/bound violations throw with the
+ * document path and nothing is partially applied. Every global bucket is
+ * validated by identifier path against its registered/supplied module
+ * declaration; unknown modules and fields are rejected.
  */
 export function normalizeParameterSnapshot(
 	snapshot: ParameterSnapshot | ParameterDocument,
@@ -684,12 +735,20 @@ export function normalizeParameterSnapshot(
 	options: NormalizeParameterSnapshotOptions = {}
 ): ParameterSnapshot {
 	const path = options.path ?? '<document>'
+	const rawSnapshot = snapshot as unknown as Record<string, unknown>
+	if (hasOwn(rawSnapshot, 'generation') || hasOwn(rawSnapshot, 'libraries'))
+		throw documentError(
+			path,
+			'version 1 parameter buckets ("generation"/"libraries") are not supported; use version 2 "globals" keyed by module identity'
+		)
 	const rawModel = snapshot.model ?? {}
-	// Model identity is the nested input property path. Flatten the document
-	// to dotted path keys for validation, then rebuild the nested object for
-	// storage (unit-qualified wrappers stay leaves).
 	const checkNestedModel = (value: Record<string, unknown>, prefix: string[]): void => {
 		for (const [key, child] of Object.entries(value)) {
+			if (key.startsWith('lib:') || key.startsWith('libraries:') || key.startsWith('generation:'))
+				throw documentError(
+					path,
+					`removed encoded parameter key "${key}" is not supported; use a model identifier or a structured global module/field path`
+				)
 			if (UNSAFE_KEYS.has(key) || !isSafeModelSegment(key))
 				throw documentError(path, `unsafe model key "${key}" at ${[...prefix, key].join('.')}`)
 			if (isPlainRecord(child) && !isUnitQualifiedValue(child)) {
@@ -708,76 +767,67 @@ export function normalizeParameterSnapshot(
 			setOwn(validatedFlat, key, value)
 			continue
 		}
-		// Own-property lookup only: inherited members such as `toString` must
-		// never resolve to a declared config and accept arbitrary values.
 		const declared = declaredConfig(config, key)
 		if (!declared) throw documentError(path, `unknown model parameter "${key}"`)
 		setOwn(validatedFlat, key, validateValue(key, declared, value, path, `model.${key}`))
 	}
 	const model = nestModelValues(validatedFlat)
-	const generationConfig =
-		options.generationConfig ??
-		options.globalConfig ??
-		options.globalsConfig ??
-		options.globals ??
-		globalsConfig
-	const generation: Record<string, unknown> = {}
-	for (const [key, value] of Object.entries(snapshot.generation ?? {})) {
-		if (UNSAFE_KEYS.has(key)) throw documentError(path, `unsafe key "${key}" is not allowed`)
-		const declared = declaredConfig(generationConfig, key)
-		if (!declared) throw documentError(path, `unknown generation key "${key}"`)
-		// Delegates type, Decimal/Integer bounds, Exponential range and unit
-		// handling to the shared validator (e.g. `grain` must lie in 0.05..20).
-		setOwn(generation, key, validateValue(key, declared, value, path, `generation.${key}`))
-	}
-	const libraryConfigInput = options.libraryConfig ?? options.librariesConfig
-	const perPackageLibraryConfig =
-		libraryConfigInput !== undefined ? normalizeLibraryConfig(libraryConfigInput) : undefined
-	const libraries: Record<string, Record<string, unknown>> = {}
-	for (const [pkg, bucket] of Object.entries(snapshot.libraries ?? {})) {
-		if (UNSAFE_KEYS.has(pkg)) throw documentError(path, `unsafe library package "${pkg}"`)
-		// A library package is validated whenever a library config is supplied,
-		// even when its bucket is empty: an empty bucket must not bypass the
-		// unknown-package check (typos stay errors, not silently accepted).
-		let pkgConfig: ParametersConfig | undefined
-		if (perPackageLibraryConfig !== undefined) {
-			const known = hasOwn(perPackageLibraryConfig, pkg) || hasOwn(perPackageLibraryConfig, '*')
-			if (!known) throw documentError(path, `unknown library "${pkg}"`)
-			pkgConfig = hasOwn(perPackageLibraryConfig, pkg)
-				? perPackageLibraryConfig[pkg]
-				: perPackageLibraryConfig['*']
-		}
-		const copy: Record<string, unknown> = {}
-		if (pkg === 'tsculpt/manufacturing' && !hasOwn(bucket, 'Input allowance mode')) {
-			const allowance = bucket['Input allowance per side']
-			const modeDeclared =
-				pkgConfig !== undefined && declaredConfig(pkgConfig, 'Input allowance mode') !== undefined
-			if (
-				typeof allowance === 'number' &&
-				Number.isFinite(allowance) &&
-				(pkgConfig === undefined || modeDeclared)
-			) {
-				// Legacy saved printing settings used zero for automatic and
-				// non-zero values for explicit overrides.
-				setOwn(copy, 'Input allowance mode', allowance === 0 ? 'automatic' : 'explicit')
+	const globals: Record<string, Record<string, unknown>> = {}
+	const rawGlobals = snapshot.globals ?? {}
+	if (!isPlainRecord(rawGlobals))
+		throw documentError(path, '"globals" must be a mapping of module identity to bucket')
+	for (const [moduleId, bucket] of Object.entries(rawGlobals)) {
+		if (UNSAFE_KEYS.has(moduleId)) throw documentError(path, `unsafe module identity "${moduleId}"`)
+		const legacyModule = legacyGlobalModuleMessage(moduleId)
+		if (legacyModule) throw documentError(path, legacyModule)
+		if (!isPlainRecord(bucket))
+			throw documentError(
+				path,
+				`global module "${moduleId}" must be a mapping of identifier path to value`
+			)
+		const fields = moduleFieldConfigs(moduleId, options)
+		if (!fields)
+			throw documentError(
+				path,
+				`unknown global module "${moduleId}" (declared module identities are used for structured globals; module identities do not need a slash)`
+			)
+		const checkBucket = (value: Record<string, unknown>, prefix: string[]): void => {
+			for (const [key, child] of Object.entries(value)) {
+				if (key.startsWith('lib:'))
+					throw documentError(
+						path,
+						`removed encoded library key "${key}" is not supported; use globals with module "${moduleId}" and identifier field paths`
+					)
+				if (UNSAFE_KEYS.has(key) || !isSafeModelSegment(key))
+					throw documentError(
+						path,
+						`unsafe global key "${key}" at globals.${moduleId}.${[...prefix, key].join('.')}`
+					)
+				if (isPlainRecord(child) && !isUnitQualifiedValue(child))
+					checkBucket(child, [...prefix, key])
 			}
 		}
-		for (const [key, value] of Object.entries(bucket)) {
-			if (UNSAFE_KEYS.has(key)) throw documentError(path, `unsafe key "${key}" in library "${pkg}"`)
-			if (pkgConfig !== undefined) {
-				// Own-property lookup only (see model above).
-				const declared = declaredConfig(pkgConfig, key)
-				if (!declared)
-					throw documentError(path, `unknown library parameter "${key}" in library "${pkg}"`)
-				setOwn(copy, key, validateValue(key, declared, value, path, `libraries.${pkg}.${key}`))
-				continue
+		checkBucket(bucket, [])
+		const validatedBucketFlat: Record<string, unknown> = {}
+		for (const [fieldPath, value] of Object.entries(flattenModelValues(bucket))) {
+			const declared = declaredConfig(fields, fieldPath)
+			if (!declared) {
+				const legacy = legacyCaptionFieldMessage(moduleId, fieldPath)
+				throw documentError(
+					path,
+					legacy ??
+						`unknown global field "${fieldPath}" in module "${moduleId}" (expected a registered identifier path)`
+				)
 			}
-			assertPortableValue(value, `libraries.${pkg}.${key}`, path)
-			setOwn(copy, key, value)
+			setOwn(
+				validatedBucketFlat,
+				fieldPath,
+				validateValue(fieldPath, declared, value, path, `globals.${moduleId}.${fieldPath}`)
+			)
 		}
-		setOwn(libraries, pkg, copy)
+		setOwn(globals, moduleId, nestModelValues(validatedBucketFlat))
 	}
-	return { model, generation, libraries }
+	return { model, globals }
 }
 
 /**
@@ -813,5 +863,7 @@ export function resolveParameterSources(
 	return out
 }
 
-/** Known generation keys (documented in the format reference). */
-export const KNOWN_GENERATION_KEYS = [...GENERATION_KEYS]
+/** Known registered module-global identities (documented in the format reference). */
+export function knownGlobalModules(): string[] {
+	return listModuleGlobalRegistrations().map((registration) => registration.module)
+}

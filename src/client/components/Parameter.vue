@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import { resolveNumericBound, validateNumericValue } from '@client/lib/numeric-parameter'
 import type { ParameterConfig } from '@tsculpt'
-import { defaultGlobals } from '@tsculpt/globals'
 import { computed } from 'vue'
 import NumericField from './NumericField.vue'
 import SlidParameter from './SlidParameter.vue'
 
 const props = defineProps<{
 	name: string
+	/** Storage identifier/path for the control (used for generation limit scales). */
+	parameterId?: string
 	isGlobal?: boolean
+	/** True only for the built-in `tsculpt/generation` module (hard-coded limit scales). */
+	isGeneration?: boolean
 	config: ParameterConfig
 	modelValue: any
 	/** Unrelated to the selected export: shown disabled, value preserved. */
@@ -83,7 +86,11 @@ const limits: Record<string, { label: string; hint: string; steps: number[] }> =
 		steps: [100, 50, 20, 10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01, 0.005, 0.002, 0.001],
 	},
 }
-const limit = computed(() => (props.isGlobal ? limits[props.name] : undefined))
+const limit = computed(() => {
+	if (!props.isGlobal || !props.isGeneration) return undefined
+	const key = props.parameterId?.split('.').pop() ?? props.name
+	return limits[key]
+})
 
 function limitPosition(value: number) {
 	const steps = limit.value!.steps
@@ -111,11 +118,6 @@ const updateVectorComponent = (index: number, val: number) => {
 
 // Clone the default value to avoid mutations
 const defaultValue = computed(() => {
-	// For global parameters, use defaultGlobals
-	if (props.isGlobal && props.name in defaultGlobals) {
-		return defaultGlobals[props.name as keyof typeof defaultGlobals]
-	}
-	// For other parameters, use config default
 	if (Array.isArray(props.config.default)) {
 		return [...props.config.default]
 	}
@@ -123,9 +125,6 @@ const defaultValue = computed(() => {
 })
 
 const isDefault = computed(() => {
-	if (props.isGlobal && props.name in defaultGlobals) {
-		return props.modelValue === defaultGlobals[props.name as keyof typeof defaultGlobals]
-	}
 	if (Array.isArray(props.modelValue)) {
 		return props.modelValue.every((v, i) => v === defaultValue.value[i])
 	}

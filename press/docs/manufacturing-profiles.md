@@ -33,51 +33,46 @@ available catalog ids.
 
 ## Controls in the profile editor
 
-Export a descriptor from your sculpt file and its controls appear in the
-existing parameter editor under the `tsculpt/manufacturing` bucket, grouped
-as **Printer / Material / Fit / Compensation / Validation**, with explicit
-units (mm, g/cm3, deg):
+Manufacturing controls are registered under the stable `tsculpt/manufacturing`
+module identity with identifier fields (`printer`, `material`, `fit`,
+compensation and validation fields), grouped as **Printer / Material / Fit /
+Compensation / Validation**, with explicit units (mm, g/cm3, deg). Import the
+typed reader to read them; the viewer shows the reachable registered controls:
 
 ```ts
-import { manufacturingParameters } from 'tsculpt/manufacturing'
+import { manufacturing } from 'tsculpt/manufacturing'
 
-export const libraryParameters = manufacturingParameters()
+export default function part({ /** Width */ width = 20 }) {
+	const wall = manufacturing.minimumWall // tracked registered read
+	return box({ radius: v3(width / 2, width / 2, wall) })
+}
 ```
 
-Export only the concerns you use — `printerParameters()`,
-`materialParameters()`, `fitParameters()`, `compensationParameters()`,
-`validationParameters()` — and only those controls are published. A model
-that uses only `materialMassGrams` exports `materialParameters()` and gets
-the material selection with its density, without unrelated fit controls.
-Reachability still applies: controls for a package no export reaches stay
-hidden, and known manufacturing operations (mating, joints, threads, fastener
-seats, split keys, mass and compensation) contribute per-export reachability
-for the controls they consume, so unrelated compensation/validation controls
-stay absent. Using a material-dependent operation without exporting a
-descriptor is enough to publish the standard manufacturing controls: the
-viewer infers the descriptor from reachability and the CLI validates saved
-manufacturing selections against the same inferred controls. When a
-relationship fixes its own defined `fit` (for example
-`matingPair(profile, { fit: 'sliding' })`, including through a simple local
-`const` binding), the shared `Fit` control is omitted because it cannot change
-that relationship; with no relationship fit it is exposed, and when the value
-could be `undefined` shared `Fit` remains available as conditional. Values persist in parameter files under
-`libraries: { "tsculpt/manufacturing": { … } }` and resolve back with
-`manufacturingSelectionFromValues(values)` (bare or namespaced labels).
+Reachability applies per export: known manufacturing operations (mating,
+joints, threads, fastener seats, split keys, mass and compensation) contribute
+per-export reachability for the identifier controls they consume, so unrelated
+compensation/validation controls stay absent or hidden. When a relationship
+fixes its own defined `fit` (for example `matingPair(profile, { fit: 'sliding' })`,
+including through a simple local `const` binding), the shared `fit` control is
+omitted because it cannot change that relationship; with no relationship fit
+it is exposed, and when the value could be `undefined` shared `fit` remains
+available as conditional. Values persist in parameter files under
+`globals: { "tsculpt/manufacturing": { … } }` and resolve back with
+`manufacturingSelectionFromValues(values)` using identifier paths.
 
 ## Shared printing context
 
 The viewer and CLI expose one shared printer/material selection per model
-evaluation. Evaluation installs the selected library bucket as an
-evaluation-scoped printing context; exports that don't declare `lib:` labels
-or map library keys by hand consume it through the manufacturing operations:
+evaluation. Evaluation installs the selected manufacturing globals as an
+evaluation-scoped printing context; exports read the registered fields
+directly or consume them through the manufacturing operations:
 
 ```ts
 import { ContourBase, v2 } from 'tsculpt'
 import { currentPrintingSelection, materialMassGrams, matingPair } from 'tsculpt/manufacturing'
 
-// No `lib:tsculpt/manufacturing:*` labels in the export signature.
-export default function part({ 'Pin diameter': pinDiameter = 10 }) {
+// Manufacturing values come from the registered globals, not model arguments.
+export default function part({ /** Pin diameter */ pinDiameter = 10 }) {
 	const profile = ContourBase.from(
 		Array.from({ length: 64 }, (_, i) => {
 			const a = (2 * Math.PI * i) / 64
@@ -149,13 +144,10 @@ shared `Fit` default. The shared allowance control has distinct
 **Input allowance mode** (`automatic` or `explicit`) and numeric
 **Input allowance per side** states: selecting `explicit` with `0` requests a
 zero allowance through saved settings, while `automatic` resolves the
-relationship fit/default. For compatibility, legacy saved values that omit
-the mode still interpret `0` as automatic and a non-zero value as explicit. A
-missing calibration is diagnosed on the report and never synthesizes or reuses
-a record; nominal stock dimensions stay unchanged (for example a fixed-share
-male stays at its nominal diameter). Legacy parameter files without a
-`libraries` bucket keep loading and evaluating as before, and process
-compensation remains opt-in and applied once per evaluation.
+relationship fit/default. A missing calibration is diagnosed on the report and
+never synthesizes or reuses a record; nominal stock dimensions stay
+unchanged (for example a fixed-share male stays at its nominal diameter).
+Process compensation remains opt-in and applied once per evaluation.
 
 Defaults: printer `generic-fdm-220` (0.4 mm nozzle, 0.2 mm layer, 220x220x250
 mm), material `pla` (1.24 g/cm3), fit `sliding`, orientation `vertical`,

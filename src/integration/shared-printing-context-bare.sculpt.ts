@@ -2,8 +2,8 @@ import { ContourBase, type Decimal, union, v2, v3 } from 'tsculpt'
 import { matingPair } from 'tsculpt/manufacturing'
 
 export default function barePrintingConsumer({
-	'Pin diameter': pinDiameter = 10 as Decimal<4, 30>,
-}: { 'Pin diameter'?: number } = {}) {
+	/** Pin diameter */ pinDiameter = 10 as Decimal<4, 30>,
+}: { pinDiameter?: number } = {}) {
 	const profile = ContourBase.from(
 		Array.from({ length: 64 }, (_, index) => {
 			const angle = (2 * Math.PI * index) / 64

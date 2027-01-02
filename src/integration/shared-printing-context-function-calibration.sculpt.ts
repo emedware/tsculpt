@@ -9,11 +9,8 @@ import {
 	compensateMesh,
 	createCalibrationRecord,
 	currentPrintingSelection,
-	manufacturingParameters,
 	matingPair,
 } from 'tsculpt/manufacturing'
-
-export const libraryParameters = manufacturingParameters()
 export const compensated = compensateMesh(box({ radius: v3(10, 10, 10) }))
 
 export const calibrationRecords = () => {

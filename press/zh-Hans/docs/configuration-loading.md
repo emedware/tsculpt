@@ -1,5 +1,6 @@
 ---
 title: 配置加载
+translationPending: true
 ---
 
 # 配置加载

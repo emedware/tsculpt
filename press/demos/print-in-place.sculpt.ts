@@ -11,9 +11,9 @@ import { captiveMechanism } from 'tsculpt/manufacturing'
  * Expect first-layer fusion and trapped support warnings in **Status**. The slider deliberately expands its first layer into the rail gap and leaves a sacrificial support block under a retention lip.
  */
 export default async function printInPlace({
-	'Hinge leaf gap': leafGap = 0.4 as Decimal<0.3, 0.8>,
-	'Slider travel': travel = 10 as Decimal<6, 14>,
-	'First-layer expansion': expansion = 0.15 as Decimal<0.05, 0.2>,
+	/** Hinge leaf gap */ leafGap = 0.4 as Decimal<0.3, 0.8>,
+	/** Slider travel */ travel = 10 as Decimal<6, 14>,
+	/** First-layer expansion */ expansion = 0.15 as Decimal<0.05, 0.2>,
 } = {}) {
 	const hinge = captiveMechanism({
 		kind: 'hinge',

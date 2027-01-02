@@ -27,7 +27,7 @@ export interface TsculptConfig {
 	port?: string
 	/** Default host for dev server */
 	host?: string
-	/** Default parameters for sculpt functions */
+	/** Model-only defaults, or a structured { model, globals } snapshot. */
 	defaultParams?: Record<string, unknown>
 }
 

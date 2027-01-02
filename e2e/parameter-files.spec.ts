@@ -2,14 +2,13 @@ import { readFileSync } from 'node:fs'
 import { type Page, expect, test } from '@playwright/test'
 
 /**
- * Viewer parameter-file regression (add-parameter-files): the Parameters
- * component wires scope-selected save/load and passes the model, library and
- * generation configs into decodeStoreParameters. Removing any of that wiring
- * would let an invalid document through or apply other buckets.
+ * Viewer parameter-file regression: scope-selected save/load passes model and
+ * registered module-global configs into decodeStoreParameters, validating
+ * every bucket and applying only the selected one.
  *
- * Fixture: `example/parameters/parameter-file-scopes.sculpt.ts` declares a
- * model parameter pair, the default generation bucket (`grain` etc.) and a
- * `gear-lib` library descriptor (`Tooth count`, Integer 1..100).
+ * Fixture: `example/parameters/parameter-file-scopes.sculpt.ts` declares two
+ * model parameters, the built-in generation globals and a registered
+ * `gear-lib` module global (`toothCount`, Integer 1..100).
  */
 
 const URL = '/module/parameters/parameter-file-scopes'
@@ -57,57 +56,50 @@ async function loadParameters(page: Page, scope: string, filename: string, text:
 	await chooser.setFiles({ name: filename, mimeType: 'text/yaml', buffer: Buffer.from(text) })
 }
 
-test.describe('parameter-file viewer scopes', () => {
+test.describe('parameter-file viewer scopes with structured globals', () => {
 	test('save scope selectors write only the selected bucket', async ({ page }) => {
 		await openFixture(page)
+		await page.getByText('Global parameters', { exact: true }).click()
+		await expect(
+			page.locator('.parameter-header label', { hasText: /^Tooth count$/ })
+		).toBeVisible()
 		await page.getByRole('button', { name: 'Save parameters', exact: true }).click()
 		await expect(page.getByTestId('parameter-save-scope').locator('option')).toHaveText([
 			'Full',
 			'Model',
-			'Generation',
-			'Libraries',
+			'Globals',
 		])
 		await page.getByRole('button', { name: 'Load parameters', exact: true }).click()
 		await expect(page.getByTestId('parameter-load-scope').locator('option')).toHaveText([
 			'Full',
 			'Model',
-			'Generation',
-			'Libraries',
+			'Globals',
 		])
 
 		const full = await saveParameters(page, 'full')
 		expect(full.filename).toBe('parameters.yaml')
-		expect(full.text).toContain('version: 1')
-		expect(full.text).toContain('model:')
-		expect(full.text).toContain('Rod diameter: 18')
-		expect(full.text).toContain('Show block: false')
-		expect(full.text).toContain('generation:')
+		expect(full.text).toContain('version: 2')
+		expect(full.text).toContain('rodDiameter: 18')
+		expect(full.text).toContain('showBlock: false')
+		expect(full.text).toContain('globals:')
+		expect(full.text).toContain('tsculpt/generation:')
 		expect(full.text).toContain('grain: 0.5')
-		expect(full.text).toContain('libraries:')
 		expect(full.text).toContain('gear-lib:')
-		expect(full.text).toContain('Tooth count: 12')
+		expect(full.text).toContain('toothCount: 12')
 
 		const model = await saveParameters(page, 'model')
 		expect(model.filename).toBe('model.yaml')
-		expect(model.text).toContain('model:')
-		expect(model.text).toContain('Rod diameter: 18')
-		expect(model.text).not.toContain('generation:')
-		expect(model.text).not.toContain('libraries:')
+		expect(model.text).toContain('rodDiameter: 18')
+		expect(model.text).not.toContain('globals:')
+		expect(model.text).not.toContain('gear-lib:')
 
-		const generation = await saveParameters(page, 'generation')
-		expect(generation.filename).toBe('generation.yaml')
-		expect(generation.text).toContain('generation:')
-		expect(generation.text).toContain('grain: 0.5')
-		expect(generation.text).not.toContain('model:')
-		expect(generation.text).not.toContain('libraries:')
-
-		const libraries = await saveParameters(page, 'libraries')
-		expect(libraries.filename).toBe('libraries.yaml')
-		expect(libraries.text).toContain('libraries:')
-		expect(libraries.text).toContain('gear-lib:')
-		expect(libraries.text).toContain('Tooth count: 12')
-		expect(libraries.text).not.toContain('model:')
-		expect(libraries.text).not.toContain('generation:')
+		const globals = await saveParameters(page, 'globals')
+		expect(globals.filename).toBe('globals.yaml')
+		expect(globals.text).toContain('globals:')
+		expect(globals.text).toContain('grain: 0.5')
+		expect(globals.text).toContain('gear-lib:')
+		expect(globals.text).toContain('toothCount: 12')
+		expect(globals.text).not.toContain('rodDiameter:')
 	})
 
 	test('load scope selectors apply only the selected bucket and validate every bucket', async ({
@@ -116,43 +108,37 @@ test.describe('parameter-file viewer scopes', () => {
 		await openFixture(page)
 
 		const modelDoc =
-			'version: 1\nmodel:\n  Rod diameter: 22\n  Show block: true\ngeneration:\n  grain: 0.25\nlibraries:\n  gear-lib:\n    Tooth count: 20\n'
+			'version: 2\nmodel:\n  rodDiameter: 22\n  showBlock: true\nglobals:\n  tsculpt/generation:\n    grain: 0.25\n  gear-lib:\n    toothCount: 20\n'
 		await loadParameters(page, 'model', 'model-scope.yaml', modelDoc)
 		await expect(rodDiameterInput(page)).toHaveValue('22')
-		expect((await saveParameters(page, 'model')).text).toContain('Show block: true')
-		expect((await saveParameters(page, 'generation')).text).toContain('grain: 0.5')
-		expect((await saveParameters(page, 'libraries')).text).toContain('Tooth count: 12')
+		expect((await saveParameters(page, 'model')).text).toContain('showBlock: true')
+		expect((await saveParameters(page, 'globals')).text).toContain('toothCount: 12')
+		expect((await saveParameters(page, 'globals')).text).toContain('grain: 0.5')
 
-		const generationDoc =
-			'version: 1\nmodel:\n  Rod diameter: 24\ngeneration:\n  grain: 0.1\nlibraries:\n  gear-lib:\n    Tooth count: 30\n'
-		await loadParameters(page, 'generation', 'generation-scope.yaml', generationDoc)
-		expect((await saveParameters(page, 'generation')).text).toContain('grain: 0.1')
-		expect((await saveParameters(page, 'model')).text).toContain('Rod diameter: 22')
-		expect((await saveParameters(page, 'libraries')).text).toContain('Tooth count: 12')
-
-		const librariesDoc =
-			'version: 1\nmodel:\n  Rod diameter: 26\ngeneration:\n  grain: 0.2\nlibraries:\n  gear-lib:\n    Tooth count: 40\n'
-		await loadParameters(page, 'libraries', 'libraries-scope.yaml', librariesDoc)
-		expect((await saveParameters(page, 'libraries')).text).toContain('Tooth count: 40')
-		expect((await saveParameters(page, 'model')).text).toContain('Rod diameter: 22')
-		expect((await saveParameters(page, 'generation')).text).toContain('grain: 0.1')
+		const globalsDoc =
+			'version: 2\nmodel:\n  rodDiameter: 24\nglobals:\n  tsculpt/generation:\n    grain: 0.1\n  gear-lib:\n    toothCount: 30\n'
+		await loadParameters(page, 'globals', 'globals-scope.yaml', globalsDoc)
+		expect((await saveParameters(page, 'globals')).text).toContain('grain: 0.1')
+		expect((await saveParameters(page, 'globals')).text).toContain('toothCount: 30')
+		expect((await saveParameters(page, 'model')).text).toContain('rodDiameter: 22')
 
 		const fullDoc =
-			'version: 1\nmodel:\n  Rod diameter: 28\n  Show block: false\ngeneration:\n  grain: 0.3\nlibraries:\n  gear-lib:\n    Tooth count: 50\n'
+			'version: 2\nmodel:\n  rodDiameter: 28\n  showBlock: false\nglobals:\n  tsculpt/generation:\n    grain: 0.3\n  gear-lib:\n    toothCount: 50\n'
 		await loadParameters(page, 'full', 'full-scope.yaml', fullDoc)
 		await expect(rodDiameterInput(page)).toHaveValue('28')
 		const full = await saveParameters(page, 'full')
-		expect(full.text).toContain('Rod diameter: 28')
-		expect(full.text).toContain('Show block: false')
+		expect(full.text).toContain('rodDiameter: 28')
+		expect(full.text).toContain('showBlock: false')
 		expect(full.text).toContain('grain: 0.3')
-		expect(full.text).toContain('Tooth count: 50')
+		expect(full.text).toContain('toothCount: 50')
 	})
-	test('invalid model, generation and library documents are rejected without emitting updates', async ({
+
+	test('invalid model and global documents are rejected without emitting updates', async ({
 		page,
 	}) => {
 		await openFixture(page)
 		const baselineDoc =
-			'version: 1\nmodel:\n  Rod diameter: 22\n  Show block: true\ngeneration:\n  grain: 0.25\nlibraries:\n  gear-lib:\n    Tooth count: 20\n'
+			'version: 2\nmodel:\n  rodDiameter: 22\n  showBlock: true\nglobals:\n  tsculpt/generation:\n    grain: 0.25\n  gear-lib:\n    toothCount: 20\n'
 		await loadParameters(page, 'full', 'baseline.yaml', baselineDoc)
 		await expect(rodDiameterInput(page)).toHaveValue('22')
 		const baselineSaved = await saveParameters(page, 'full')
@@ -160,30 +146,31 @@ test.describe('parameter-file viewer scopes', () => {
 		const invalidDocuments: [string, string, string][] = [
 			[
 				'bad-model-min.yaml',
-				'version: 1\nmodel:\n  Rod diameter: 5\n',
+				'version: 2\nmodel:\n  rodDiameter: 5\n',
 				'below the declared minimum',
 			],
-			['bad-model-type.yaml', "version: 1\nmodel:\n  Rod diameter: 'wide'\n", 'must be a number'],
+			['bad-model-type.yaml', "version: 2\nmodel:\n  rodDiameter: 'wide'\n", 'must be a number'],
 			[
 				'bad-generation.yaml',
-				'version: 1\ngeneration:\n  grain: 1000\n',
+				'version: 2\nglobals:\n  tsculpt/generation:\n    grain: 1000\n',
 				'exceeds the declared maximum',
 			],
 			[
-				'bad-library-label.yaml',
-				'version: 1\nlibraries:\n  gear-lib:\n    Nope: 1\n',
-				'unknown library parameter "Nope"',
+				'bad-global-field.yaml',
+				'version: 2\nglobals:\n  gear-lib:\n    nope: 1\n',
+				'unknown global field "nope"',
 			],
 			[
-				'bad-library-type.yaml',
-				"version: 1\nlibraries:\n  gear-lib:\n    Tooth count: 'many'\n",
-				'libraries.gear-lib.Tooth count',
+				'bad-global-type.yaml',
+				"version: 2\nglobals:\n  gear-lib:\n    toothCount: 'many'\n",
+				'globals.gear-lib.toothCount',
 			],
 			[
-				'bad-library-package.yaml',
-				'version: 1\nlibraries:\n  nope-lib:\n    Tooth count: 12\n',
-				'unknown library "nope-lib"',
+				'bad-global-module.yaml',
+				'version: 2\nglobals:\n  nope-lib:\n    toothCount: 12\n',
+				'unknown global module "nope-lib"',
 			],
+			['legacy.yaml', 'version: 1\nmodel:\n  rodDiameter: 22\n', 'incompatible version'],
 		]
 		for (const [filename, text, expectedFragment] of invalidDocuments) {
 			await loadParameters(page, 'full', filename, text)
@@ -191,14 +178,12 @@ test.describe('parameter-file viewer scopes', () => {
 			await expect(alert).toBeVisible()
 			await expect(alert).toContainText(filename)
 			await expect(alert).toContainText(expectedFragment)
-			// The prior parameters remain untouched (no update:parameters emission).
 			await expect(rodDiameterInput(page)).toHaveValue('22')
 		}
 
 		const after = await saveParameters(page, 'full')
 		expect(after.text).toBe(baselineSaved.text)
-		expect(after.text).not.toContain('Nope')
-		expect(after.text).not.toContain('nope-lib')
+		expect(after.text).not.toContain('nope')
 		expect(after.text).not.toContain('many')
 	})
 })

@@ -7,8 +7,8 @@ import { type AMesh, type Decimal, box, info, union, v3 } from 'tsculpt'
 import { splitToBuildVolume } from 'tsculpt/manufacturing'
 
 export default async function buildVolumeSplitting({
-	'Beam length': beamLength = 300 as Decimal<120, 320>,
-	'Bed size': bedSize = 200 as Decimal<160, 260>,
+	/** Beam length */ beamLength = 300 as Decimal<120, 320>,
+	/** Bed size */ bedSize = 200 as Decimal<160, 260>,
 } = {}) {
 	const beam = await box({ radius: v3(beamLength / 2, 10, 10) }).compute()
 	const result = splitToBuildVolume(beam, {

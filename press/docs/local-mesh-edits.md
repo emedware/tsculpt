@@ -103,9 +103,9 @@ dimensions for comparison.
 
 ```sh
 node bin/tsculpt.cjs compile example/features/local-edits.sculpt.ts \
-  --params '{"Pocket diameter":8,"Remote pockets":2}' -o local-edits.stl
+  --params '{"diameter":8,"remote":2}' -o local-edits.stl
 node bin/tsculpt.cjs compile example/features/local-edits.sculpt.ts \
-  --export fullRebuild --params '{"Pocket diameter":8,"Remote pockets":2}' \
+  --export fullRebuild --params '{"diameter":8,"remote":2}' \
   -o full-rebuild.stl
 ```
 

@@ -12,6 +12,7 @@ import {
 	trackGenerationReads,
 } from '../globals'
 import type { GenerationParameters } from '../globals'
+import { type ModuleGlobalValues, globalReadsChanged } from '../module-globals'
 import {
 	Matrix,
 	Matrix2,
@@ -512,6 +513,35 @@ function computationVersionOf(node: Computation<unknown>): number {
  * branch recomputes while an unchanged sibling branch is reused. Explicit
  * `invalidateComputations(root)` keeps its blanket semantics.
  */
+export function invalidateComputationsForGlobalValues(
+	root: Computation<unknown>,
+	globals: ModuleGlobalValues
+): void {
+	const seen = new Set<Computation<unknown>>()
+	const visit = (node: Computation<unknown>) => {
+		if (seen.has(node)) return
+		seen.add(node)
+		for (const dependency of dependenciesOf(node)) visit(dependency)
+	}
+	visit(root)
+	for (const node of seen) {
+		const runtime = runtimeComputationOf(node)
+		if (!runtime) {
+			node.invalidate()
+			continue
+		}
+		if (!runtime.previewHasCache) {
+			if (runtime.previewPending) runtime.invalidateForParameters()
+			continue
+		}
+		const reads = runtime.previewReads
+		if (reads) {
+			if (globalReadsChanged(reads, globals) || !runtime.previewEligible)
+				runtime.invalidateForParameters()
+		} else if (!runtime.previewEligible) runtime.invalidateForParameters()
+	}
+}
+
 export function invalidateComputationsForParameters(
 	root: Computation<unknown>,
 	parameters: Partial<GenerationParameters>

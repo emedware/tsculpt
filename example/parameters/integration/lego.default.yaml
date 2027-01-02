@@ -1,4 +1,4 @@
-version: 1
+version: 2
 model:
-  Height: 9.6
-  Process profile: fdm
+  height: 9.6
+  profile: fdm

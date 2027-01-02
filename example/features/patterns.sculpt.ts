@@ -23,8 +23,8 @@ function siteIds() {
 
 /** Six sites follow a curved path on the top face. */
 export default async function curvedPattern({
-	'Hole diameter': diameter = 4 as Decimal<2, 6>,
-	'Skipped site': skipped = 3 as Integer<1, 6>,
+	/** Hole diameter */ diameter = 4 as Decimal<2, 6>,
+	/** Skipped site */ skipped = 3 as Integer<1, 6>,
 } = {}) {
 	const host = box({ radius: v3(50, 30, 2) })
 	const { mesh, report } = await featurePattern({
@@ -52,8 +52,8 @@ export default async function curvedPattern({
 
 /** The selected face uses a grid with sites numbered in row-major order. */
 export async function acrossFaces({
-	'Face bore diameter': diameter = 8 as Decimal<4, 12>,
-	'Skipped site': skipped = 3 as Integer<1, 6>,
+	/** Face bore diameter */ faceBoreDiameter = 8 as Decimal<4, 12>,
+	/** Skipped site */ skipped = 3 as Integer<1, 6>,
 } = {}) {
 	const host = box({ radius: v3(40, 30, 3) })
 	const top = host.select('top face', {
@@ -77,7 +77,7 @@ export async function acrossFaces({
 		},
 		ids: siteIds(),
 		exclude: [`site-${skipped}`],
-		feature: { diameter, through: true, segments: 24 },
+		feature: { diameter: faceBoreDiameter, through: true, segments: 24 },
 	}).compute()
 	if (!report.ok || !mesh) throw new Error(report.message)
 	console.warn(

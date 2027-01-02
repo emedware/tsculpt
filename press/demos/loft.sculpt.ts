@@ -5,9 +5,9 @@
 import { type Decimal, circle, loftSolid, square, v3 } from 'tsculpt'
 
 export default function squareToCircle({
-	'Circle diameter': diameter = 8 as Decimal<4, 12>,
-	'Tilt (degrees)': tilt = 12 as Decimal<-15, 15>,
-	'Seam twist (degrees)': twist = 0 as Decimal<0, 45>,
+	/** Circle diameter */ diameter = 8 as Decimal<4, 12>,
+	/** Tilt (degrees) */ tilt = 12 as Decimal<-15, 15>,
+	/** Seam twist (degrees) */ twist = 0 as Decimal<0, 45>,
 } = {}) {
 	// 32 segments puts a vertex at each square corner's diagonal
 	// (225°, 315°,

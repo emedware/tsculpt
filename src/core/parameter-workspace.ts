@@ -1,3 +1,4 @@
+import { parseGlobalAddressKey } from './module-globals'
 import type { ParameterConfig, ParameterVisibility, ParametersConfig } from './types/parameters'
 
 /**
@@ -13,7 +14,7 @@ import type { ParameterConfig, ParameterVisibility, ParametersConfig } from './t
  */
 
 export type ParameterStatus = 'active' | 'conditional' | 'disabled' | 'hidden'
-export type ParameterSourceKind = 'model' | 'builtin' | 'library'
+export type ParameterSourceKind = 'model' | 'builtin' | 'global'
 
 export interface ParameterDiscoveryInfo {
 	/** Exports that statically reach this control. Empty/`reachable:false` hides unused-library controls. */
@@ -31,6 +32,8 @@ export interface ParameterDiscoveryInfo {
 
 export interface ClassifiedParameter {
 	key: string
+	/** Structured address for module-global controls (absent for model/library entries). */
+	address?: import('./module-globals').ParameterAddress
 	label: string
 	/** Display caption: first JSDoc summary line, falling back to the property identifier. */
 	caption: string
@@ -559,7 +562,7 @@ export function reachabilityDiscovery(
 	key: string,
 	kind: 'label' | 'global'
 ): ParameterDiscoveryInfo | undefined {
-	if (!reachability) return undefined
+	if (!reachability || Object.keys(reachability).length === 0) return undefined
 	const exports_: string[] = []
 	let conditional = false
 	let uncertain = false
@@ -584,8 +587,6 @@ export function reachabilityDiscovery(
 
 export interface ReachabilityWithSources extends ReachabilityLike {
 	sources?: string[]
-	/** Namespaced library controls reached by known library operations. */
-	libraryLabels?: Record<string, 'active' | 'conditional'>
 }
 
 /** Does a static import specifier denote package `pkg` (`gear-lib`, `./gear-lib`, `@scope/gear-lib`)? */
@@ -598,33 +599,6 @@ export function sourceMatchesPackage(source: string, pkg: string): boolean {
 	const a = norm(source)
 	const b = norm(pkg)
 	return a === b || a.endsWith(`/${b}`) || b.endsWith(`/${a}`)
-}
-
-/** Package name encoded in a namespaced library key (`lib:<pkg>:<label>`), if any. */
-export function libraryPackageFromKey(key: string): string | undefined {
-	if (!key.startsWith('lib:')) return undefined
-	const rest = key.slice('lib:'.length)
-	const sep = rest.indexOf(':')
-	return sep > 0 ? rest.slice(0, sep) : undefined
-}
-
-/**
- * Split viewer config props into model and library buckets. Library keys
- * (`lib:<pkg>:<label>`) are never model entries, even if a caller also merges
- * them into `parametersConfig`; libraryConfig values win on duplicates.
- */
-export function splitParameterConfigs(
-	parametersConfig: ParametersConfig | false | null | undefined,
-	libraryConfig?: ParametersConfig
-): { model: ParametersConfig; library: ParametersConfig } {
-	const model: ParametersConfig = {}
-	const library: ParametersConfig = {}
-	for (const [key, config] of Object.entries(parametersConfig || {})) {
-		if (libraryPackageFromKey(key) !== undefined) library[key] = config
-		else model[key] = config
-	}
-	for (const [key, config] of Object.entries(libraryConfig ?? {})) library[key] = config
-	return { model, library }
 }
 
 /** Per-export static reachability subset needed to scope derived reads. */
@@ -641,37 +615,25 @@ export interface DerivedReadReachability {
 function derivedReadOwnedBy(
 	read: string,
 	selected: DerivedReadReachability,
-	owners: Record<string, string[]> | undefined,
-	pkg?: string
+	owners: Record<string, string[]> | undefined
 ): boolean {
 	const readers = owners?.[read]
 	if (!readers?.length) return true
-	const packageOwned = (owner: string) => pkg !== undefined && libraryPackageFromKey(owner) === pkg
-	if (selected.derived) {
-		return readers.some((owner) => owner in selected.derived! || packageOwned(owner))
-	}
+	if (selected.derived) return readers.some((owner) => owner in selected.derived!)
 	if (selected.uncertain) {
 		return readers.some(
-			(owner) =>
-				packageOwned(owner) ||
-				selected.labels?.[owner] !== undefined ||
-				selected.globals?.[owner] !== undefined
+			(owner) => selected.labels?.[owner] !== undefined || selected.globals?.[owner] !== undefined
 		)
 	}
 	return true
 }
 
 /**
- * Scope derived-evaluation reads to the selected export. The union derived
- * evaluation sees every export and library package, so a read produced by
- * another export's derived expression must not affect the selected export's
- * classification. Library reads require the selected export to reference the
- * package; model/builtin reads require the selected export to statically reach
- * the label/key (membership is checked even when the export is uncertain) and,
- * when attribution is available, at least one derived expression owned by the
- * selected export (or, for a library control, by that library package) must
- * have read it. Without a selection or reachability data, reads pass through
- * unchanged (union default).
+ * Scope derived-evaluation reads to the selected export. Membership is
+ * checked even when the export is uncertain and, when attribution is
+ * available, at least one derived expression owned by the selected export
+ * must have read it. Without a selection or reachability data, reads pass
+ * through unchanged (union default).
  */
 export function derivedReadsForExport(
 	reads: readonly string[],
@@ -684,16 +646,6 @@ export function derivedReadsForExport(
 	if (!selected) return [...reads]
 	const owners = readOwners ?? derivedReadOwners.get(reads)
 	return reads.filter((read) => {
-		const pkg = libraryPackageFromKey(read)
-		if (pkg !== undefined) {
-			if (!(selected.sources ?? []).some((s) => sourceMatchesPackage(s, pkg))) return false
-			const readers = owners?.[read]
-			if (readers?.length) return derivedReadOwnedBy(read, selected, owners, pkg)
-			// Without owner attribution, an uncertain export must not let a
-			// library read borrow a sibling's derived expression.
-			if (selected.uncertain) return false
-			return true
-		}
 		const status = selected.labels?.[read] ?? selected.globals?.[read]
 		if (status === undefined) return false
 		const readers = owners?.[read]
@@ -701,53 +653,9 @@ export function derivedReadsForExport(
 			if (!derivedReadOwnedBy(read, selected, owners)) return false
 			return true
 		}
-		// Without owner attribution, an uncertain export must not let a
-		// conditionally-reached read borrow a sibling's derived expression.
 		if (selected.uncertain && status !== 'active') return false
 		return true
 	})
-}
-
-/**
- * Discovery for a library control by package source: an export reaches the
- * library only when static reachability lists that package in its `sources`
- * (unused imports never appear there). Perp-export status is retained so
- * classification resolves against the selected export alone; library calls
- * are opaque, so a reached library control is conditional (uncertain when
- * the export itself is uncertain).
- */
-export function libraryReachabilityDiscovery(
-	reachability: Record<string, ReachabilityWithSources> | undefined,
-	pkg: string,
-	key?: string
-): ParameterDiscoveryInfo | undefined {
-	if (!reachability) return undefined
-	const prefix = `lib:${pkg}:`
-	const perExport: NonNullable<ParameterDiscoveryInfo['perExport']> = {}
-	let uncertain = false
-	for (const [exp, r] of Object.entries(reachability)) {
-		if (r.uncertain) uncertain = true
-		let status: 'active' | 'conditional' | undefined
-		if (key) {
-			status = r.labels?.[key] ?? r.libraryLabels?.[key]
-			const hasPackageLabels = [
-				...Object.keys(r.labels ?? {}),
-				...Object.keys(r.libraryLabels ?? {}),
-			].some((labelKey) => labelKey.startsWith(prefix))
-			if (!status && hasPackageLabels) continue
-		}
-		if (!status && (r.sources ?? []).some((s) => sourceMatchesPackage(s, pkg)))
-			status = 'conditional'
-		if (status) perExport[exp] = { status, uncertain: Boolean(r.uncertain) }
-	}
-	const exports_ = Object.keys(perExport)
-	return {
-		exports: exports_,
-		conditional: Object.values(perExport).some((info) => info.status === 'conditional'),
-		uncertain,
-		reachable: exports_.length > 0,
-		perExport,
-	}
 }
 
 export function classifyParameters(opts: ClassifyOptions): ClassifiedParameter[] {
@@ -756,15 +664,9 @@ export function classifyParameters(opts: ClassifyOptions): ClassifiedParameter[]
 	const search = opts.search?.trim().toLowerCase()
 	const out: ClassifiedParameter[] = []
 	for (const entry of opts.entries) {
-		// Library entries are matched by their namespaced key only: bare model
-		// labels (and other packages' keys) must never classify a library
-		// control, even when the stripped labels collide.
-		const isLibrary = entry.source === 'library'
-		const info = isLibrary
-			? opts.discovery?.[entry.key]
-			: (opts.discovery?.[entry.key] ?? opts.discovery?.[entry.label])
+		const info = opts.discovery?.[entry.key] ?? opts.discovery?.[entry.label]
 		const matchesRead = (reads: ReadonlySet<string>) =>
-			isLibrary ? reads.has(entry.key) : reads.has(entry.key) || reads.has(entry.label)
+			reads.has(entry.key) || reads.has(entry.label)
 		const hasRenderRead = matchesRead(renderRead)
 		const hasDerivedRead = matchesRead(derivedRead)
 		const wasRead = hasRenderRead || hasDerivedRead
@@ -779,11 +681,10 @@ export function classifyParameters(opts: ClassifyOptions): ClassifiedParameter[]
 					// by constructors) is retained as conditional and may be
 					// rescued by a real render read; union derived reads cannot
 					// rescue it (they are not attributed to this export).
-					if (entry.source !== 'library' && info.uncertain && (info.exports?.length ?? 0) === 0) {
+					if (info.uncertain && (info.exports?.length ?? 0) === 0) {
 						status = hasRenderRead ? 'active' : 'conditional'
-					} else if (entry.source === 'library' || (info.exports?.length ?? 0) === 0) {
-						// Library controls whose package the selected export never
-						// references, or controls no export reaches, stay hidden.
+					} else if ((info.exports?.length ?? 0) === 0) {
+						// Controls no export reaches stay hidden.
 						status = 'hidden'
 					} else {
 						// Other exports reach it: shown disabled, never active.
@@ -838,6 +739,7 @@ export function classifyParameters(opts: ClassifyOptions): ClassifiedParameter[]
 		const caption = entry.config.caption ?? fallbackCaption
 		const result: ClassifiedParameter = {
 			key: entry.key,
+			...(entry.source === 'global' ? { address: parseGlobalAddressKey(entry.key) } : {}),
 			label: entry.label,
 			caption,
 			config: entry.config,
@@ -920,119 +822,6 @@ export function buildParameterGroupTree(params: ClassifiedParameter[]): Paramete
 		return node.params.length > 0 || node.children.length > 0
 	}
 	return roots.filter((r) => prune(r) || r.params.length > 0 || r.children.length > 0)
-}
-
-// ---------------------------------------------------------------------------
-// Namespaced library buckets + scoped reads
-// ---------------------------------------------------------------------------
-
-export const libraryKeyPrefix = (pkg: string) => `lib:${pkg}:`
-
-/** Rewrite label refs in an expression via `rewrite`; rewritten refs are emitted as quoted labels (namespaced keys contain ':'). */
-export function rewriteExpressionRefs(
-	expression: string,
-	rewrite: (ref: string) => string
-): string {
-	const parts: string[] = []
-	for (const t of tokenize(expression)) {
-		if (t.kind === 'eof') break
-		if (t.kind === 'number') parts.push(String(t.value))
-		else if (t.kind === 'op') parts.push(t.value)
-		else if (t.kind === 'string') {
-			const r = rewrite(t.value)
-			parts.push(`'${r.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`)
-		} else {
-			const r = rewrite(t.value)
-			if (r !== t.value) parts.push(`'${r.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`)
-			else parts.push(t.value)
-		}
-	}
-	return parts.join(' ')
-}
-
-export function namespacedLibraryConfig(pkg: string, config: ParametersConfig): ParametersConfig {
-	const prefix = libraryKeyPrefix(pkg)
-	// Only refs to this library's own labels are namespaced; refs to model
-	// labels stay bare and resolve against the union's bare model values.
-	const rewriteRef = (ref: string): string =>
-		ref.startsWith(prefix) ? ref : ref in config ? prefix + ref : ref
-	const rewriteExpr = (expr: string): string => rewriteExpressionRefs(expr, rewriteRef)
-	const out: ParametersConfig = {}
-	for (const [label, c] of Object.entries(config)) {
-		const rewritten: ParameterConfig = { ...c, source: pkg, namespace: pkg }
-		// Do not prefix the group with the package: buildParameterGroupTree
-		// already names the library root after the package/namespace.
-		if (c.derived) {
-			rewritten.derived = {
-				...c.derived,
-				expression: rewriteExpr(c.derived.expression),
-				dependsOn: c.derived.dependsOn?.map(rewriteRef),
-			}
-		}
-		if (c.validate) {
-			rewritten.validate = {
-				...c.validate,
-				expression: rewriteExpr(c.validate.expression),
-				dependsOn: c.validate.dependsOn?.map(rewriteRef),
-			}
-		}
-		if (typeof c.visibleWhen === 'string') {
-			rewritten.visibleWhen = rewriteExpr(c.visibleWhen)
-		} else if (c.visibleWhen) {
-			rewritten.visibleWhen = { ...c.visibleWhen, label: rewriteRef(c.visibleWhen.label) }
-		}
-		out[prefix + label] = rewritten
-	}
-	return out
-}
-
-export interface LibraryParameterDescriptor {
-	package: string
-	/** Package-keyed (namespaced) config, ready to merge into the viewer union. */
-	config: ParametersConfig
-}
-
-/** Package-keyed descriptor a third-party library exposes to the viewer/host. */
-export function libraryParameterDescriptor(
-	pkg: string,
-	config: ParametersConfig
-): LibraryParameterDescriptor {
-	return { package: pkg, config: namespacedLibraryConfig(pkg, config) }
-}
-
-/**
- * Scoped read interface for a library: reads only its own namespace, falling
- * back to a plain label (model values), and records read labels so hosts can
- * invalidate just the affected nodes. Other packages' values are untouched.
- */
-export function createScopedParameterReader(
-	pkg: string,
-	values: Record<string, unknown>,
-	onRead?: (label: string, value: unknown) => void
-) {
-	const prefix = libraryKeyPrefix(pkg)
-	const reads = new Set<string>()
-	return {
-		reads,
-		read<T = unknown>(label: string, fallback?: T): T {
-			const namespaced = prefix + label
-			const value = namespaced in values ? values[namespaced] : values[label]
-			reads.add(label)
-			onRead?.(label, value)
-			return (value === undefined ? fallback : value) as T
-		},
-		has(label: string): boolean {
-			return prefix + label in values || label in values
-		},
-		/** Snapshot restricted to this package's namespace (unprefixed labels). */
-		snapshot(defaults?: Record<string, unknown>): Record<string, unknown> {
-			const out: Record<string, unknown> = { ...(defaults ?? {}) }
-			for (const [key, value] of Object.entries(values)) {
-				if (key.startsWith(prefix)) out[key.slice(prefix.length)] = value
-			}
-			return out
-		},
-	}
 }
 
 // ---------------------------------------------------------------------------

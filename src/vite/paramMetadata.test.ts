@@ -251,7 +251,7 @@ export function other({
 	})
 })
 
-describe('extractParameterMetadata static exports and library descriptors', () => {
+describe('extractParameterMetadata static exports and module-global descriptors', () => {
 	it('lists every export name however default is spelled, and skips validation for star exports', () => {
 		const aliasDefault = extractParameterMetadata(`
 			export function pin({ Size = 1 as Decimal<0, 5> } = {}) {}
@@ -260,10 +260,6 @@ describe('extractParameterMetadata static exports and library descriptors', () =
 			export default assembly
 		`)
 		expect(aliasDefault.exports).toEqual(['default', 'label', 'pin'])
-		// A plain string-literal export can never be a library descriptor,
-		// so it must not make the static descriptor set opaque (otherwise
-		// preflight would skip library validation for such sculpts).
-		expect(aliasDefault.libraryDescriptorsOpaque).toBe(false)
 
 		const localDefault = extractParameterMetadata(`
 			function assembly({ Size = 1 as Decimal<0, 5> } = {}) {}
@@ -271,14 +267,12 @@ describe('extractParameterMetadata static exports and library descriptors', () =
 			export default assembly
 		`)
 		expect(localDefault.exports).toEqual(['default', 'pin'])
-		expect(localDefault.libraryDescriptorsOpaque).toBe(false)
 
 		const star = extractParameterMetadata(`
 			export * from './parts'
 			export default () => {}
 		`)
 		expect(star.exports).toContain('*')
-		expect(star.libraryDescriptorsOpaque).toBe(true)
 		expect(star.starExports).toEqual(['./parts'])
 	})
 
@@ -302,7 +296,6 @@ describe('extractParameterMetadata static exports and library descriptors', () =
 		// runtime value; only real runtime exports are listed.
 		expect(extracted.exports).toEqual(['default', 'label', 'pin', 'pinAlias'])
 		expect(extracted.starExports).toEqual([])
-		expect(extracted.libraryDescriptorsOpaque).toBe(false)
 	})
 
 	it('excludes type-only local imports re-exported under local names (round-3 regression)', () => {
@@ -315,79 +308,48 @@ describe('extractParameterMetadata static exports and library descriptors', () =
 		expect(extracted.exports).toEqual(['pin', 'runtime'])
 	})
 
-	it('resolves libraryParameterDescriptor calls statically (direct, array, re-exported variable)', () => {
-		const config = `{
-			'Tooth count': { default: 12, type: 'Integer', args: [1, 100] },
-		}`
-		const direct = extractParameterMetadata(`
-			import { libraryParameterDescriptor } from 'tsculpt'
-			export const libraryParameters = libraryParameterDescriptor('gear-lib', ${config})
+	it('resolves registerGlobalParameters descriptors statically and rejects collisions', () => {
+		const meta = extractParameterMetadata(
+			`
+			import { registerGlobalParameters } from 'tsculpt'
+			export const reader = registerGlobalParameters('pkg/gear', {
+				/** Tooth count */
+				toothCount: 12 as Integer<1, 100>,
+			})
 			export default () => {}
-		`)
-		expect(direct.libraryDescriptorsOpaque).toBe(false)
-		expect(direct.libraryDescriptors).toEqual([
-			{
-				package: 'gear-lib',
-				config: {
-					'lib:gear-lib:Tooth count': { default: 12, type: 'Integer', args: [1, 100] },
-				},
+			`,
+			{ filePath: 'gear.sculpt.ts' }
+		)
+		expect(meta.discoveryDiagnostics).toEqual([])
+		expect(meta.globals['pkg/gear']).toMatchObject({
+			module: 'pkg/gear',
+			defaults: { toothCount: 12 },
+			fields: {
+				toothCount: { default: 12, type: 'Integer', args: [1, 100], caption: 'Tooth count' },
 			},
-		])
+		})
+		expect(meta.globalRegistrationInserts?.length).toBe(1)
 
-		const array = extractParameterMetadata(`
-			import { libraryParameterDescriptor } from 'tsculpt'
-			const gear = libraryParameterDescriptor('gear-lib', ${config})
-			export const libraryParameters = [gear]
+		const collision = extractParameterMetadata(`
+			import { registerGlobalParameters } from 'tsculpt'
+			const a = registerGlobalParameters('pkg/x', { n: 1 as Integer<0, 9> })
+			const b = registerGlobalParameters('pkg/x', { n: 2 as Integer<0, 9> })
 			export default () => {}
 		`)
-		expect(array.libraryDescriptors).toEqual(direct.libraryDescriptors)
-
-		const reExported = extractParameterMetadata(`
-			import { libraryParameterDescriptor } from 'tsculpt'
-			const gear = libraryParameterDescriptor('gear-lib', ${config})
-			export { gear as libraryParameters }
-			export default () => {}
-		`)
-		expect(reExported.libraryDescriptors).toEqual(direct.libraryDescriptors)
+		expect(collision.discoveryDiagnostics.join('\n')).toMatch(/collision/i)
 	})
 
-	it('resolves { package, config } object literals with bare or namespaced labels', () => {
-		const bare = extractParameterMetadata(`
-			export const gear = {
-				package: 'gear-lib',
-				config: { 'Tooth count': { default: 12, type: 'Integer', args: [1, 100] } },
-			}
-			export default () => {}
+	it('captures structured reachability for manufacturing identifiers', () => {
+		const meta = extractParameterMetadata(`
+			import { matingPair } from 'tsculpt/manufacturing'
+			export function joinPair(p) { return matingPair(p) }
+			export function maybeJoin(p, ok) { return ok ? matingPair(p) : null }
 		`)
-		expect(bare.libraryDescriptors.map((d) => d.package)).toEqual(['gear-lib'])
-		expect(bare.libraryDescriptors[0]?.config).toHaveProperty('lib:gear-lib:Tooth count')
-
-		const namespaced = extractParameterMetadata(`
-			export const gear = {
-				package: 'gear-lib',
-				config: { 'lib:gear-lib:Tooth count': { default: 12, type: 'Integer', args: [1, 100] } },
-			}
-			export default () => {}
-		`)
-		expect(namespaced.libraryDescriptors[0]?.config).toHaveProperty('lib:gear-lib:Tooth count')
-	})
-
-	it('marks unresolvable descriptor configs opaque per package (package known, config undefined)', () => {
-		const fromImport = extractParameterMetadata(`
-			import { gearConfig } from './gear'
-			import { libraryParameterDescriptor } from 'tsculpt'
-			export const libraryParameters = libraryParameterDescriptor('gear-lib', gearConfig)
-			export default () => {}
-		`)
-		expect(fromImport.libraryDescriptors).toEqual([{ package: 'gear-lib', config: undefined }])
-		expect(fromImport.libraryDescriptorsOpaque).toBe(false)
-
-		const reExport = extractParameterMetadata(`
-			export { libraryParameters } from './gear'
-			export default () => {}
-		`)
-		expect(reExport.libraryDescriptorsOpaque).toBe(true)
-		expect(reExport.exports).toContain('libraryParameters')
+		const key = (path: string) =>
+			JSON.stringify({ scope: 'global', module: 'tsculpt/manufacturing', path: [path] })
+		expect(meta.reachability.joinPair!.globals[key('material')]).toBe('active')
+		expect(meta.reachability.maybeJoin!.globals[key('material')]).toBe('conditional')
+		expect(meta.reachability.joinPair!.globals).not.toHaveProperty(key('minimumWall'))
 	})
 })
 

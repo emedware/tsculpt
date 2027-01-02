@@ -1,4 +1,4 @@
-version: 1
+version: 2
 model:
-  Height: 3.2
-  Process profile: sla
+  height: 3.2
+  profile: sla

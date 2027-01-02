@@ -410,16 +410,16 @@ function buildArm(p: Params): Computed<AMesh> {
 }
 
 export async function multipart({
-	'Shoulder angle': shoulder = 30 as Decimal<-60, 60>,
-	'Elbow angle': elbow = 60 as Decimal<-120, 120>,
-	'Upper link length': upperLength = 60 as Decimal<35, 100>,
-	'Lower link length': lowerLength = 50 as Decimal<30, 90>,
-	'Link width': linkWidth = 16 as Decimal<10, 30>,
-	'Link thickness': linkThickness = 8 as Decimal<5, 16>,
-	'Pin diameter': pinDiameter = 6 as Decimal<3, 8>,
-	'Pin play': play = 0.2 as Decimal<0.1, 0.6>,
-	'Base diameter': baseDiameter = 50 as Decimal<35, 80>,
-	Obstruction: obstruction = false as boolean,
+	/** Shoulder angle */ shoulder = 30 as Decimal<-60, 60>,
+	/** Elbow angle */ elbow = 60 as Decimal<-120, 120>,
+	/** Upper link length */ upperLength = 60 as Decimal<35, 100>,
+	/** Lower link length */ lowerLength = 50 as Decimal<30, 90>,
+	/** Link width */ linkWidth = 16 as Decimal<10, 30>,
+	/** Link thickness */ linkThickness = 8 as Decimal<5, 16>,
+	/** Pin diameter */ pinDiameter = 6 as Decimal<3, 8>,
+	/** Pin play */ play = 0.2 as Decimal<0.1, 0.6>,
+	/** Base diameter */ baseDiameter = 50 as Decimal<35, 80>,
+	/** Obstruction */ obstruction = false as boolean,
 } = {}) {
 	const p: Params = {
 		shoulder,
@@ -454,16 +454,16 @@ export async function multipart({
 }
 
 export function assembly({
-	'Shoulder angle': shoulder = 30 as Decimal<-60, 60>,
-	'Elbow angle': elbow = 60 as Decimal<-120, 120>,
-	'Upper link length': upperLength = 60 as Decimal<35, 100>,
-	'Lower link length': lowerLength = 50 as Decimal<30, 90>,
-	'Link width': linkWidth = 16 as Decimal<10, 30>,
-	'Link thickness': linkThickness = 8 as Decimal<5, 16>,
-	'Pin diameter': pinDiameter = 6 as Decimal<3, 8>,
-	'Pin play': play = 0.2 as Decimal<0.1, 0.6>,
-	'Base diameter': baseDiameter = 50 as Decimal<35, 80>,
-	Obstruction: obstruction = false as boolean,
+	/** Shoulder angle */ shoulder = 30 as Decimal<-60, 60>,
+	/** Elbow angle */ elbow = 60 as Decimal<-120, 120>,
+	/** Upper link length */ upperLength = 60 as Decimal<35, 100>,
+	/** Lower link length */ lowerLength = 50 as Decimal<30, 90>,
+	/** Link width */ linkWidth = 16 as Decimal<10, 30>,
+	/** Link thickness */ linkThickness = 8 as Decimal<5, 16>,
+	/** Pin diameter */ pinDiameter = 6 as Decimal<3, 8>,
+	/** Pin play */ play = 0.2 as Decimal<0.1, 0.6>,
+	/** Base diameter */ baseDiameter = 50 as Decimal<35, 80>,
+	/** Obstruction */ obstruction = false as boolean,
 } = {}): Computed<AMesh> {
 	const p: Params = {
 		shoulder,
@@ -482,15 +482,15 @@ export function assembly({
 export default assembly
 
 export function obstructed({
-	'Shoulder angle': shoulder = 30 as Decimal<-60, 60>,
-	'Elbow angle': elbow = 60 as Decimal<-120, 120>,
-	'Upper link length': upperLength = 60 as Decimal<35, 100>,
-	'Lower link length': lowerLength = 50 as Decimal<30, 90>,
-	'Link width': linkWidth = 16 as Decimal<10, 30>,
-	'Link thickness': linkThickness = 8 as Decimal<5, 16>,
-	'Pin diameter': pinDiameter = 6 as Decimal<3, 8>,
-	'Pin play': play = 0.2 as Decimal<0.1, 0.6>,
-	'Base diameter': baseDiameter = 50 as Decimal<35, 80>,
+	/** Shoulder angle */ shoulder = 30 as Decimal<-60, 60>,
+	/** Elbow angle */ elbow = 60 as Decimal<-120, 120>,
+	/** Upper link length */ upperLength = 60 as Decimal<35, 100>,
+	/** Lower link length */ lowerLength = 50 as Decimal<30, 90>,
+	/** Link width */ linkWidth = 16 as Decimal<10, 30>,
+	/** Link thickness */ linkThickness = 8 as Decimal<5, 16>,
+	/** Pin diameter */ pinDiameter = 6 as Decimal<3, 8>,
+	/** Pin play */ play = 0.2 as Decimal<0.1, 0.6>,
+	/** Base diameter */ baseDiameter = 50 as Decimal<35, 80>,
 } = {}): Computed<AMesh> {
 	const p: Params = {
 		shoulder,
@@ -508,33 +508,33 @@ export function obstructed({
 }
 
 export function base({
-	'Link width': linkWidth = 16 as Decimal<10, 30>,
-	'Link thickness': linkThickness = 8 as Decimal<5, 16>,
-	'Pin diameter': pinDiameter = 6 as Decimal<3, 8>,
-	'Pin play': play = 0.2 as Decimal<0.1, 0.6>,
-	'Base diameter': baseDiameter = 50 as Decimal<35, 80>,
+	/** Link width */ linkWidth = 16 as Decimal<10, 30>,
+	/** Link thickness */ linkThickness = 8 as Decimal<5, 16>,
+	/** Pin diameter */ pinDiameter = 6 as Decimal<3, 8>,
+	/** Pin play */ play = 0.2 as Decimal<0.1, 0.6>,
+	/** Base diameter */ baseDiameter = 50 as Decimal<35, 80>,
 } = {}): Computed<AMesh> {
 	const p: BaseParams = { linkWidth, linkThickness, pinDiameter, play, baseDiameter }
 	return buildBase(p, baseGeometry(p))
 }
 
 export function link1({
-	'Upper link length': upperLength = 60 as Decimal<35, 100>,
-	'Link width': linkWidth = 16 as Decimal<10, 30>,
-	'Link thickness': linkThickness = 8 as Decimal<5, 16>,
-	'Pin diameter': pinDiameter = 6 as Decimal<3, 8>,
-	'Pin play': play = 0.2 as Decimal<0.1, 0.6>,
+	/** Upper link length */ upperLength = 60 as Decimal<35, 100>,
+	/** Link width */ linkWidth = 16 as Decimal<10, 30>,
+	/** Link thickness */ linkThickness = 8 as Decimal<5, 16>,
+	/** Pin diameter */ pinDiameter = 6 as Decimal<3, 8>,
+	/** Pin play */ play = 0.2 as Decimal<0.1, 0.6>,
 } = {}): Computed<AMesh> {
 	const p: LinkParams = { linkWidth, linkThickness, pinDiameter, play }
 	return buildLink(upperLength, p)
 }
 
 export function link2({
-	'Lower link length': lowerLength = 50 as Decimal<30, 90>,
-	'Link width': linkWidth = 16 as Decimal<10, 30>,
-	'Link thickness': linkThickness = 8 as Decimal<5, 16>,
-	'Pin diameter': pinDiameter = 6 as Decimal<3, 8>,
-	'Pin play': play = 0.2 as Decimal<0.1, 0.6>,
+	/** Lower link length */ lowerLength = 50 as Decimal<30, 90>,
+	/** Link width */ linkWidth = 16 as Decimal<10, 30>,
+	/** Link thickness */ linkThickness = 8 as Decimal<5, 16>,
+	/** Pin diameter */ pinDiameter = 6 as Decimal<3, 8>,
+	/** Pin play */ play = 0.2 as Decimal<0.1, 0.6>,
 } = {}): Computed<AMesh> {
 	const p: LinkParams = { linkWidth, linkThickness, pinDiameter, play }
 	return buildLink(lowerLength, p)
@@ -544,8 +544,8 @@ export const lowerLink = link1
 export const upperLink = link2
 
 export function pin({
-	'Pin diameter': pinDiameter = 6 as Decimal<3, 8>,
-	'Link thickness': linkThickness = 8 as Decimal<5, 16>,
+	/** Pin diameter */ pinDiameter = 6 as Decimal<3, 8>,
+	/** Link thickness */ linkThickness = 8 as Decimal<5, 16>,
 } = {}): Computed<AMesh> {
 	return buildPin(pinDiameter, linkThickness + 1)
 }
@@ -554,10 +554,10 @@ export const elbowPin = pin
 export const tipPin = pin
 
 export function obstacle({
-	'Shoulder angle': shoulder = 30 as Decimal<-60, 60>,
-	'Elbow angle': elbow = 60 as Decimal<-120, 120>,
-	'Upper link length': upperLength = 60 as Decimal<35, 100>,
-	'Lower link length': lowerLength = 50 as Decimal<30, 90>,
+	/** Shoulder angle */ shoulder = 30 as Decimal<-60, 60>,
+	/** Elbow angle */ elbow = 60 as Decimal<-120, 120>,
+	/** Upper link length */ upperLength = 60 as Decimal<35, 100>,
+	/** Lower link length */ lowerLength = 50 as Decimal<30, 90>,
 } = {}): Computed<AMesh> {
 	const p: JointParams = { shoulder, elbow, upperLength, lowerLength }
 	return box({

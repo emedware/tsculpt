@@ -15,13 +15,14 @@ npm run dev
 
 ## 2. Write a parametric washer
 
-Save this as `src/parts/washer.sculpt.ts`. Two circles define a flat profile, subtraction cuts the bore, and extrusion gives the washer thickness. The literal property name `'Bore diameter'` supplies both the viewer label and the CLI parameter key.
+Save this as `src/parts/washer.sculpt.ts`. Two circles define a flat profile, subtraction cuts the bore, and extrusion gives the washer thickness. The property identifier (`bore`) supplies the CLI parameter key while its JSDoc caption supplies the viewer label.
 
 ```ts
 import { type Decimal, circle, contour, linearExtrude } from 'tsculpt'
 
 export default function washer({
-  'Bore diameter': bore = 8 as Decimal<2, 16>,
+  /** Bore diameter */
+  bore = 8 as Decimal<2, 16>,
 } = {}) {
   const profile = contour`${circle({ radius: 15, segments: 48 })} - ${circle({ radius: bore / 2, segments: 48 })}`
   return linearExtrude(profile, { height: 4, center: true })
@@ -37,7 +38,7 @@ Open **parts → washer** in the dev viewer. Drag **Bore diameter** (or type a n
 Choose **Export → Export STL** in the viewer to download the displayed model, or export a specific parameter value from the command line:
 
 ```bash
-npx tsculpt compile src/parts/washer.sculpt.ts --params '{"Bore diameter":8}' -o washer.stl
+npx tsculpt compile src/parts/washer.sculpt.ts --params '{"bore":8}' -o washer.stl
 ```
 
 `compile` defaults to STL; use `-f obj` to write OBJ instead. See [Export formats and orientation](./mesh-export.md) and the [DSL reference](./dsl.md).

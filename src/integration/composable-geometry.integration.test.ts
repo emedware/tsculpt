@@ -7,7 +7,6 @@ import { brickStandard, plate as examplePlate } from '../../example/lego.sculpt'
 import { compileMesh } from '../cli/compiler'
 import { unpackMesh } from '../client/lib/pack'
 import { box as boxBase } from '../core/geometries'
-import { defaultGlobals } from '../core/globals'
 import { MeshBase } from '../core/types'
 import { v3 } from '../core/types/builders'
 import type { AMesh } from '../core/types/mesh'
@@ -148,7 +147,7 @@ it('composes a deferred brick and plate that match the reference fixtures', asyn
 	expect(plateStats.boundingBox.min[2]).toBeCloseTo(0, 4)
 	expectCloseStats('plate vs example', plateStats, examplePlateStats)
 
-	const viaDefault = await composedBrickDefault({ Height: COMPOSED_PLATE_HEIGHT }).compute()
+	const viaDefault = await composedBrickDefault({ height: COMPOSED_PLATE_HEIGHT }).compute()
 	expectCloseStats('default export parameter', viaDefault.analyze(), plateStats)
 })
 
@@ -191,12 +190,7 @@ it('matches viewer and CLI evaluation of the fixture at both heights', async () 
 				data: {
 					requestId,
 					type: 'render',
-					args: [
-						'/composable-brick',
-						'default',
-						{ ...defaultGlobals, Height: height },
-						{ Height: height },
-					],
+					args: ['/composable-brick', 'default', {}, { height }],
 				},
 			})
 			const response = posted.find((entry) => entry.message?.requestId === requestId)
@@ -209,7 +203,7 @@ it('matches viewer and CLI evaluation of the fixture at both heights', async () 
 			await compileMesh(fixturePath, {
 				format: 'stl',
 				output,
-				params: { Height: height },
+				params: { height },
 			})
 			return parseBinaryStl(readFileSync(output))
 		}

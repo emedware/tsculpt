@@ -45,7 +45,7 @@ try {
 		'-e',
 		'small',
 		'--params',
-		'{"Radius":4}',
+		'{"radius":4}',
 		'-o',
 		'small.stl'
 	)

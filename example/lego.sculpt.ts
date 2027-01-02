@@ -17,6 +17,7 @@ import {
 	inspect,
 	intersect,
 	subtract,
+	tube,
 	union,
 	v3,
 } from 'tsculpt'
@@ -60,28 +61,21 @@ function composedBrick(height: number): Computed<AMesh> {
 		center: v3(gridCentre(4, 2).x, gridCentre(4, 2).y, height + STUD_H / 2 - TOP / 2),
 		segments: SEGMENTS,
 	})
-	const studs = stud.gridArray(v3(4, 2, 1), v3(PITCH, PITCH, 0))
-	const outerTube = cylinder({
-		radius: TUBE_OUTER_R,
+	const studs = stud.gridArray([4, 2, 1], v3(PITCH, PITCH, 0))
+	const innerTube = tube({
+		outer: TUBE_OUTER_R,
+		inner: TUBE_INNER_R,
 		height: tubeLength + TOP,
 		center: v3(gridCentre(3, 1).x, gridCentre(3, 1).y, height - (tubeLength + TOP) / 2),
 		segments: SEGMENTS,
 	})
-	const outerTubes = outerTube.gridArray(v3(3, 1, 1), v3(PITCH, 0, 0))
+	const innerTubes = innerTube.gridArray([3, 1, 1], v3(PITCH, 0, 0))
 	const opening = box({
 		radius: v3((BODY.x - 2 * WALL) / 2, (BODY.y - 2 * WALL) / 2, (cavityDepth + WALL) / 2),
 		center: v3(0, 0, (cavityDepth - WALL) / 2),
 	})
-	const bore = cylinder({
-		radius: TUBE_INNER_R,
-		height: tubeLength,
-		center: v3(gridCentre(3, 1).x, gridCentre(3, 1).y, cavityDepth - tubeLength / 2),
-		segments: SEGMENTS,
-	})
-	const bores = bore.gridArray(v3(3, 1, 1), v3(PITCH, 0, 0))
 	const hollow = subtract(body, opening)
-	const withFeatures = union(hollow, studs, outerTubes)
-	return subtract(withFeatures, bores)
+	return union(hollow, studs, innerTubes)
 }
 
 function validateProfile(profile: string): void {
@@ -90,22 +84,22 @@ function validateProfile(profile: string): void {
 }
 
 export default function brick({
-	Height: height = BRICK_HEIGHT as Decimal<3.2, 9.6>,
-	'Process profile': profile = 'fdm' as 'fdm' | 'fdm-fine' | 'sla',
+	/** Height */ height = BRICK_HEIGHT as Decimal<3.2, 9.6>,
+	/** Process profile */ profile = 'fdm' as 'fdm' | 'fdm-fine' | 'sla',
 } = {}): Computed<AMesh> {
 	validateProfile(profile)
 	return composedBrick(height)
 }
 
 export function brickStandard({
-	'Process profile': profile = 'fdm' as 'fdm' | 'fdm-fine' | 'sla',
+	/** Process profile */ profile = 'fdm' as 'fdm' | 'fdm-fine' | 'sla',
 } = {}): Computed<AMesh> {
 	validateProfile(profile)
 	return composedBrick(BRICK_HEIGHT)
 }
 
 export function plate({
-	'Process profile': profile = 'fdm' as 'fdm' | 'fdm-fine' | 'sla',
+	/** Process profile */ profile = 'fdm' as 'fdm' | 'fdm-fine' | 'sla',
 } = {}): Computed<AMesh> {
 	validateProfile(profile)
 	return composedBrick(PLATE_HEIGHT)
@@ -118,7 +112,7 @@ export function plate({
  * solid overlap at the seated pose.
  */
 export function assembly({
-	'Process profile': profile = 'fdm' as 'fdm' | 'fdm-fine' | 'sla',
+	/** Process profile */ profile = 'fdm' as 'fdm' | 'fdm-fine' | 'sla',
 } = {}): Computed<AMesh> {
 	validateProfile(profile)
 	const lower = composedBrick(BRICK_HEIGHT)

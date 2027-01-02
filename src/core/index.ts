@@ -16,7 +16,46 @@ export {
 	type Vec3Input,
 } from './local-coordinate-frames'
 
-export { generation, withGlobals, type GenerationParameters } from './globals'
+export {
+	generation,
+	withGlobals,
+	withGlobalsRoot,
+	withGlobalParameters,
+	withGlobalParametersSync,
+	withGlobalParametersRoot,
+	defaultGlobals,
+	globalsConfig,
+	trackGenerationReads,
+	trackGlobalReads,
+	generationReadsChanged,
+	generationReadsMatchCurrent,
+	normalizeGlobalScopeOverrides,
+	setGenerationForTests,
+	resetGenerationForTests,
+	type GenerationParameters,
+	type GlobalParameterAddress,
+	type ModuleGlobalValues,
+	type GlobalScopeOverrides,
+} from './globals'
+export {
+	registerGlobalParameters,
+	validateModuleGlobalValue,
+	validateModuleGlobalOverrides,
+	readModuleGlobalValue,
+	globalAddress,
+	globalAddressKey,
+	parseGlobalAddressKey,
+	listModuleGlobalRegistrations,
+	getModuleGlobalRegistration,
+	snapshotModuleGlobalValues,
+	resetModuleGlobalRegistrationsForTests,
+	type GlobalParameterReader,
+	type GlobalParameterOverrides,
+	type ModuleGlobalDescriptor,
+	type ModuleGlobalRegistration,
+	type ParameterAddress,
+	type ModelParameterAddress,
+} from './module-globals'
 export * from './expression/linear'
 export {
 	box,

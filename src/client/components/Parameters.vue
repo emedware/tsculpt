@@ -99,8 +99,7 @@
 			>
 				<option value="full">Full</option>
 				<option value="model">Model</option>
-				<option value="generation">Generation</option>
-				<option value="libraries">Libraries</option>
+				<option value="globals">Globals</option>
 			</select>
 			<Button
 				v-if="actionMode === 'save'"
@@ -324,13 +323,14 @@ import { deepEqual } from '@client/lib/utils'
 import {
 	hasUnresolvedMetadata,
 	mergeNotes,
-	normalizeParameterFieldId,
 	normalizeParameterSnapshot,
+	parameterFieldAddressKey,
+	parseGlobalAddressKey,
+	parseParameterFieldAddress,
 } from '@tsculpt'
 import { repairReportText } from '@tsculpt'
 import type {
 	AMesh,
-	GenerationParameters,
 	GeometryStats,
 	ModelDiagnostic,
 	ParameterPresetDocument,
@@ -344,13 +344,10 @@ import {
 	classifyParameters,
 	derivedReadsForExport,
 	evaluateDerivedParameters,
-	libraryReachabilityDiscovery,
 	parameterSnapshotKey,
 	reachabilityDiscovery,
-	splitParameterConfigs,
 	validationErrorsForEvaluation,
 } from '@tsculpt'
-import { defaultGlobals, globalsConfig } from '@tsculpt/globals'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { AcceptedWaitable, awaited, hasResult } from './Await.vue'
 import ParameterGroup from './ParameterGroup.vue'
@@ -387,10 +384,10 @@ const props = defineProps<{
 	stats?: GeometryStats | null
 	vertexCount?: number
 	faceCount?: number
-	parameters: GenerationParameters
+	parameters: Record<string, unknown>
 	parametersConfig: ParametersConfig | false
-	/** Optional namespaced library buckets (`lib:<pkg>:<label>` keys). */
-	libraryConfig?: ParametersConfig
+	/** Canonical structured-address-keyed module-global configs. */
+	globalConfig?: ParametersConfig
 	/** Sculpt file path scoping last-used state and field locks (configuration presets). */
 	fileId?: string
 	/** Loaded presets document shared with the host (used by export preset selection). */
@@ -406,11 +403,41 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-	'update:parameters': [value: GenerationParameters]
+	'update:parameters': [value: Record<string, unknown>]
 	'update:presetDocument': [value: ParameterPresetDocument | null]
 	repair: []
 	revert: []
 }>()
+
+/** Split the merged dispatch config into bare model labels and structured globals. */
+function localConfigs(
+	config: ParametersConfig | false | null | undefined,
+	globalExtra?: ParametersConfig
+): { modelConfig: ParametersConfig; globalConfig: ParametersConfig } {
+	const modelConfig: ParametersConfig = {}
+	const globalConfig: ParametersConfig = { ...(globalExtra ?? {}) }
+	for (const [key, cfg] of Object.entries(config || {})) {
+		if (parseGlobalAddressKey(key)) globalConfig[key] = cfg
+		else
+			modelConfig[
+				key.startsWith(modelParameterPrefix) ? key.slice(modelParameterPrefix.length) : key
+			] = cfg
+	}
+	return { modelConfig, globalConfig }
+}
+
+/** Convert canonical global config entries into module-scoped field descriptors. */
+function moduleConfigsFromGlobal(globalConfig: ParametersConfig): Record<string, ParametersConfig> {
+	const out: Record<string, ParametersConfig> = {}
+	for (const [key, cfg] of Object.entries(globalConfig)) {
+		const address = parseGlobalAddressKey(key)
+		if (!address) continue
+		const fields = out[address.module] ?? {}
+		fields[address.path.join('.')] = cfg
+		out[address.module] = fields
+	}
+	return out
+}
 const statistics = computed(() => {
 	const viewed = awaited(props.viewed)
 	const workerStats = props.stats ?? null
@@ -602,7 +629,10 @@ watch(
 	() => props.fileId,
 	(fileId) => {
 		const storage = browserPresetStorage()
-		lockedFieldIds.value = fileId && storage ? loadPresetLocks(storage, fileId) : []
+		lockedFieldIds.value =
+			fileId && storage
+				? loadPresetLocks(storage, fileId).map((address) => parameterFieldAddressKey(address))
+				: []
 	},
 	{ immediate: true }
 )
@@ -613,7 +643,8 @@ watch(lockedFieldIds, (locks) => {
 })
 
 function onToggleLock(id: string, locked: boolean) {
-	const canonical = normalizeParameterFieldId(id)
+	const parsed = parseParameterFieldAddress(id)
+	const canonical = parsed ? parameterFieldAddressKey(parsed) : id
 	const next = new Set(lockedFieldIds.value)
 	if (locked) next.add(canonical)
 	else next.delete(canonical)
@@ -626,16 +657,10 @@ function formatPresetValue(value: unknown): string {
 	return text === undefined ? String(value) : text
 }
 
-/** Bare-label model config + library parts for preset validation. */
+/** Bare model config + module-global configs for preset validation. */
 function presetConfigs() {
-	const parts = splitParameterConfigs(unionModelConfig.value, props.libraryConfig)
-	const modelConfig: ParametersConfig = {}
-	for (const [key, cfg] of Object.entries(parts.model)) {
-		modelConfig[
-			key.startsWith(modelParameterPrefix) ? key.slice(modelParameterPrefix.length) : key
-		] = cfg
-	}
-	return { modelConfig, libraryConfig: parts.library }
+	const { modelConfig, globalConfig } = localConfigs(props.parametersConfig, props.globalConfig)
+	return { modelConfig, moduleConfigs: moduleConfigsFromGlobal(globalConfig) }
 }
 
 async function onPresetFile(event: Event) {
@@ -675,7 +700,7 @@ function applyPreset() {
 		// as visible skips — `applyPresetNamesToStore` merges both lock
 		// sources and skips locked fields before validation, like the CLI.
 		// The applied message is the snapshot comparison by stable id.
-		const { modelConfig, libraryConfig } = presetConfigs()
+		const { modelConfig, moduleConfigs } = presetConfigs()
 		const result = applyPresetNamesToStore(
 			props.parameters,
 			presetDocument.value,
@@ -683,8 +708,7 @@ function applyPreset() {
 			{
 				locks: lockedFieldIds.value,
 				modelConfig,
-				libraryConfig,
-				generationConfig: globalsConfig,
+				moduleConfigs,
 			}
 		)
 		presetSkipped.value = result.skipped
@@ -731,16 +755,12 @@ function restoreLastUsedNow() {
 		return
 	}
 	try {
-		const { modelConfig, libraryConfig } = presetConfigs()
-		if (!Object.keys(modelConfig).length) return
-		const libraryPackages = new Set<string>()
-		for (const key of Object.keys(libraryConfig)) {
-			const pkg = key.split(':')[1]
-			if (pkg) libraryPackages.add(pkg)
-		}
+		const { modelConfig, moduleConfigs } = presetConfigs()
+		if (!Object.keys(modelConfig).length && !Object.keys(moduleConfigs).length) return
+		const globalModules = new Set<string>(Object.keys(moduleConfigs))
 		const stored = loadLastUsedParameters(storage, fileId, PRESET_SCHEMA_VERSION, {
 			modelLabels: Object.keys(modelConfig),
-			libraryPackages,
+			globalModules,
 		})
 		if (!stored) {
 			// No stored state yet (e.g. the user just enabled "Restore
@@ -752,8 +772,7 @@ function restoreLastUsedNow() {
 		}
 		const normalized = normalizeParameterSnapshot(stored, modelConfig, {
 			path: 'last-used parameters',
-			libraryConfig,
-			generationConfig: globalsConfig,
+			moduleConfigs,
 		})
 		const next = applySnapshotToStore(props.parameters, normalized)
 		if (JSON.stringify(next) !== JSON.stringify(props.parameters))
@@ -776,9 +795,9 @@ function saveLastUsedNow() {
 	try {
 		const overrides = overridesFromParameters(
 			props.parameters,
-			defaultGlobals,
+			{},
 			props.parametersConfig || undefined
-		) as GenerationParameters
+		) as Record<string, unknown>
 		saveLastUsedParameters(storage, props.fileId, PRESET_SCHEMA_VERSION, overrides)
 	} catch {
 		// Storage full/blocked: last-used is optional history, never fatal.
@@ -827,13 +846,7 @@ async function onParameterFile(event: Event) {
 		// selects the full document or a single bucket to apply. The model
 		// config is the union across exports (inactive labels from other
 		// exports are valid and preserved), not just the selected entry.
-		const parts = splitParameterConfigs(unionModelConfig.value, props.libraryConfig)
-		const modelConfig: ParametersConfig = {}
-		for (const [key, cfg] of Object.entries(parts.model)) {
-			modelConfig[
-				key.startsWith(modelParameterPrefix) ? key.slice(modelParameterPrefix.length) : key
-			] = cfg
-		}
+		const { modelConfig, globalConfig } = localConfigs(props.parametersConfig, props.globalConfig)
 		const next = decodeStoreParameters(
 			text,
 			file.name,
@@ -841,8 +854,7 @@ async function onParameterFile(event: Event) {
 			parameterLoadScope.value,
 			{
 				modelConfig,
-				libraryConfig: parts.library,
-				generationConfig: globalsConfig,
+				moduleConfigs: moduleConfigsFromGlobal(globalConfig),
 			}
 		)
 		emit('update:parameters', next as typeof props.parameters)
@@ -855,23 +867,47 @@ function discoveryFor(label: string, kind: 'label' | 'global') {
 	return reachabilityDiscovery(props.reachability, label, kind)
 }
 
-const labelValues = computed(() => {
+function modelValuesOf(store: Record<string, any>): Record<string, unknown> {
 	const out: Record<string, unknown> = {}
-	for (const [key, value] of Object.entries(props.parameters)) {
+	for (const [key, value] of Object.entries(store)) {
 		if (key.startsWith(modelParameterPrefix)) out[key.slice(modelParameterPrefix.length)] = value
-		else out[key] = value
 	}
 	return out
-})
+}
+
+function moduleValuesOf(store: Record<string, any>, moduleId: string): Record<string, unknown> {
+	const out: Record<string, unknown> = {}
+	for (const [key, value] of Object.entries(store)) {
+		const address = parseGlobalAddressKey(key)
+		if (address?.module === moduleId) out[address.path.join('.')] = value
+	}
+	return out
+}
+
+const labelValues = computed(() => modelValuesOf(props.parameters))
 
 const unionModelConfig = computed<ParametersConfig>(() => {
-	const parts = splitParameterConfigs(props.parametersConfig, props.libraryConfig)
-	const out: ParametersConfig = {}
-	for (const [key, config] of Object.entries(parts.model)) {
-		out[key.startsWith(modelParameterPrefix) ? key.slice(modelParameterPrefix.length) : key] =
-			config
+	const { modelConfig } = localConfigs(props.parametersConfig, props.globalConfig)
+	return modelConfig
+})
+
+const moduleGlobalConfigs = computed<
+	Record<string, { fields: ParametersConfig; keysByPath: Record<string, string> }>
+>(() => {
+	const { globalConfig } = localConfigs(props.parametersConfig, props.globalConfig)
+	const out: Record<string, { fields: ParametersConfig; keysByPath: Record<string, string> }> = {}
+	for (const [key, config] of Object.entries(globalConfig)) {
+		const address = parseGlobalAddressKey(key)
+		if (!address) continue
+		let bucket = out[address.module]
+		if (!bucket) {
+			bucket = { fields: {}, keysByPath: {} }
+			out[address.module] = bucket
+		}
+		const path = address.path.join('.')
+		bucket.fields[path] = config
+		bucket.keysByPath[path] = key
 	}
-	for (const [key, config] of Object.entries(parts.library)) out[key] = config
 	return out
 })
 
@@ -884,117 +920,177 @@ watch(
 	}
 )
 
-const derivedEvaluation = computed(() =>
-	evaluateDerivedParameters(
+const lastValidGlobals = ref<Record<string, Record<string, unknown>>>({})
+
+const derivedEvaluation = computed(() => {
+	const model = evaluateDerivedParameters(
 		unionModelConfig.value,
-		labelValues.value,
+		modelValuesOf(props.parameters),
 		lastValidLabels.value ?? undefined
 	)
-)
+	const globals: Record<
+		string,
+		{
+			ev: ReturnType<typeof evaluateDerivedParameters>
+			fields: ParametersConfig
+			keysByPath: Record<string, string>
+		}
+	> = {}
+	for (const [moduleId, config] of Object.entries(moduleGlobalConfigs.value)) {
+		globals[moduleId] = {
+			ev: evaluateDerivedParameters(
+				config.fields,
+				moduleValuesOf(props.parameters, moduleId),
+				lastValidGlobals.value[moduleId] ?? undefined
+			),
+			fields: config.fields,
+			keysByPath: config.keysByPath,
+		}
+	}
+	return { model, globals }
+})
 
 watch(
 	derivedEvaluation,
-	(ev) => {
+	(evaluation) => {
 		// Report failures on initial load too (e.g. a cyclic config), not only after an edit.
-		// Guard assignments: this watcher also feeds lastValidLabels, which
-		// derivedEvaluation reads — unconditional writes would recurse forever
-		// ("Maximum recursive updates exceeded").
-		const errs = validationErrorsForEvaluation(ev)
+		const errs: string[] = []
+		for (const entry of [evaluation.model, ...Object.values(evaluation.globals).map((g) => g.ev)])
+			for (const message of validationErrorsForEvaluation(entry)) errs.push(message)
 		if (JSON.stringify(errs) !== JSON.stringify(validationErrors.value))
 			validationErrors.value = errs
+		const model = evaluation.model
 		if (
-			ev.ok &&
-			parameterSnapshotKey(ev.values) !== parameterSnapshotKey(lastValidLabels.value ?? {})
+			model.ok &&
+			parameterSnapshotKey(model.values) !== parameterSnapshotKey(lastValidLabels.value ?? {})
 		)
-			lastValidLabels.value = { ...ev.values }
+			lastValidLabels.value = { ...model.values }
+		for (const [moduleId, entry] of Object.entries(evaluation.globals)) {
+			if (
+				entry.ev.ok &&
+				parameterSnapshotKey(entry.ev.values) !==
+					parameterSnapshotKey(lastValidGlobals.value[moduleId] ?? {})
+			)
+				lastValidGlobals.value = {
+					...lastValidGlobals.value,
+					[moduleId]: { ...entry.ev.values },
+				}
+		}
 	},
 	{ immediate: true }
 )
 
 /** Derived/read-only values keyed by full store key, for ParameterGroup display. */
 const effectiveValues = computed(() => {
-	const ev = derivedEvaluation.value
-	const source = ev.ok || !lastValidLabels.value ? ev.values : lastValidLabels.value
+	const evaluation = derivedEvaluation.value
+	const modelSource =
+		evaluation.model.ok || !lastValidLabels.value ? evaluation.model.values : lastValidLabels.value
 	const out: Record<string, any> = {}
-	for (const [label, value] of Object.entries(source)) {
+	for (const [label, value] of Object.entries(modelSource)) {
 		out[modelParameterPrefix + label] = value
 		out[label] = value
+	}
+	for (const [moduleId, entry] of Object.entries(evaluation.globals)) {
+		const source =
+			entry.ev.ok || !lastValidGlobals.value[moduleId]
+				? entry.ev.values
+				: lastValidGlobals.value[moduleId]!
+		for (const [path, value] of Object.entries(source)) {
+			const key = entry.keysByPath[path]
+			if (key) out[key] = value
+		}
 	}
 	return out
 })
 
 const sections = computed(() => {
-	const parts = splitParameterConfigs(props.parametersConfig, props.libraryConfig)
+	const { modelConfig, globalConfig } = localConfigs(props.parametersConfig, props.globalConfig)
 	if (!props.parametersConfig) return []
 
 	// Controls with unresolved metadata (raw default OR raw bound/choice) are
 	// hidden: they stay executable only in their original function.
 	const visibleModel = Object.fromEntries(
-		Object.entries(parts.model).filter(([, config]) => !hasUnresolvedMetadata(config))
+		Object.entries(modelConfig).filter(([, config]) => !hasUnresolvedMetadata(config))
 	)
-	const visibleLibrary = Object.fromEntries(
-		Object.entries(parts.library).filter(([, config]) => !hasUnresolvedMetadata(config))
+	const visibleGlobal = Object.fromEntries(
+		Object.entries(globalConfig).filter(([, config]) => !hasUnresolvedMetadata(config))
 	)
 	const modelEntries = Object.entries(visibleModel).map(([key, config]) => ({
-		key,
-		label: key.startsWith(modelParameterPrefix) ? key.slice(modelParameterPrefix.length) : key,
+		key: modelParameterPrefix + key,
+		label: key,
 		config,
 		source: 'model' as const,
 	}))
-	const libraryEntries = Object.entries(visibleLibrary).map(([key, config]) => ({
-		key,
-		label: key.replace(/^lib:[^:]+:/, ''),
-		config,
-		source: 'library' as const,
-		namespace: config.namespace ?? key.split(':')[1],
-	}))
-	const globalEntries = Object.entries(globalsConfig).map(([key, config]) => ({
-		key,
-		label: key,
-		config,
-		source: 'builtin' as const,
-	}))
+	const globalEntries = Object.entries(visibleGlobal).map(([key, config]) => {
+		const address = parseGlobalAddressKey(key)
+		return {
+			key,
+			label: address ? address.path.join('.') : key,
+			config,
+			source: 'global' as const,
+			namespace: address?.module,
+		}
+	})
 	const discovery: Record<string, any> = {}
 	for (const e of modelEntries) {
 		const d = discoveryFor(e.label, 'label')
-		if (d) discovery[e.key] = d
-	}
-	for (const e of libraryEntries) {
-		// Library controls use per-operation label reachability when available,
-		// falling back to package-source reachability for opaque/legacy modules.
-		const pkg = e.namespace ?? e.key.split(':')[1]
-		const d = pkg
-			? libraryReachabilityDiscovery(props.reachability, pkg, e.key)
-			: discoveryFor(e.label, 'label')
-		if (d) discovery[e.key] = d
+		if (!d) continue
+		if (e.config.derived && !d.reachable) {
+			const deps = e.config.derived.dependsOn ?? []
+			const reachable = deps.some((dep) => {
+				const sibling = modelEntries.find((entry) => entry.label === dep)
+				const siblingInfo = sibling ? discoveryFor(sibling.label, 'label') : undefined
+				return siblingInfo?.reachable
+			})
+			if (!reachable) {
+				discovery[e.key] = d
+				continue
+			}
+			continue
+		}
+		discovery[e.key] = d
 	}
 	for (const e of globalEntries) {
 		const d = discoveryFor(e.key, 'global')
-		if (d) discovery[e.key] = d
+		if (!d) continue
+		if (e.config.derived && !d.reachable) {
+			const deps = e.config.derived.dependsOn ?? []
+			const reachable = deps.some((dep) => {
+				const sibling = globalEntries.find(
+					(entry) => entry.namespace === e.namespace && entry.label === dep
+				)
+				const siblingInfo = sibling ? discoveryFor(sibling.key, 'global') : undefined
+				return siblingInfo?.reachable
+			})
+			if (!reachable) {
+				discovery[e.key] = d
+				continue
+			}
+			continue
+		}
+		discovery[e.key] = d
 	}
 	// Keep real render reads separate from derived reads. Render reads come
-	// from the host's last render of the selected entry (worker generation
-	// keys). Derived reads were evaluated over the *union* config (all
-	// exports + libraries), so they are scoped to controls the selected
-	// export actually reaches before they may refine active/conditional.
-	// Neither kind may override an export that does not reach a control.
+	// from the host's last render of the selected entry (worker global
+	// address keys). Derived reads were evaluated over the union config, so
+	// they are scoped to controls the selected export actually reaches.
 	const readKeys = new Set<string>(props.readKeys ?? [])
 	const derivedReadKeys = new Set<string>()
 	for (const label of derivedReadsForExport(
-		derivedEvaluation.value.reads,
+		derivedEvaluation.value.model.reads,
 		props.reachability,
 		props.selectedExport
 	)) {
-		if (label.startsWith('lib:')) {
-			// Library reads are namespaced: never add a bare stripped-label
-			// fallback that could collide with a model control.
-			derivedReadKeys.add(label)
-		} else {
-			derivedReadKeys.add(modelParameterPrefix + label)
-			derivedReadKeys.add(label)
+		derivedReadKeys.add(modelParameterPrefix + label)
+		derivedReadKeys.add(label)
+	}
+	for (const entry of Object.values(derivedEvaluation.value.globals)) {
+		for (const path of entry.ev.reads) {
+			const key = entry.keysByPath[path]
+			if (key) derivedReadKeys.add(key)
 		}
 	}
-	const classifyOpts = {
+	const modelClassifyOpts = {
 		selectedExport: props.selectedExport,
 		discovery,
 		readKeys,
@@ -1004,28 +1100,41 @@ const sections = computed(() => {
 		values: labelValues.value,
 	}
 	const modelClassified: ClassifiedParameter[] = classifyParameters({
-		entries: [...modelEntries, ...libraryEntries],
-		...classifyOpts,
+		entries: modelEntries,
+		...modelClassifyOpts,
 	})
-	const globalClassified: ClassifiedParameter[] = classifyParameters({
-		entries: globalEntries,
-		...classifyOpts,
-	})
+	const globalClassified: ClassifiedParameter[] = []
+	const globalGroups = new Map<string, typeof globalEntries>()
+	for (const entry of globalEntries) {
+		const groupKey = entry.namespace ?? ''
+		const list = globalGroups.get(groupKey) ?? []
+		list.push(entry)
+		globalGroups.set(groupKey, list)
+	}
+	for (const [moduleId, entries] of globalGroups) {
+		globalClassified.push(
+			...classifyParameters({
+				entries,
+				...modelClassifyOpts,
+				values: moduleValuesOf(props.parameters, moduleId),
+			})
+		)
+	}
+	const globalRoots = buildParameterGroupTree(globalClassified)
 	return [
 		{
 			id: 'parameters',
 			label: 'Model parameters',
-			config: {
-				...visibleModel,
-				...visibleLibrary,
-			},
+			config: Object.fromEntries(
+				Object.entries(visibleModel).map(([key, cfg]) => [modelParameterPrefix + key, cfg])
+			),
 			roots: buildParameterGroupTree(modelClassified),
 		},
 		{
 			id: 'globals',
 			label: 'Global parameters',
-			config: globalsConfig,
-			roots: buildParameterGroupTree(globalClassified),
+			config: visibleGlobal,
+			roots: globalRoots,
 		},
 	].filter((section) => section.roots.length > 0)
 })
@@ -1033,34 +1142,62 @@ const sections = computed(() => {
 const updateParameter = (name: string, value: any) => {
 	if (deepEqual(props.parameters[name], value)) return
 	const candidate = { ...props.parameters, [name]: value }
-	// Validate/derive on labels; on failure retain the last valid result and
-	// do not emit the broken snapshot.
-	const candidateLabels: Record<string, unknown> = {}
-	for (const [key, v] of Object.entries(candidate)) {
-		candidateLabels[
-			key.startsWith(modelParameterPrefix) ? key.slice(modelParameterPrefix.length) : key
-		] = v
-	}
-	const ev = evaluateDerivedParameters(
+	// Validate/derive model and each module-global scope independently so
+	// same-named fields in different modules never read each other and global
+	// derived/validation/visibility rules run against their own module values.
+	const modelEv = evaluateDerivedParameters(
 		unionModelConfig.value,
-		candidateLabels,
+		modelValuesOf(candidate),
 		lastValidLabels.value ?? undefined
 	)
-	if (!ev.ok) {
-		validationErrors.value = ev.errors.length ? ev.errors : ev.issues.map((i) => i.message)
+	const moduleResults: Array<{
+		moduleId: string
+		ev: ReturnType<typeof evaluateDerivedParameters>
+		keysByPath: Record<string, string>
+	}> = []
+	for (const [moduleId, config] of Object.entries(moduleGlobalConfigs.value)) {
+		moduleResults.push({
+			moduleId,
+			ev: evaluateDerivedParameters(
+				config.fields,
+				moduleValuesOf(candidate, moduleId),
+				lastValidGlobals.value[moduleId] ?? undefined
+			),
+			keysByPath: config.keysByPath,
+		})
+	}
+	const failures: string[] = []
+	for (const ev of [modelEv, ...moduleResults.map((r) => r.ev)]) {
+		if (!ev.ok) {
+			const messages = ev.errors.length ? ev.errors : ev.issues.map((i) => i.message)
+			failures.push(...messages)
+		}
+	}
+	if (failures.length > 0) {
+		validationErrors.value = failures
 		return
 	}
 	validationErrors.value = []
-	lastValidLabels.value = { ...ev.values }
+	lastValidLabels.value = { ...modelEv.values }
 	const next = { ...candidate }
 	for (const [label, config] of Object.entries(unionModelConfig.value)) {
-		if (config.derived && label in ev.values) {
-			// Per-label only: editing any parameter must not re-key model
-			// derived values as library values (and vice versa).
-			const storeKey = label.startsWith('lib:') ? label : modelParameterPrefix + label
-			next[storeKey] = ev.values[label]
+		if (config.derived && label in modelEv.values) {
+			next[modelParameterPrefix + label] = modelEv.values[label]
 		}
 	}
+	const nextValidGlobals: Record<string, Record<string, unknown>> = {
+		...lastValidGlobals.value,
+	}
+	for (const result of moduleResults) {
+		nextValidGlobals[result.moduleId] = { ...result.ev.values }
+		for (const [path, config] of Object.entries(
+			moduleGlobalConfigs.value[result.moduleId]?.fields ?? {}
+		)) {
+			const key = result.keysByPath[path]
+			if (config.derived && key && path in result.ev.values) next[key] = result.ev.values[path]
+		}
+	}
+	lastValidGlobals.value = nextValidGlobals
 	emit('update:parameters', next)
 }
 

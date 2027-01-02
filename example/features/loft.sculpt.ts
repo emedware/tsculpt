@@ -18,16 +18,16 @@ function transition(size: number, tilt: number, caps: boolean) {
 
 /** The top and bottom faces close the transition between three square sections. */
 export default function capped({
-	'Top width': size = 6 as Decimal<4, 12>,
-	'Tilt (degrees)': tilt = 8 as Decimal<-10, 10>,
+	/** Top width */ size = 6 as Decimal<4, 12>,
+	/** Tilt (degrees) */ tilt = 8 as Decimal<-10, 10>,
 } = {}) {
 	return transition(size, tilt, true)
 }
 
 /** Both ends stay open so you can inspect how the corners connect. */
 export function openEnds({
-	'Top width': size = 6 as Decimal<4, 12>,
-	'Tilt (degrees)': tilt = 8 as Decimal<-10, 10>,
+	/** Top width */ size = 6 as Decimal<4, 12>,
+	/** Tilt (degrees) */ tilt = 8 as Decimal<-10, 10>,
 } = {}) {
 	return transition(size, tilt, false)
 }
@@ -37,9 +37,9 @@ export function openEnds({
  * rotates the seam without crossing the connecting edges.
  */
 export function squareToCircle({
-	'Circle diameter': diameter = 8 as Decimal<4, 12>,
-	'Circle tilt (degrees)': tilt = 12 as Decimal<-15, 15>,
-	'Seam twist (degrees)': twist = 0 as Decimal<0, 45>,
+	/** Circle diameter */ diameter = 8 as Decimal<4, 12>,
+	/** Circle tilt (degrees) */ tilt = 12 as Decimal<-15, 15>,
+	/** Seam twist (degrees) */ twist = 0 as Decimal<0, 45>,
 } = {}) {
 	// 32 segments puts a vertex at each square corner's diagonal (225°, 315°,
 	// 45°, 135°); the twist shifts every anchor around the circle.
@@ -76,8 +76,8 @@ export function squareToCircle({
  * sections list them in swapped order.
  */
 export function reducer({
-	'Neck width': neck = 14 as Decimal<12, 18>,
-	'Bore diameter': diameter = 4 as Decimal<2, 4>,
+	/** Neck width */ neck = 14 as Decimal<12, 18>,
+	/** Bore diameter */ diameter = 4 as Decimal<2, 4>,
 } = {}) {
 	const large = diameter / 2
 	const small = large * 0.6

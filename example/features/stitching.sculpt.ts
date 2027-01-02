@@ -12,8 +12,8 @@ function lidLoop(size: number, lidSegments: number) {
 
 /** Open lid panel showing the subdivided front edge on its own. */
 export function lid({
-	'Box size': size = 20 as Decimal<10, 30>,
-	'Lid segments': lidSegments = 3 as Integer<1, 6>,
+	/** Box size */ size = 20 as Decimal<10, 30>,
+	/** Lid segments */ lidSegments = 3 as Integer<1, 6>,
 } = {}) {
 	return planarFace({ outer: lidLoop(size, lidSegments) })
 }
@@ -23,8 +23,8 @@ export function lid({
  * all six panels into a box.
  */
 export default async function stitchedBox({
-	'Box size': size = 20 as Decimal<10, 30>,
-	'Lid segments': lidSegments = 3 as Integer<1, 6>,
+	/** Box size */ size = 20 as Decimal<10, 30>,
+	/** Lid segments */ lidSegments = 3 as Integer<1, 6>,
 } = {}) {
 	const s = size
 	const p = (x: number, y: number, z: number) => v3(x, y, z)

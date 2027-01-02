@@ -17,10 +17,10 @@ export function createCompileCommand(): Command {
 			collect
 		)
 		.option('--params <json>', 'Parameters as JSON string (highest-precedence inline override)')
-		.option('--params-file <path>', 'Portable YAML/JSON parameter document (version 1)')
+		.option('--params-file <path>', 'Portable YAML/JSON parameter document (version 2)')
 		.option(
 			'--presets-file <path>',
-			'Presets document (version 1): named partial presets with parents, axes and variants'
+			'Presets document (version 2): named partial presets with parents, axes and variants'
 		)
 		.option(
 			'--preset <name>',
