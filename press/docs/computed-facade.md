@@ -22,6 +22,8 @@ When a lifted difference function receives a promise for 8 and a computation for
 
 `box` and `cylinder` accept concrete or computed option fields (`radius`, `center`, `height`, `segments`), and `box` also accepts computed tuple corners. Public booleans (`union`, `subtract`, `intersect`, `hull`), mesh patterns (`linearArray`, `gridArray`, `circularArray`), transforms (`translate`, `rotate`, `scale`, …) and mesh methods accept concrete and deferred operands in the same expression.
 
+The `mesh`, `contour`, and `vector` expression tags return `Computed<AMesh>`, `Computed<AContour>`, and `Computed<Vector>` for concrete, promised, and computed interpolations alike. Tag creation does not resolve operands or evaluate the expression; interpolations are tracked as dependencies, so invalidating an operand invalidates the expression and any chained operation, and re-evaluation uses current operand values under the active generation scope. Expression syntax, operand, and result-type errors reject computation instead of throwing at creation. Resolve a concrete value explicitly with `.compute()` or `resolveComputable`; bare `await` on a computed tag returns the wrapper. A sculpt can return a mesh expression directly — for example `` mesh`${body} - ${tool}` `` — and chain transforms or extrusion before computation; see the [DSL guide](./dsl.md) and the plate demo under [Solid booleans](./solid-booleans.md).
+
 A sculpt can return a deferred expression such as `subtract(union(hollow, studs, outerTubes), bores)` with the cavity and bores also computed, without author-side `.compute()` calls, mesh casts or execution caches. Viewer and CLI resolve the returned `Computed` expression at the evaluation boundary.
 
 ### Result wrapping

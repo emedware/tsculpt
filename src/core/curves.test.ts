@@ -155,7 +155,7 @@ describe('public computed surface', () => {
 	})
 	it('combines a curve with circle in a contour expression', async () => {
 		const curve = bezier(cubic, { segments: 8 })
-		const resolved = await contourExpr`${curve} | ${circle({ radius: 0.5 })}`
+		const resolved = await contourExpr`${curve} | ${circle({ radius: 0.5 })}`.compute()
 		expect(resolved).toBeInstanceOf(AContour)
 	})
 })

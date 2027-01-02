@@ -22,7 +22,7 @@ Import the constructors and `v3(x, y, z)` from `tsculpt`. The options below are 
 
 For a feature spanning `[a, b]` along one axis, use center `(a + b) / 2` and full extent `b - a`. A cylinder of height 10 resting on Z=0 uses `center: v3(0, 0, 5)`. Convert diameter inputs to radius at the input boundary.
 
-Primitive option fields, `box` tuple corners, and transform/pattern/boolean operands may be concrete or deferred (`Computed`) values in the same expression. Return the resulting chain directly — viewer and CLI resolve it without author-side `.compute()` calls, mesh casts or execution caches.
+Primitive option fields, `box` tuple corners, and transform/pattern/boolean operands may be concrete or deferred (`Computed`) values in the same expression. Return the resulting chain directly — viewer and CLI resolve it without author-side `.compute()` calls, mesh casts or execution caches. The `mesh`/`contour`/`vector` expression tags likewise return computed results (`Computed<AMesh>`/`Computed<AContour>`/`Computed<Vector>`) for concrete, promised, and computed interpolations, evaluate lazily, and reject computation on syntax/operand/result-type errors; resolve them explicitly with `.compute()` or `resolveComputable` in TypeScript. The concrete `v2`/`v3` template tags stay synchronous and dimension-checked.
 
 ## Placement
 

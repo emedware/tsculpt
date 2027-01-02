@@ -16,9 +16,8 @@ import {
 	info,
 	inspect,
 	intersect,
-	subtract,
+	mesh,
 	tube,
-	union,
 	v3,
 } from 'tsculpt'
 import { summaryMessage } from './integration-reports.mjs'
@@ -74,8 +73,7 @@ function composedBrick(height: number): Computed<AMesh> {
 		radius: v3((BODY.x - 2 * WALL) / 2, (BODY.y - 2 * WALL) / 2, (cavityDepth + WALL) / 2),
 		center: v3(0, 0, (cavityDepth - WALL) / 2),
 	})
-	const hollow = subtract(body, opening)
-	return union(hollow, studs, innerTubes)
+	return mesh`(${body} - ${opening}) | ${studs} | ${innerTubes}`
 }
 
 function validateProfile(profile: string): void {

@@ -8,11 +8,22 @@ A tagged template evaluates a modeling expression. Choose the tag by the value y
 | --- | --- | --- |
 | `v2` | A synchronous `Vector2` | `` v2`(3, 0) @ 90°` `` gives approximately (0, 3). |
 | `v3` | A synchronous `Vector3` | `` v3`[1 2 3] * (2, 1, 1)` `` gives (2, 2, 3). |
-| `vector` | A vector whose dimension follows the expression | `` vector`2 * ${offset}` `` preserves the dimension of a 2D or 3D offset. |
-| `contour` | A 2D profile | `` contour`${outline} - ${hole}` `` cuts a hole in a profile. |
-| `mesh` | A 3D mesh | `` mesh`${body} - ${tool}` `` cuts a solid with another solid. |
+| `vector` | A computed vector whose dimension follows the expression | `` vector`2 * ${offset}` `` preserves the dimension of a 2D or 3D offset. |
+| `contour` | A computed 2D profile | `` contour`${outline} - ${hole}` `` cuts a hole in a profile. |
+| `mesh` | A computed 3D mesh | `` mesh`${body} - ${tool}` `` cuts a solid with another solid. |
 
-The ordinary function calls `v2(3, 0)` and `v3(1, 2, 3)` construct coordinates directly. Use backticks when you want the parser to evaluate operators. The `v2` and `v3` tags check the dimension of their result. The general `vector`, `contour`, and `mesh` tags can resolve computed inputs asynchronously. When you need their concrete result in TypeScript, use `await`. A sculpt function can return a mesh expression directly.
+The ordinary function calls `v2(3, 0)` and `v3(1, 2, 3)` construct coordinates directly. Use backticks when you want the parser to evaluate operators. The `v2` and `v3` tags check the dimension of their result synchronously. The general `vector`, `contour`, and `mesh` tags return computed values (`Computed<Vector>`, `Computed<AContour>`, `Computed<AMesh>`) for concrete, promised, and computed interpolations alike, and defer operand resolution and expression evaluation until computation. Chain transforms on a mesh expression or pass a contour expression into extrusion before computing it.
+
+## Getting a concrete result
+
+A computed tag result is not a promise: `await` on it returns the wrapper, not the geometry. Resolve it explicitly with `.compute()` or `resolveComputable` when TypeScript needs the concrete value:
+
+```ts
+const solid = await mesh`${body} - ${tool}`.compute()
+const vec = await resolveComputable(vector`2 * ${offset}`)
+```
+
+Evaluation errors — invalid syntax, bad operator operands, or a result of the wrong type — reject the computation instead of throwing at tag creation. The operators, precedence, and concrete `v2`/`v3` constructors are unchanged. `+` with a mesh operand translates; use `|` for union. A sculpt function can return a mesh expression directly; the viewer and CLI resolve it at the evaluation boundary.
 
 ## Literals and interpolation
 
@@ -72,4 +83,4 @@ Open **parts → plate** in the dev viewer, or run `npx tsculpt compile src/part
 
 ## Diagnosing an expression
 
-If a tag reports an unexpected result type, check the last operation: subtracting two numbers yields a scalar, while subtracting two meshes yields a mesh. For a vector dimension error, use an XY offset with a contour and an XYZ offset with a mesh. If a translation moves the cutter along with the body, group the body and its offset before the cut: `` mesh`(${body} + ${offset}) - ${tool}` ``.
+If a tag reports an unexpected result type at compute time, check the last operation: subtracting two numbers yields a scalar, while subtracting two meshes yields a mesh. For a vector dimension error, use an XY offset with a contour and an XYZ offset with a mesh. If a translation moves the cutter along with the body, group the body and its offset before the cut: `` mesh`(${body} + ${offset}) - ${tool}` ``.

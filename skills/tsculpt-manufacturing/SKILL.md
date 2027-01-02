@@ -62,3 +62,6 @@ export default function mount() {
   return mesh`${plate} - ${tool}`
 }
 ```
+
+In TypeScript, resolve a `mesh`/`contour`/`vector` expression explicitly with `.compute()` or `resolveComputable`; bare `await` returns the computed wrapper, and expression errors reject computation. Return the expression directly from a sculpt and the host resolves it.
+```

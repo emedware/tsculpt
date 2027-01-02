@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { isComputed } from './computed/base'
-import { contour as contourExpr } from './expression/linear'
+import { isComputed, resolveComputable } from './computed/base'
+import { contour as contourExpr, mesh as meshExpr, vector as vectorExpr } from './expression/linear'
 import { generation, linearExtrude, union, withGlobals } from './index'
 import { box, circle, square } from './public'
 import { v2, v3 } from './types/builders'
@@ -224,8 +224,20 @@ describe('public computed geometry surface', () => {
 	})
 
 	it('accepts computed geometry in contour expressions', async () => {
-		const resolved = await contourExpr`${square({ size: 1 })} | ${circle({ radius: 0.5 })}`
+		const expr = contourExpr`${square({ size: 1 })} | ${circle({ radius: 0.5 })}`
 
+		expect(isComputed(expr)).toBe(true)
+		const resolved = await expr.compute()
 		expect(resolved).toBeInstanceOf(AContour)
+	})
+
+	it('accepts computed geometry in mesh expressions and resolves vectors', async () => {
+		const expr = meshExpr`${box({})} - ${box({ center: v3(0.5, 0, 0) })}`
+
+		expect(isComputed(expr)).toBe(true)
+		expect(await resolveComputable(expr)).toBeInstanceOf(AMesh)
+		const vec = await resolveComputable(vectorExpr`${v3(1, 0, 0)} + ${v3(0, 1, 0)}`)
+		expect([...vec]).toEqual([1, 1, 0])
+		await expect(meshExpr`${box({})} + ${box({})}`.compute()).rejects.toThrow()
 	})
 })

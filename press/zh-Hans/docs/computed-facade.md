@@ -22,6 +22,8 @@ title: 计算门面
 
 `box` 和 `cylinder` 接受普通或计算选项字段（`radius`、`center`、`height`、`segments`），`box` 还接受计算元组角点。公共布尔运算（`union`、`subtract`、`intersect`、`hull`）、网格阵列（`linearArray`、`gridArray`、`circularArray`）、变换（`translate`、`rotate`、`scale` 等）以及网格方法都接受在同一表达式中混用普通操作数和延迟操作数。
 
+`mesh`、`contour` 和 `vector` 表达式标签对具体、承诺或计算插值均返回 `Computed<AMesh>`、`Computed<AContour>` 和 `Computed<Vector>`。创建标签时不会解析操作数或求值表达式；插值作为依赖被跟踪，作废操作数会作废表达式及其链式操作，重新求值在当前生成范围内使用最新操作数值。表达式语法、操作数和结果类型错误会拒绝计算，而不是在创建时抛出。请用 `.compute()` 或 `resolveComputable` 显式解析具体值；对计算标签使用裸 `await` 会返回包装器。
+
 雕刻模型可以返回延迟表达式，例如 `subtract(union(hollow, studs, outerTubes), bores)`，其中空腔和孔也可由计算得出，无需在模型侧调用 `.compute()`、进行网格类型转换或建立执行缓存。查看器和 CLI 会在求值边界解析返回的 `Computed` 表达式。
 
 ### 结果包装

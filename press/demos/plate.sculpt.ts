@@ -9,7 +9,7 @@ import {
 	contour,
 	cylinder,
 	linearExtrude,
-	union,
+	mesh,
 	v2,
 	v3,
 } from 'tsculpt'
@@ -47,5 +47,5 @@ export default function plate({
 		height: axleHeight,
 		segments: 28,
 	}).translate(v3(0, 0, axleHeight / 2))
-	return union(body, axle)
+	return mesh`${body} | ${axle}`
 }

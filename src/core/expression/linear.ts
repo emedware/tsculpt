@@ -1,5 +1,5 @@
-import { isComputation, isPromiseLike, resolveInputs } from '../computed/base'
-import type { Computable } from '../computed/types'
+import { computedRegistry, createDerivedComputation } from '../computed'
+import type { Computable, Computed } from '../computed/types'
 import { MaybePromise, maybeAwait } from '../ts/async'
 import di from '../ts/di'
 import { Vector, Vector2, Vector3, isUnity, scale } from '../types/bunches'
@@ -327,22 +327,9 @@ function rotate(mesh: LinearExpression, axis: LinearExpression): LinearExpressio
 	return { type: 'rotate', object: mesh, axis }
 }
 
-export type LinearPrimitive =
-	| Vector2
-	| Vector3
-	| number
-	| [number, number]
-	| [number, number, number]
-type LinearValue = AMesh | AContour | LinearPrimitive
-type LinearInput = Computable<LinearValue>
-
-function resolveLinearInputs(values: readonly LinearInput[]): MaybePromise<readonly LinearValue[]> {
-	if (!values.some((value) => isComputation(value) || isPromiseLike(value))) {
-		return values as readonly LinearValue[]
-	}
-
-	return resolveInputs(values as readonly unknown[]) as Promise<readonly LinearValue[]>
-}
+export type LinearPrimitive = Vector | number | [number, number] | [number, number, number]
+export type LinearValue = AMesh | AContour | LinearPrimitive
+export type LinearInput = Computable<LinearValue>
 
 const formulas = new TemplateParser<
 	LinearExpression,
@@ -419,29 +406,92 @@ function expectClass<T>(value: unknown, type: abstract new (...args: any[]) => T
 	return value as T
 }
 
-export function mesh(expr: TemplateStringsArray, ...values: readonly LinearInput[]) {
-	return maybeAwait([resolveLinearInputs(values)], ([resolvedValues]) =>
-		maybeAwait(
-			[formulas.calculate(expr, ...(resolvedValues as readonly LinearValue[]))],
-			([result]) => expectClass(result, AMesh)
-		)
+export function evaluateLinearExpression(
+	expr: TemplateStringsArray,
+	values: readonly LinearValue[]
+): MaybePromise<AMesh | AContour | LinearPrimitive> {
+	return formulas.calculate(expr, ...(values as readonly LinearPrimitive[])) as MaybePromise<
+		AMesh | AContour | LinearPrimitive
+	>
+}
+
+export function concreteMesh(
+	expr: TemplateStringsArray,
+	...values: readonly LinearValue[]
+): MaybePromise<AMesh> {
+	return maybeAwait([evaluateLinearExpression(expr, values)], ([result]) =>
+		expectClass(result, AMesh)
 	)
 }
 
-export function contour(expr: TemplateStringsArray, ...values: readonly LinearInput[]) {
-	return maybeAwait([resolveLinearInputs(values)], ([resolvedValues]) =>
-		maybeAwait(
-			[formulas.calculate(expr, ...(resolvedValues as readonly LinearValue[]))],
-			([result]) => expectClass(result, AContour)
-		)
+export function concreteContour(
+	expr: TemplateStringsArray,
+	...values: readonly LinearValue[]
+): MaybePromise<AContour> {
+	return maybeAwait([evaluateLinearExpression(expr, values)], ([result]) =>
+		expectClass(result, AContour)
 	)
 }
 
-export function vector(expr: TemplateStringsArray, ...values: readonly LinearInput[]) {
-	return maybeAwait([resolveLinearInputs(values)], ([resolvedValues]) =>
-		maybeAwait(
-			[formulas.calculate(expr, ...(resolvedValues as readonly LinearValue[]))],
-			([result]) => expectClass(result, Vector)
-		)
+export function concreteVector(
+	expr: TemplateStringsArray,
+	...values: readonly LinearValue[]
+): MaybePromise<Vector> {
+	return maybeAwait([evaluateLinearExpression(expr, values)], ([result]) =>
+		expectClass(result, Vector)
 	)
+}
+
+function computedMesh(expr: TemplateStringsArray, values: readonly unknown[]): Computed<AMesh> {
+	return computedRegistry.wrap(
+		createDerivedComputation(values, (resolved) =>
+			maybeAwait([evaluateLinearExpression(expr, resolved as readonly LinearValue[])], ([result]) =>
+				expectClass(result, AMesh)
+			)
+		)
+	) as Computed<AMesh>
+}
+
+function computedContour(
+	expr: TemplateStringsArray,
+	values: readonly unknown[]
+): Computed<AContour> {
+	return computedRegistry.wrap(
+		createDerivedComputation(values, (resolved) =>
+			maybeAwait([evaluateLinearExpression(expr, resolved as readonly LinearValue[])], ([result]) =>
+				expectClass(result, AContour)
+			)
+		)
+	) as Computed<AContour>
+}
+
+function computedVector(expr: TemplateStringsArray, values: readonly unknown[]): Computed<Vector> {
+	return computedRegistry.wrap(
+		createDerivedComputation(values, (resolved) =>
+			maybeAwait([evaluateLinearExpression(expr, resolved as readonly LinearValue[])], ([result]) =>
+				expectClass(result, Vector)
+			)
+		)
+	) as Computed<Vector>
+}
+
+export function mesh(
+	expr: TemplateStringsArray,
+	...values: readonly LinearInput[]
+): Computed<AMesh> {
+	return computedMesh(expr, values)
+}
+
+export function contour(
+	expr: TemplateStringsArray,
+	...values: readonly LinearInput[]
+): Computed<AContour> {
+	return computedContour(expr, values)
+}
+
+export function vector(
+	expr: TemplateStringsArray,
+	...values: readonly LinearInput[]
+): Computed<Vector> {
+	return computedVector(expr, values)
 }
